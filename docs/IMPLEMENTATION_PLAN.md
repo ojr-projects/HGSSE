@@ -811,9 +811,10 @@ To build, after the M6b and M7.3 merges (it edits `scan.py`):
   "scan too small for GPU").
 - `auto_tune(device="auto")` calibrates on the device each profile will run on, per mode, and
   stores it in the profile.
-- The default stays `"cpu"` in M7; changing the default to `"auto"` is an owner decision
-  (hits are identical on both devices; g2 histograms, and so lambdas, agree only to the
-  documented tolerance).
+- **Owner decision (2026-12-17): the default becomes `"auto"`** for `scan()` and `auto_tune()`.
+  Hits are identical on both devices; g2 histograms, and so lambdas, agree only to the
+  documented tolerance — state this where the default is documented. Tests that need a fixed
+  device pass it explicitly.
 - Working practice, unchanged and to be stated in the README: CPU first for new statistics;
   a GPU port only when a regime needs it. Measured GPU gain: 9.5–41× at k = 3–4 and 6–14× at
   k = 5 on large top-K scans; little on small-L data.
@@ -868,12 +869,14 @@ default because 1+3 and 3+1 dominate it on reach and cost.
    estimated vs actual time per scan, can stop at the budget and report what was not reached,
    and returns one combined, annotated hit table.
 
-### 17.2 Decisions to take when planning (proposals, not settled)
-- **Objective.** Proposed: the user states which orders matter (default: all powered orders)
+### 17.2 Decisions
+- **Objective — settled (owner, 2026-12-17), as proposed:** the user states which orders matter (default: all powered orders)
   and a cap on detectable ε; the allocator first secures, in order of cost, the cheapest
   powered scan of every (order, shape), then spends the rest by greatest marginal gain in
-  log testable candidates per second, with an optional per-order weight. Alternatives:
-  equal time per order; user-fixed split.
+  log testable candidates per second, with an optional per-order weight. Equal time per
+  order and a user-fixed split remain available as options.
+
+Still to settle when planning:
 - **Alpha split:** plain union Bonferroni vs equal alpha per scan vs alpha by weight.
 - **What "powered" means at the plan level:** detectable ε at the joint threshold for a
   candidate at the median and at the 10th-percentile testable cell profile.
