@@ -15,7 +15,8 @@ from .dataset import Alphabet, Dataset
 
 __version__ = "0.1.0"
 
-__all__ = ["Alphabet", "Dataset", "core_available", "has_cuda", "__version__"]
+__all__ = ["Alphabet", "Dataset", "Topology", "scan", "core_available", "has_cuda",
+           "__version__"]
 
 # Submodules that may be reached as attributes (hgsse.synth, ...) without an explicit
 # import. Loaded on first access so a missing or broken optional module never breaks
@@ -25,7 +26,20 @@ _LAZY_SUBMODULES = frozenset(
 )
 
 
+# Public names living in submodules, resolved on first access: name -> (module, attribute).
+_LAZY_ATTRS = {
+    "Topology": ("topology", "Topology"),
+    "scan": ("scan", "scan"),
+}
+
+
 def __getattr__(name: str):
+    if name in _LAZY_ATTRS:
+        mod_name, attr = _LAZY_ATTRS[name]
+        value = getattr(importlib.import_module(f"{__name__}.{mod_name}"), attr)
+        # Importing hgsse.scan binds the *module* as attribute "scan"; rebind the function.
+        globals()[name] = value
+        return value
     if name in _LAZY_SUBMODULES:
         return importlib.import_module(f"{__name__}.{name}")
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

@@ -57,6 +57,9 @@ find_package(OpenMP REQUIRED COMPONENTS CXX)
 # Add new core translation units here (topology.cpp, stats.cpp, scan_cpu.cpp, ...).
 add_library(hgsse_core STATIC
   src/core/bitmatrix.cpp
+  src/core/topology.cpp
+  src/core/stats.cpp
+  src/core/scan_cpu.cpp
 )
 target_include_directories(hgsse_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_compile_options(hgsse_core PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:${HGSSE_CXX_FLAGS}>")

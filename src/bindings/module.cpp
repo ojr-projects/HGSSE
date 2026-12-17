@@ -10,7 +10,11 @@
 
 #include <nanobind/nanobind.h>
 #include <nanobind/ndarray.h>
+#include <nanobind/stl/optional.h>
+#include <nanobind/stl/pair.h>
 #include <nanobind/stl/string.h>
+#include <nanobind/stl/tuple.h>
+#include <nanobind/stl/vector.h>
 
 #include <omp.h>
 
@@ -19,6 +23,10 @@
 #include <string>
 
 #include "core/bitmatrix.hpp"
+#include "core/counts.hpp"
+#include "core/scan_cpu.hpp"
+#include "core/stats.hpp"
+#include "core/topology.hpp"
 
 namespace nb = nanobind;
 using namespace nb::literals;
@@ -93,6 +101,358 @@ void bind_bitmatrix(nb::module_& m) {
 }
 
 // ---------------------------------------------------------------------------
+// Shared helpers
+// ---------------------------------------------------------------------------
+using hgsse::Topology;
+using I64Vec = nb::ndarray<const std::int64_t, nb::ndim<1>, nb::device::cpu, nb::c_contig>;
+using I64Mat = nb::ndarray<const std::int64_t, nb::ndim<2>, nb::device::cpu, nb::c_contig>;
+using U8Vec = nb::ndarray<const std::uint8_t, nb::ndim<1>, nb::device::cpu, nb::c_contig>;
+
+nb::object py_int_u128(unsigned __int128 v) {
+  char buf[64];
+  int i = 63;
+  buf[i] = '\0';
+  if (v == 0) buf[--i] = '0';
+  while (v > 0) {
+    buf[--i] = static_cast<char>('0' + static_cast<int>(v % 10));
+    v /= 10;
+  }
+  return nb::steal(PyLong_FromString(buf + i, nullptr, 10));
+}
+
+int table_k(const I64Vec& t) {
+  const std::size_t n = t.shape(0);
+  int k = 0;
+  while ((std::size_t{1} << k) < n) ++k;
+  if (n < 2 || (std::size_t{1} << k) != n || k > hgsse::kMaxK)
+    throw std::invalid_argument("table length must be 2**k with 1 <= k <= 6");
+  return k;
+}
+
+std::vector<std::int64_t> column_list(const BitMatrix& bm, const I64Vec& cols) {
+  const std::size_t k = cols.shape(0);
+  if (k < 1 || k > 16) throw std::invalid_argument("need 1..16 columns");
+  std::vector<std::int64_t> v(cols.data(), cols.data() + k);
+  for (std::int64_t c : v)
+    if (c < 0 || static_cast<std::size_t>(c) >= bm.n_cols()) throw std::out_of_range("column index out of range");
+  return v;
+}
+
+std::optional<std::int64_t> opt_i64(const nb::object& o) {
+  if (o.is_none()) return std::nullopt;
+  return nb::cast<std::int64_t>(o);
+}
+
+// ---------------------------------------------------------------------------
+// Topology
+// ---------------------------------------------------------------------------
+void bind_topology(nb::module_& m) {
+  m.attr("DEFAULT_MAX_PATTERN_ROWS") = hgsse::kDefaultMaxPatternRows;
+  nb::class_<Topology>(m, "Topology",
+      "Blocks of offset-pattern tables with outer gap constraints (spec 5). Built with the\n"
+      "static builders window / split / dilated / from_patterns.")
+      .def_static("window",
+           [](int k, std::int64_t W, nb::object g_max, std::int64_t max_rows) {
+             return Topology::window(k, W, opt_i64(g_max), max_rows);
+           },
+           "k"_a, "W"_a, "g_max"_a = nb::none(), "max_rows"_a = hgsse::kDefaultMaxPatternRows)
+      .def_static("split",
+           [](std::vector<int> blocks, std::int64_t inner_w, nb::object inner_g_max,
+              std::int64_t gap_min, nb::object gap_max, std::int64_t max_rows) {
+             return Topology::split(blocks, inner_w, opt_i64(inner_g_max), gap_min,
+                                    opt_i64(gap_max), max_rows);
+           },
+           "blocks"_a, "inner_w"_a, "inner_g_max"_a = nb::none(), "gap_min"_a = 1,
+           "gap_max"_a = nb::none(), "max_rows"_a = hgsse::kDefaultMaxPatternRows)
+      .def_static("dilated", &Topology::dilated, "k"_a, "W_local"_a, "stride"_a, "W_far"_a,
+                  "max_rows"_a = hgsse::kDefaultMaxPatternRows)
+      .def_static("from_patterns",
+           [](std::vector<I64Mat> pats, std::vector<std::pair<std::int64_t, nb::object>> gaps,
+              std::int64_t max_rows) {
+             std::vector<hgsse::PatternTable> tabs;
+             for (const I64Mat& P : pats) {
+               const std::size_t rows = P.shape(0), w = P.shape(1);
+               if (rows == 0) throw std::invalid_argument("empty pattern table");
+               std::vector<std::int64_t> d(P.data(), P.data() + rows * w);
+               if (w == 0) tabs.emplace_back(0, std::vector<std::int64_t>{});
+               else tabs.emplace_back(static_cast<int>(w), std::move(d));
+             }
+             std::vector<hgsse::GapSpec> gs;
+             for (auto& [gmin, gmax] : gaps) {
+               auto gm = opt_i64(gmax);
+               if (gm && *gm < 0) throw std::invalid_argument("need 1 <= gap_min <= gap_max");
+               gs.push_back(hgsse::GapSpec{gmin, gm ? *gm : hgsse::kUnbounded});
+             }
+             return Topology::from_patterns(std::move(tabs), std::move(gs), max_rows);
+           },
+           "patterns"_a, "gaps"_a, "max_rows"_a = hgsse::kDefaultMaxPatternRows,
+           "Explicit tables: list of int64 (P_b, k_b-1) arrays (any row order, duplicates\n"
+           "allowed) and a list of (gap_min, gap_max|None) per block boundary.")
+      .def_prop_ro("k", &Topology::k)
+      .def_prop_ro("n_blocks", &Topology::n_blocks)
+      .def_prop_ro("block_sizes",
+           [](const Topology& t) {
+             std::vector<int> v;
+             for (int b = 0; b < t.n_blocks(); ++b) v.push_back(t.block_size(b));
+             return v;
+           })
+      .def("pattern_table",
+           [](const Topology& t, int b) {
+             if (b < 0 || b >= t.n_blocks()) throw std::out_of_range("block index out of range");
+             const hgsse::PatternTable& P = t.patterns(b);
+             const std::size_t rows = static_cast<std::size_t>(P.rows());
+             const std::size_t w = static_cast<std::size_t>(P.width());
+             auto* out = new std::int64_t[rows * w + 1];
+             std::copy(P.data().begin(), P.data().end(), out);
+             return owned_array<std::int64_t>(out, {rows, w});
+           },
+           "b"_a, "Copy of block b's pattern table, int64 (P_b, k_b - 1).")
+      .def_prop_ro("gaps",
+           [](const Topology& t) {
+             nb::list out;
+             for (const auto& g : t.gaps())
+               out.append(nb::make_tuple(g.gap_min, g.bounded() ? nb::cast(g.gap_max) : nb::none()));
+             return out;
+           })
+      .def("radices",
+           [](const Topology& t, std::int64_t L, std::int64_t c) { return t.radices(L, c); },
+           "L"_a, "c"_a = 1)
+      .def("rank_space_size", &Topology::rank_space_size, "L"_a, "c"_a = 1)
+      .def("count",
+           [](const Topology& t, std::int64_t L, std::int64_t c) { return py_int_u128(t.count(L, c)); },
+           "L"_a, "c"_a = 1, "Exact number of in-bounds candidates.")
+      .def("decode",
+           [](const Topology& t, std::uint64_t rank, std::int64_t L, std::int64_t c) -> nb::object {
+             std::int64_t loci[hgsse::kMaxK], cols[hgsse::kMaxK];
+             if (!t.decode(rank, L, c, loci, cols)) return nb::none();
+             nb::list l, cl;
+             for (int j = 0; j < t.k(); ++j) {
+               l.append(loci[j]);
+               cl.append(cols[j]);
+             }
+             return nb::make_tuple(nb::tuple(l), nb::tuple(cl));
+           },
+           "rank"_a, "L"_a, "c"_a = 1, "rank -> (loci, columns), or None for a hole.")
+      .def("enumerate",
+           [](const Topology& t, std::int64_t L, std::int64_t c, std::int64_t limit) {
+             const hgsse::RankLayout lay = t.layout(L, c);
+             const int k = t.k();
+             std::vector<std::int64_t> ranks, loci, cols;
+             bool stop = false;
+             for (std::int64_t a1 = 0; a1 < L && !stop; ++a1) {
+               t.for_each_placement(lay, a1, [&](const hgsse::Placement& pl) {
+                 if (stop) return;
+                 for (std::uint64_t q = 0; q < lay.nq; ++q) {
+                   if (limit >= 0 && static_cast<std::int64_t>(ranks.size()) >= limit) {
+                     stop = true;
+                     return;
+                   }
+                   ranks.push_back(static_cast<std::int64_t>(pl.base * lay.nq + q));
+                   std::uint64_t qq = q;
+                   std::int64_t cc[hgsse::kMaxK];
+                   for (int j = k - 1; j >= 0; --j) {
+                     cc[j] = pl.loci[j] * c + static_cast<std::int64_t>(qq % static_cast<std::uint64_t>(c));
+                     qq /= static_cast<std::uint64_t>(c);
+                   }
+                   for (int j = 0; j < k; ++j) {
+                     loci.push_back(pl.loci[j]);
+                     cols.push_back(cc[j]);
+                   }
+                 }
+               });
+             }
+             const std::size_t n = ranks.size(), kk = static_cast<std::size_t>(k);
+             auto* r = new std::int64_t[n + 1];
+             auto* l = new std::int64_t[n * kk + 1];
+             auto* cl = new std::int64_t[n * kk + 1];
+             std::copy(ranks.begin(), ranks.end(), r);
+             std::copy(loci.begin(), loci.end(), l);
+             std::copy(cols.begin(), cols.end(), cl);
+             return nb::make_tuple(owned_array<std::int64_t>(r, {n}),
+                                   owned_array<std::int64_t>(l, {n, kk}),
+                                   owned_array<std::int64_t>(cl, {n, kk}));
+           },
+           "L"_a, "c"_a = 1, "limit"_a = -1,
+           "All in-bounds candidates in rank order via the scan's enumeration:\n"
+           "(ranks (n,), loci (n,k), columns (n,k)). For tests and small L.");
+}
+
+// ---------------------------------------------------------------------------
+// Statistics and counting
+// ---------------------------------------------------------------------------
+void bind_stats(nb::module_& m) {
+  m.attr("HIST_NBINS") = hgsse::kHistBins;
+  m.def("g2",
+        [](I64Vec t) {
+          const hgsse::G2Result r = hgsse::g2(t.data(), table_k(t));
+          return nb::make_tuple(r.g2, r.delta, r.z, r.unidentifiable);
+        },
+        "table"_a, "(g2, delta, z, unidentifiable) of a 2^k int64 cell table.");
+  m.def("g2_upper_bound", [](I64Vec t) { return hgsse::g2_upper_bound(t.data(), table_k(t)); },
+        "table"_a);
+  m.def("g2_upper_bound_refined",
+        [](I64Vec t) { return hgsse::g2_upper_bound_refined(t.data(), table_k(t)); }, "table"_a);
+  m.def("coinfo", [](I64Vec t) { return hgsse::coinfo(t.data(), table_k(t)); }, "table"_a);
+  m.def("parity", [](I64Vec t) { return hgsse::parity(t.data(), table_k(t)); }, "table"_a);
+  m.def("exact_log10_p", [](I64Vec t) { return hgsse::exact_log10_p(t.data(), table_k(t)); },
+        "table"_a);
+  m.def("asymptotic_log10_p", &hgsse::asymptotic_log10_p, "g2"_a);
+  m.def("hist_bin", &hgsse::hist_bin, "v"_a);
+  m.def("nlog2n", &hgsse::nlog2n, "n"_a);
+  m.def("log_fast", &hgsse::log_fast, "x"_a, "The natural log used inside g2 (fdlibm algorithm).");
+  m.def("metric_score",
+        [](I64Vec t, const std::string& metric) {
+          const hgsse::Score s = hgsse::metric_score(hgsse::parse_metric(metric), t.data(), table_k(t));
+          return nb::make_tuple(s.score, s.hist_value);
+        },
+        "table"_a, "metric"_a, "(scan score, histogram value).");
+  m.def("mobius_superset",
+        [](I64Vec n) {
+          const int k = table_k(n);
+          auto* out = new std::int64_t[n.shape(0)];
+          std::copy(n.data(), n.data() + n.shape(0), out);
+          hgsse::mobius_superset(out, k);
+          return owned_array<std::int64_t>(out, {n.shape(0)});
+        },
+        "n"_a);
+  m.def("and_monomials",
+        [](const BitMatrix& bm, I64Vec cols) {
+          const auto v = column_list(bm, cols);
+          const int k = static_cast<int>(v.size());
+          std::vector<const std::uint64_t*> ptrs;
+          for (std::int64_t c : v) ptrs.push_back(bm.col(static_cast<std::size_t>(c)));
+          auto* out = new std::int64_t[std::size_t{1} << k];
+          hgsse::and_monomials(ptrs.data(), k, bm.used_words(), static_cast<std::int64_t>(bm.M()), out);
+          return owned_array<std::int64_t>(out, {std::size_t{1} << k});
+        },
+        "bits"_a, "cols"_a);
+  m.def("cell_table",
+        [](const BitMatrix& bm, I64Vec cols) {
+          const auto v = column_list(bm, cols);
+          const int k = static_cast<int>(v.size());
+          auto* out = new std::int64_t[std::size_t{1} << k];
+          hgsse::cell_table(bm, v.data(), k, out);
+          return owned_array<std::int64_t>(out, {std::size_t{1} << k});
+        },
+        "bits"_a, "cols"_a);
+  m.def("parity_xor",
+        [](const BitMatrix& bm, I64Vec cols) {
+          const auto v = column_list(bm, cols);
+          std::vector<std::uint64_t> acc(bm.used_words(), 0);
+          for (std::int64_t c : v) {
+            const std::uint64_t* p = bm.col(static_cast<std::size_t>(c));
+            for (std::size_t w = 0; w < acc.size(); ++w) acc[w] ^= p[w];
+          }
+          return hgsse::parity_xor_form(hgsse::popcount_words(acc.data(), acc.size()),
+                                        static_cast<std::int64_t>(bm.M()));
+        },
+        "bits"_a, "cols"_a, "1 - 2 popcount(XOR of columns) / M.");
+}
+
+// ---------------------------------------------------------------------------
+// Scan
+// ---------------------------------------------------------------------------
+nb::dict hits_dict(const std::vector<hgsse::Hit>& hits, int k) {
+  const std::size_t n = hits.size(), kk = static_cast<std::size_t>(k);
+  auto* r = new std::int64_t[n + 1];
+  auto* l = new std::int64_t[n * kk + 1];
+  auto* c = new std::int64_t[n * kk + 1];
+  auto* s = new double[n + 1];
+  for (std::size_t i = 0; i < n; ++i) {
+    r[i] = static_cast<std::int64_t>(hits[i].rank);
+    s[i] = hits[i].score;
+    for (std::size_t j = 0; j < kk; ++j) {
+      l[i * kk + j] = hits[i].loci[j];
+      c[i * kk + j] = hits[i].cols[j];
+    }
+  }
+  nb::dict d;
+  d["rank"] = owned_array<std::int64_t>(r, {n});
+  d["loci"] = owned_array<std::int64_t>(l, {n, kk});
+  d["columns"] = owned_array<std::int64_t>(c, {n, kk});
+  d["score"] = owned_array<double>(s, {n});
+  return d;
+}
+
+const std::uint8_t* valid_ptr(const BitMatrix& bm, const std::optional<U8Vec>& v) {
+  if (!v) return nullptr;
+  if (v->shape(0) != bm.n_cols()) throw std::invalid_argument("col_valid must have length n_cols");
+  return v->data();
+}
+
+void bind_scan(nb::module_& m) {
+  m.def("scan_cpu",
+        [](const BitMatrix& bm, std::int64_t c, std::optional<U8Vec> col_valid, const Topology& topo,
+           const std::string& metric, std::int64_t top_k, std::optional<double> min_score,
+           bool histogram, int n_threads, const std::string& path, bool g2_bound_skip) {
+          hgsse::ScanSpec spec;
+          spec.metric = hgsse::parse_metric(metric);
+          spec.top_k = top_k;
+          spec.has_min_score = min_score.has_value();
+          spec.min_score = min_score.value_or(0.0);
+          spec.histogram = histogram;
+          spec.n_threads = n_threads;
+          if (path == "fast") spec.path = hgsse::ScanPath::fast;
+          else if (path == "simple") spec.path = hgsse::ScanPath::simple;
+          else throw std::invalid_argument("path must be 'fast' or 'simple'");
+          spec.g2_bound_skip = g2_bound_skip;
+          const std::uint8_t* vp = valid_ptr(bm, col_valid);
+          hgsse::ScanResult res;
+          {
+            nb::gil_scoped_release release;
+            res = hgsse::scan_cpu(bm, c, vp, topo, spec);
+          }
+          nb::dict d = hits_dict(res.hits, res.k);
+          d["k"] = res.k;
+          d["metric"] = std::string(hgsse::metric_name(res.metric));
+          d["n_evaluated"] = res.n_evaluated;
+          d["n_skipped_invalid"] = res.n_skipped_invalid;
+          d["n_bound_skipped"] = res.n_bound_skipped;
+          if (histogram) {
+            auto* h = new std::int64_t[hgsse::kHistBins];
+            std::copy(res.histogram.begin(), res.histogram.end(), h);
+            d["histogram"] = owned_array<std::int64_t>(h, {static_cast<std::size_t>(hgsse::kHistBins)});
+          } else {
+            d["histogram"] = nb::none();
+          }
+          d["seconds"] = res.seconds;
+          d["n_threads"] = res.n_threads;
+          d["device"] = res.device;
+          d["path"] = res.path;
+          return d;
+        },
+        "bits"_a, "c"_a, "col_valid"_a.none(), "topology"_a, "metric"_a = "g2", "top_k"_a = 100,
+        "min_score"_a = nb::none(), "histogram"_a = false, "n_threads"_a = 0, "path"_a = "fast",
+        "g2_bound_skip"_a = true,
+        "Exhaustive CPU scan (spec 6). Returns a dict of hit arrays and counters.");
+  m.def("rescore_rank",
+        [](const BitMatrix& bm, std::int64_t c, std::optional<U8Vec> col_valid, const Topology& topo,
+           const std::string& metric, std::uint64_t rank) -> nb::object {
+          const hgsse::Rescored r = hgsse::rescore_rank(bm, c, valid_ptr(bm, col_valid), topo,
+                                                        hgsse::parse_metric(metric), rank);
+          if (!r.in_bounds) return nb::none();
+          const int k = topo.k();
+          nb::list l, cl, cells;
+          for (int j = 0; j < k; ++j) {
+            l.append(r.hit.loci[j]);
+            cl.append(r.hit.cols[j]);
+          }
+          for (int x = 0; x < (1 << k); ++x) cells.append(r.cells[x]);
+          nb::dict d;
+          d["rank"] = r.hit.rank;
+          d["loci"] = nb::tuple(l);
+          d["columns"] = nb::tuple(cl);
+          d["score"] = r.hit.score;
+          d["hist_value"] = r.hist_value;
+          d["valid"] = r.valid;
+          d["cells"] = cells;
+          return d;
+        },
+        "bits"_a, "c"_a, "col_valid"_a.none(), "topology"_a, "metric"_a, "rank"_a,
+        "Decode one rank, recount its table and rescore it in double (None for a hole).");
+}
+
+// ---------------------------------------------------------------------------
 // Build / runtime information
 // ---------------------------------------------------------------------------
 void bind_info(nb::module_& m) {
@@ -108,7 +468,7 @@ NB_MODULE(_core, m) {
   m.doc() = "HGSSE C++ core (bit-packed storage, topology, statistics, scan).";
   bind_info(m);
   bind_bitmatrix(m);
-  // bind_topology(m);   // M1
-  // bind_stats(m);      // M1
-  // bind_scan(m);       // M1 (CPU), M2 (CUDA)
+  bind_topology(m);
+  bind_stats(m);
+  bind_scan(m);        // M1 (CPU); M2 adds CUDA
 }
