@@ -1,4 +1,4 @@
-"""GPU scan front end (``device="cuda"``; milestones M2/M3).
+"""GPU scan front end (``device="cuda"``).
 
 :func:`hgsse.scan` / :func:`hgsse.scan.scan_bits` route ``device="cuda"`` here with the
 common arguments. Call :func:`scan_bits_cuda` / :func:`scan_cuda` directly for the
@@ -15,6 +15,11 @@ Histogram: every candidate is binned (``extra["histogram_fraction"] == 1.0``). F
 (``extra["histogram_exact"]``); for ``g2`` the GPU bins a float32 z, so a candidate whose
 z lies within ~1e-4 of a bin edge (or with z ~ 0, where the sign of delta is fragile) can
 land in the neighbouring bin: the g2 histogram is approximate.
+
+``extra["n_unidentifiable"]`` (g2 with a histogram) is exact and equal to the CPU's count.
+The stratified histogram of the local empirical null (``strata=``, g2 only) uses the same
+strata as the CPU; its counts per stratum are exact in total, and the bin within a stratum
+is approximate in the same way as the global g2 histogram.
 """
 
 from __future__ import annotations
@@ -50,7 +55,7 @@ def scan_bits_cuda(bits, c: int, col_valid, topology, *, metric: str = "g2", top
                    capacity: int = 1 << 20, margin: float = 1e-3, initial_batch: int = 0,
                    target_launch_seconds: float = 0.15, variant: int = 0,
                    debug_verify: bool = False, debug_screen_all: bool = False,
-                   debug_rows: bool = False):
+                   debug_rows: bool = False, strata: dict | None = None):
     """GPU scan of a packed ``hgsse._core.BitMatrix`` (see :func:`hgsse.scan.scan_bits`).
 
     GPU options
@@ -69,8 +74,9 @@ def scan_bits_cuda(bits, c: int, col_valid, topology, *, metric: str = "g2", top
         (raises RuntimeError on a mismatch); debug_screen_all makes every candidate a
         survivor; debug_rows returns per-survivor (rank, cpu score, cpu hist value, gpu
         values...) in ``extra["debug_rows"]``.
+    strata : opt-in stratified histogram (g2 only), as for :func:`hgsse.scan.scan_bits`
     """
-    from .scan import METRICS, HitArrays, ScanResult, _as_topology
+    from .scan import METRICS, HitArrays, ScanResult, _as_topology, _strata_kwargs
 
     if metric not in METRICS:
         raise ValueError(f"unknown metric {metric!r}; expected one of {METRICS}")
@@ -93,11 +99,16 @@ def scan_bits_cuda(bits, c: int, col_valid, topology, *, metric: str = "g2", top
                     None if min_score is None else float(min_score), bool(histogram),
                     int(device_id), int(block_threads), int(capacity), float(margin),
                     int(initial_batch), float(target_launch_seconds), nt, int(variant),
-                    bool(debug_verify), bool(debug_screen_all), bool(debug_rows))
+                    bool(debug_verify), bool(debug_screen_all), bool(debug_rows),
+                    **_strata_kwargs(strata))
     wall = time.perf_counter() - t0
     st = dict(d["cuda_stats"])
     extra = {"cuda_stats": st, "histogram_exact": bool(st["histogram_exact"]),
-             "histogram_fraction": float(st["histogram_fraction"])}
+             "histogram_fraction": float(st["histogram_fraction"]),
+             "n_unidentifiable": int(d["n_unidentifiable"])}
+    if "strat_histogram" in d:
+        extra["strat_histogram"] = d["strat_histogram"]
+        extra["strat_unidentifiable"] = d["strat_unidentifiable"]
     if debug_rows:
         extra["debug_rows"] = d["debug_rows"]
     return ScanResult(

@@ -29,6 +29,7 @@ namespace cudak {
 constexpr int kMaxK = 6;
 constexpr int kMaxR = 16;
 constexpr int kHistBins = 482;
+constexpr int kMaxSpanEdges = 31;  // stratified histogram: at most 32 span bins on the GPU
 
 enum : int { kMetricG2 = 0, kMetricCoinfo = 1, kMetricParity = 2 };
 // kModeNone: no candidate can be a hit (top_k == 0): only count / histogram.
@@ -79,12 +80,27 @@ struct Params {
   double log2N = 0.0;              // coinfo: std::log2(M) from the host
   const double* nlog2n = nullptr;  // coinfo: hgsse::nlog2n(n) for n = 0..M (host values)
   // outputs
-  unsigned long long* counters = nullptr;  // [0] survivors appended, [1] evaluated, [2] skipped
+  unsigned long long* counters = nullptr;  // [0] survivors appended, [1] evaluated, [2] skipped,
+                                           // [3] unidentifiable g2 tables (histogram kernels)
   unsigned long long* surv_rank = nullptr;
   std::int64_t capacity = 0;
   std::int32_t* surv_cells = nullptr;      // debug: capacity x 64
   double* surv_value = nullptr;            // debug: capacity x 4 (screen values)
   unsigned long long* hist = nullptr;      // kHistBins, or null
+  // Stratified histogram (g2 only; see ScanSpec in core/scan_cpu.hpp for the stratum
+  // definition). strat_hist == nullptr: off, and the kernels that run are the ones without
+  // any stratum code (template parameter STRAT = false). Counts go to a scratch array that
+  // covers only the regions [strat_region0, strat_region0 + n) touched by this launch:
+  // strat_hist[((region - strat_region0) * n_maf + maf_bin) * n_span + span_bin][kHistBins]
+  // and strat_unid[((region - strat_region0) * n_maf + maf_bin) * n_span + span_bin].
+  unsigned long long* strat_hist = nullptr;
+  unsigned long long* strat_unid = nullptr;
+  const unsigned char* strat_maf = nullptr;  // MAF bin per device column (dc)
+  std::int64_t strat_region0 = 0;
+  std::int32_t strat_region_size = 1;
+  std::int32_t strat_n_maf = 1;
+  std::int32_t strat_n_span = 1;             // number of span edges + 1 (<= kMaxSpanEdges + 1)
+  std::int32_t strat_span_edges[kMaxSpanEdges] = {};  // strictly ascending, clamped to int32
 };
 
 // Kernel organisation (benchmarking knob; results are identical for every variant):

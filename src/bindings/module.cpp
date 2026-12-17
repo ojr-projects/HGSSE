@@ -384,6 +384,38 @@ const std::uint8_t* valid_ptr(const BitMatrix& bm, const std::optional<U8Vec>& v
   return v->data();
 }
 
+// Opt-in stratified histogram arguments (shared by scan_cpu and scan_cuda).
+void set_strata(hgsse::ScanSpec& spec, const BitMatrix& bm, std::int64_t strat_region_size,
+                const std::optional<U8Vec>& strat_col_maf_bin, int strat_n_maf_bins,
+                std::vector<std::int64_t> strat_span_edges) {
+  if (strat_region_size <= 0) return;
+  if (!strat_col_maf_bin || strat_col_maf_bin->shape(0) != bm.n_cols())
+    throw std::invalid_argument("strat_col_maf_bin must have length n_cols");
+  spec.stratified_histogram = true;
+  spec.strat_region_size = strat_region_size;
+  spec.strat_col_maf_bin = strat_col_maf_bin->data();
+  spec.strat_n_maf_bins = strat_n_maf_bins;
+  spec.strat_span_edges = std::move(strat_span_edges);
+}
+
+// Stratified histogram outputs (keys 'strat_histogram', 'strat_unidentifiable').
+void put_strata(nb::dict& d, const hgsse::ScanSpec& spec, const hgsse::ScanResult& res) {
+  if (!spec.stratified_histogram) return;
+  auto* h = new std::int64_t[res.strat_histogram.size() + 1];
+  std::copy(res.strat_histogram.begin(), res.strat_histogram.end(), h);
+  d["strat_histogram"] = owned_array<std::int64_t>(
+      h, {static_cast<std::size_t>(res.strat_n_regions),
+          static_cast<std::size_t>(res.strat_n_maf_bins),
+          static_cast<std::size_t>(res.strat_n_span_bins),
+          static_cast<std::size_t>(hgsse::kHistBins)});
+  auto* u = new std::int64_t[res.strat_unidentifiable.size() + 1];
+  std::copy(res.strat_unidentifiable.begin(), res.strat_unidentifiable.end(), u);
+  d["strat_unidentifiable"] = owned_array<std::int64_t>(
+      u, {static_cast<std::size_t>(res.strat_n_regions),
+          static_cast<std::size_t>(res.strat_n_maf_bins),
+          static_cast<std::size_t>(res.strat_n_span_bins)});
+}
+
 void bind_scan(nb::module_& m) {
   m.def("scan_cpu",
         [](const BitMatrix& bm, std::int64_t c, std::optional<U8Vec> col_valid, const Topology& topo,
@@ -402,15 +434,8 @@ void bind_scan(nb::module_& m) {
           else if (path == "simple") spec.path = hgsse::ScanPath::simple;
           else throw std::invalid_argument("path must be 'fast' or 'simple'");
           spec.g2_bound_skip = g2_bound_skip;
-          if (strat_region_size > 0) {  // M4: opt-in stratified histogram
-            if (!strat_col_maf_bin || strat_col_maf_bin->shape(0) != bm.n_cols())
-              throw std::invalid_argument("strat_col_maf_bin must have length n_cols");
-            spec.stratified_histogram = true;
-            spec.strat_region_size = strat_region_size;
-            spec.strat_col_maf_bin = strat_col_maf_bin->data();
-            spec.strat_n_maf_bins = strat_n_maf_bins;
-            spec.strat_span_edges = std::move(strat_span_edges);
-          }
+          set_strata(spec, bm, strat_region_size, strat_col_maf_bin, strat_n_maf_bins,
+                     std::move(strat_span_edges));
           const std::uint8_t* vp = valid_ptr(bm, col_valid);
           hgsse::ScanResult res;
           {
@@ -431,21 +456,7 @@ void bind_scan(nb::module_& m) {
           } else {
             d["histogram"] = nb::none();
           }
-          if (spec.stratified_histogram) {
-            auto* h = new std::int64_t[res.strat_histogram.size() + 1];
-            std::copy(res.strat_histogram.begin(), res.strat_histogram.end(), h);
-            d["strat_histogram"] = owned_array<std::int64_t>(
-                h, {static_cast<std::size_t>(res.strat_n_regions),
-                    static_cast<std::size_t>(res.strat_n_maf_bins),
-                    static_cast<std::size_t>(res.strat_n_span_bins),
-                    static_cast<std::size_t>(hgsse::kHistBins)});
-            auto* u = new std::int64_t[res.strat_unidentifiable.size() + 1];
-            std::copy(res.strat_unidentifiable.begin(), res.strat_unidentifiable.end(), u);
-            d["strat_unidentifiable"] = owned_array<std::int64_t>(
-                u, {static_cast<std::size_t>(res.strat_n_regions),
-                    static_cast<std::size_t>(res.strat_n_maf_bins),
-                    static_cast<std::size_t>(res.strat_n_span_bins)});
-          }
+          put_strata(d, spec, res);
           d["seconds"] = res.seconds;
           d["n_threads"] = res.n_threads;
           d["device"] = res.device;
@@ -570,7 +581,9 @@ void bind_cuda(nb::module_& m) {
            const std::string& metric, std::int64_t top_k, std::optional<double> min_score,
            bool histogram, int device, int block_threads, std::int64_t capacity, double margin,
            std::int64_t initial_batch, double target_launch_seconds, int host_threads,
-           int variant, bool debug_verify, bool debug_screen_all, bool debug_rows) {
+           int variant, bool debug_verify, bool debug_screen_all, bool debug_rows,
+           std::int64_t strat_region_size, std::optional<U8Vec> strat_col_maf_bin,
+           int strat_n_maf_bins, std::vector<std::int64_t> strat_span_edges) {
           hgsse::ScanSpec spec;
           spec.metric = hgsse::parse_metric(metric);
           spec.top_k = top_k;
@@ -578,6 +591,8 @@ void bind_cuda(nb::module_& m) {
           spec.min_score = min_score.value_or(0.0);
           spec.histogram = histogram;
           spec.n_threads = host_threads;
+          set_strata(spec, bm, strat_region_size, strat_col_maf_bin, strat_n_maf_bins,
+                     std::move(strat_span_edges));
           hgsse::CudaScanOptions opt;
           opt.device = device;
           opt.block_threads = block_threads;
@@ -606,6 +621,7 @@ void bind_cuda(nb::module_& m) {
           d["metric"] = std::string(hgsse::metric_name(res.metric));
           d["n_evaluated"] = res.n_evaluated;
           d["n_skipped_invalid"] = res.n_skipped_invalid;
+          d["n_unidentifiable"] = res.n_unidentifiable;  // g2 with a histogram only, as CPU
           if (histogram) {
             auto* h = new std::int64_t[hgsse::kHistBins];
             std::copy(res.histogram.begin(), res.histogram.end(), h);
@@ -613,6 +629,7 @@ void bind_cuda(nb::module_& m) {
           } else {
             d["histogram"] = nb::none();
           }
+          put_strata(d, spec, res);
           d["seconds"] = res.seconds;
           d["n_threads"] = res.n_threads;
           d["device"] = res.device;
@@ -644,9 +661,12 @@ void bind_cuda(nb::module_& m) {
         "block_threads"_a = 256, "capacity"_a = 1 << 20, "margin"_a = 1e-3,
         "initial_batch"_a = 0, "target_launch_seconds"_a = 0.15, "host_threads"_a = 0,
         "variant"_a = 0, "debug_verify"_a = false, "debug_screen_all"_a = false,
-        "debug_rows"_a = false,
+        "debug_rows"_a = false, "strat_region_size"_a = 0,
+        "strat_col_maf_bin"_a.none() = nb::none(), "strat_n_maf_bins"_a = 1,
+        "strat_span_edges"_a = std::vector<std::int64_t>{},
         "Exhaustive GPU scan (spec 6): same hits and counters as scan_cpu; GPU options and\n"
-        "statistics in d['cuda_stats'].");
+        "statistics in d['cuda_stats']. strat_* as scan_cpu (g2 only on the GPU; the\n"
+        "stratified histogram is approximate like the global g2 histogram).");
 #else
   m.def("cuda_device_count", []() { return 0; },
         "Number of usable CUDA devices (always 0: built without CUDA).");

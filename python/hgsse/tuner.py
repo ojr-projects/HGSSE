@@ -226,14 +226,85 @@ def ld_decay(ds, *, max_lag: int | None = None, n_anchors: int = 400, seed=0) ->
 # Throughput micro-benchmark
 # ---------------------------------------------------------------------------
 _THROUGHPUT_CACHE: dict = {}
+_GPU_WARM = False
+
+#: GPU calibration geometry per k: window widths with many patterns per anchor (so a scan
+#: of ~1e9 candidates needs few loci) and partly filled last-site groups like real windows.
+_GPU_W = {2: 4000, 3: 92, 4: 31, 5: 20, 6: 16}
+#: Dense staging matrix limit (bytes) of the GPU calibration data.
+_GPU_MAX_CELLS = 250_000_000
+
+
+def _random_bits(M: int, L: int, seed: int):
+    """Packed random binary matrix (frequency 0.5 or 0.25 by column), cheap to generate."""
+    from ._native import core
+    rng = np.random.default_rng(seed)
+    nb = (L + 7) // 8
+    X = np.unpackbits(rng.integers(0, 256, size=(M, nb), dtype=np.uint8), axis=1)[:, :L]
+    Y = np.unpackbits(rng.integers(0, 256, size=(M, nb), dtype=np.uint8), axis=1)[:, :L]
+    X[:, 1::2] &= Y[:, 1::2]
+    del Y
+    return core().BitMatrix(np.ascontiguousarray(X))
+
+
+def _gpu_warm_up(seconds: float = 1.0) -> None:
+    """Run small GPU scans for ``seconds`` once per process (GPU clocks ramp up from idle;
+    an unwarmed first scan is several times slower)."""
+    global _GPU_WARM
+    if _GPU_WARM:
+        return
+    from .scan_cuda import scan_bits_cuda
+    from .topology import Topology
+    bits = _random_bits(1024, 20_000, seed=99)
+    topo = Topology.window(4, 12)
+    t0 = time.perf_counter()
+    while time.perf_counter() - t0 < seconds:
+        scan_bits_cuda(bits, 1, None, topo, metric="g2", top_k=10)
+    _GPU_WARM = True
+
+
+def _throughput_cuda(k: int, M: int, metric: str, n_threads, histogram: bool,
+                     target_seconds: float) -> float:
+    from .scan import scan_bits
+    from .topology import Topology
+
+    _gpu_warm_up()
+    W = _GPU_W[k]
+    topo = Topology.window(k, W)
+    per_anchor = max(1, topo.count(W + 1, 1))
+    L_max = max(W + 2, _GPU_MAX_CELLS // max(M, 1))
+
+    def run(L):
+        bits = _random_bits(M, L, seed=12345 + L)
+        r = scan_bits(bits, 1, None, topo, metric=metric, top_k=100, histogram=histogram,
+                      device="cuda", n_threads=n_threads)
+        return r.n_evaluated, r.seconds
+
+    # Grow from a pilot of ~1e8 candidates until one scan takes about target_seconds (or
+    # the staging limit is reached). The rate is end-to-end (upload, all launches, host
+    # rescoring), as for a real scan.
+    L = int(min(L_max, max(W + 2, 1e8 / per_anchor)))
+    while True:
+        n, dt = run(L)
+        if dt >= 0.5 * target_seconds or L >= L_max:
+            return n / max(dt, 1e-9)
+        L = int(min(L_max, L * min(16.0, max(2.0, target_seconds / max(dt, 1e-4)))))
 
 
 def throughput(k: int, *, M: int, metric: str = "g2", device: str = "cpu",
                n_threads: int | None = None, histogram: bool = True,
-               min_seconds: float = 0.05) -> float:
+               min_seconds: float = 0.05, target_seconds: float = 0.5) -> float:
     """Candidate evaluations per second for order ``k`` at sample size ``M`` on ``device``,
     measured with a window scan on random data (cached per (device, k, metric, M, threads,
-    histogram)). Multiply by M for sample-tuples/s."""
+    histogram)). Multiply by M for sample-tuples/s.
+
+    CPU: scans growing in size until one takes ``min_seconds`` (the CPU rate is steady
+    after a few milliseconds). CUDA: a one-off warm-up of about 1 s per process, a pilot
+    scan, then one scan sized to take about ``target_seconds`` (at least ~1e8 candidates;
+    short GPU scans are dominated by launch ramp-up and threshold settling and under-report
+    the rate). The CUDA figure is the end-to-end rate of a large window scan; scans with
+    narrow windows (few patterns per anchor) or very few candidates run slower.
+    """
     from ._native import core
     from .scan import scan_bits
     from .topology import Topology
@@ -241,6 +312,11 @@ def throughput(k: int, *, M: int, metric: str = "g2", device: str = "cpu",
     key = (device, int(k), metric, int(M), n_threads, bool(histogram))
     if key in _THROUGHPUT_CACHE:
         return _THROUGHPUT_CACHE[key]
+    if device == "cuda":
+        rate = _throughput_cuda(int(k), int(M), metric, n_threads, bool(histogram),
+                                float(target_seconds))
+        _THROUGHPUT_CACHE[key] = float(rate)
+        return float(rate)
     rng = np.random.default_rng(12345)
     W = {2: 40, 3: 16, 4: 12, 5: 10, 6: 10}[int(k)]
     topo = Topology.window(int(k), W)
@@ -453,8 +529,10 @@ _SPLIT_SHAPES = {2: [(1, 1)], 3: [(2, 1), (1, 2)], 4: [(2, 2), (3, 1), (1, 3)],
 _INNER_W = (3, 5, 10, 15, 20, 30, 40)
 
 
-def _candidate_configs(L: int, ks, decay: int, families) -> list[tuple[str, int, dict, int]]:
-    """(family, k, params, span_reach) on the grid, filtered by the pattern-row limit."""
+def _candidate_configs(L: int, ks, decay: int, families,
+                       split_shapes=None) -> list[tuple[str, int, dict, int]]:
+    """(family, k, params, span_reach) on the grid, filtered by the pattern-row limit.
+    ``split_shapes``: block shapes for the split family (default: all of _SPLIT_SHAPES)."""
     from .topology import DEFAULT_MAX_PATTERN_ROWS as LIM
     out = []
     Lm = max(L - 1, 1)
@@ -469,7 +547,9 @@ def _candidate_configs(L: int, ks, decay: int, families) -> list[tuple[str, int,
         if "split" in families:
             gmin = max(1, int(decay) + 1)
             if gmin < Lm:
-                for shape in _SPLIT_SHAPES.get(k, []):
+                shapes = _SPLIT_SHAPES.get(k, []) if split_shapes is None else \
+                    [s for s in split_shapes if sum(s) == k]
+                for shape in shapes:
                     for w in _INNER_W:
                         if w < max(shape) - 1 or w > Lm:
                             continue
@@ -527,7 +607,8 @@ def auto_tune(ds, budget_minutes: float = 15.0, device: str = "cpu",
               families: Sequence[str] = ("window", "split", "dilated"),
               max_lag: int | None = None, n_threads: int | None = None,
               benchmark: bool = True, seed=0, gpu_budget_minutes: float | None = None,
-              histogram: bool = True, require_power: bool = True) -> Portfolio:
+              histogram: bool = True, require_power: bool = True,
+              split_shapes: Sequence[Sequence[int]] | None = None) -> Portfolio:
     """Pre-flight auto-tuner (spec §7).
 
     1. Dataset summary (M, L, c, valid columns, MAF distribution of valid columns, missing).
@@ -544,7 +625,13 @@ def auto_tune(ds, budget_minutes: float = 15.0, device: str = "cpu",
        front over (k ↑, span reach ↑, detectable ε ↓). (Per family because a sparse
        dilated profile would otherwise dominate every dense window of smaller reach.)
 
-    ``gpu_budget_minutes`` is accepted as an alias of ``budget_minutes`` (blueprint name).
+    ``split_shapes`` restricts the split family to the given block shapes (e.g.
+    ``[(2, 2)]``); by default every shape on the grid is considered. Because the Pareto
+    front does not distinguish shapes, a 2+2 profile is usually dominated by the 1+3 / 3+1
+    profiles of equal reach (they have fewer candidates), although the shapes look for
+    different interactions; restrict the shapes when you want a specific one.
+
+    ``gpu_budget_minutes`` is accepted as an alias of ``budget_minutes``.
     """
     from .hits import dataset_summary
     from .topology import Topology
@@ -577,7 +664,11 @@ def auto_tune(ds, budget_minutes: float = 15.0, device: str = "cpu",
         else:
             rates[k] = 2e7 * 1024.0 / max(M, 1)
 
-    configs = _candidate_configs(L, ks, decay, set(families))
+    if split_shapes is not None:
+        split_shapes = [tuple(int(b) for b in s) for s in split_shapes]
+        if any(len(s) < 2 or len(s) > 3 or min(s) < 1 or sum(s) > 6 for s in split_shapes):
+            raise ValueError("split_shapes: 2 or 3 blocks of size >= 1, total order <= 6")
+    configs = _candidate_configs(L, ks, decay, set(families), split_shapes)
     feasible = []
     n_considered = 0
     for family, k, params, reach in configs:

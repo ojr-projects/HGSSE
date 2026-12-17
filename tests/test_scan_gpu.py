@@ -424,3 +424,125 @@ def test_m3_gate_2plus2_recovery():
     assert res.n_evaluated == n
     assert tuple(res.hits.loci[0]) == loci
     assert dt < 120.0
+
+
+# ---------------------------------------------------------------------------
+# Unidentifiable tables and the stratified histogram (local empirical null) on the GPU
+# ---------------------------------------------------------------------------
+def sparse_ld_dataset(M=300, L=120, seed=5):
+    """LD background with low-MAF sites: unidentifiable tables are common at k >= 3."""
+    X, _ = S.binary_ld(M, L, maf=(0.02, 0.5), rho=0.6, seed=seed)
+    return hgsse.Dataset.from_numpy(X, alphabet="binary", reduction="native", min_maf=0.0)
+
+
+@pytest.mark.parametrize("k", [2, 3, 4, 5, 6])
+def test_n_unidentifiable_equals_cpu(k):
+    ds = sparse_ld_dataset(seed=60 + k)
+    topo = Topology.window(k, 8)
+    a = cpu(ds.bits, 1, ds.col_valid, topo, "g2", top_k=10, histogram=True)
+    for kw in ({}, SMALL):  # SMALL: overflowed launches must not be counted twice
+        b = gpu(ds.bits, 1, ds.col_valid, topo, "g2", top_k=10, histogram=True, **kw)
+        assert_same(a, b)
+        assert b.extra["n_unidentifiable"] == a.extra["n_unidentifiable"]
+        if k >= 4:
+            assert a.extra["n_unidentifiable"] > 0.05 * a.n_evaluated
+        # lambda_gc excludes them on both devices (GPU z is approximate: tiny tolerance)
+        assert b.lambda_gc == pytest.approx(a.lambda_gc, rel=2e-3, nan_ok=True)
+    # As on the CPU, only counted when a histogram is requested.
+    b = gpu(ds.bits, 1, ds.col_valid, topo, "g2", top_k=10)
+    assert b.extra["n_unidentifiable"] == 0 == cpu(ds.bits, 1, ds.col_valid, topo, "g2",
+                                                     top_k=10).extra["n_unidentifiable"]
+
+
+def _strata(ds, **kw):
+    from hgsse.calibrate import StrataSpec
+    return StrataSpec(**kw).resolve(ds)
+
+
+def _check_strat(a, b, max_moved_frac):
+    ha, hb = a.extra["strat_histogram"], b.extra["strat_histogram"]
+    assert ha.shape == hb.shape
+    # Stratum assignment is exact: per-stratum totals and unidentifiable counts are equal.
+    np.testing.assert_array_equal(ha.sum(-1), hb.sum(-1))
+    np.testing.assert_array_equal(a.extra["strat_unidentifiable"],
+                                  b.extra["strat_unidentifiable"])
+    # Bins within a stratum are the approximate float z (as for the global g2 histogram).
+    moved = np.abs(ha - hb).sum() / 2
+    assert moved <= max_moved_frac * a.n_evaluated + 2
+    np.testing.assert_array_equal(hb.sum(axis=(0, 1, 2)), b.histogram)
+
+
+@pytest.mark.parametrize("k", [2, 3, 4, 5, 6])
+def test_stratified_histogram_matches_cpu(k):
+    ds = sparse_ld_dataset(seed=70 + k)
+    topo = Topology.window(k, 8)
+    st = _strata(ds, max_regions=7, span_edges=(3, 6))
+    a = cpu(ds.bits, 1, ds.col_valid, topo, "g2", top_k=10, histogram=True, strata=st)
+    for kw in ({}, SMALL):
+        b = gpu(ds.bits, 1, ds.col_valid, topo, "g2", top_k=10, histogram=True, strata=st,
+                **kw)
+        assert_same(a, b)
+        _check_strat(a, b, 1e-3)
+
+
+def test_stratified_histogram_split_onehot_invalid():
+    X, cv = onehot_like(200, 30, 4, seed=91)
+    bits = core().BitMatrix(X)
+    rng = np.random.default_rng(3)
+    st = dict(region_size=4, col_maf_bin=rng.integers(0, 3, X.shape[1]).astype(np.uint8),
+              n_maf_bins=3, span_edges=[5, 9])
+    for topo in (Topology.split((2, 1), inner_w=3, gap_min=1, gap_max=6),
+                 Topology.split((1, 2), inner_w=3, gap_min=2, gap_max=None),
+                 Topology.split((1, 1, 1), inner_w=1, gap_min=1, gap_max=4)):
+        a = cpu(bits, 4, cv, topo, "g2", top_k=10, histogram=True, strata=st)
+        b = gpu(bits, 4, cv, topo, "g2", top_k=10, histogram=True, strata=st, **SMALL)
+        assert_same(a, b)
+        assert b.extra["n_unidentifiable"] == a.extra["n_unidentifiable"]
+        _check_strat(a, b, 1e-3)
+    # Without the global histogram the stratified one is still returned (histogram None).
+    b = gpu(bits, 4, cv, topo, "g2", top_k=10, strata=st)
+    assert b.histogram is None and b.extra["strat_histogram"].sum() == b.n_evaluated
+
+
+def test_stratified_histogram_statistically_matches_cpu():
+    # Larger scan (same tolerance style as test_g2_histogram_statistically_matches_cpu).
+    X = binary(1024, 400, seed=124)
+    ds = hgsse.Dataset.from_numpy(X, alphabet="binary", reduction="native", min_maf=0.0)
+    topo = Topology.window(4, 9)
+    st = _strata(ds, max_regions=20)
+    a = cpu(ds.bits, 1, None, topo, "g2", top_k=5, histogram=True, strata=st)
+    b = gpu(ds.bits, 1, None, topo, "g2", top_k=5, histogram=True, strata=st,
+            debug_verify=False)
+    assert_same(a, b)
+    _check_strat(a, b, 1e-4)
+
+
+def test_stratified_histogram_gpu_rejects_other_metrics():
+    ds = sparse_ld_dataset()
+    st = _strata(ds)
+    with pytest.raises(ValueError, match="g2 only"):
+        gpu(ds.bits, 1, ds.col_valid, Topology.window(3, 5), "coinfo", strata=st)
+    st["span_edges"] = list(range(1, 40))
+    with pytest.raises(ValueError, match="span edges"):
+        gpu(ds.bits, 1, ds.col_valid, Topology.window(3, 5), "g2", strata=st)
+
+
+def test_local_null_on_gpu_matches_cpu():
+    X, _ = S.binary_ld(600, 500, maf=(0.05, 0.5), rho=0.4, seed=17)
+    ds = hgsse.Dataset.from_numpy(X)
+    topo = Topology.window(4, 8)
+    ln = dict(max_regions=25, min_count=200)
+    a = hgsse.scan(ds, topo, top_k=200, local_null=ln, device="cpu")
+    b = hgsse.scan(ds, topo, top_k=200, local_null=ln, device="cuda")
+    np.testing.assert_array_equal(a.hits.rank, b.hits.rank)
+    np.testing.assert_array_equal(a.hits.score, b.hits.score)
+    for col in ("stratum_region", "stratum_maf_bin", "stratum_span_bin", "stratum_level",
+                "stratum_n"):
+        np.testing.assert_array_equal(getattr(a.hits, col), getattr(b.hits, col))
+    # Stated tolerance: per-hit lambdas within 1e-3 relative, adjusted log10 p within
+    # 1e-3 relative (a few candidates per stratum can move to a neighbouring 0.05-wide bin).
+    np.testing.assert_allclose(b.hits.lambda_local, a.hits.lambda_local, rtol=1e-3)
+    np.testing.assert_allclose(b.hits.log10_p_local, a.hits.log10_p_local, rtol=1e-3)
+    np.testing.assert_allclose(b.hits.log10_p_local_bonf, a.hits.log10_p_local_bonf,
+                               rtol=1e-3, atol=1e-9)
+    assert b.lambda_gc == pytest.approx(a.lambda_gc, rel=1e-3)

@@ -220,3 +220,39 @@ def test_blueprint_api_sketch_end_to_end(tmp_path):
     assert meta["permutation_null"]["n_permutations"] == 2
     _, meta2 = H.read_parquet(tmp_path / "g2.parquet")
     assert meta2["lambda_gc"] is not None and "local_null" in meta2
+
+
+@pytest.mark.gpu
+def test_gpu_throughput_estimate_is_representative():
+    # The calibrated GPU rate must be close to the end-to-end rate of a much larger scan
+    # (measured on the RTX 4070: real/estimate 0.8-1.1 for k = 3, 4, 5 at M = 1024 and 2000,
+    # with and without histogram, against 0.7-24 s scans of 2e9-5e9 candidates). Here the
+    # reference scans are ~1e9 candidates; the tolerance is a generous factor 2.5.
+    from hgsse.scan import scan_bits
+    M = 1024
+    t0 = time.perf_counter()
+    est = {k: T.throughput(k, M=M, device="cuda", histogram=False) for k in (3, 4, 5)}
+    assert time.perf_counter() - t0 < 30
+    bits = T._random_bits(M, 250_000, seed=7)
+    for k in (3, 4, 5):
+        W = T._GPU_W[k]
+        r = scan_bits(bits, 1, None, hgsse.Topology.window(k, W), top_k=100, device="cuda")
+        real = r.n_evaluated / r.seconds
+        assert real / 2.5 <= est[k] <= real * 2.5, (k, est[k], real)
+    assert T.throughput(4, M=M, device="cuda", histogram=False) == est[4]  # cached
+
+
+def test_auto_tune_split_shapes():
+    X, _ = S.binary_ld(500, 400, maf=(0.25, 0.5), rho=0.4, seed=3)
+    ds = Dataset.from_numpy(X)
+    pf = hgsse.auto_tune(ds, budget_minutes=1, ks=(4,), families=("split",),
+                         benchmark=False)
+    assert len(pf) > 0
+    pf22 = hgsse.auto_tune(ds, budget_minutes=1, ks=(4,), families=("split",),
+                           benchmark=False, split_shapes=[(2, 2)])
+    assert len(pf22) > 0 and all(p.params["blocks"] == [2, 2] for p in pf22)
+    for p in pf22:
+        assert p.candidates == p.topology().count(ds.L, ds.c)
+    with pytest.raises(ValueError):
+        hgsse.auto_tune(ds, ks=(4,), families=("split",), benchmark=False,
+                        split_shapes=[(4,)])

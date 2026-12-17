@@ -1,12 +1,14 @@
 """``hgsse.scan``: exhaustive k-way interaction scan (spec §6).
 
-M1 provides the CPU engine (``device="cpu"``) with two interchangeable code paths:
-``path="fast"`` (prefix-AND reuse, vectorised popcounts; default) and ``path="simple"``
-(decode every rank and count every candidate from scratch; kept for cross-checking).
-Both return identical results for any thread count.
+:func:`scan` is the main entry point: it scans a :class:`hgsse.Dataset` and returns a
+:class:`ScanResult` with annotated hits (:class:`hgsse.hits.Hits`). :func:`scan_bits` is
+the lower-level form on a packed bit matrix (raw hits, no annotation).
 
-Later milestones extend :func:`scan` (``device="cuda"``, ``profile=``, ``null=``, annotated
-``Hits``, Parquet export) without changing the arguments defined here.
+The CPU engine (``device="cpu"``) has two interchangeable code paths: ``path="fast"``
+(prefix-AND reuse, vectorised popcounts; default) and ``path="simple"`` (decode every rank
+and count every candidate from scratch; kept for cross-checking). Both return identical
+results for any thread count. The GPU engine (``device="cuda"``, :mod:`hgsse.scan_cuda`)
+returns the same hits and counters.
 """
 
 from __future__ import annotations
@@ -146,10 +148,11 @@ def scan_bits(bits, c: int, col_valid, topology, *, metric: str = "g2", top_k: i
 
     if metric not in METRICS:
         raise ValueError(f"unknown metric {metric!r}; expected one of {METRICS}")
-    if device == "cuda":  # GPU engine (M2/M3); identical hits and counters
+    if device == "cuda":  # GPU engine; identical hits and counters
         from .scan_cuda import scan_bits_cuda
         return scan_bits_cuda(bits, c, col_valid, topology, metric=metric, top_k=top_k,
-                              min_score=min_score, histogram=histogram, n_threads=n_threads)
+                              min_score=min_score, histogram=histogram, n_threads=n_threads,
+                              strata=strata)
     if device != "cpu":
         raise ValueError(f"unknown device {device!r}")
     if path not in ("fast", "simple"):
@@ -223,13 +226,16 @@ def scan(ds, topology=None, *, metric: str | None = None, top_k: int = 100,
     histogram : also return the 482-bin histogram over all evaluated candidates
         (signed z = sign(delta) sqrt(g2) for g2, the score otherwise)
     device : "cpu" or "cuda" (GPU; same hits and counters, see :mod:`hgsse.scan_cuda`)
-    n_threads : OpenMP threads (default: all)
+    n_threads : CPU threads (default: all); with ``device="cuda"`` the host threads that
+        rescore GPU survivors
     path : "fast" (default) or "simple" (reference-style cross-check path); identical results
     profile : an :class:`hgsse.tuner.Profile` (e.g. ``portfolio["name"]``) or its dict /
         JSON form; supplies the topology, metric and histogram defaults
     local_null : True, a :class:`hgsse.calibrate.StrataSpec` or a dict of its fields:
         compute the stratified histogram in the scan and the local empirical null
-        ("k-twins", site-side) per hit (g2 only; implies ``histogram=True``)
+        ("k-twins", site-side) per hit (g2 only; implies ``histogram=True``; on
+        ``device="cuda"`` the stratum histograms are approximate like the global g2
+        histogram, at most 31 span edges)
     null : None or ``"block_permute"`` (multi-block topologies only; see
         :func:`hgsse.calibrate.block_permute_null`) with ``n_permutations`` replicates
         (``null_permutations=R`` is an alias for ``null="block_permute", n_permutations=R``),
@@ -271,8 +277,6 @@ def scan(ds, topology=None, *, metric: str | None = None, top_k: int = 100,
     if local_null is not None:
         if metric != "g2":
             raise ValueError("local_null needs metric='g2' (it rescales g2)")
-        if device != "cpu":
-            raise NotImplementedError("local_null is implemented for device='cpu' only")
         from .calibrate import StrataSpec
         sspec = StrataSpec.coerce(local_null)
         strata = sspec.resolve(ds)

@@ -1,0 +1,472 @@
+# API reference
+
+This reference covers the public Python API of `hgsse` 0.1.0. Docstrings in the source give
+further detail. The statistics behind the scores and p-values are explained in
+[STATISTICS.md](STATISTICS.md).
+
+```python
+import hgsse
+hgsse.Dataset, hgsse.Topology, hgsse.scan, hgsse.auto_tune, hgsse.Hits
+hgsse.core_available()    # the compiled extension hgsse._core can be imported
+hgsse.has_cuda()          # ... and was built with the CUDA backend
+hgsse.__version__
+```
+
+Submodules: `hgsse.dataset`, `hgsse.topology`, `hgsse.scan`, `hgsse.scan_cuda`,
+`hgsse.hits`, `hgsse.calibrate`, `hgsse.tuner`, `hgsse.synth` and `hgsse.reference` (a slow
+pure-NumPy oracle used by the tests). `import hgsse` never requires the compiled extension.
+Functions that need it raise `ImportError` with build instructions.
+
+Conventions used throughout:
+
+- **Loci** are `0..L-1` after filtering, and **columns** are `locus * c + channel`.
+- **Cell tables** have 2^k entries. Cell index `x` has bit j equal to the value at the j-th
+  site of the candidate (sites in locus order).
+- **p-values** are `log10 p`.
+- **Ranks** are unique 64-bit candidate indices in the canonical enumeration order.
+
+---
+
+## Dataset
+
+### `Dataset.from_numpy`
+
+```python
+Dataset.from_numpy(seq, alphabet="binary", reduction="native", min_maf=0.05,
+                   missing="error", compact=True, *, classes=None, max_missing=0.1,
+                   auto_k=None) -> Dataset
+```
+
+Builds a filtered, reduced and bit-packed sample × locus matrix.
+
+| argument | meaning |
+|---|---|
+| `seq` | `(M, N)` array of integer codes (indices into the alphabet; anything outside `[0, |Σ|)` is missing), single characters (`S1`/`U1`), or a list of M equal-length strings |
+| `alphabet` | `"binary"` (0/1), `"DNA"` (ACGT, case-insensitive, U≡T), `"protein"` (20 amino acids), a list of symbols, or an `Alphabet` |
+| `reduction` | `"native"` (binary alphabets only, c = 1), `"major_minor"` (bit 1 = not the locus's major symbol, c = 1), `"R/Y"` / `"S/W"` / `"M/K"` (DNA collapses: bit 1 = Y = {C,T}, W = {A,T}, K = {G,T}), `"physicochemical"` (bit 1 = symbol in class 1 of `classes`), `"onehot"` (one channel per symbol), `"auto"` |
+| `min_maf` | a channel is valid iff `min_maf <= freq <= 1 - min_maf` (freq = fraction of samples with bit 1) |
+| `missing` | `"error"`, `"major"` (impute the locus's major symbol), `"symbol"` (missing is its own symbol: class 1 under `major_minor`, an extra channel under `onehot`; not allowed for other reductions), `"drop_site"` (loci with missing fraction > `max_missing` get no valid channel; the rest are imputed) |
+| `compact` | `True`: drop loci with no valid channel and renumber; `False`: keep every input site, so locus = input column |
+| `classes` | for `physicochemical`: `{symbol: 0 or 1}` covering the alphabet, or an iterable of the class-1 symbols |
+| `auto_k` | interaction order used by the `"auto"` rule |
+
+`reduction="auto"` calls `hgsse.tuner.choose_reduction`:
+
+1. 2-symbol alphabets → `native`.
+2. Strictly biallelic data (≥ 99 % of polymorphic sites have at most two symbols present at
+   ≥ 1 %) → `major_minor`, which is lossless there.
+3. Otherwise `onehot` is kept if the expected smallest cell at the median site,
+   `M · f_min^k`, is ≥ 5, where f_min is the frequency of the rarest present symbol.
+4. Failing that, `major_minor` if most sites are effectively biallelic, else `onehot` with
+   a `PowerWarning`.
+
+**Attributes:**
+
+| attribute | meaning |
+|---|---|
+| `M`, `L`, `c` | samples, loci, channels per locus |
+| `n_cols` | `L * c` |
+| `orig_pos` | `int64 (L,)`, input column of each locus |
+| `col_valid` | `uint8 (n_cols,)` |
+| `col_freq` | `float64 (n_cols,)` |
+| `channel_labels` | what bit 1 means, per channel |
+| `major` | `int64 (L,)`, major symbol code of each locus, from the observed symbols |
+| `missing_frac` | `float64 (L,)` |
+| `alphabet`, `reduction` (resolved), `missing`, `min_maf`, `compact`, `n_sites_input` | ingestion settings |
+| `bits` | the packed `hgsse._core.BitMatrix` |
+| `words` | read-only `uint64 (n_cols, W64)` view of `bits` |
+| `n_valid_cols` | number of valid columns |
+
+**Methods:** `unpack()` returns a dense `(M, n_cols)` uint8 copy. `column(locus, channel=0)`
+returns the column index. `column_label(col)` returns `"<orig_pos>:<label>"`.
+
+`hgsse.dataset.Alphabet(name, symbols, case_insensitive=False, aliases={})` defines a
+custom alphabet. `resolve_alphabet(x)` accepts any of the `alphabet=` forms.
+
+---
+
+## Topology
+
+```python
+Topology.window(k, W, g_max=None, max_rows=5_000_000)
+Topology.split(blocks=(2, 2), inner_w=20, inner_g_max=None, gap_min=1, gap_max=None,
+               max_rows=5_000_000)
+Topology.dilated(k, W_local, stride, W_far, max_rows=5_000_000)
+Topology.from_patterns(patterns, gaps=(), max_rows=5_000_000)
+```
+
+(These are also available as module functions `hgsse.topology.window`, etc.)
+
+A topology is 1–3 blocks with total order `k` in [2, 6]. Each block has a **pattern
+table**: its rows are the strictly increasing offsets of the block's sites from its anchor
+(the first site), sorted lexicographically. Consecutive blocks satisfy
+`gap_min <= anchor_b − last_site_{b−1} <= gap_max`.
+
+- `window`: every offset set with last offset ≤ W (span `last − first <= W`). With `g_max`,
+  every adjacent gap is ≤ g_max, including the gap from the anchor to the first offset.
+- `split`: blocks of sizes `blocks` (2 or 3 blocks). Each block is
+  `window(k_b, inner_w, inner_g_max)`, and the same outer gap rule applies between
+  consecutive blocks. `gap_max=None` means unbounded.
+- `dilated`: one block with offsets drawn from `{1..W_local} ∪ {stride·m ≤ W_far}`.
+- `from_patterns`: explicit tables. Each element of `patterns` is a sequence of offset
+  tuples (`[()]` for a 1-site block). `gaps` is a list of `(gap_min, gap_max | None)` per
+  block boundary.
+
+Building a block with more than `max_rows` pattern rows raises `ValueError`.
+
+**Properties:**
+
+| property | meaning |
+|---|---|
+| `k`, `n_blocks`, `block_sizes` | order and block structure |
+| `patterns` | tuple of read-only `int64 (P_b, k_b − 1)` arrays |
+| `gaps` | `((gap_min, gap_max | None), ...)` |
+| `native` | the underlying C++ object |
+
+**Methods:**
+
+| method | returns |
+|---|---|
+| `count(L, c=1)` | exact number of in-bounds candidates; equals `n_evaluated + n_skipped_invalid` of a scan |
+| `rank_space_size(L, c=1)` | size of the full rank space, holes included (raises `OverflowError` if ≥ 2⁶³) |
+| `radices(L, c=1)` | mixed-radix digit sizes `[L, P_1, G_2, P_2, ..., c**k]` |
+| `decode(rank, L, c=1)` | `(loci, columns)`, or `None` for a hole |
+| `enumerate(L, c=1, limit=None)` | `(ranks, loci, columns)` arrays of every candidate (small inputs only) |
+| `to_reference()` / `from_reference(t)` | conversion to and from `hgsse.reference.Topology` |
+
+---
+
+## Scanning
+
+### `hgsse.scan`
+
+```python
+hgsse.scan(ds, topology=None, *, metric=None, top_k=100, min_score=None, histogram=None,
+           device="cpu", n_threads=None, path="fast", profile=None, local_null=None,
+           null=None, n_permutations=5, null_permutations=None, null_seed=0,
+           segment_length=None, annotate=True, exact_p=True) -> ScanResult
+```
+
+Exhaustively scores every candidate of `topology` on dataset `ds`.
+
+| argument | meaning |
+|---|---|
+| `metric` | `"g2"` (default), `"coinfo"` or `"parity"`; aliases `"interaction_info"` = coinfo and `"walsh_parity"` = parity. Scan scores: g2 = G² (two-sided); coinfo = \|co-information\| in bits; parity = \|Walsh coefficient\| |
+| `top_k` | number of hits kept: the `top_k` highest scores (only those `>= min_score` if given), ties broken by ascending rank, sorted by (score desc, rank asc). Deterministic for any thread count and device. `0` keeps none (useful with `histogram=True`) |
+| `histogram` | also count every evaluated candidate in a 482-bin histogram (signed z for g2, else the score). Default `False`, or the profile's setting |
+| `device` | `"cpu"` or `"cuda"`; identical hits and counters (see below) |
+| `n_threads` | CPU threads (default all); with `"cuda"`, host threads that rescore GPU survivors |
+| `path` | CPU only: `"fast"` (default) or `"simple"` (slow cross-check path); identical results |
+| `profile` | a tuner `Profile`, or its dict or JSON form; supplies `topology`, `metric` and `histogram` unless given. Warns if tuned for a different L or c |
+| `local_null` | `True`, a `calibrate.StrataSpec` or a dict of its fields: compute the stratified histogram and per-hit local-null columns. g2 only; implies `histogram=True` |
+| `null` | `"block_permute"` (split topologies only) runs `calibrate.block_permute_null` with `n_permutations`, `null_seed` and `segment_length`; `null_permutations=R` is shorthand. Adds `efdr` columns |
+| `annotate` | `True` (default) returns `Hits`; `False` returns the raw `HitArrays` |
+| `exact_p` | compute the exact conditional p-value for each hit (default `True`) |
+
+**Errors:**
+
+- `ValueError` for an unknown metric or device, a missing topology, `local_null` with a
+  metric other than g2, or `null="block_permute"` on a single-block topology.
+- `OverflowError` for rank spaces ≥ 2⁶³.
+- `NotImplementedError` for `device="cuda"` when the extension was built without CUDA.
+- `RuntimeError` if no CUDA device is present.
+
+**GPU specifics.** `device="cuda"` returns the same ranks, loci, columns, bit-identical
+scores, `n_evaluated` and `n_skipped_invalid` as the CPU. Two byproducts are approximate,
+because they come from float32 values. The g2 histogram (and hence `lambda_gc` and the
+stratum histograms of `local_null`) can differ from the CPU's when a candidate's z lies
+within about 10⁻⁴ of a bin edge. The coinfo and parity histograms and the unidentifiable
+counts are exact. The GPU supports at most 31 span edges in `local_null`. The bit matrix
+must fit in device memory, and L and M must be below 2³⁰.
+
+### `ScanResult`
+
+| field | meaning |
+|---|---|
+| `hits` | `Hits` (annotated) or `HitArrays` |
+| `n_evaluated` | valid candidates scored; the multiple-testing count |
+| `n_skipped_invalid` | in-bounds candidates touching an invalid column |
+| `n_candidates` | property: the sum of the two |
+| `histogram` | `int64 (482,)` or `None`. Bin 0: v < −12; bin `1+i`: `−12 + 0.05 i <= v < −12 + 0.05 (i+1)`; bin 481: v ≥ 12. `hgsse.scan.HIST_EDGES` gives the 481 inner edges |
+| `lambda_gc` | property: `median(g2)/0.4549` from the histogram, excluding unidentifiable tables; `None` without a g2 histogram; NaN if every table is unidentifiable |
+| `metric`, `k`, `topology`, `device`, `path`, `n_threads` | settings used |
+| `seconds` | engine wall time |
+| `wall_seconds` | including the Python call, without annotation |
+| `local_null` | `calibrate.LocalNull` or `None` |
+| `permutation_null` | `calibrate.PermutationNull` or `None` |
+| `extra` | dict, see below |
+
+`extra` keys:
+
+- `n_unidentifiable`: g2 tables with a zero cell of each sign; counted only with a
+  histogram.
+- `n_bound_skipped`: CPU only; candidates whose full g2 solve was skipped because a bound
+  proved they could not enter the top-K. This never changes results.
+- `strat_histogram` and `strat_unidentifiable`: with `local_null`.
+- GPU only: `cuda_stats` (survivors, launches, overflows, kernel and rescore seconds,
+  device name), `histogram_exact` and `histogram_fraction`.
+
+**Methods:** `to_arrow()`, `to_parquet(path, **kw)` and `to_pandas()` delegate to the
+annotated hits.
+
+### `hgsse.scan.scan_bits` and `hgsse.scan_cuda`
+
+`scan_bits(bits, c, col_valid, topology, *, metric="g2", top_k=100, min_score=None,
+histogram=False, device="cpu", n_threads=None, path="fast", g2_bound_skip=True, strata=None)`
+scans a packed `BitMatrix` directly and returns raw `HitArrays`. `strata` is the dict
+returned by `StrataSpec.resolve(ds)`.
+
+`hgsse.scan_cuda.scan_bits_cuda(...)` and `scan_cuda(ds, topology, **kw)` expose
+GPU-specific options:
+
+| option | meaning |
+|---|---|
+| `device_id` | CUDA device ordinal |
+| `block_threads` | threads per block (32–256) |
+| `capacity` | survivor buffer entries |
+| `margin` | relative screen margin |
+| `initial_batch`, `target_launch_seconds` | launch sizing |
+| `variant` | kernel organisation, for benchmarking |
+| `debug_verify`, `debug_screen_all`, `debug_rows` | checks of every survivor against the CPU |
+
+None of these options changes the results. `cuda_usable()` and `cuda_device_count()` report
+availability.
+
+---
+
+## Hits
+
+`hgsse.Hits` (from `hgsse.hits.annotate`) extends `HitArrays`. The base arrays are `rank`
+`(n,)`, `loci` `(n, k)`, `columns` `(n, k)` and `score` `(n,)`. Annotation columns are
+attributes (`hits.g2`) and items (`hits["g2"]`). `hits.column_names` lists them all, and
+`len(hits)` is the number of hits.
+
+| column | shape | meaning |
+|---|---|---|
+| `table` | (n, 2^k) | cell counts |
+| `g2`, `delta`, `z` | (n,) | G², δ\* (samples), sign(δ\*)·√G² |
+| `unidentifiable` | (n,) bool | a zero cell of each sign (g2 = 0 by convention) |
+| `coinfo`, `parity` | (n,) | co-information (bits, signed), Walsh coefficient (signed) |
+| `log10_p`, `log10_p_exact` | (n,) | asymptotic χ²₁ and exact conditional p (NaN if `exact_p=False`) |
+| `log10_p_bonf`, `log10_p_exact_bonf` | (n,) | Bonferroni over `n_evaluated` |
+| `log10_q_bh`, `bh_exact` | (n,) | BH over `n_evaluated` from the retained tail; `bh_exact` marks exact values (others are upper bounds) |
+| `orig_pos`, `channel`, `label` | (n, k) | input column, channel and `"orig_pos:label"` per site |
+| `log10_p_gc` | (n,) | genomic-control adjusted p (with a g2 histogram) |
+| `stratum_region`, `stratum_maf_bin`, `stratum_span_bin`, `stratum_level`, `stratum_n`, `lambda_local`, `log10_p_local`, `log10_p_local_bonf` | (n,) | local null; `stratum_level` 0–3 = region×MAF×span, MAF×span, MAF, global |
+| `efdr`, `efdr_censored`, `efdr_null_mean` | (n,) | permutation null |
+
+**`hits.meta`** is a JSON-safe dict with these keys:
+
+- `format` (`"hgsse.hits/1"`), `metric`, `k`, `n_hits`, `n_evaluated`,
+  `n_skipped_invalid`, `n_candidates`;
+- `topology` (builder, parameters, block sizes, gaps, pattern rows);
+- `device`, `path`, `n_threads`, `seconds`;
+- `lambda_gc` and `histogram` (482 counts, or null);
+- `dataset` (M, L, c, alphabet, reduction, missing policy, MAF median, missing rate, ...);
+- `versions`, `multiple_testing`, `scan_args`;
+- `local_null` and `permutation_null` when used.
+
+**Export:**
+
+- `to_arrow()` returns a `pyarrow.Table`. Per-site and per-cell columns become list
+  columns, and `meta` is stored as JSON in the schema metadata under key `b"hgsse"`.
+- `to_parquet(path, **kw)` writes the same table to Parquet.
+- `to_pandas()` needs pandas; `df.attrs["hgsse"]` holds `meta`.
+- `hgsse.hits.read_parquet(path)` returns `(table, meta)`.
+
+`hgsse.hits.annotate(res, ds=None, *, exact=True, local_null=None, permutation_null=None,
+gc_clamp=True, n_threads=None, scan_args=None, bits=None)` annotates a raw result. Without
+`ds`, pass `bits=`; the dataset-dependent columns are then omitted.
+
+---
+
+## Auto-tuner (`hgsse.tuner`)
+
+```python
+hgsse.auto_tune(ds, budget_minutes=15.0, device="cpu", ks=(2, 3, 4, 5, 6), *, metric="g2",
+                alpha=0.05, min_cell=5.0, families=("window", "split", "dilated"),
+                max_lag=None, n_threads=None, benchmark=True, seed=0,
+                gpu_budget_minutes=None, histogram=True, require_power=True,
+                split_shapes=None) -> Portfolio
+```
+
+The tuner works in five steps:
+
+1. **Summarise the dataset.**
+2. **Measure LD decay** (`ld_decay`): mean r² by lag from sampled anchors, and the decay
+   length, which is the first lag where the smoothed curve is within 2 standard errors of
+   the 1/M background.
+3. **Measure throughput per k** on `device` (`throughput`, cached per process).
+   `benchmark=False` uses a nominal 2·10⁷·1024/M evaluations/s instead.
+4. **Enumerate a grid of configurations.** Windows use W from 2 to 2000. Splits use every
+   block shape with total k, `inner_w` in {3, 5, 10, 15, 20, 30, 40}, `gap_min` = decay + 1
+   and unbounded `gap_max`. Dilated topologies use `W_local` in {5, 10}, a few strides and
+   `W_far` in {500, 1000, 2000}. Each configuration gets an exact candidate count,
+   estimated seconds and a power summary (`power`).
+5. **Select profiles.** Keep configurations within `budget_minutes` that pass the power
+   check (expected smallest cell `M·MAF^k` at the median MAF ≥ `min_cell`;
+   `require_power=False` keeps the others, flagged). For each family, k and block shape,
+   keep the deepest. Then return the Pareto front over (k ↑, span reach ↑, detectable
+   ε ↓), computed within each family.
+
+The Pareto front does not distinguish block shapes. With equal reach, 1+3 and 3+1 splits
+have fewer candidates than 2+2, so they dominate it. Pass `split_shapes=[(2, 2)]` to
+restrict the split family to the shapes you want.
+
+`throughput(k, *, M, metric="g2", device="cpu", n_threads=None, histogram=True,
+min_seconds=0.05, target_seconds=0.5)` returns evaluations/s. On the GPU it warms the
+device up once (about 1 s) and then times a scan of about `target_seconds` on a wide window
+with random data. Its estimates were within 0.8–1.1× of the measured rate of 2–24 s scans
+for k = 3, 4, 5 at M = 1024 and 2000. Narrow windows with few patterns per anchor run
+slower than this estimate on the GPU.
+
+**`Portfolio`** fields: `dataset_summary`, `ld` (decay curve dict), `profiles`,
+`budget_seconds`, `device`, `metric`, `throughput` (per k), `n_considered`, `notes`,
+`tune_seconds`.
+
+| method | effect |
+|---|---|
+| `names` | list of profile names |
+| `portfolio[name]` | the named `Profile` |
+| `len()`, iteration, `in` | as for a list of profiles |
+| `summary()`, `print_summary()` | text summary |
+| `to_dict()`, `to_json()`, `Portfolio.from_json(s)` | serialisation |
+
+**`Profile`** fields:
+
+| field | meaning |
+|---|---|
+| `name` | profile name, e.g. `"split_2plus2_w40_gap7"` |
+| `family`, `k`, `params` | builder name, order and its keyword arguments |
+| `metric`, `histogram`, `reduction` | scan settings |
+| `candidates` | `Topology.count(L, c)` |
+| `rank_space` | rank-space size, holes included |
+| `span_reach` | longest span the topology can reach |
+| `z_threshold` | two-sided Bonferroni z for `candidates` tests |
+| `eps_detectable` | `z_threshold / √M` |
+| `maf_median`, `maf_p10` | MAF summaries of the valid columns |
+| `min_cell_median`, `min_cell_p10` | expected smallest cell at those MAFs |
+| `underpowered`, `underpowered_p10` | power-check flags |
+| `est_seconds` | estimated scan time |
+| `alpha`, `L`, `c`, `M` | settings and dataset size it was tuned for |
+
+`topology()` builds the `Topology`. `to_dict()`, `Profile.from_dict(d)` and
+`Profile.coerce(x)` convert to and from dicts and JSON.
+
+**Other helpers:**
+
+| function | returns |
+|---|---|
+| `power(M, maf_values, k, n_tests, *, alpha=0.05, min_cell=5.0)` | dict of power summaries |
+| `z_threshold(n_tests, alpha=0.05)` | two-sided Bonferroni z |
+| `expected_min_cell(M, maf, k)` | `M · maf^k` |
+| `choose_reduction(...)` | the `"auto"` rule above |
+| `ld_decay(ds, *, max_lag=None, n_anchors=400, seed=0)` | dict with `lags`, `r2`, `se`, `n_pairs`, `background`, `decay_length`, `reached` |
+
+---
+
+## Calibration (`hgsse.calibrate`)
+
+**p-values and multiple testing.** All work on `log10 p`.
+
+| function | returns |
+|---|---|
+| `log10_p_chi2_1(g2)` | vectorised χ²₁ survival |
+| `bonferroni_log10(log10_p, n_tests)` | Bonferroni-adjusted values |
+| `bh_log10_tail(log10_p, n_total, *, is_prefix=True)` | `(log10_q, exact)` for a retained tail of `n_total` tests (see STATISTICS.md) |
+| `bh_adjust(p)` | plain BH on a complete array of p (not log10) |
+
+**Histogram nulls.**
+
+| function or constant | meaning |
+|---|---|
+| `lambda_from_histogram(hist, quantile=0.5)` | `Q_q(g2)/Q_q(χ²₁)` from a signed-z histogram |
+| `gc_adjust_log10_p(g2, lam, *, clamp=True)` | χ²₁ tail at `g2/lam`; lam < 1 treated as 1 when `clamp` |
+| `hist_abs_z_quantile(hist, q)` | \|z\| quantile from a signed-z histogram |
+| `abs_z_counts(hist)` | fold a signed-z histogram into \|z\| counts |
+| `remove_unidentifiable(hist, n)` | subtract unidentifiable counts from the z = 0 bin |
+| `CHI2_1_MEDIAN`, `ZERO_BIN` | constants: median of χ²₁, bin index of z = 0 |
+
+**`StrataSpec`** configures the local null, which can also be passed to `scan(local_null=...)`
+as a dict:
+
+```python
+StrataSpec(region_size=None, max_regions=200, maf_edges=(0.1, 0.2, 0.3, 0.4),
+           span_edges=(), min_count=1000, quantile=0.95, allow_deflation=False)
+```
+
+| field | meaning |
+|---|---|
+| `region_size` | loci per region; `None` means `ceil(L / max_regions)` |
+| `maf_edges` | edges of the MAF bins of a candidate's lowest-MAF column |
+| `span_edges` | optional bins of `last − first` locus |
+| `min_count` | strata with fewer candidates are widened |
+| `quantile` | quantile q of the stratum lambda |
+| `allow_deflation` | `False` clamps lambdas below 1 to 1 |
+
+`resolve(ds)` returns the engine arguments, and `to_dict()` / `coerce(x)` convert.
+
+**`LocalNull`** is built by `scan` and holds:
+
+- `hist` (regions, MAF bins, span bins, 482) and `unidentifiable`;
+- `region_size`, `maf_edges`, `span_edges`, `spec`;
+- `n_regions`, `n_maf_bins`, `n_span_bins`, `lambda_global`.
+
+| method | returns |
+|---|---|
+| `strata_of(loci, columns)` | stratum indices |
+| `assign(loci, columns)` | per candidate: region, maf_bin, span_bin, level, n, lam |
+| `adjust_log10_p(g2, lam)` | local-null p-values |
+| `stratum_table()` | flat per-stratum counts and lambdas |
+| `lambda_by_maf()`, `count_by_maf()` | summaries by MAF bin |
+| `describe()` | JSON summary |
+
+**Permutation null.**
+`block_permute_null(ds, topology, *, metric="g2", n_permutations=5, segment_length=None,
+top_k=1000, min_score=None, histogram=False, seed=0, n_threads=None, path="fast")` runs the
+segment-permutation null for split topologies and returns a `PermutationNull`:
+
+- `tails`, `complete`, `n_evaluated`, `histograms`;
+- `segment_length`, `n_permutations`, `seed`, `frac_decoupled`, `metric`;
+- `null_counts(scores)`, `efdr(scores)` → `(efdr, censored)`, and `describe()`.
+
+`default_segment_length(topology)` returns the default `segment_length`. The scan
+currently runs the permutation replicates on the CPU, even with `device="cuda"`.
+
+---
+
+## Synthetic data (`hgsse.synth`)
+
+Every generator takes a seed or `numpy.random.Generator` and returns `(data, truth)`.
+Binary data are `uint8 (M, L)`.
+
+**Backgrounds.**
+
+| function | generates |
+|---|---|
+| `binary_iid(M, L, maf=(0.05, 0.5), seed=None)` | independent sites |
+| `binary_ld(M, L, maf=(0.05, 0.5), rho=0.5, seed=None, decay_length=None)` | first-order Markov chain along sites with exact marginal frequencies; lag-h correlation `rho**h`. No tuple of ≥ 3 sites has a k-way term, so g2 is null for all of them |
+| `binary_mixture(M, L, K=2, fst=0.1, weights=None, maf=(0.05, 0.5), rho=0.0, seed=None)` | K populations with Balding–Nichols frequencies (inflation tests); `truth.extra` has `labels` and `pop_freq` |
+| `dna_background(M, L, maf=(0.05, 0.5), rho=0.0, third_allele_rate=0.0, missing_rate=0.0, output="codes", ...)` | DNA alignment from a binary skeleton (`output="chars"` for characters) |
+
+`draw_freqs` draws per-site frequencies, and `dna_codes_to_chars` converts DNA codes to
+characters.
+
+**Plants.** Both modify only the target site's column. They move the table of the chosen
+sites to exactly `c + D·s`, so every lower-order margin among the chosen sites is
+unchanged in-sample.
+
+| function | effect |
+|---|---|
+| `plant_xor(X, loci, eps, rng=None, *, parity=0, target=None, eps_mode="absolute", on_infeasible="raise", inplace=False)` | parity holds in a fraction (1+eps)/2 of samples (`eps_mode="added"`: \|D\| = round(eps·M/2^k)); `parity="auto"` picks the side with room; `on_infeasible="clip"` plants the strongest feasible |
+| `plant_loglinear(X, loci, lam, rng=None, *, target=None, inplace=False)` | sets the k-way log-linear coefficient to `lam` |
+
+The returned `PlantTruth` has `loci`, `target`, `D`, `table_before`, `table_after`,
+`requested` and `realized`.
+
+**Decoys and benchmarks.**
+
+| function | generates |
+|---|---|
+| `insert_decoy(X, start, size, flip_rate=0.02, ...)` | a noisy-copy clique: large co-information, no k-way term |
+| `make_benchmark(M=1000, L=200, plants=(3,), eps=0.5, ...)` | LD background, decoy cliques and planted XORs, with `BenchmarkTruth` |

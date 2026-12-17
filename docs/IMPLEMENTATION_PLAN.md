@@ -309,3 +309,42 @@ docstrings are authoritative where this section is terse.
   upper bound and flagged `bh_exact = False`.
 - **`reduction="auto"`:** strictly biallelic data always gets `major_minor` (lossless there).
 - **Tuner** takes the Pareto front within each topology family.
+
+## 14. Status (end of M5)
+
+**Done.**
+- M0–M1: scaffold, ingestion (all reductions and missing policies), pure-Python oracle,
+  synthetic generators, topology, counting, statistics, OpenMP CPU scan; all gates met.
+- M2–M3: CUDA scan for k = 2..6, every metric, single- and multi-block topologies, with
+  the CPU-identity gate; 2+2 recovery gate at L = 10 000 in ~3 s (bench/RESULTS.md).
+- M4: calibration (asymptotic / exact p, Bonferroni, BH on the retained tail, lambda_gc,
+  stratified local null, block-permutation null), tuner, annotated hits, Parquet; findings in §13.
+- M5: README.md, docs/STATISTICS.md, docs/API.md, examples/ (quickstart, split_long_range),
+  tests/test_examples.py. Loose ends closed:
+  - The GPU reports `n_unidentifiable` exactly (equal to the CPU's, overflowed launches
+    excluded), so `lambda_gc` from a GPU g2 histogram excludes unidentifiable tables as on the CPU.
+  - The tuner's GPU throughput calibration warms up the device and times a ~0.5 s scan;
+    estimates are within 0.8–1.1x of 2–24 s scans for k = 3, 4, 5 at M = 1024 and 2000
+    (the old one gave 5.8e8 at k = 4, M = 2000 with histogram where 9.9e8 is real).
+  - `local_null=True` works on `device="cuda"`: the stratified histogram is computed in
+    separate kernel instantiations (stratum indices exact, bins approximate like the global
+    g2 histogram). Kernels without it are instruction-identical to before (SASS compared);
+    k = 4, M = 1024 g2 top-K 3.7e9 evals/s before and after; with the stratified histogram
+    9.6e8 vs 1.04e9 for the plain histogram.
+  - `auto_tune(..., split_shapes=...)`: the per-family Pareto front is shape-blind, so 2+2
+    profiles are always dominated by 1+3 / 3+1 of equal reach; this option restricts shapes.
+
+**Open.**
+- coinfo on the GPU is FP64-bound (~1e9 evals/s at k = 4); a float pre-screen with a
+  proven error bound was not implemented.
+- k >= 5 kernels are limited by register pressure; k = 6 spills.
+- g2 with histogram (needed for lambda_gc and the local null) is 3.6x / 5.3x slower than
+  g2 top-K at k = 4 / 5 on the GPU (full float solve per candidate).
+- Bit-plane 4^k (lossless multi-allelic) mode: out of scope for v1 (D9).
+- Sample-side stratification (the second reading of "k-twins"): pending the owner's answer
+  at the real-data pause; not built. The site-side local null does not control the
+  Bonferroni tail under population structure (§13).
+- `null="block_permute"` replicates always run on the CPU.
+- The tuner's GPU rate is measured on a wide window; narrow windows (few patterns per
+  anchor) run slower than estimated on the GPU.
+- Real-data validation (LD, structure, alignments with gaps): pending; not started.

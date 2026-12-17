@@ -57,6 +57,17 @@
 // (|z' - z| is tiny but not zero), so the g2 histogram is approximate: a candidate whose z
 // lies within ~1e-4 of a bin edge may land in the neighbouring bin. Every candidate is
 // binned (no subsampling).
+//
+// UNIDENTIFIABLE TABLES (g2 histogram kernels only, as on the CPU): tables with a zero cell
+// of each sign class are counted exactly (integer test on the exact table) in counters[3].
+//
+// STRATIFIED HISTOGRAM (g2 only, template parameter STRAT): each candidate's histogram bin
+// is also counted in the histogram of its stratum (region of the first site's locus, MAF
+// bin = minimum over its columns, span bin), with the same definition as the CPU engine.
+// Stratum indices are exact; the bin is the same approximate float z as the global g2
+// histogram. Global-memory atomics into a per-launch scratch array (see Params). The
+// kernels with STRAT = false contain none of this code, so a scan without the stratified
+// histogram runs exactly the kernels it ran before.
 
 #include <cuda_runtime.h>
 
@@ -313,8 +324,16 @@ __device__ __forceinline__ void append(const Params& p, std::uint64_t rank, cons
   }
 }
 
-template <int K, int MET, bool HIST, int R>
+// Span bin: number of span edges <= span (edges strictly ascending).
+__device__ __forceinline__ int span_bin(const Params& p, int span) {
+  int sb = 0;
+  while (sb < p.strat_n_span - 1 && p.strat_span_edges[sb] <= span) ++sb;
+  return sb;
+}
+
+template <int K, int MET, bool HIST, int R, bool STRAT = false>
 __global__ void __launch_bounds__(256) scan_kernel(const Params p) {
+  static_assert(!STRAT || (HIST && MET == kMetricG2), "stratified histogram: g2 only");
   constexpr int H = 1 << (K - 1);
   constexpr int NC = 1 << K;
   __shared__ unsigned int sh_hist[HIST ? kHistBins : 1];
@@ -322,7 +341,7 @@ __global__ void __launch_bounds__(256) scan_kernel(const Params p) {
     for (int i = threadIdx.x; i < kHistBins; i += blockDim.x) sh_hist[i] = 0;
     __syncthreads();
   }
-  unsigned long long n_eval = 0, n_skip = 0;
+  unsigned long long n_eval = 0, n_skip = 0, n_unid = 0;
   const std::int64_t total_blocks = p.n_segs * p.n_items;
   const std::int64_t ncp = p.ncp;
   const int nw = p.nw;
@@ -343,6 +362,7 @@ __global__ void __launch_bounds__(256) scan_kernel(const Params p) {
     // Prefix columns (channel digits of qp, site 0 most significant).
     const unsigned int* pcol[K - 1];
     bool pvalid = true;
+    int smaf = 255;  // STRAT: minimum MAF bin over the prefix columns
     {
       int qq = static_cast<int>(qp);
 #pragma unroll
@@ -353,12 +373,15 @@ __global__ void __launch_bounds__(256) scan_kernel(const Params p) {
         const std::int64_t dc = static_cast<std::int64_t>(ch) * L + locus;
         pvalid = pvalid && (p.valid[dc] != 0);
         pcol[j] = p.words + dc;
+        if constexpr (STRAT) smaf = min(smaf, static_cast<int>(p.strat_maf[dc]));
       }
     }
     const int nopt = gc.n_opt;
     const unsigned int* lcol[R];
     bool use[R];
     bool any = false;
+    unsigned char lmaf[STRAT ? R : 1];  // STRAT: candidate's MAF bin per option
+    (void)lmaf;
 #pragma unroll
     for (int r = 0; r < R; ++r) {
       use[r] = false;
@@ -372,6 +395,7 @@ __global__ void __launch_bounds__(256) scan_kernel(const Params p) {
             lcol[r] = p.words + dc;
             ++n_eval;
             any = true;
+            if constexpr (STRAT) lmaf[r] = static_cast<unsigned char>(min(smaf, static_cast<int>(p.strat_maf[dc])));
           } else {
             ++n_skip;
           }
@@ -465,16 +489,23 @@ __global__ void __launch_bounds__(256) scan_kernel(const Params p) {
         if constexpr (MET == kMetricG2) {
           bool pass;
           double v0 = 0.0, v1 = 0.0, v2 = 0.0, v3 = 0.0;
-          if (unidentifiable<K>(n)) {
+          int hb = 0;  // histogram bin (HIST)
+          const bool unid = unidentifiable<K>(n);
+          if (unid) {
             pass = exact_pass(p, 0.0);
-            if (HIST) atomicAdd(&sh_hist[hist_bin_d(0.0)], 1u);
+            if (HIST) {
+              hb = hist_bin_d(0.0);
+              atomicAdd(&sh_hist[hb], 1u);
+              ++n_unid;
+            }
           } else if (HIST || p.debug) {
             float delta, D;
             const float U = g2_refined<K>(n, p.eps_abs, &delta, &D);
             if (HIST) {
               const float G = 2.0f * D;
               const float z = delta != 0.0f ? copysignf(sqrtf(fmaxf(G, 0.0f)), delta) : 0.0f;
-              atomicAdd(&sh_hist[hist_bin_d(static_cast<double>(z))], 1u);
+              hb = hist_bin_d(static_cast<double>(z));
+              atomicAdd(&sh_hist[hb], 1u);
             }
             v1 = U;
             if (p.debug) {
@@ -494,6 +525,15 @@ __global__ void __launch_bounds__(256) scan_kernel(const Params p) {
           } else {
             pass = p.mode == kModeAll;
           }
+          if constexpr (STRAT) {
+            const int locus0 = p.ku > 0 ? seg.outer[0] : aB;
+            const std::int64_t region = locus0 / p.strat_region_size - p.strat_region0;
+            const int sb = span_bin(p, aB + gc.last_off[r] - locus0);
+            const std::int64_t stratum =
+                (region * p.strat_n_maf + lmaf[r]) * p.strat_n_span + sb;
+            atomicAdd(p.strat_hist + stratum * kHistBins + hb, 1ULL);
+            if (unid) atomicAdd(p.strat_unid + stratum, 1ULL);
+          }
           if (pass) append(p, rank, n, NC, v0, v1, v2, v3);
         } else {  // coinfo
           double s = 0.0;
@@ -511,10 +551,12 @@ __global__ void __launch_bounds__(256) scan_kernel(const Params p) {
   for (int o = 16; o > 0; o >>= 1) {
     n_eval += __shfl_down_sync(0xffffffffu, n_eval, o);
     n_skip += __shfl_down_sync(0xffffffffu, n_skip, o);
+    if constexpr (HIST && MET == kMetricG2) n_unid += __shfl_down_sync(0xffffffffu, n_unid, o);
   }
   if ((threadIdx.x & 31) == 0) {
     if (n_eval) atomicAdd(p.counters + 1, n_eval);
     if (n_skip) atomicAdd(p.counters + 2, n_skip);
+    if (n_unid) atomicAdd(p.counters + 3, n_unid);
   }
   if (HIST) {
     __syncthreads();
@@ -523,9 +565,9 @@ __global__ void __launch_bounds__(256) scan_kernel(const Params p) {
   }
 }
 
-template <int K, int MET, bool HIST, int R>
+template <int K, int MET, bool HIST, int R, bool STRAT = false>
 cudaError_t launch_t(const Params& p, int block, std::int64_t grid, cudaStream_t s) {
-  scan_kernel<K, MET, HIST, R><<<static_cast<unsigned int>(grid), block, 0, s>>>(p);
+  scan_kernel<K, MET, HIST, R, STRAT><<<static_cast<unsigned int>(grid), block, 0, s>>>(p);
   return cudaGetLastError();
 }
 
@@ -550,6 +592,8 @@ template <int K, int MET>
 cudaError_t dispatch_hist(const Params& p, int block, std::int64_t grid, int variant,
                           cudaStream_t s) {
   constexpr int R0 = r_for(K, MET, 0);
+  if constexpr (MET == kMetricG2)
+    if (p.strat_hist) return launch_t<K, MET, true, R0, true>(p, block, grid, s);
   if (p.histogram) return launch_t<K, MET, true, R0>(p, block, grid, s);
   if constexpr (MET != kMetricCoinfo) {
     switch (variant) {

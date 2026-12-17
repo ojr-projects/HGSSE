@@ -20,6 +20,11 @@
 // segment x one item holds at most blockDim x R candidates <= capacity, so this terminates.
 // Counters and histograms are only taken from launches that did not overflow, so every
 // candidate is counted exactly once.
+//
+// Stratified histogram (spec.stratified_histogram, g2 only): a launch covers a contiguous
+// rank interval, hence a contiguous range of first-site loci and of regions. Its strata
+// are counted into a device scratch array covering just those regions, which is added to
+// the host totals only when the launch did not overflow (like the global histogram).
 
 #include "cuda/scan_cuda.hpp"
 
@@ -37,6 +42,7 @@
 #include <stdexcept>
 #include <string>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include "core/counts.hpp"
@@ -296,7 +302,9 @@ class CudaScanner {
         M_(static_cast<std::int64_t>(bits.M())), lay_(topo.layout(L_, c)),
         top_(spec.top_k, spec.has_min_score, spec.min_score) {
     nt_ = opt.host_threads > 0 ? opt.host_threads : omp_get_max_threads();
-    variant_ = spec.histogram ? 0 : opt.variant;
+    strat_ = spec.stratified_histogram;
+    want_hist_ = spec.histogram || strat_;  // the stratified kernels also fill the global one
+    variant_ = want_hist_ ? 0 : opt.variant;
     R_ = cudak::kernel_R(k_, static_cast<int>(spec.metric), variant_);
     bs_ = std::clamp(opt.block_threads, 32, 256) / 32 * 32;
     // One work unit (one segment x one item) appends at most bs_ * R_ survivors.
@@ -311,7 +319,8 @@ class CudaScanner {
     res.device = "cuda";
     res.path = "gpu";
     res.n_threads = nt_;
-    if (spec_.histogram) hist_.assign(kHistBins, 0);
+    if (want_hist_) hist_.assign(kHistBins, 0);
+    if (strat_) setup_strata();
     st_.histogram_exact = spec_.metric != Metric::g2;
     st_.histogram_fraction = 1.0;
 
@@ -323,12 +332,60 @@ class CudaScanner {
     res.hits = top_.sorted();
     res.n_evaluated = n_eval_;
     res.n_skipped_invalid = n_skip_;
+    res.n_unidentifiable = n_unid_;
     if (spec_.histogram) res.histogram = hist_;
+    if (strat_) {
+      res.strat_histogram = std::move(strat_hist_);
+      res.strat_unidentifiable = std::move(strat_unid_);
+      res.strat_n_regions = strat_n_regions_;
+      res.strat_n_maf_bins = spec_.strat_n_maf_bins;
+      res.strat_n_span_bins = strat_n_span_;
+    }
     res.seconds = seconds_since(t0);
     return res;
   }
 
  private:
+  // Validation as in scan_cpu, plus the GPU's limits (g2 only, <= kMaxSpanEdges edges).
+  void setup_strata() {
+    if (spec_.metric != Metric::g2)
+      throw std::invalid_argument("scan_cuda: the stratified histogram is implemented for g2 only");
+    if (spec_.strat_region_size < 1) throw std::invalid_argument("strat_region_size must be >= 1");
+    if (spec_.strat_n_maf_bins < 1 || spec_.strat_n_maf_bins > 255)
+      throw std::invalid_argument("strat_n_maf_bins must be in [1, 255]");
+    if (!spec_.strat_col_maf_bin) throw std::invalid_argument("strat_col_maf_bin is required");
+    for (std::size_t j = 0; j < bits_.n_cols(); ++j)
+      if (spec_.strat_col_maf_bin[j] >= spec_.strat_n_maf_bins)
+        throw std::invalid_argument("strat_col_maf_bin value out of range");
+    for (std::size_t i = 1; i < spec_.strat_span_edges.size(); ++i)
+      if (spec_.strat_span_edges[i] <= spec_.strat_span_edges[i - 1])
+        throw std::invalid_argument("strat_span_edges must be strictly ascending");
+    if (spec_.strat_span_edges.size() > static_cast<std::size_t>(cudak::kMaxSpanEdges))
+      throw std::invalid_argument("scan_cuda: at most " + std::to_string(cudak::kMaxSpanEdges) +
+                                  " span edges are supported on the GPU");
+    strat_n_span_ = static_cast<int>(spec_.strat_span_edges.size() + 1);
+    strat_n_regions_ = L_ == 0 ? 0 : (L_ + spec_.strat_region_size - 1) / spec_.strat_region_size;
+    strat_per_region_ = static_cast<std::size_t>(spec_.strat_n_maf_bins) *
+                        static_cast<std::size_t>(strat_n_span_);  // strata per region
+    const double total = static_cast<double>(strat_n_regions_) *
+                         static_cast<double>(strat_per_region_) * kHistBins;
+    if (total > static_cast<double>(std::int64_t{1} << 26))
+      throw std::invalid_argument("stratified histogram too large (> 2^26 bins); use larger "
+                                  "regions or fewer MAF / span bins");
+    strat_hist_.assign(static_cast<std::size_t>(strat_n_regions_) * strat_per_region_ * kHistBins, 0);
+    strat_unid_.assign(static_cast<std::size_t>(strat_n_regions_) * strat_per_region_, 0);
+  }
+
+  // First-site locus range [lo, hi] of segments [s0, s1) (non-decreasing in rank order).
+  std::pair<std::int64_t, std::int64_t> locus0_range(std::int64_t s0, std::int64_t s1) const {
+    const Segment& a = segs_host_[static_cast<std::size_t>(s0)];
+    const Segment& b = segs_host_[static_cast<std::size_t>(s1 - 1)];
+    const bool outer = k_ - topo_.patterns(topo_.n_blocks() - 1).block_size() > 0;
+    const std::int64_t lo = outer ? a.outer[0] : a.aB0;
+    const std::int64_t hi = outer ? b.outer[0] : static_cast<std::int64_t>(b.aB0) + b.n - 1;
+    return {lo, hi};
+  }
+
   void setup() {
     ck(cudaSetDevice(opt_.device), "cudaSetDevice");
     cudaDeviceProp prop{};
@@ -378,13 +435,21 @@ class CudaScanner {
     for (int j = 0; j < k_ - 1; ++j) nqp_ *= c_;
     n_items_ = static_cast<std::int64_t>(gcs_host_.size()) * nqp_;
 
-    counters_.reserve(3);
+    counters_.reserve(4);
+    if (strat_) {
+      // MAF bin per device column (dc = channel * L + locus); the zero column gets bin 0
+      // (it is never part of an evaluated candidate).
+      std::vector<std::uint8_t> hm(static_cast<std::size_t>(ncp_), 0);
+      for (std::int64_t j = 0; j < NC; ++j)
+        hm[static_cast<std::size_t>((j % c_) * L_ + j / c_)] = spec_.strat_col_maf_bin[j];
+      strat_maf_dev_.upload(hm.data(), hm.size());
+    }
     surv_.reserve(static_cast<std::size_t>(cap_));
     if (opt_.debug_verify) {
       surv_cells_.reserve(static_cast<std::size_t>(cap_) * 64);
       surv_val_.reserve(static_cast<std::size_t>(cap_) * 4);
     }
-    if (spec_.histogram) hist_dev_.reserve(kHistBins);
+    if (want_hist_) hist_dev_.reserve(kHistBins);
   }
 
   void scan_all() {
@@ -459,7 +524,7 @@ class CudaScanner {
 
   // One kernel launch; returns the number of survivors appended (may exceed capacity).
   std::uint64_t launch(std::int64_t s0, std::int64_t s1, std::int64_t i0, std::int64_t i1,
-                       const Threshold& th, std::array<unsigned long long, 3>& cnt) {
+                       const Threshold& th, std::array<unsigned long long, 4>& cnt) {
     Params p;
     p.words = words_.get();
     p.ncp = ncp_;
@@ -482,7 +547,7 @@ class CudaScanner {
     p.metric = static_cast<int>(spec_.metric);
     p.mode = th.mode;
     p.strict = th.strict ? 1 : 0;
-    p.histogram = spec_.histogram ? 1 : 0;
+    p.histogram = want_hist_ ? 1 : 0;
     p.debug = opt_.debug_verify ? 1 : 0;
     p.thr = th.thr;
     {
@@ -503,10 +568,30 @@ class CudaScanner {
     p.capacity = cap_;
     p.surv_cells = opt_.debug_verify ? surv_cells_.get() : nullptr;
     p.surv_value = opt_.debug_verify ? surv_val_.get() : nullptr;
-    p.hist = spec_.histogram ? hist_dev_.get() : nullptr;
+    p.hist = want_hist_ ? hist_dev_.get() : nullptr;
+    if (strat_) {
+      const auto [lo, hi] = locus0_range(s0, s1);
+      launch_region0_ = lo / spec_.strat_region_size;
+      launch_n_regions_ = hi / spec_.strat_region_size - launch_region0_ + 1;
+      const std::size_t ns = static_cast<std::size_t>(launch_n_regions_) * strat_per_region_;
+      strat_hist_dev_.reserve(ns * kHistBins);
+      strat_unid_dev_.reserve(ns);
+      strat_hist_dev_.zero(ns * kHistBins);
+      strat_unid_dev_.zero(ns);
+      p.strat_hist = strat_hist_dev_.get();
+      p.strat_unid = strat_unid_dev_.get();
+      p.strat_maf = strat_maf_dev_.get();
+      p.strat_region0 = launch_region0_;
+      p.strat_region_size = static_cast<std::int32_t>(spec_.strat_region_size);
+      p.strat_n_maf = spec_.strat_n_maf_bins;
+      p.strat_n_span = strat_n_span_;
+      for (int i = 0; i + 1 < strat_n_span_; ++i)
+        p.strat_span_edges[i] = static_cast<std::int32_t>(std::min<std::int64_t>(
+            spec_.strat_span_edges[static_cast<std::size_t>(i)], std::numeric_limits<std::int32_t>::max()));
+    }
 
-    counters_.zero(3);
-    if (spec_.histogram) hist_dev_.zero(kHistBins);
+    counters_.zero(4);
+    if (want_hist_) hist_dev_.zero(kHistBins);
     const std::int64_t total = p.n_segs * p.n_items;
     const std::int64_t grid = std::max<std::int64_t>(1, std::min<std::int64_t>(total, static_cast<std::int64_t>(n_sm_) * 64));
     const auto t0 = Clock::now();
@@ -515,7 +600,7 @@ class CudaScanner {
     ck(cudaDeviceSynchronize(), "kernel execution");
     st_.kernel_seconds += seconds_since(t0);
     ++st_.n_launches;
-    counters_.download(cnt.data(), 3);
+    counters_.download(cnt.data(), 4);
     return cnt[0];
   }
 
@@ -611,7 +696,7 @@ class CudaScanner {
     TopK src = top_;
     bool src_has_launch = false;
     std::unordered_set<std::uint64_t> seen;  // candidates of this launch already in src
-    std::array<unsigned long long, 3> cnt{};
+    std::array<unsigned long long, 4> cnt{};
     while (true) {
       const Threshold th = make_threshold(src, strict_ok, src_has_launch);
       const std::uint64_t n = launch(s0, s1, i0, i1, th, cnt);
@@ -625,10 +710,22 @@ class CudaScanner {
         st_.n_survivors += n;
         n_eval_ += cnt[1];
         n_skip_ += cnt[2];
-        if (spec_.histogram) {
+        n_unid_ += cnt[3];
+        if (want_hist_) {
           std::vector<unsigned long long> h(kHistBins);
           hist_dev_.download(h.data(), kHistBins);
           for (int i = 0; i < kHistBins; ++i) hist_[static_cast<std::size_t>(i)] += static_cast<std::int64_t>(h[static_cast<std::size_t>(i)]);
+        }
+        if (strat_) {
+          const std::size_t ns = static_cast<std::size_t>(launch_n_regions_) * strat_per_region_;
+          const std::size_t off = static_cast<std::size_t>(launch_region0_) * strat_per_region_;
+          scratch_.resize(ns * kHistBins);
+          strat_hist_dev_.download(scratch_.data(), ns * kHistBins);
+          for (std::size_t i = 0; i < ns * kHistBins; ++i)
+            strat_hist_[off * kHistBins + i] += static_cast<std::int64_t>(scratch_[i]);
+          scratch_.resize(ns);
+          strat_unid_dev_.download(scratch_.data(), ns);
+          for (std::size_t i = 0; i < ns; ++i) strat_unid_[off + i] += static_cast<std::int64_t>(scratch_[i]);
         }
         return;
       }
@@ -696,6 +793,9 @@ class CudaScanner {
   DevArray<std::int32_t> surv_cells_;
   DevArray<double> surv_val_;
   DevArray<unsigned long long> hist_dev_;
+  DevArray<unsigned long long> strat_hist_dev_;
+  DevArray<unsigned long long> strat_unid_dev_;
+  DevArray<std::uint8_t> strat_maf_dev_;
 
   std::vector<GroupChunk> gcs_host_;
   std::vector<Segment> segs_host_;
@@ -703,8 +803,15 @@ class CudaScanner {
   std::vector<std::int32_t> cells_host_;
   std::vector<double> val_host_;
 
-  std::uint64_t n_eval_ = 0, n_skip_ = 0;
+  std::uint64_t n_eval_ = 0, n_skip_ = 0, n_unid_ = 0;
   std::vector<std::int64_t> hist_;
+  bool strat_ = false, want_hist_ = false;
+  int strat_n_span_ = 1;
+  std::int64_t strat_n_regions_ = 0;
+  std::size_t strat_per_region_ = 1;
+  std::int64_t launch_region0_ = 0, launch_n_regions_ = 0;
+  std::vector<std::int64_t> strat_hist_, strat_unid_;
+  std::vector<unsigned long long> scratch_;
 };
 
 }  // namespace

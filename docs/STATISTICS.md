@@ -1,0 +1,307 @@
+# Statistical notes
+
+This document covers what HGSSE's scores and p-values measure, what they assume, and where
+they are known to fail. The numbers quoted come from the test suite (test names given) or
+from measurements on synthetic data described here. **Nothing has yet been validated on
+real data.**
+
+## Setting and notation
+
+A candidate is a set of k binary columns (k = 2..6) observed in M samples. Its data is the
+**cell table** `c_x`, the number of samples showing the bit pattern `x ∈ {0,1}^k` (bit j is
+the value at site j, with sites in locus order). The table has 2^k cells that sum to M.
+Hits report it as `table`, an (n, 2^k) array indexed by `x` read as a binary number with
+site 0 as the least significant bit.
+
+The samples are assumed to be independent draws from one distribution (exchangeable). All
+the p-values below rest on that assumption; see [Limitations](#limitations).
+
+## `g2`: the k-way interaction likelihood-ratio test
+
+### The model
+
+Write the expected cell counts of a 2^k table as a saturated log-linear model:
+
+    ln m_x = Σ_{T ⊆ {1..k}} λ_T · Π_{j ∈ T} e_j(x),   e_j(x) = +1 if bit j of x is 1, else −1
+
+There is one term per subset T of sites: λ_∅ (overall size), k main effects (allele
+frequencies), pairwise terms (LD between pairs), and so on up to the single top-order term
+λ_{1..k}, the **k-way interaction**. `g2` tests
+
+    H0: λ_{1..k} = 0     (no k-way interaction)
+
+and leaves every lower-order term free. Frequencies, pairwise LD and every (k−1)-way
+dependence are nuisance parameters. They may take any values under the null.
+
+### The one-dimensional family
+
+Let `s_x = (−1)^(k − popcount x)`. This is the sign of the k-way term in cell x: +1 for the
+all-ones cell, and +1 for every cell with an even number of zeros. Two tables have the same
+(k−1)-way margins, and hence the same lower-order sufficient statistics, exactly when they
+differ by a multiple of `s`. Every table with the observed margins is therefore
+
+    m(δ) = c − δ·s,    δ in the open interval (−min_{s_x=−1} c_x, min_{s_x=+1} c_x)
+
+The maximum-likelihood fit under H0 is the member of this family with no k-way term, that
+is, `Σ_x s_x ln m_x(δ) = 0`. The left side is strictly decreasing in δ, so the root δ* is
+unique. It is found by bracketed Newton iteration in double precision. The statistic is
+
+    G² = 2 Σ_x [ c_x ln(c_x / m_x) − c_x + m_x ]        (zero cells contribute m_x)
+
+Under H0, with all expected cells large, **G² ~ χ²₁**. This holds whatever the values of
+the lower-order terms: LD of any strength among the k sites, unequal frequencies, or
+(k−1)-way dependence. The constrained model has exactly one parameter fewer than the
+saturated one. This is why `g2` is the primary score. It answers the question "is there
+association among these k sites beyond what their (k−1)-way structure explains?"
+
+Synthetic checks:
+
+- A Markov chain along sites, which has strong pairwise LD and no higher-order terms, gives
+  `g2` with mean ≈ 1 and a 5 % rejection rate within binomial error
+  (`test_ld_chain_triple_coinfo_nonzero_but_g2_null`).
+- On LD backgrounds with M = 2000, k = 3, 4 and MAF 0.2–0.5, the asymptotic p-values of
+  random candidates pass a Kolmogorov–Smirnov uniformity test and reject at 5 % within
+  4 standard errors (`test_random_candidate_pvalues_uniform`).
+- On LD-only datasets (M = 1000, k = 3 and 4), Bonferroni-level false positives stay within
+  the binomial bound for a 5 % family-wise rate (`test_null_fwer_bonferroni_comfortable`).
+
+### What `delta` and `z` mean
+
+- **`delta` (δ\*)** is in samples. The observed table is the no-interaction fit plus
+  δ\*·s: `c = m(δ*) + δ*·s`. Each +1 cell holds δ\* more samples than the no-interaction fit,
+  and each −1 cell holds δ\* fewer. `|δ*|/M` is an effect size on the scale of sample
+  fractions. A planted interaction that moves `D` samples per cell (see
+  `hgsse.synth.plant_xor`) gives δ\* ≈ D. The sign of δ\* equals the sign of the observed
+  k-way log-linear coefficient, `2^-k Σ s_x ln c_x`. For k = 2, positive δ\* means positive
+  association (excess of 00 and 11). For k = 3, it means an excess of patterns with an odd
+  number of ones.
+- **`z` = sign(δ\*)·√G²** is the signed score. Under H0 it is approximately standard
+  normal. Histograms bin z, and every quantile of G² is the square of the same quantile of
+  |z|.
+- **Unidentifiable tables.** If both a +1 cell and a −1 cell are empty, the feasible
+  interval is empty and there is no finite no-interaction fit with the observed margins.
+  Such tables get `g2 = delta = z = 0` and the flag `unidentifiable = True`. They are not
+  tests. They are excluded from `lambda_gc` and from the local null. On sparse data
+  (low MAF, strong LD, k ≥ 4) they can be the majority of candidates. They still count in
+  `n_evaluated`, which makes the Bonferroni correction slightly conservative.
+
+`g2` is two-sided and has no preferred direction. A large value says the k-way term is
+non-zero. It does not say the interaction is XOR-shaped, or what produces it.
+
+## `coinfo`: reported, not used for ranking
+
+Co-information is `I = Σ_{∅≠T⊆S} (−1)^(|T|−1) H(T)` in bits (plug-in entropies,
+0·log 0 = 0). For three sites it equals `I(X;Y) − I(X;Y|Z)`. It mixes pairwise structure
+into the score, so it is large under plain LD with no interaction at all.
+
+Measured on 200 replicate datasets of M = 1000 samples each:
+
+| data | mean co-information | mean G² |
+|---|---|---|
+| 3-site Markov chain, frequency 0.3, lag-1 correlation 0.9 (no 3-way term) | +0.49 bits | 1.05 (null) |
+| 3-site Markov chain, frequency 0.3, lag-1 correlation 0.6 | +0.09 bits | 1.21 |
+| 3 balanced independent sites with a 50 %-strength XOR planted (parity holds in 75 % of samples) | −0.19 bits | 264 |
+
+The null LD chain has a larger |co-information| than a strong genuine interaction. In the
+decoy test (`test_decoy_gate`), an LD background contains cliques of near-duplicate sites
+and one planted 3-way XOR. `g2` ranks the plant first with no decoy tuple in its top 10.
+Ranking by |co-information| puts every decoy tuple above the plant. For this reason
+`coinfo` is annotated on every hit but should not be used as a significance score.
+
+## `parity`: a raw screen
+
+`parity` is the Walsh coefficient `w = (1/M) Σ_x (−1)^popcount(x) c_x = 1 − 2·P(XOR of the
+k bits = 1)`, and the scan score is |w|. It needs one XOR and one popcount per word, which
+makes it the fastest metric (about 10¹⁰ evaluations/s on the GPU). It is **confounded by
+allele frequencies and LD**. Independent sites with frequencies f_j have
+`E[w] = Π (1 − 2 f_j)`, so three independent sites at frequency 0.2 give w ≈ 0.22 with no
+interaction of any kind. Pairwise LD also moves w. Treat parity as a pre-screen. If you use
+it, rescore the retained candidates with `g2`; every hit is annotated with `g2` anyway.
+
+Note the sign convention: `parity` uses `(−1)^popcount(x)`, while `g2` uses
+`s_x = (−1)^(k − popcount x)`. They agree for even k and are opposite for odd k.
+
+## p-values
+
+### Asymptotic
+
+`log10_p` is the χ²₁ survival function at G², computed as `2Φ(−√G²)` in log space so that
+values far below 10⁻³⁰⁸ remain finite. It is exact asymptotically. With sparse cells it can
+be badly anti-conservative; see [Sparse cells](#sparse-cells).
+
+### Exact conditional
+
+`log10_p_exact` conditions on the (k−1)-way margins, which are the sufficient statistics of
+the nuisance parameters. Given those margins, the only free quantity is the integer `u` in
+`c − u·s ≥ 0`, and under H0
+
+    P(u) ∝ Π_x 1 / (c_x − u·s_x)!
+
+The two-sided p-value sums `P(u)` over all u with `P(u) ≤ P(0)·(1 + 10⁻⁷)`. Since this is
+the same conditioning that makes the test exact, it is valid at any sample size and for any
+lower-order structure. Being discrete, it is conservative. It is computed for retained hits
+only, and its cost grows with the support size (the smallest cell of each sign). It is not
+monotone in G², so ranking by G² and filtering by exact p are different operations.
+
+## Multiple testing
+
+- **Bonferroni** (`log10_p_bonf`, `log10_p_exact_bonf`) multiplies by `n_evaluated`, the
+  exact number of valid candidates scored (holes in the rank space and candidates touching
+  filtered columns are not counted). Overlapping tuples and LD make the tests positively
+  dependent, so Bonferroni is conservative. On LD-only synthetic nulls the number of
+  datasets with any Bonferroni hit stays within the binomial bound for a 5 % family-wise
+  rate (`test_null_fwer_bonferroni_comfortable`).
+- **Benjamini–Hochberg on a retained tail** (`log10_q_bh`, `bh_exact`). The scan keeps only
+  its top-K, so the other `n − K` p-values are known only by count. HGSSE applies the BH
+  step-up formula to the retained p-values with the true total `n`. The result is always a
+  valid **upper bound** on the BH adjusted value, so rejections at `q ≤ α` are valid BH
+  rejections. For a `g2` scan with asymptotic p-values the retained set is a prefix of all
+  p-values (p is monotone in the score), and then the value is **exact** whenever it is at
+  most the largest retained p-value. `bh_exact` marks those rows. For `coinfo` and `parity`
+  scans, and for the exact p-value, every value is only an upper bound. BH controls FDR
+  under independence or positive dependence (PRDS). Overlapping candidate tuples are
+  plausibly positively dependent, but this has not been proven for this setting.
+- The tuner reports the Bonferroni z threshold `z_C` for C candidates and a detectable
+  parity strength `ε ≈ z_C / √M` (balanced cells) as a rough power guide.
+
+## Empirical nulls
+
+### Global inflation factor (`lambda_gc`)
+
+With `histogram=True`, the scan records the signed z of every candidate.
+`lambda_gc = median(G²) / 0.4549`, where 0.4549 is the median of χ²₁. Unidentifiable tables
+are removed first, and the median is interpolated within its 0.05-wide bin. A value near 1
+means the bulk of the candidates behaves like χ²₁. `log10_p_gc` is the χ²₁ tail at
+`G²/λ`, with λ < 1 treated as 1, as in genomic control. `lambda_gc` summarises the bulk.
+It says little about the extreme tail, and it does not separate sparse-cell inflation from
+structure.
+
+### Local empirical null (`local_null=True`, "k-twins", site-side)
+
+The scan also counts every candidate in the histogram of its **stratum**:
+
+- region: the first site's locus divided by `region_size` (by default at most 200 regions);
+- MAF bin: the bin of the candidate's lowest-MAF column (default edges 0.1, 0.2, 0.3, 0.4);
+- span bin: optional bins of `last locus − first locus`.
+
+Candidates in the same stratum have the same geometry class, nearby loci and similar
+frequencies. They are matched controls that the scan evaluates anyway. For each stratum,
+`λ = Q_q(G²) / Q_q(χ²₁)` with default q = 0.95. If a stratum has fewer than `min_count`
+(1000) candidates, it is widened in the order region×MAF×span → MAF×span → MAF → global.
+Each hit gets `lambda_local` (clamped at ≥ 1 by default), `log10_p_local` (the χ²₁ tail at
+`G²/λ`) and its Bonferroni version.
+
+**Why the 95th percentile and not the median.** Sparse-cell distortion of G² is not a pure
+change of scale. On synthetic LD nulls with k = 4–5 and M = 500, the median of G² is
+inflated much more (λ ≈ 1.4–2.4) than the upper tail. Median rescaling therefore
+over-corrects, to about 2–3 % rejections at nominal 5 %. Rescaling by the 95th percentile
+lands near 5 % (`test_sparse_cells_anticonservative_and_fixes`). `lambda_gc` itself remains
+the median.
+
+**What it does not do.** It calibrates the *spread* of regional and MAF-dependent inflation.
+It cannot correct the bias of one particular tuple. A stratum of 10⁴–10⁶ candidates has
+essentially no mass near z ≈ 7, so the local null rescales the asymptotic p-value instead
+of estimating a tail probability empirically. For split topologies the region is the first
+block's, so the stratum does not describe the background of the far blocks. As shown
+[below](#population-structure), it does not control population structure in the Bonferroni
+tail.
+
+### Permutation null (`null="block_permute"`, split topologies only)
+
+The locus axis is cut into segments (by default the smallest outer `gap_min`, and at least
+one block span), and samples are permuted independently within each segment. Frequencies
+and all within-segment structure are preserved exactly, while association between segments
+is destroyed. A candidate whose blocks fall in different segments then has independent
+blocks. The null tested is therefore **"the blocks are mutually independent"**, which is
+much broader than "no k-way interaction". Any association between blocks, including a
+plain pairwise association between one site of each block, is "signal" under this null.
+Replicates are scanned like the observed data, and the result is an empirical FDR (`efdr`)
+for retained hits. With R replicates the estimate is coarse at the top: in pure-null data
+the top hit gets eFDR 0 with probability about 1/(R+1). Single-block topologies are
+rejected, because no sample permutation preserves a block's pairwise structure while
+breaking only its k-way structure.
+
+## Limitations
+
+### Sparse cells
+
+χ²₁ needs reasonably large expected cells. At high k with modest M this fails. On LD nulls
+with M = 500 and MAF 0.05–0.5, asymptotic p-values reject **7.1 %** of random candidates at
+nominal 5 % for k = 4, and **12.1 %** for k = 5. The exact conditional p-value controls
+this conservatively, and the local null with the 95th-percentile λ lands near nominal. The
+tuner's power check flags profiles whose expected smallest cell `M · MAF^k` at the median
+MAF is below 5. For sparse settings, prefer `log10_p_exact_bonf` or `log10_p_local_bonf`
+over `log10_p_bonf`.
+
+### Population structure
+
+A mixture of subpopulations with different allele frequencies creates association between
+sites that are unlinked within each subpopulation. The log-linear terms of a mixture are
+not those of its components, so structure can create k-way terms as well. Measured
+`lambda_gc` for a 2-population mixture (`test_mixture_inflation_by_order`; M = 4000, MAF
+0.2–0.5, mean of 2 datasets):
+
+| Fst | k=2 | k=3 | k=4 | k=5 | k=6 |
+|---|---|---|---|---|---|
+| 0 | 0.94 | 1.03 | 1.01 | 1.01 | 1.08 |
+| 0.05 | 2.31 | 1.00 | 1.01 | 1.03 | 1.15 |
+| 0.1 | 5.18 | 1.06 | 1.03 | 1.08 | 1.27 |
+| 0.2 | 16.2 | 1.30 | 1.13 | 1.21 | 1.48 |
+
+Inflation is overwhelmingly a k = 2 effect, mild at k = 3–4, and mixed with sparse-cell
+inflation at k = 5–6 (compare the Fst = 0 row).
+
+The site-side local null restores the **bulk**: about 5 % of random candidates reject at
+nominal 5 % after rescaling (`test_mixture_local_null_rescales_bulk_but_not_tail`). It does
+**not** restore the **Bonferroni tail**. Tuples of strongly differentiated sites keep
+genome-wide-significant scores, and in the synthetic experiments 87–100 % of structured
+datasets at k = 2–3 and high Fst still produced Bonferroni-level false positives. Removing
+this needs sample-side control: stratifying the samples by ancestry and fitting the
+no-interaction model within strata, or including ancestry covariates. That is **not
+implemented**. Until it is, treat k = 2 and k = 3 hits from structured samples as
+unconfirmed, and check `lambda_gc` by order.
+
+### Related samples and phylogeny
+
+All tests assume independent samples. Relatedness, family structure, clonal reproduction or
+a shared phylogeny (typical of bacterial, viral or protein-family alignments) make sites
+co-vary through shared ancestry. This acts like population structure, possibly at every
+order. There is no correction for it (no kinship matrix, no phylogenetic weighting). Lineage
+markers will show up as interactions.
+
+### LD echoes of a true hit
+
+When a true k-way interaction exists, tuples that share k−1 of its sites and replace the
+last one with an LD neighbour carry a weaker copy of the signal. In the quick-start
+example, the planted triple (120, 123, 127) has G² = 190. The next four hits are
+(120, 124, 127), (119, 123, 127), (121, 123, 127) and (120, 122, 127), with G² 20–28. The
+first of these passes Bonferroni (adjusted p ≈ 10⁻²·⁸). Hits are not independent
+discoveries. **Clumping overlapping or LD-linked hits into loci is left to downstream
+tools.**
+
+### What a k-way term means
+
+`g2` detects a non-zero k-way log-linear term in the sample distribution. Biological
+interaction (epistasis, co-evolution) is one cause. Others are population structure,
+relatedness, haplotype structure with few founder haplotypes, selection on combinations,
+and genotyping or alignment artefacts that affect several sites together.
+
+### Alphabet reduction
+
+Binary reductions (`major_minor`, `R/Y`, `physicochemical`, ...) merge symbols, which
+amounts to summing cells of a larger table. Log-linear interactions are **not collapsible**.
+A k-way interaction among specific alleles can shrink or vanish after merging. Conversely,
+merging alleles with different associations is a mixture over the merged categories, and
+it can create a k-way term that the full table does not have. `onehot` avoids merging but
+tests each channel combination separately: it has more candidates, sparser tables, and,
+for biallelic sites, complementary channels that duplicate tests. Imputing missing data to
+the major symbol (`missing="major"`) also biases tables, so use it only when missingness is
+rare. `reduction="auto"` chooses `major_minor` for strictly biallelic data, where it is
+lossless.
+
+### Synthetic validation only
+
+Every calibration statement above was measured on synthetic data: Markov-chain LD
+backgrounds, Balding–Nichols mixtures and planted log-linear interactions. Real LD (with
+haplotype blocks and recombination hot spots), real structure and real alignments with
+gaps have not been evaluated.

@@ -298,7 +298,8 @@ class LocalNull:
     span bin). Matched candidates in the same stratum are the "k-twins" — same geometry
     class, nearby loci, similar MAF — and the scan evaluates them anyway, so the null is
     nearly free. For each stratum an inflation factor ``lambda = Q_q(g2) / Q_q(χ²₁)`` is
-    estimated (default median, i.e. genomic control per stratum), widening hierarchically
+    estimated (default ``q = 0.95``, see :class:`StrataSpec`; ``q = 0.5`` would be genomic
+    control per stratum), widening hierarchically
     (region×MAF×span → MAF×span → MAF → global) while the stratum holds fewer than
     ``min_count`` candidates. A hit's local-null p-value is the χ²₁ tail at
     ``g2 / lambda_stratum``.
