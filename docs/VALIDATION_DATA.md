@@ -14,6 +14,9 @@ under `validation/`.
   separate session with a different model class, because automated agents on the default model
   were stopped by its biology safeguards when given this task. They follow the same
   conventions and were reviewed here (safe I/O, quick modes reproduce the stored JSON).
+- `validation/run_all.py` runs any subset of the scripts (quick or full) and regenerates
+  `validation/results/SUMMARY.md`, the cross-regime summary, from the JSON files
+  (`--summary-only` rebuilds it without running anything).
 - Each validation script is self-contained (own loader, `--device cpu|cuda`, `--quick`, fixed
   seeds), rebuilds its cache from the raw path when missing, and regenerates
   `validation/results/<name>.{json,md}`. Every number in a write-up comes from its JSON.
@@ -35,7 +38,7 @@ Path prefixes used below:
 
 ## 1. Human haplotypes: LD, ancestry, relatedness, batch
 
-### 1.1 1000 Genomes 30× phased, chr21 and chr22 — used (`validation/human_ld.py`)
+### 1.1 1000 Genomes 30× phased, chr21 and chr22 — used (`validation/human_ld.py`, `validation/human_strata.py`, `validation/twins.py`)
 - `MAGE/chr21.phased.vcf.gz`, `MAGE/chr22.phased.vcf.gz`: 3,202 diploid individuals = 6,404
   binary haplotypes, `GT` phased. No `.tbi` index: stream a contiguous window and stop early.
 - `MAGE/MAGE_Geuvadis_GTEx_AFGR.top_PCs.txt.gz`: super-population labels and PCs for 1,372
@@ -44,7 +47,7 @@ Path prefixes used below:
 - **Role:** real LD with and without continental structure on identical SNPs; cross-chromosome
   tuples (chr21 × chr22) are the real null within one ancestry.
 
-### 1.2 1000 Genomes pedigree — planned (M6b strata gates, M7.2)
+### 1.2 1000 Genomes pedigree — used (`validation/human_strata.py`, `validation/twins.py`)
 - `EXTRAS/20130606_g1k_3202_samples_ped_population.txt`: 3,202 rows matching the VCFs 1:1;
   2,590 unrelated founders (`FatherID=0, MotherID=0`), 612 offspring; AFR 893, EUR 633,
   SAS 601, EAS 585, AMR 490. Gives super-population labels for **all** samples.
@@ -52,7 +55,7 @@ Path prefixes used below:
   vs all 6,404 haplotypes vs single-ancestry founders; test deduplication against strata.
   Supersedes the 1,372-sample label file for strata.
 
-### 1.3 HGDP whole genomes, chr21 — used for M7.3 missingness (`validation/hgdp_missing.py`); planned (M7.6 replication, M7.8 batch)
+### 1.3 HGDP whole genomes, chr21 — used (`validation/hgdp_missing.py`, `validation/hgdp_batch.py`, `validation/twins.py` Q4e replication)
 - `HGDP/hgdp_wgs.20190516.full.chr21.vcf.gz` (4.9 GB): 929 genomes, **unphased**, with real
   `./.` missing calls, 54 populations. Stream a slice.
 - `EXTRAS/hgdp_wgs.20190516.metadata.txt`: 929 rows matching the VCF 1:1; `library_type`
@@ -66,7 +69,7 @@ Path prefixes used below:
   the encoding (for example one-hot over genotype classes, or carrier indicator). Check sample
   IDs for overlap with 1000 Genomes before calling it independent.
 
-### 1.4 Coalescent haplotype null — planned (M7.8)
+### 1.4 Coalescent haplotype null — used (`validation/coalescent.py`, `validation/twins.py` Q3)
 - `msprime 1.4.5` and `stdpopsim 0.3.0` are installed in the repo's `.venv`.
 - **Role:** neutral haplotypes with realistic recombination (hotspots, block structure), single
   and multi-population (Out-of-Africa, symmetric migration), zero epistasis. Tests whether
@@ -84,7 +87,7 @@ Path prefixes used below:
 - **Role:** extreme recombination LD with no population structure; cross-chromosome tuples are
   a near-exact null.
 
-### 2.2 True tetrad IDs — planned (M7.2)
+### 2.2 True tetrad IDs — used (`validation/yeast.py`, `validation/twins.py`)
 - `YEAST/dev_pheno.tsv`, column `family_id`, 2,110 rows aligned 1:1 with `dev_geno.bin`;
   561 tetrads (456 of size 4, 86 of size 3, 9 of size 2, 10 of size 1).
 - **Role:** ground truth for the relatedness diagnostic and for one-per-family deduplication
@@ -102,7 +105,7 @@ Path prefixes used below:
 - **Role:** gap artefacts, missing-data policies, complete-case counting, protein reductions,
   phylogenetic inflation, clade strata.
 
-### 3.2 Contact maps and structures — planned (M7.6, M7.8)
+### 3.2 Contact maps and structures — used (`validation/msa_phylo.py`, `validation/twins.py` Q4d)
 - `FS/contacts/fs_fam_{3uyi,4aal,1miq,4cmq}.fold{1,2}.contacts.tsv`: columns `i, j, dist`,
   0-indexed within each family's `query_len`; 630–2,208 contacts per fold. Two folds per family.
 - `FS/cif/*.cif.gz`: the structures.
@@ -110,7 +113,7 @@ Path prefixes used below:
   triples forming 3-D cliques), chosen independently of the statistic; (b) k = 2 contact
   precision and recall of hit lists; k = 3 clique plausibility against phylogenetic background.
 
-### 3.3 Tree builder and phylogeny-aware simulator — planned (M7.8)
+### 3.3 Tree builder and phylogeny-aware simulator — used (`validation/msa_phylo.py`)
 - `/home/oliver/micromamba/envs/phylo/bin/FastTreeMP` (FastTree 2.2.0, OpenMP)
 - `/home/oliver/micromamba/envs/phylo/bin/iqtree3` (IQ-TREE 3.1.4, `--alisim`)
 - **Role:** infer a tree on a cleaned alignment (or subsample), then simulate uncoupled
@@ -132,7 +135,7 @@ Path prefixes used below:
 
 ## 4. Sequencing libraries
 
-### 4.1 HT-SELEX — used (`validation/selex.py`, `validation/selex_replicates.py`)
+### 4.1 HT-SELEX — used (`validation/selex.py`, `validation/selex_replicates.py`, `validation/twins.py`)
 - `SELEX/<TF_DIR>/{fg.fa, bg.fa, truth.json}`, about 218 directories. Fixed-length gapless
   DNA; `fg.fa` selected reads, `bg.fa` unselected library reads, `truth.json` consensus/PWMs.
 - Used so far: `ALX3_TGCAAG20NGA_AE`, `ATF7_TGGGCG30NCGT_AI`, `BARHL2_TCCAGT40NGAC_AI`.

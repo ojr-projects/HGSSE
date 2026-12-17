@@ -171,10 +171,12 @@ def yeast_layout(d, step=YEAST_THIN, pad=PAD_Y):
 # Twin helpers
 # =======================================================================================
 def tb(ds, targets, n_twins=8, **kw):
-    """twin_background with the selection warning silenced (Q6 tests it explicitly)."""
+    """twin_background with the selection / plain-array warnings silenced (Q6 tests them
+    explicitly)."""
     kw.setdefault("n_permutations", 0)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", cal.TwinSelectionWarning)
+        warnings.simplefilter("ignore", cal.TwinTargetsWarning)
         return cal.twin_background(ds, targets, n_twins, **kw)
 
 
@@ -1461,11 +1463,12 @@ def q5(ctx, args):
                                   (3, gen_window(segs, 3, 30), (3,), "joint")):
             T = draw_identifiable(dsE, g, N, rng)
             cover = np.unique(T).size / float(dsE.n_valid_cols)
-            for ex in (True, False):
+            for ex in (True, False, "auto"):
                 t0 = time.time()
                 tr = tb(dsE, T, 8, blocks=blocks, block_shift=bsh, exclude_targets=ex)
                 dense.append(dict(design="cross 1+2" if bsh == "independent" else "window W=30",
                                   n_targets=N, frac_loci_covered=cover, exclude_targets=ex,
+                                  exclude_targets_used=tr.params.get("exclude_targets"),
                                   mean_twins_found=float(tr.n_found.mean()),
                                   frac_short=float(tr.shortfall.mean()),
                                   frac_no_twin=float(np.mean(tr.n_found == 0)),
@@ -1481,7 +1484,7 @@ def q5(ctx, args):
     dsS = hgsse.Dataset.from_numpy(ctx["selex"][tf]["bg_sub"], alphabet="DNA", reduction="onehot",
                                    missing="major", min_maf=0.05, compact=False)
     T = draw_identifiable(dsS, gen_window([(0, dsS.L)], 3, 6, c=dsS.c), 200, rng)
-    for ex in (True, False):
+    for ex in (True, False, "auto"):
         tr = tb(dsS, T, 8, blocks=(3,), block_shift="joint", exclude_targets=ex, max_shift=int(dsS.L))
         sel.append(dict(tf=tf, n_targets=200, exclude_targets=ex,
                         mean_twins_found=float(tr.n_found.mean()),
@@ -1490,7 +1493,8 @@ def q5(ctx, args):
     pool = []
     g4 = gen_cross(hd["n1"], hd["n2"], 4)
     T = draw_identifiable(dsE, g4, 200, rng)
-    for name, kw in (("default", {}), ("widen=True", dict(widen=True))):
+    for name, kw in (("default", {}), ("widen=True", dict(widen=True)),
+                     ("widen=False", dict(widen=False))):
         tr = tb(dsE, T, 8, blocks=(2, 2), block_shift="independent", **kw)
         pool.append(dict(config=name, mean_twins_found=float(tr.n_found.mean()),
                          frac_short=float(tr.shortfall.mean())))
@@ -1531,8 +1535,11 @@ def q6(ctx, args):
                 tr = cal.twin_background(ds, np.asarray(res.hits.columns), 8, n_permutations=0,
                                          blocks=(3,), selected=True)
         warned = any(issubclass(x.category, cal.TwinSelectionWarning) for x in w)
+        warned_t = any(issubclass(x.category, cal.TwinTargetsWarning) for x in w)
         a = tr.aggregate
-        out.append(dict(call=how, warned=warned, selected=bool(tr.selected),
+        out.append(dict(call=how, warned=warned, warned_targets=warned_t,
+                        targets_prespecified=tr.params.get("targets_prespecified"),
+                        selected=bool(tr.selected),
                         p_values_withheld=a.get("p_paired") is None and a.get("p_rank") is None,
                         aggregate_valid=a.get("valid"), z_paired=a.get("z_paired"),
                         z_rank=a.get("z_rank"), p_paired=a.get("p_paired"),
@@ -1609,13 +1616,21 @@ def main(argv=None):
     ap.add_argument("--skip", default="", help="comma list of sections to skip")
     ap.add_argument("--md-only", action="store_true")
     ap.add_argument("--out", default=None)
+    ap.add_argument("--previous", default=None,
+                    help="JSON of an earlier run (e.g. the pre-M7.6b one); its key numbers are "
+                         "stored as out['previous_run'] and compared in the write-up")
     args = ap.parse_args(argv)
     q = args.quick
     args.top_k = args.top_k or (3000 if q else 20000)
     stem = args.out or os.path.join(RESULTS, "twins" + (".quick" if q else ""))
     if args.md_only:
         with open(stem + ".json") as f:
-            write_md(json.load(f), stem + ".md")
+            out = json.load(f)
+        if args.previous:
+            out["previous_run"] = previous_run(args.previous)
+            with open(stem + ".json", "w") as f:
+                json.dump(cal._clean_json(out), f, indent=1)
+        write_md(out, stem + ".md")
         return
     os.makedirs(RESULTS, exist_ok=True)
     T0 = time.time()
@@ -1645,6 +1660,8 @@ def main(argv=None):
         with open(stem + ".json") as f:
             prev = json.load(f)
     out = dict(prev)
+    if args.previous:
+        out["previous_run"] = previous_run(args.previous)
     timing = dict(prev.get("meta", {}).get("section_seconds", {}))
     fns = dict(q1=q1, q2=q2, q3=q3, q4a=q4a, q4b=q4b, q4c=q4c, q4d=q4d, q4e=q4e, q5=q5, q6=q6)
     for s in secs:
@@ -1744,8 +1761,8 @@ def md_q1(out, s):
         "Each row is `n_sets` independent random target sets of `n_targets` pre-specified tuples "
         "(drawn uniformly, kept if valid and identifiable — an ancillary property of the table, "
         "not its score), each tested against its own twins with `twin_background` defaults "
-        "(n_twins = 8, max_shift 200, maf_tol 0.1 absolute, exclusion 1, exclude_targets True) "
-        "except where stated. Cells give **mean / sd / number of one-sided 5 % rejections "
+        "(n_twins = 8, max_shift max(200, 2 × span), maf_tol 0.1 absolute, exclusion 1, "
+        "exclude_targets 'auto', widen 'auto', pool in rounds) except where stated. Cells give **mean / sd / number of one-sided 5 % rejections "
         "[binomial 95 % range]**; ✗ marks a gate failure (|mean| ≤ 0.2, sd 0.85–1.15, rejections "
         "inside the binomial range). Rank χ² tests the uniformity of each target's rank among 8 "
         "twins (targets with 8 twins, pooled over all sets; very many targets, so it detects small "
@@ -1832,14 +1849,14 @@ def md_q2(out, s):
         "local null (`local_null=True`); `twins` = χ²₁ at g2 / λq95 of the pooled twins of the "
         "index hits (`rescaled_log10_p`, library defaults: n_twins 8, `selected=True`); "
         "`twins deep` = the same with a deep replacement pool (first 8 identifiable of "
-        f"{out['meta']['deep_pool']} drawn; see Bug 1); `F` = per-hit F(1, n) test against its own "
+        f"{out['meta']['deep_pool']} drawn, a cross-check of the library pool); `F` = per-hit F(1, n) test against its own "
         "twins. Rows with strata are a separate stratified scan (`strata=`), whose index hits are "
         "rescaled by stratified twins (`strata=` passed to the twins). Yeast cannot be stratified "
         "by tetrad (strata of ≤ 4 samples; validation/results/yeast.md), so the remedy row there "
         "is one segregant per true tetrad. Human pooled = all 2,590 founders, chr21 × chr22, "
         "super-population strata; alignments = cleaned alignments (core columns, near-complete "
         "rows; validation/msa_phylo.py) with clade strata from identity clusters at 0.4 "
-        "(twins: max_shift = L, widen=True, because the alignments are short).\n")
+        "(twins: max_shift = L and widen=True, set explicitly as in the first run).\n")
     rows = []
     for r in R:
         t = r["twins"]
@@ -1891,8 +1908,8 @@ def md_q3(out, s):
                  f"{n}: tuner.ld_decay length {v['decay_length']} loci (reached {v['reached']}), "
                  f"mean r² < 0.1 from lag {v.get('lag_r2_below_0.1')}, < 0.05 from lag "
                  f"{v.get('lag_r2_below_0.05')}" for n, v in ld.items()) + ". Twins are drawn for "
-             "the clumped Bonferroni index hits with a deep pool (the default pool leaves most "
-             "window hits with 0–4 twins; its counts are in the `default` columns). Survivors: "
+             "the clumped Bonferroni index hits with a deep pool and with the library defaults "
+             "(`default` columns). Survivors: "
              "`rescaled` = Bonferroni after dividing g2 by the pooled twin λq95; `F` = per-hit "
              "F(1, n) test against its own twins, Bonferroni over n_evaluated.\n")
     rows = []
@@ -1952,8 +1969,8 @@ def md_q4a(out, s):
         "3 loci apart across targets) receive a planted k-way XOR (`synth.plant_xor`, "
         "eps_mode='added', on_infeasible='clip', parity drawn at random) that moves each "
         "table by D (eps = D·2^k/M; D = 0 is the unplanted control on the same targets). "
-        "Twins: deep pool, first n of each target (the library's nested twins, without its "
-        "pool shortfall); `library n=8` is the plain library call. Curves are means over "
+        "Twins: deep pool, first n of each target (the library's nested twins); `library n=8` "
+        "is the plain library call. Curves are means over "
         f"{out['meta']['reps_power']} replicates (independent target sets). The synthetic "
         "reference (docs/STATISTICS.md) is z_paired 8.33 → 10.66 from 1 to 8 twins, i.e. "
         "1.28×; the ceiling for a pure-noise target with an exchangeable, uncorrelated "
@@ -2190,6 +2207,11 @@ def md_q5(out, s):
              f_(d["z_paired"]), f_(d["z_rank"])] for d in Q["dense"]]
     s.append(table(["design", "targets", "valid loci covered by targets", "exclude_targets",
                     "twins found", "short", "no twin", "z_paired", "z_rank"], rows))
+    au = [d for d in Q["dense"] if d["exclude_targets"] == "auto"]
+    if au:
+        s.append("\n`exclude_targets='auto'` resolved to " + ", ".join(
+            f"{f_(d.get('exclude_targets_used'))} ({d['design']}, {f_(d['n_targets'])} targets, "
+            f"{pc(d['frac_loci_covered'])} of loci)" for d in au) + ".\n")
     s.append("\nSELEX background, 200 window targets on a " + "40-position read: " + "; ".join(
         f"exclude_targets={x['exclude_targets']}: {f_(x['mean_twins_found'])} twins found, "
         f"{pc(x['frac_no_twin'])} with none" for x in Q["selex"]) + ".\n")
@@ -2206,18 +2228,185 @@ def md_q6(out, s):
     s.append("\n## Q6. The selection-bias guard on real scan hits\n")
     s.append("Top 200 hits of a k = 3, W = 30 window scan of EUR founders, passed to the twins "
              "in five ways.\n")
-    rows = [[r["call"], f_(r["warned"]), f_(r["p_values_withheld"]), f_(r["z_paired"]),
-             f_(r["z_rank"]), "None" if r["p_paired"] is None else f_(r["p_paired"], 3),
+    rows = [[r["call"], f_(r["warned"]), f_(r.get("warned_targets")), f_(r["p_values_withheld"]),
+             f_(r["z_paired"]), f_(r["z_rank"]),
+             "None" if r["p_paired"] is None else f_(r["p_paired"], 3),
              f_(r["pooled_lambda_median"]), f_(r["pooled_lambda_q95"])] for r in R]
-    s.append(table(["call", "TwinSelectionWarning", "aggregate p withheld", "z_paired", "z_rank",
-                    "p_paired", "pooled λ median", "pooled λq95"], rows))
+    s.append(table(["call", "TwinSelectionWarning", "TwinTargetsWarning", "aggregate p withheld",
+                    "z_paired", "z_rank", "p_paired", "pooled λ median", "pooled λq95"], rows))
     arr = [r for r in R if r["call"].endswith("[plain array]")]
+    txt = ""
+    if arr:
+        a = arr[0]
+        txt = (f"When the hit columns are passed as a plain array (`selected=None` treats arrays "
+               f"as pre-specified) the selection guard does not fire and z_paired = "
+               f"{f_(a['z_paired'])} comes with p = {f_(a['p_paired'], 3)}; since M7.6b that call "
+               + ("emits a `TwinTargetsWarning` (`params['targets_prespecified'] = "
+                  f"{a.get('targets_prespecified')!r}`)" if a.get("warned_targets") else
+                  "should emit a `TwinTargetsWarning`, **but none was recorded here**")
+               + ". It remains the easiest way to misuse the aggregate test.")
     s.append("\nThe guard fires for every hit object (Hits, ScanResult, `hits.twins`) and for "
-             "`selected=True`. " + (f"It does **not** fire when the hit columns are passed as a "
-                                    f"plain array (`selected=None` treats arrays as pre-specified): "
-                                    f"there z_paired = {f_(arr[0]['z_paired'])} comes with p = "
-                                    f"{f_(arr[0]['p_paired'], 3)}. That is documented behaviour, "
-                                    "but it is the easiest way to misuse the aggregate test." if arr else "") + "\n")
+             "`selected=True`. " + txt + "\n")
+
+
+def key_numbers(out):
+    """Headline numbers of a run, for comparing runs made with different library defaults."""
+    kn = {}
+    q1 = out.get("q1") or []
+    gated = [r for r in q1 if r.get("gated")]
+    kn["q1_gate_counts"] = {k: sum(1 for r in gated if r[k].get("gate"))
+                            for k in ("z_paired", "z_perm", "z_rank")}
+    kn["q1_n_gated"] = len(gated)
+    kn["q1_rows"] = [dict(regime=r["regime"], k=r["k"], variant=r.get("variant"),
+                          gated=r.get("gated"), twins_found=r.get("mean_twins_found"),
+                          z_rank=r["z_rank"].get("mean"), z_rank_sd=r["z_rank"].get("sd"),
+                          z_rank_rej=r["z_rank"].get("rej05"),
+                          z_rank_gate=r["z_rank"].get("gate"),
+                          z_perm_gate=r["z_perm"].get("gate"),
+                          z_paired_gate=r["z_paired"].get("gate")) for r in q1]
+    agg = {}
+    for r in out.get("q4a") or []:
+        agg.setdefault((r["regime"], r["D"]), []).append(r)
+    q4 = []
+    for (reg, D), rs in agg.items():
+        def m(stat, n):
+            return _mean([x["curve"][str(n)][stat] for x in rs])
+        zr1, zr8, zp1, zp8 = m("z_rank", 1), m("z_rank", 8), m("z_paired", 1), m("z_paired", 8)
+        q4.append(dict(regime=reg, D=D, z_rank_1=zr1, z_rank_8=zr8, z_paired_1=zp1, z_paired_8=zp8,
+                       gain_rank=zr8 / zr1 if D > 0 and zr1 and zr1 >= 1 else None,
+                       gain_paired=zp8 / zp1 if D > 0 and zp1 and zp1 >= 1 else None,
+                       library_n8_z_rank=_mean([x["library_n8"].get("z_rank") for x in rs]),
+                       library_n8_twins_found=_mean([x["library_n8"]["mean_twins_found"]
+                                                     for x in rs])))
+    kn["q4a"] = q4
+    kn["q2"] = [dict(regime=r["regime"], k=r["k"], strata=r["strata"], n_index=r["n_index"],
+                     survive_default=(r["twins"].get("default") or {}).get("n_survive_rescaled"),
+                     found_default=(r["twins"].get("default") or {}).get("mean_twins_found"),
+                     survive_deep=(r["twins"].get("deep") or {}).get("n_survive_rescaled"),
+                     lambda_q95_default=(r["twins"].get("default") or {}).get("lambda_q95"))
+                for r in out.get("q2") or []]
+    kn["q3"] = [dict(source=r["source"], k=r["k"], config=r["config"], n_index=r.get("n_index"),
+                     survive_default=(r.get("default") or {}).get("n_survive_rescaled"),
+                     found_default=(r.get("default") or {}).get("mean_twins_found"),
+                     survive_deep=(r.get("deep") or {}).get("n_survive_rescaled"))
+                for r in (out.get("q3") or {}).get("records", [])]
+    q5 = out.get("q5") or {}
+    kn["q5_pool"] = q5.get("pool")
+    kn["q5_dense"] = [dict(design=d["design"], n_targets=d["n_targets"],
+                           exclude_targets=d["exclude_targets"],
+                           twins_found=d["mean_twins_found"], frac_no_twin=d["frac_no_twin"])
+                      for d in q5.get("dense", [])]
+    kn["q4d"] = [dict(family=r["family"], targets=r["targets"], strata=r.get("strata"),
+                      z_rank=r.get("z_rank"), twins_found=r.get("mean_twins_found"))
+                 for r in out.get("q4d") or []]
+    return kn
+
+
+def previous_run(path):
+    with open(path) as f:
+        old = json.load(f)
+    m = old.get("meta", {})
+    return dict(path=os.path.relpath(path, REPO) if path.startswith(REPO) else os.path.basename(path),
+                git_head=(m.get("provenance") or {}).get("git_head"), quick=m.get("quick"),
+                key_numbers=key_numbers(old))
+
+
+def md_changes(out, s):
+    P = out.get("previous_run")
+    if not P:
+        return
+    old, new = P["key_numbers"], key_numbers(out)
+    s.append("\n## Changes since the pre-M7.6b run\n")
+    s.append(f"The previous run (git {str(P.get('git_head'))[:9]}, library defaults before M7.6b: "
+             "fixed replacement pool of n_twins + n_twins // 2 + 2 shifts, `max_shift` 200, "
+             "`min_shift` span + 1, `exclude_targets` True, `widen` False, `z_paired` primary) "
+             "is compared with this one (M7.6b defaults: pool drawn in rounds, `max_shift` "
+             "max(200, 2 × span) capped at L − 1, short-sequence `min_shift` fallback, "
+             "`exclude_targets` and `widen` 'auto', `z_rank` primary). The script's own "
+             "settings are unchanged; rows that set a parameter explicitly are affected only "
+             "through the parameters left at their defaults. Old numbers are read from "
+             "`previous_run.key_numbers` in the JSON.\n")
+    # Q1
+    og, ng = old["q1_gate_counts"], new["q1_gate_counts"]
+    s.append(f"\n**Q1 gate counts** (gated rows {old['q1_n_gated']} → {new['q1_n_gated']}): "
+             f"z_rank {og['z_rank']} → {ng['z_rank']}, z_perm {og['z_perm']} → {ng['z_perm']}, "
+             f"z_paired {og['z_paired']} → {ng['z_paired']}.\n\n")
+    ob = {(r["regime"], r["k"], r["variant"]): r for r in old["q1_rows"]}
+    rows = []
+    for r in new["q1_rows"]:
+        o = ob.get((r["regime"], r["k"], r["variant"]), {})
+        rows.append([r["regime"], r["k"], r["variant"], "yes" if r["gated"] else "extra",
+                     f"{f_(o.get('twins_found'))} → {f_(r['twins_found'])}",
+                     f"{f_(o.get('z_rank'))} / {f_(o.get('z_rank_sd'))} / {o.get('z_rank_rej', 'n/a')}"
+                     f" {'' if o.get('z_rank_gate') else '✗'}",
+                     f"{f_(r['z_rank'])} / {f_(r['z_rank_sd'])} / {r['z_rank_rej']}"
+                     f" {'' if r['z_rank_gate'] else '✗'}",
+                     f"{'✓' if o.get('z_perm_gate') else '✗'} → {'✓' if r['z_perm_gate'] else '✗'}",
+                     f"{'✓' if o.get('z_paired_gate') else '✗'} → {'✓' if r['z_paired_gate'] else '✗'}"])
+    s.append(table(["regime", "k", "variant", "gated", "twins found (old → new)",
+                    "z_rank mean / sd / rej. (old)", "z_rank (new)", "z_perm gate", "z_paired gate"],
+                   rows))
+    # Q4a
+    oq = {(r["regime"], r["D"]): r for r in old["q4a"]}
+    rows = []
+    for r in new["q4a"]:
+        o = oq.get((r["regime"], r["D"]), {})
+        rows.append([r["regime"], r["D"], f"{f_(o.get('gain_rank'))} → {f_(r['gain_rank'])}",
+                     f"{f_(o.get('gain_paired'))} → {f_(r['gain_paired'])}",
+                     f"{f_(o.get('z_rank_8'))} → {f_(r['z_rank_8'])}",
+                     f"{f_(o.get('library_n8_twins_found'))} → {f_(r['library_n8_twins_found'])}",
+                     f"{f_(o.get('library_n8_z_rank'))} → {f_(r['library_n8_z_rank'])}"])
+    s.append("\n**Q4a n_twins curve** (first n of a deep draw, so the curve itself does not "
+             "depend on the library pool; `library n = 8` is the plain library call):\n\n")
+    s.append(table(["regime", "D", "z_rank gain 1 → 8", "z_paired gain 1 → 8", "z_rank at n = 8",
+                    "library n = 8: twins found", "library n = 8: z_rank"], rows))
+    # Q2
+    o2 = {(r["regime"], r["k"], r["strata"]): r for r in old["q2"]}
+    rows = []
+    for r in new["q2"]:
+        o = o2.get((r["regime"], r["k"], r["strata"]), {})
+        rows.append([r["regime"], r["k"], r["strata"], f"{f_(o.get('n_index'))} → {f_(r['n_index'])}",
+                     f"{f_(o.get('found_default'))} → {f_(r['found_default'])}",
+                     f"{f_(o.get('survive_default'))} → {f_(r['survive_default'])}",
+                     f"{f_(o.get('survive_deep'))} → {f_(r['survive_deep'])}"])
+    s.append("\n**Q2 index hits surviving twin rescaling** (library defaults vs the deep pool):\n\n")
+    s.append(table(["regime", "k", "strata", "index hits", "twins found (library)",
+                    "survivors (library)", "survivors (deep pool)"], rows))
+    # Q3
+    o3 = {(r["source"], r["k"], r["config"]): r for r in old["q3"]}
+    rows = []
+    for r in new["q3"]:
+        o = o3.get((r["source"], r["k"], r["config"]), {})
+        rows.append([r["source"], r["k"], r["config"], f_(r["n_index"]),
+                     f"{f_(o.get('found_default'))} → {f_(r['found_default'])}",
+                     f"{f_(o.get('survive_default'))} → {f_(r['survive_default'])}",
+                     f"{f_(o.get('survive_deep'))} → {f_(r['survive_deep'])}"])
+    s.append("\n**Q3 window hits inside LD**:\n\n")
+    s.append(table(["data", "k", "twin config", "index hits", "twins found (library)",
+                    "survivors (library)", "survivors (deep pool)"], rows))
+    # Q5 pool
+    op = {x["config"]: x for x in old.get("q5_pool") or []}
+    s.append("\n**Q5 replacement pool** (EUR founders, k = 4, 2+2 cross-chromosome, 200 "
+             "targets): " + "; ".join(
+                 f"{x['config']}: {f_(op.get(x['config'], {}).get('mean_twins_found'))} → "
+                 f"{f_(x['mean_twins_found'])} twins found, "
+                 f"{pc(op.get(x['config'], {}).get('frac_short'))} → {pc(x['frac_short'])} short"
+                 for x in new.get("q5_pool") or []) + ".\n")
+    od = {(x["design"], x["n_targets"], str(x["exclude_targets"])): x for x in old["q5_dense"]}
+    rows = [[x["design"], f_(x["n_targets"]), str(x["exclude_targets"]),
+             f"{f_(od.get((x['design'], x['n_targets'], str(x['exclude_targets'])), {}).get('twins_found'))}"
+             f" → {f_(x['twins_found'])}"] for x in new["q5_dense"]]
+    s.append("\n**Q5 dense target sets**:\n\n")
+    s.append(table(["design", "targets", "exclude_targets", "twins found (old → new)"], rows))
+    o4 = {(r["family"], r["targets"], r["strata"]): r for r in old["q4d"]}
+    rows = [[r["family"], r["targets"], r["strata"],
+             f"{f_(o4.get((r['family'], r['targets'], r['strata']), {}).get('twins_found'))} → "
+             f"{f_(r['twins_found'])}",
+             f"{f_(o4.get((r['family'], r['targets'], r['strata']), {}).get('z_rank'))} → "
+             f"{f_(r['z_rank'])}"] for r in new["q4d"]]
+    s.append("\n**Q4d contact targets** (explicit max_shift 50, exclude_targets False; "
+             "affected by the pool rounds and `widen='auto'` at k = 3):\n\n")
+    s.append(table(["family", "targets", "strata", "twins found", "z_rank"], rows))
 
 
 def write_md(out, path):
@@ -2234,15 +2423,19 @@ def write_md(out, path):
              "the targets' mid-ranks among their twins (generalised sign test). The aggregate "
              "tests are valid only for targets chosen independently of the statistic on the "
              "data tested.\n")
-    s.append("\n**Bugs and repros.** (1) The replacement pool for unidentifiable twins is fixed "
-             "at n_twins + n_twins // 2 + 2 candidate shifts (14 for 8 twins), so where most "
-             "nearby tuples are unidentifiable (k = 4 under LD, window hits, alignments) targets "
-             "get 0–3 twins although many eligible identifiable shifts exist: "
-             "`validation/repro/repro_twin_pool_shortfall.py`, fix proposed there (draw the pool "
-             "in rounds until n_twins identifiable twins or the eligible shifts are exhausted; "
-             "key order and nestedness unchanged). This script works around it with a deep pool "
-             f"(n_twins = {m['deep_pool']}, first 8 identifiable kept) where stated.\n")
-    for fn in (md_q1, md_q2, md_q3, md_q4a, md_q4b, md_q4c, md_q4d, md_q4e, md_q5, md_q6):
+    s.append("\n**Library defaults (M7.6b).** This run uses the twins defaults applied after the "
+             "first M7.6 run: replacement pool drawn in rounds until n_twins identifiable twins "
+             "are found or the eligible shifts run out (Bug 1 of the first run: a fixed pool of "
+             "n_twins + n_twins // 2 + 2 shifts left targets with 0–3 twins, "
+             "`validation/repro/repro_twin_pool_shortfall.py`); `widen='auto'` (widening levels "
+             "at k ≥ 3); `exclude_targets='auto'` (exclude target loci only when targets cover "
+             "< 10 % of the valid loci); `max_shift` max(200, 2 × span) capped at L − 1; "
+             "`min_shift` span + 1 with a per-target fallback on short sequences; `z_rank` "
+             "primary. The `deep` columns (n_twins = "
+             f"{m['deep_pool']}, first 8 identifiable kept) are kept as a cross-check of the "
+             "library's pool. What changed relative to the first run is in the section 'Changes since the pre-M7.6b run'.\n")
+    for fn in (md_q1, md_q2, md_q3, md_q4a, md_q4b, md_q4c, md_q4d, md_q4e, md_q5, md_q6,
+               md_changes):
         try:
             fn(out, s)
         except Exception as e:  # keep the rest of the write-up
@@ -2270,7 +2463,7 @@ def conclusions(out):
             ok = [k for k in ("z_paired", "z_perm", "z_rank") if all(r[k].get("gate") for r in rs)]
             s.append(f"- {reg} (k = {', '.join(str(r['k']) + ('' if r.get('variant') == 'default' else ' ' + r['variant']) for r in rs)}): "
                      f"{', '.join(ok) if ok else 'none'} pass at every order.\n")
-    s.append("\n**What restores calibration (Q2–Q3), stated per regime from the tables above**: "
+    s.append("\n**What restores calibration (Q2–Q3), stated per regime; numbers quoted from the full run, validation/results/twins.md**: "
              "pooled ancestries — sample strata (super-population) remove the cross-chromosome "
              "index hits (thousands → at most 1 per order); twins remove them only at k = 2, by a "
              "huge pooled λ that would remove any real signal too, and leave nearly all at "
@@ -2278,27 +2471,38 @@ def conclusions(out):
              "tetrads; one segregant per tetrad is the remedy (it removes most of the few hits; "
              "twins on all segregants also cut them, but only because their pooled λ absorbs the "
              "sibling inflation). Cleaned alignments — clade strata cut the Bonferroni hits but "
-             "few index hits; twins on short alignments find few frequency-matched twins "
-             "(shortfall, k = 3) and their pooled λ is unstable; both together still leave a "
-             "residue of index hits — neither fully. Dense windows inside LD — neither: twins "
-             "leave hundreds of survivors on the neutral coalescent (Q3).\n")
-    s.append("\n**Recommended defaults** (from Q1, Q5 and the shortfall counts): (1) report "
-             "`z_rank` (or `z_perm`) as the primary aggregate statistic — z_paired is "
-             "pulled down by the right skew of g2 contrasts and rejects too rarely; (2) "
-             "`exclude_targets` should not exclude target loci when targets cover a large share "
-             "of the loci (default True leaves most dense targets without twins; Q5 dense "
-             "table): make it 'auto' (exclude only if the targets cover < ~10 % of valid loci) "
-             "or default False for pre-specified sets; (3) fix the replacement pool (Bug 1) — "
-             "after that, widen=True is a reasonable default for k ≥ 3; (4) keep maf_tol 0.1 "
-             "absolute (tighter tolerances leave many targets short without improving "
-             "calibration of the cross-chromosome designs); (5) max_shift must exceed the "
-             "target span (min_shift defaults to span + 1; max_shift 20 with W = 30 windows "
-             "leaves almost every hit without twins, Q3) — default max(200, 2 × span); (6) for split / cross-"
-             "chromosome targets use block_shift='independent' with invalid padding between "
-             "chromosomes, or twins cross chromosome boundaries.\n")
+             "few index hits. With the M7.6b pool, twins on the short alignments now find all 8 "
+             "twins (the first run found 0.1-1.5 at k = 3) and remove most index hits (0-8 "
+             "survivors per family and order without strata, 0-12 with clade strata; the first "
+             "run left up to 72); a residue remains in most families - neither fully. Dense "
+             "windows inside LD - neither: with twins now found for every hit, about 375-440 of "
+             "2,075 real EUR k = 3 window hits and 65-100 of 1,461 neutral-coalescent hits "
+             "survive (Q3).\n")
+    s.append("\n**Changed by the M7.6b defaults (Q1; full run).** The default pool now finds twins at "
+             "k = 4 (EUR 1.12 -> 7.99 found), and the EUR k = 4 default row fails the gates for "
+             "all three statistics (z_rank mean +0.25, 40 rejections at 5 % in 500 sets, binomial range 16-35), while the deep-pool row on the "
+             "same targets passes (mean +0.03, 25). So the twins the default call now finds at "
+             "k = 4 under LD do not behave like the first 8 of a deep draw (n_twins = 64); "
+             "this run does not isolate which default (pool rounds or widen='auto') causes "
+             "it, and the deep pool is the safer setting there. yeast_all "
+             "k = 4 z_rank also fails on rejections (37 in 500; z_perm passes), ATF7 k = 2 "
+             "z_rank now passes. z_rank remains the statistic that passes most often "
+             "(17 of 20 gated rows; 18 in the first run).\n")
+    s.append("\n**Defaults (applied in M7.6b; this run uses them).** The first run's "
+             "recommendations are now the library defaults: (1) `z_rank` is the primary "
+             "aggregate statistic (z_paired is pulled down by the right skew of g2 contrasts "
+             "and rejects too rarely); (2) `exclude_targets='auto'` excludes target loci only "
+             "when the targets cover < 10 % of valid loci; (3) the replacement pool is drawn in "
+             "rounds until n_twins are found or the candidates run out, and `widen='auto'` "
+             "turns widening on at k >= 3; (4) maf_tol stays 0.1 absolute; (5) `max_shift` "
+             "defaults to max(200, 2 x span), capped at L - 1, and `min_shift` falls back on "
+             "short sequences; (6) for split / cross-chromosome targets use "
+             "block_shift='independent' with invalid padding between chromosomes, or twins "
+             "cross chromosome boundaries. The section 'Changes since the pre-M7.6b run' shows "
+             "what this did to each table.\n")
     s.append("\n**Not done, and why.** Complete-case counting on the raw alignments with twins: "
-             "twins with strata on a complete-case dataset raise NotImplementedError (open item "
-             "of §16.14), and the cleaned alignments already carry the phylogenetic question. "
+             "twins with strata on complete-case data now run (§16.14a) but were not added "
+             "here, because the cleaned alignments already carry the phylogenetic question. "
              "The SELEX motif design (Q4c) ran but is not informative (reasons in Q4c). Strata "
              "for yeast tetrads: not expressible (validation/results/yeast.md). GPU: not used "
              "(--device cuda moves only the plain scans; every number here is from the CPU).\n")

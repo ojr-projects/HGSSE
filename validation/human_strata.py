@@ -288,7 +288,7 @@ def run_subset(subset, data, lab, masks, mage_super, cross, win, args, log, reco
     f = X.mean(0)
     maf_min = float(np.min(np.minimum(f, 1 - f)))
     # near-duplicate haplotypes: offspring carry copies of parental haplotypes (trios)
-    dup_all = cal._dup_fraction(ds, n_cols=ds.L)
+    dup_all = cal._dup_fraction(ds)  # exact over all columns (M7.4b signature)
     labs = build_labelings(subset, X, lab, mask, mage_super, args.seed, log)
     pca_info = labs.pop("_pca", None)
     names = [n for n in labelings_for(subset, args.quick) if n in labs]

@@ -1,0 +1,1193 @@
+#!/usr/bin/env python
+"""M7.7: run the validation scripts and build the cross-regime summary.
+
+Run from the repository root:
+
+    .venv/bin/python validation/run_all.py --summary-only            # rebuild SUMMARY.md from JSON
+    .venv/bin/python validation/run_all.py --quick                   # every script, quick mode
+    .venv/bin/python validation/run_all.py --only twins --device cpu # one script, full mode
+    .venv/bin/python validation/run_all.py --quick --outdir /tmp/x --compare
+        # smoke test: quick runs whose outputs are moved to /tmp/x (the committed
+        # results/*.quick.* files are restored afterwards) and compared with the committed
+        # quick JSON, ignoring timing / provenance / device keys
+
+Every script is run as a subprocess with its own command line (`--quick`, `--device` when
+the script accepts that device; otherwise the script's default device is used and the run
+log says so). The run log (exit code, wall time, result files, device passed) is written to
+`<log dir>/run_all[.quick].json`.
+
+`SUMMARY.md` is generated from the full-run JSON files in validation/results/ (never from
+hand-typed numbers): one cross-regime table, one paragraph per regime, and a "what the engine
+can and cannot claim" section. Each number is followed in the per-regime source list by the
+JSON file and the record filter / key it was read from. The scripts' statistics are not
+changed by this runner.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(HERE)
+RESULTS = os.path.join(HERE, "results")
+
+# (name, regime label, data kind). Order = order of the summary table.
+SCRIPTS = [
+    ("human_ld", "Human LD + population structure", "1000 Genomes phased haplotypes, chr21 + chr22"),
+    ("human_strata", "Human structure: sample strata", "1000 Genomes haplotypes with pedigree labels"),
+    ("coalescent", "Neutral coalescent haplotypes", "msprime / stdpopsim simulation (zero epistasis)"),
+    ("yeast", "Relatedness (tetrads)", "yeast BYxRM segregant genotypes"),
+    ("hgdp_missing", "Genotype missingness", "HGDP chr21 carrier genotypes with ./. calls"),
+    ("hgdp_batch", "Technical batch + structure", "HGDP chr21 carrier genotypes, 54 populations"),
+    ("msa", "Gapped protein MSAs", "HHblits a3m alignments, 4 fold-switching families"),
+    ("msa_phylo", "Phylogeny (alignments)", "cleaned MSAs + IQ-TREE AliSim phylogeny nulls"),
+    ("hivdb", "Clinical co-selection (HIV)", "Stanford HIVdb PI / NRTI / NNRTI isolates"),
+    ("selex", "Selected libraries (SELEX)", "HT-SELEX reads, selected and background"),
+    ("selex_replicates", "SELEX replication", "HT-SELEX cycles and independent libraries"),
+    ("epistasis", "Combinatorial libraries", "CH65, eqFP611, Tetrahymena complete libraries"),
+    ("gb1", "Deep mutational scan (GB1)", "GB1 4-site 20^4 library with counts and fitness"),
+    ("twins", "Matched local background (k-twins)", "1000G / yeast / SELEX / MSA / HGDP"),
+]
+NAMES = [s[0] for s in SCRIPTS]
+
+# Keys ignored when comparing a fresh quick JSON with the committed one.
+IGNORE_KEY = re.compile(
+    r"(^|_)(seconds|secs|time|timing|elapsed|provenance|git_head|git|engine_tree_dirty|"
+    r"argv|threads|hgsse_version|numpy|device|device_requested|device_reason|"
+    r"stream_seconds|load_seconds|total_seconds|scan_seconds|engine_seconds|"
+    r"filter_seconds|section_seconds|sum_section_seconds|"
+    r"total_seconds_this_invocation)$")
+
+
+# =======================================================================================
+# Running
+# =======================================================================================
+def python_exe():
+    for p in (os.path.join(REPO, ".venv", "bin", "python"),):
+        if os.path.exists(p):
+            return p
+    try:
+        common = subprocess.run(["git", "-C", REPO, "rev-parse", "--path-format=absolute",
+                                 "--git-common-dir"], capture_output=True, text=True,
+                                check=True).stdout.strip()
+        p = os.path.join(os.path.dirname(common), ".venv", "bin", "python")
+        if os.path.exists(p):
+            return p
+    except Exception:
+        pass
+    return sys.executable
+
+
+def device_choices(py, name):
+    """The --device choices a script accepts, read from its --help (empty: no --device)."""
+    out = subprocess.run([py, os.path.join(HERE, name + ".py"), "--help"], capture_output=True,
+                         text=True, cwd=REPO).stdout
+    m = re.search(r"--device\s+\{([^}]*)\}", out)
+    return m.group(1).split(",") if m else []
+
+
+def result_paths(name, quick):
+    stem = os.path.join(RESULTS, name + (".quick" if quick else ""))
+    return stem + ".json", stem + ".md"
+
+
+def run_one(py, name, quick, device, outdir, log_dir, extra):
+    choices = device_choices(py, name)
+    cmd = [py, os.path.join(HERE, name + ".py")]
+    if quick:
+        cmd.append("--quick")
+    dev_used = "script default"
+    if device and choices:
+        if device in choices:
+            cmd += ["--device", device]
+            dev_used = device
+        elif device == "auto":
+            dev_used = f"script default (accepts {'/'.join(choices)}, not auto)"
+        else:
+            dev_used = f"script default ({device} not accepted)"
+    elif device:
+        dev_used = "script has no --device option"
+    cmd += extra
+    paths = result_paths(name, quick)
+    backup = {}
+    if outdir:
+        for p in paths:
+            if os.path.exists(p):
+                b = p + ".run_all_backup"
+                shutil.copy2(p, b)
+                backup[p] = b
+    log_path = os.path.join(log_dir, f"{name}{'.quick' if quick else ''}.log")
+    t0 = time.time()
+    with open(log_path, "w") as lf:
+        proc = subprocess.run(cmd, cwd=REPO, stdout=lf, stderr=subprocess.STDOUT)
+    wall = time.time() - t0
+    produced = []
+    for p in paths:
+        if os.path.exists(p) and os.path.getmtime(p) >= t0 - 1:
+            if outdir:
+                dst = os.path.join(outdir, os.path.basename(p))
+                shutil.copy2(p, dst)
+                produced.append(dst)
+            else:
+                produced.append(os.path.relpath(p, REPO))
+    for p, b in backup.items():  # restore the committed files
+        shutil.move(b, p)
+    rec = dict(script=f"validation/{name}.py", command=" ".join(cmd[1:]), exit_code=proc.returncode,
+               wall_seconds=round(wall, 1), device_passed=dev_used, device_choices=choices,
+               result_files=produced, log=log_path)
+    print(f"[run_all] {name:18s} exit {proc.returncode} {wall:8.1f} s  device: {dev_used}  "
+          f"-> {', '.join(produced) or 'no result file'}", flush=True)
+    return rec
+
+
+def _num_close(a, b, rtol=1e-6, atol=1e-9):
+    if isinstance(a, bool) or isinstance(b, bool):
+        return a == b
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        if isinstance(a, float) and isinstance(b, float) and math.isnan(a) and math.isnan(b):
+            return True
+        return abs(a - b) <= atol + rtol * max(abs(a), abs(b))
+    return a == b
+
+
+def json_diff(a, b, path="", out=None, limit=200):
+    """Leaf differences between two JSON trees, ignoring timing / provenance / device keys."""
+    if out is None:
+        out = []
+    if len(out) >= limit:
+        return out
+    if isinstance(a, dict) and isinstance(b, dict):
+        for k in sorted(set(a) | set(b)):
+            if IGNORE_KEY.search(str(k)):
+                continue
+            if k not in a or k not in b:
+                out.append(f"{path}/{k}: {'missing in new' if k not in b else 'new key'}")
+                continue
+            json_diff(a[k], b[k], f"{path}/{k}", out, limit)
+    elif isinstance(a, list) and isinstance(b, list):
+        if len(a) != len(b):
+            out.append(f"{path}: list length {len(a)} -> {len(b)}")
+        for i, (x, y) in enumerate(zip(a, b)):
+            json_diff(x, y, f"{path}[{i}]", out, limit)
+    else:
+        if not _num_close(a, b):
+            sa, sb = json.dumps(a)[:60], json.dumps(b)[:60]
+            out.append(f"{path}: {sa} -> {sb}")
+    return out
+
+
+def compare_with_committed(rec, name, quick):
+    new = [p for p in rec["result_files"] if p.endswith(".json")]
+    old = result_paths(name, quick)[0]
+    if not new or not os.path.exists(old):
+        rec["compare"] = "not compared (no new JSON or no committed JSON)"
+        return
+    new_p = new[0] if os.path.isabs(new[0]) else os.path.join(REPO, new[0])
+    try:
+        committed = json.loads(subprocess.run(
+            ["git", "-C", REPO, "show", "HEAD:" + os.path.relpath(old, REPO)],
+            capture_output=True, text=True, check=True).stdout)
+    except Exception:
+        with open(old) as f:
+            committed = json.load(f)
+    with open(new_p) as f:
+        fresh = json.load(f)
+    d = json_diff(committed, fresh)
+    rec["compare"] = dict(n_differences=len(d), first=d[:25],
+                          truncated=len(d) >= 200)
+
+
+# =======================================================================================
+# Summary: helpers
+# =======================================================================================
+def load(name, quick=False):
+    p = result_paths(name, quick)[0]
+    if not os.path.exists(p):
+        return None
+    with open(p) as f:
+        return json.load(f)
+
+
+class Src:
+    """Collects '<file>: <selector> -> <keys>' lines for one regime."""
+
+    def __init__(self, fname):
+        self.fname = fname
+        self.lines = []
+
+    def add(self, what, selector, keys):
+        self.lines.append(f"{what}: `{self.fname}` {selector} → `{keys}`")
+
+
+def sel(recs, **flt):
+    """Records matching every filter (callable or value)."""
+    out = []
+    for r in recs:
+        ok = True
+        for k, v in flt.items():
+            rv = r.get(k)
+            if callable(v):
+                if not v(rv):
+                    ok = False
+                    break
+            elif rv != v:
+                ok = False
+                break
+        if ok:
+            out.append(r)
+    return out
+
+
+def one(recs, **flt):
+    m = sel(recs, **flt)
+    if len(m) != 1:
+        raise LookupError(f"{len(m)} records match {flt}")
+    return m[0]
+
+
+def fstr(flt):
+    return "records[" + ", ".join(f"{k}={v!r}" for k, v in flt.items() if not callable(v)) + "]"
+
+
+def g(x, nd=3):
+    """Number with nd significant figures (ints with thousands separators)."""
+    if x is None:
+        return "n/a"
+    if isinstance(x, bool):
+        return "yes" if x else "no"
+    if isinstance(x, int):
+        return f"{x:,}"
+    if isinstance(x, float):
+        if not math.isfinite(x):
+            return "n/a"
+        if x == 0:
+            return "0"
+        if abs(x) >= 10 ** nd:
+            return f"{x:,.0f}"
+        s = f"{x:.{nd}g}"
+        if "e" in s:
+            return f"{x:.2e}"
+        return s
+    return str(x)
+
+
+def lam(r, key="lambda_q95"):
+    v = r.get(key)
+    cens = r.get(key + "_censored") or r.get(key + "_saturated")
+    return ("≥" if cens else "") + g(v)
+
+
+def hits(r, key="n_bonferroni_asym"):
+    v = r.get(key)
+    if v is None:
+        return "n/a"
+    trunc = (r.get("hits_censored") or r.get("bonferroni_truncated") or r.get("retained_saturated")
+             or r.get("truncated"))
+    return ("≥" if trunc else "") + g(int(v))
+
+
+def pct(x, nd=1):
+    return "n/a" if x is None else f"{100 * x:.{nd}f}%"
+
+
+def rng(vals, nd=3):
+    v = [x for x in vals if x is not None and isinstance(x, (int, float)) and math.isfinite(x)]
+    if not v:
+        return "n/a"
+    lo, hi = min(v), max(v)
+    return g(lo, nd) if g(lo, nd) == g(hi, nd) else f"{g(lo, nd)}–{g(hi, nd)}"
+
+
+def slash(vals):
+    return " / ".join(vals)
+
+
+def verdict(ok):
+    return {True: "PASS", False: "FAIL", None: "n/a"}[ok]
+
+
+# =======================================================================================
+# Summary: one extractor per regime. Each returns dict(rows=[...], paragraph=str,
+# sources=[...], meta=...). A row: dict(design, M, L, orders, before, treatment, after,
+# hits, testable, gate, ok).
+# =======================================================================================
+def ex_human_ld(d):
+    R, s = d["records"], Src("human_ld.json")
+    topo = {2: "split(1+1,gap>=5000)", 3: "split(1+2,inner_w=10,gap>=5000)",
+            4: "split(2+2,inner_w=10,gap>=5000)", 5: "split(2+3,inner_w=5,gap>=5000)"}
+    ks = [2, 3, 4, 5]
+
+    def arm(sub):
+        return {k: one(R, subset=sub, design="cross_chr", topology=topo[k], k=k,
+                       lambda_q95=lambda v: v is not None) for k in ks}
+    eur, pool = arm("EUR"), arm("POOLED")
+    s.add("cross-chr λ_q95, Bonferroni, unidentifiable", "records[subset='EUR'|'POOLED', "
+          "design='cross_chr', topology=split(..., gap>=5000), k=2..5, scan records (with "
+          "lambda_q95)]",
+          "lambda_q95, n_bonferroni_asym, n_bonferroni_local, frac_unidentifiable, rej_local_05")
+    ok_eur = all(eur[k]["lambda_q95"] <= 1.15 for k in (2, 3, 4)) and \
+        sum(eur[k]["n_bonferroni_asym"] for k in ks) == 0
+    ok_loc = all(pool[k]["n_bonferroni_local"] <= 5 for k in ks)
+    rows = [
+        dict(design="cross-chr tuples, single ancestry (EUR)", M=g(eur[2]["M"]), L=g(eur[2]["L"]),
+             orders="2–5", before=slash(lam(eur[k]) for k in ks), treatment="none needed",
+             after="—", hits=slash(hits(eur[k]) for k in ks),
+             testable=slash(pct(1 - eur[k]["frac_unidentifiable"], 1) for k in ks),
+             gate="λ_q95 ≤ 1.15 at k = 2–4 and 0 Bonferroni hits", ok=ok_eur),
+        dict(design="cross-chr tuples, 5 continents pooled (POOLED)", M=g(pool[2]["M"]),
+             L=g(pool[2]["L"]), orders="2–5", before=slash(lam(pool[k]) for k in ks),
+             treatment="site-side local null",
+             after="5 % rate " + slash(pct(pool[k]["rej_local_05"]) for k in ks),
+             hits=slash(hits(pool[k]) for k in ks) + " → local " +
+             slash(g(pool[k]["n_bonferroni_local"]) for k in ks),
+             testable=slash(pct(1 - pool[k]["frac_unidentifiable"], 0) for k in ks),
+             gate="local null leaves ≤ 5 Bonferroni hits per order (expected to fail)", ok=ok_loc),
+    ]
+    para = (f"Within one ancestry, cross-chromosome tuples (an exact null) read λ_q95 "
+            f"{slash(lam(eur[k]) for k in ks)} at k = 2–5 with "
+            f"{sum(eur[k]['n_bonferroni_asym'] for k in ks)} Bonferroni hits: the tail is "
+            f"calibrated at k = 2–4 and anti-conservative at k = 5, where almost every table is "
+            f"sparse (testable {pct(1 - eur[5]['frac_unidentifiable'], 2)}). Pooling five "
+            f"continents inflates every order (λ_q95 {slash(lam(pool[k]) for k in ks)}); the "
+            f"site-side local null restores the bulk 5 % rate "
+            f"({slash(pct(pool[k]['rej_local_05']) for k in ks)}) but not the Bonferroni tail "
+            f"({slash(g(pool[k]['n_bonferroni_local']) for k in ks)} hits remain). The median "
+            f"λ_gc misreads sparse tables as inflation (EUR λ_gc "
+            f"{slash(lam(eur[k], 'lambda_gc') for k in ks)}); read λ_q95. Dense within-chromosome "
+            "windows are not a null: real haplotype blocks carry genuine, replicable k-way "
+            "log-linear terms (see the coalescent row). Write-up: `human_ld.md`, Answers 1–4.")
+    return dict(rows=rows, paragraph=para, sources=s.lines)
+
+
+def ex_human_strata(d):
+    R, s = d["records"], Src("human_strata.json")
+    ks = [2, 3, 4, 5]
+
+    def arm(sub, lab):
+        return {k: one(R, subset=sub, labeling=lab, design="cross_chr", k=k) for k in ks}
+    p0, p1 = arm("POOLED_MAGE", "none"), arm("POOLED_MAGE", "super")
+    a1, f1 = arm("ALL", "super"), arm("FOUNDERS", "super")
+    s.add("cross-chr λ_q95 / Bonferroni / testable", "records[subset in POOLED_MAGE, ALL, "
+          "FOUNDERS; labeling in none, super; design='cross_chr'; k=2..5]",
+          "lambda_q95 (lambda_source), n_bonferroni_asym, truncated, testable_fraction")
+    ok1 = all(p1[k]["lambda_q95"] <= 1.15 for k in (2, 3, 4)) and \
+        all(p1[k]["n_bonferroni_asym"] <= 1 for k in ks)
+    ok2 = all(a1[k]["lambda_q95"] <= 1.15 for k in (2, 3, 4))
+    rows = [
+        dict(design="cross-chr, pooled continents (POOLED_MAGE)", M=g(p0[2]["M"]), L=g(p0[2]["L"]),
+             orders="2–5", before=slash(lam(p0[k]) for k in ks),
+             treatment="sample strata (super-population, g2_common)",
+             after=slash(lam(p1[k]) for k in ks),
+             hits=slash(hits(p0[k]) for k in ks) + " → " + slash(hits(p1[k]) for k in ks),
+             testable=slash(pct(p1[k]["testable_fraction"], 0) for k in ks),
+             gate="strata: λ_q95 ≤ 1.15 at k = 2–4, ≤ 1 Bonferroni hit per order", ok=ok1),
+        dict(design="cross-chr, all samples incl. 612 offspring (ALL) with super strata",
+             M=g(a1[2]["M"]), L=g(a1[2]["L"]), orders="2–5",
+             before=slash(lam(a1[k]) for k in ks), treatment="founders only (FOUNDERS, super strata)",
+             after=slash(lam(f1[k]) for k in ks),
+             hits=slash(hits(a1[k]) for k in ks) + " → " + slash(hits(f1[k]) for k in ks),
+             testable=slash(pct(f1[k]["testable_fraction"], 0) for k in ks),
+             gate="strata alone fix relatedness: λ_q95 ≤ 1.15 at k = 2–4 (expected to fail)",
+             ok=ok2),
+    ]
+    para = (f"Super-population strata return pooled cross-chromosome tuples to the single-ancestry "
+            f"level at every order: λ_q95 {slash(lam(p0[k]) for k in ks)} → "
+            f"{slash(lam(p1[k]) for k in ks)} (k = 2–5) and Bonferroni hits "
+            f"{slash(hits(p0[k]) for k in ks)} → {slash(hits(p1[k]) for k in ks)}. Strata do not "
+            f"fix relatedness: with offspring included, λ_q95 stays at "
+            f"{slash(lam(a1[k]) for k in ks)} against {slash(lam(f1[k]) for k in ks)} for "
+            "founders only; the remedy is one sample per family. With 26-population strata the "
+            "χ²₁ reference of g2_common is anti-conservative at k = 4; use the exact p there. "
+            "Strata do not remove within-window haplotype terms (LD). Write-up: "
+            "`human_strata.md`, Plain statements 1–4.")
+    return dict(rows=rows, paragraph=para, sources=s.lines)
+
+
+def ex_coalescent(d):
+    R, s = d["records"], Src("coalescent.json")
+    ks = [2, 3, 4]
+    no = {k: one(R, subset="OOA_POOLED", design="cross_chr", arm="strata", strata="none", k=k)
+          for k in ks}
+    st = {k: one(R, subset="OOA_POOLED", design="cross_chr", arm="strata",
+                 strata="population labels", k=k) for k in ks}
+    wk = [3, 4]
+    w0 = {k: one(R, subset="OOA_POOLED", design="window", arm="strata", strata="none", k=k)
+          for k in wk}
+    w1 = {k: one(R, subset="OOA_POOLED", design="window", arm="strata",
+                 strata="population labels", k=k) for k in wk}
+    eur = {k: one(R, subset="OOA_EUR", design="window", k=k, arm=None) for k in wk}
+    s.add("strata arm", "records[subset='OOA_POOLED', arm='strata', design in cross_chr/window, "
+          "strata in none/'population labels', k]", "lambda_q95, n_bonferroni_asym, hits_censored")
+    s.add("single-ancestry windows", "records[subset='OOA_EUR', design='window', arm absent, k=3,4]",
+          "lambda_q95, n_bonferroni_asym, n_bonferroni_index, rep_frac_bonf_same_sign")
+    ok1 = all(st[k]["lambda_q95"] <= 1.15 and st[k]["n_bonferroni_asym"] == 0 for k in ks)
+    ok2 = all(w1[k]["n_bonferroni_asym"] <= 5 for k in wk)
+    rows = [
+        dict(design="simulated cross-chr, 4 populations pooled (OOA_POOLED)", M=g(no[2]["M"]),
+             L=g(no[2]["L"]), orders="2–4", before=slash(lam(no[k]) for k in ks),
+             treatment="sample strata (true population labels)", after=slash(lam(st[k]) for k in ks),
+             hits=slash(hits(no[k]) for k in ks) + " → " + slash(hits(st[k]) for k in ks),
+             testable=slash(pct(1 - st[k]["frac_unidentifiable"], 0) for k in ks),
+             gate="strata: λ_q95 ≤ 1.15 and 0 Bonferroni hits, k = 2–4", ok=ok1),
+        dict(design="simulated dense windows (k = 3 W = 30, k = 4 W = 20), pooled",
+             M=g(w0[3]["M"]), L=g(w0[3]["L"]), orders="3–4", before=slash(lam(w0[k]) for k in wk),
+             treatment="sample strata (true labels)", after=slash(lam(w1[k]) for k in wk),
+             hits=slash(hits(w0[k]) for k in wk) + " → " + slash(hits(w1[k]) for k in wk),
+             testable=slash(pct(1 - w1[k]["frac_unidentifiable"], 0) for k in wk),
+             gate="any treatment removes neutral window terms (expected to fail)", ok=ok2),
+    ]
+    para = (f"A neutral coalescent model with zero epistasis reproduces both real phenomena. "
+            f"Dense single-ancestry windows (OOA_EUR) give λ_q95 {slash(lam(eur[k]) for k in wk)} "
+            f"and {slash(hits(eur[k]) for k in wk)} Bonferroni hits at k = 3 / 4, and the hits "
+            f"replicate across independent halves (same-sign Bonferroni replication "
+            f"{slash(pct(eur[k].get('rep_frac_bonf_same_sign'), 0) for k in wk)}): replication "
+            f"says nothing about interaction. Pooled populations inflate cross-chromosome tuples "
+            f"at every order (λ_q95 {slash(lam(no[k]) for k in ks)}), and true-label strata "
+            f"remove that completely ({slash(lam(st[k]) for k in ks)}, "
+            f"{slash(hits(st[k]) for k in ks)} hits) but leave the window terms "
+            f"({slash(hits(w1[k]) for k in wk)} hits at k = 3 / 4). Write-up: `coalescent.md`, "
+            "Answers (a)–(c).")
+    return dict(rows=rows, paragraph=para, sources=s.lines)
+
+
+def ex_yeast(d):
+    R, s = d["records"], Src("yeast.json")
+    ks = [2, 3, 4, 5]
+    a = {k: one(R, subset="all", design="cross_chr", k=k) for k in ks}
+    t = {k: one(R, subset="one_per_tetrad", design="cross_chr", k=k) for k in ks}
+    s.add("cross-chr λ / Bonferroni", "records[design='cross_chr', subset in all/one_per_tetrad, "
+          "k=2..5]", "lambda_gc, lambda_q95, n_bonferroni_asym")
+    ok = all(0.95 <= t[k]["lambda_gc"] <= 1.05 and t[k]["lambda_q95"] <= 1.05 for k in ks)
+    rows = [dict(design="cross-chr tuples, segregants incl. siblings (all)", M=g(a[2]["M"]),
+                 L=g(a[2].get("n_markers_in_layout")) + " markers", orders="2–5",
+                 before="λ_gc " + slash(lam(a[k], "lambda_gc") for k in ks) + "; λ_q95 "
+                 + slash(lam(a[k]) for k in ks),
+                 treatment=f"one segregant per true tetrad (M = {g(t[2]['M'])})",
+                 after="λ_gc " + slash(lam(t[k], "lambda_gc") for k in ks) + "; λ_q95 "
+                 + slash(lam(t[k]) for k in ks),
+                 hits=slash(hits(a[k]) for k in ks) + " → " + slash(hits(t[k]) for k in ks),
+                 testable=slash(pct(1 - t[k]["frac_unidentifiable"], 0) for k in ks),
+                 gate="de-duplicated: λ_gc in 0.95–1.05 and λ_q95 ≤ 1.05 at k = 2–5", ok=ok)]
+    para = (f"Sibling spores (2:2 segregation within tetrads) inflate even orders and deflate odd "
+            f"ones on a structure-free cross: λ_gc {slash(lam(a[k], 'lambda_gc') for k in ks)} at "
+            f"k = 2–5. One segregant per true tetrad restores "
+            f"{slash(lam(t[k], 'lambda_gc') for k in ks)}. Tetrads cannot be sample strata "
+            "(at most 4 spores; with min_stratum_size 2 the stratified scan is worse than none), "
+            "so relatedness needs de-duplication, not strata. The few remaining k = 2 Bonferroni "
+            "pairs (chr6–chr10) replicate across tetrad-disjoint halves and are candidate "
+            "segregation distortion, not engine error. Dense recombination LD leaves nearly every "
+            "k ≥ 3 window table unidentifiable. Write-up: `yeast.md`, Answers.")
+    return dict(rows=rows, paragraph=para, sources=s.lines)
+
+
+def ex_hgdp_missing(d):
+    R, s = d["records"], Src("hgdp_missing.json")
+    pol = ["major", "drop_site@0.3", "complete_case"]
+    null = {p: sel(R, data="residue_shuffle_null", missing=p) for p in pol}
+    real_cc = one(R, data="real", missing="complete_case", topology="split(1+1,gap>=1000)")
+    s.add("shuffle-null λ_q95 / Bonferroni per policy", "records[data='residue_shuffle_null', "
+          "missing=policy] (all 4 topologies)", "lambda_q95, n_bonferroni, frac_testable")
+    s.add("real far pairs", "records[data='real', missing='complete_case', "
+          "topology='split(1+1,gap>=1000)']", "lambda_q95, n_bonferroni")
+    bkey = "n_bonferroni" if "n_bonferroni" in R[0] else "n_bonferroni_asym"
+    ok = sum(r.get(bkey) or 0 for r in null["complete_case"]) == 0
+    M = d["dataset"].get("M") or d["dataset"].get("n_samples")
+    rows = [dict(design="residue-shuffle null (real missingness kept), 4 designs",
+                 M=g(M), L=g(d["dataset"].get("n_sites") or d["dataset"].get("L")), orders="2–3",
+                 before="major " + rng([r["lambda_q95"] for r in null["major"]]),
+                 treatment="missing='complete_case'",
+                 after=rng([r["lambda_q95"] for r in null["complete_case"]]),
+                 hits=f"{sum(r.get(bkey) or 0 for r in null['major'])} → "
+                 f"{sum(r.get(bkey) or 0 for r in null['complete_case'])}",
+                 testable=rng([r.get("frac_testable") for r in null["complete_case"]], 2),
+                 gate="complete-case: 0 Bonferroni hits on the shuffle null", ok=ok)]
+    para = (f"On 223 East Asian HGDP genomes at ~44 % missing calls, imputation (`major`) gives "
+            f"{sum(r.get(bkey) or 0 for r in null['major'])} Bonferroni hits on the residue-shuffle "
+            f"null (missing calls are weakly shared between sites, so the artefact is small, unlike "
+            f"alignment gaps); complete-case counting keeps every site and gives "
+            f"{sum(r.get(bkey) or 0 for r in null['complete_case'])}, with λ_q95 "
+            f"{rng([r['lambda_q95'] for r in null['complete_case']])} (the upper end is sparse "
+            f"complete-case tables at k = 3, testable fraction down to "
+            f"{g(min(r.get('frac_testable') for r in null['complete_case']), 2)}). Real far-apart "
+            f"pairs keep {g(real_cc.get(bkey))} Bonferroni hits under every policy: that is "
+            "population structure, not missingness. Write-up: `hgdp_missing.md`.")
+    return dict(rows=rows, paragraph=para, sources=s.lines)
+
+
+def ex_hgdp_batch(d):
+    R, s = d["records"], Src("hgdp_batch.json")
+    ks = [2, 3]
+
+    def r_(sub, st, k):
+        return one(R, subset=sub, design="far_split", strata=st, k=k, missing="complete_case")
+    n = {k: r_("BALANCED_3REG", "none", k) for k in ks}
+    rg = {k: r_("BALANCED_3REG", "region", k) for k in ks}
+    lb = {k: r_("BALANCED_3REG", "region_x_library_type", k) for k in ks}
+    flat = {k: r_("BALANCED_3REG", "population_flat", k) for k in ks}
+    hier = {k: r_("BALANCED_3REG", "region_x_population", k) for k in ks}
+    s.add("far-split strata comparison", "records[subset='BALANCED_3REG', design='far_split', "
+          "missing='complete_case', strata in none/region/region_x_library_type/population_flat/"
+          "region_x_population, k=2,3]", "lambda_q95, n_bonferroni_asym, bonferroni_truncated")
+    ok1 = all(rg[k]["lambda_q95"] <= 1.2 and rg[k]["n_bonferroni_asym"] == 0 for k in ks)
+    ok2 = all(flat[k]["lambda_q95"] <= 1.2 for k in ks)
+    rows = [
+        dict(design="far-split pairs/triples, 3 regions (BALANCED_3REG), complete-case",
+             M=g(n[2]["M"]), L=g(n[2]["L"]), orders="2–3", before=slash(lam(n[k]) for k in ks),
+             treatment="region strata (region × library_type)",
+             after=slash(lam(rg[k]) for k in ks) + " (" + slash(lam(lb[k]) for k in ks) + ")",
+             hits=slash(hits(n[k]) for k in ks) + " → " + slash(hits(rg[k]) for k in ks),
+             testable=slash(pct(rg[k]["n_testable"] / rg[k]["n_evaluated"], 0) for k in ks),
+             gate="region strata: λ_q95 ≤ 1.2 and 0 Bonferroni hits", ok=ok1),
+        dict(design="same, flat population labels with small='merge'", M=g(n[2]["M"]),
+             L=g(n[2]["L"]), orders="2–3", before=slash(lam(n[k]) for k in ks),
+             treatment="flat `population` labels (global remainder '*')",
+             after=slash(lam(flat[k]) for k in ks) + " (hierarchical region→population "
+             + slash(lam(hier[k]) for k in ks) + ")",
+             hits=slash(hits(n[k]) for k in ks) + " → " + slash(hits(flat[k]) for k in ks),
+             testable="—", gate="flat labels restore calibration (expected to fail)", ok=ok2),
+    ]
+    para = (f"Region strata remove continental structure on far-apart pairs (λ_q95 "
+            f"{lam(n[2])} → {lam(rg[2])} at k = 2, {hits(n[2])} → {hits(rg[2])} Bonferroni hits); "
+            f"adding technical batch (library type) changes little ({lam(lb[2])}), so batch is not "
+            f"a material confounder at the tested resolution. Flat population labels with "
+            f"`small='merge'` pool every small population of every continent into one global "
+            f"remainder and λ_q95 returns to {lam(flat[2])} ({hits(flat[2])} hits); hierarchical "
+            f"region → population labels give {lam(hier[2])}. Since M7.2b `strata_from_labels` "
+            "warns about that remainder. Per-population batch strata are underpowered "
+            "(few population × batch cells reach 20 samples). Write-up: `hgdp_batch.md` §4.")
+    return dict(rows=rows, paragraph=para, sources=s.lines)
+
+
+def ex_msa(d):
+    R, s = d["records"], Src("msa.json")
+    R = [r for r in R if r.get("lambda_q95_sample") is not None]  # L = 0 configurations
+    imp = sel(R, subset="null_residue_shuffle", reduction="major_minor", k=3,
+              missing=lambda m: m in ("major", "symbol", "drop_site@0.3", "drop_site@0.5"))
+    cc_all = sel(R, subset="null_residue_shuffle", missing="complete_case")
+    cc = [r for r in cc_all if r["reduction"] == "major_minor"]
+    cc_oh = [r for r in cc_all if r["reduction"] == "onehot"]
+    cc_real = sel(R, subset="all", missing="complete_case")
+    cl_null = sel(R, subset="clean_null_residue_shuffle")
+    cl_real = sel(R, subset="clean", reduction="major_minor", missing="major")
+    s.add("raw residue-shuffle null, imputing policies, k=3", "records[subset="
+          "'null_residue_shuffle', reduction='major_minor', k=3, missing in major/symbol/"
+          "drop_site@0.3/0.5]", "lambda_q95_sample, n_bonferroni_asym, retained_saturated")
+    s.add("raw residue-shuffle null, complete-case (the §16.5 gate uses major_minor)",
+          "records[subset='null_residue_shuffle', missing='complete_case', reduction in "
+          "major_minor / onehot] (k = 2–4, 4 MSAs)", "lambda_q95, n_bonferroni_asym, frac_testable")
+    s.add("clean alignments", "records[subset='clean' / 'clean_null_residue_shuffle']",
+          "lambda_q95_sample, n_bonferroni_asym")
+    ok = all(0.9 <= r["lambda_q95"] <= 1.15 for r in cc) and \
+        max(r.get("n_bonferroni_asym") or 0 for r in cc) <= 5
+    Ms = [r["M"] for r in imp]
+    rows = [dict(design=f"raw gappy MSAs, residue-shuffle null ({len(cc)} major_minor "
+                 "configurations)",
+                 M=rng(Ms), L=rng([r["L"] for r in cc]), orders="2–4",
+                 before="imputing policies, k = 3: " + rng([r["lambda_q95_sample"] for r in imp]),
+                 treatment="missing='complete_case'", after=rng([r["lambda_q95"] for r in cc]),
+                 hits=rng([r.get("n_bonferroni_asym") for r in imp]) + " → ≤ "
+                 + g(max(r.get("n_bonferroni_asym") or 0 for r in cc)) + " per configuration",
+                 testable=rng([r.get("frac_testable") for r in cc], 2),
+                 gate="§16.5: complete-case λ_q95 in 0.9–1.15 and ≤ 5 Bonferroni hits on every "
+                 "configuration",
+                 ok=ok),
+            dict(design="cleaned alignments (fragment rows / gappy columns removed), real",
+                 M=rng([r["M"] for r in cl_real]), L=rng([r["L"] for r in cl_real]), orders="2–4",
+                 before="null " + rng([r["lambda_q95_sample"] for r in cl_null]) + "; real "
+                 + rng([r["lambda_q95_sample"] for r in cl_real]),
+                 treatment="(phylogeny: see msa_phylo)", after="—",
+                 hits="real " + rng([r.get("n_bonferroni_asym") for r in cl_real]),
+                 testable=rng([r.get("frac_testable") for r in cl_real], 2),
+                 gate="clean residue-shuffle null λ_q95 ≤ 1.15",
+                 ok=max(r["lambda_q95_sample"] for r in cl_null) <= 1.15)]
+    para = (f"On raw alignments the shared gap pattern alone fabricates higher-order terms: with "
+            f"residues shuffled and gaps kept, imputing policies (`major`, `symbol`, `drop_site`) "
+            f"read λ_q95 {rng([r['lambda_q95_sample'] for r in imp])} at k = 3 with "
+            f"{rng([r.get('n_bonferroni_asym') for r in imp])} Bonferroni hits. Per-candidate "
+            f"complete-case counting removes the artefact without discarding rows or columns "
+            f"(major_minor λ_q95 {rng([r['lambda_q95'] for r in cc])}, at most "
+            f"{g(max(r.get('n_bonferroni_asym') or 0 for r in cc))} hit per configuration; onehot "
+            f"{rng([r['lambda_q95'] for r in cc_oh])}, the top of that range being k = 4 on the "
+            f"smallest alignment, testable fraction down to "
+            f"{g(min(r['frac_testable'] for r in cc_oh), 2)}). What "
+            f"remains on the real data (complete-case λ_q95 "
+            f"{rng([r['lambda_q95'] for r in cc_real])}; cleaned alignments "
+            f"{rng([r['lambda_q95_sample'] for r in cl_real])}) is phylogeny plus co-evolution, "
+            "which g2 cannot separate on its own. Write-up: `msa.md`, Findings 1–7 and §1b.")
+    return dict(rows=rows, paragraph=para, sources=s.lines)
+
+
+def ex_msa_phylo(d):
+    R, s = d["records"], Src("msa_phylo.json")
+    cfg = "k3_W30"
+    nulls = ("phylo_null_1", "phylo_null_2", "phylo_null_3")
+    pn = sel(R, config=cfg, treatment="plain", data=lambda x: x in nulls)
+    tn = sel(R, config=cfg, treatment="filter0.8+clade_strata_S32", data=lambda x: x in nulls)
+    s8 = sel(R, config=cfg, treatment="clade_strata_S32", data=lambda x: x in nulls)
+    pr = sel(R, config=cfg, treatment="plain", data="real")
+    tr = sel(R, config=cfg, treatment="filter0.8+clade_strata_S32", data="real")
+    s.add("phylogeny null (LG+C20, 3 replicates) and real, k=3 W=30",
+          "records[config='k3_W30', data in phylo_null_1..3 / real, treatment in plain / "
+          "clade_strata_S32 / filter0.8+clade_strata_S32]", "lambda_q95, n_bonferroni_asym")
+    ok = max(r["lambda_q95"] for r in tn) <= 1.15 and max(r["n_bonferroni_asym"] for r in tn) <= 1
+    rows = [dict(design="phylogeny null (AliSim LG+C20 down the inferred tree), k = 3 W = 30",
+                 M=rng([r["M"] for r in pn]), L=rng([r["L"] for r in pn]), orders="2–4 (k = 3 shown)",
+                 before=rng([r["lambda_q95"] for r in pn]),
+                 treatment="0.8 identity filter + 32 clade strata",
+                 after=rng([r["lambda_q95"] for r in tn]) + " (strata alone "
+                 + rng([r["lambda_q95"] for r in s8]) + ")",
+                 hits=rng([r["n_bonferroni_asym"] for r in pn]) + " → "
+                 + rng([r["n_bonferroni_asym"] for r in tn]),
+                 testable=rng([1 - r["frac_unidentifiable"] for r in tn], 2),
+                 gate="treated phylogeny null: λ_q95 ≤ 1.15 and ≤ 1 Bonferroni hit", ok=ok)]
+    para = (f"Independent-site alignments simulated down each family's own tree reproduce a large "
+            f"share of the real excess (λ_q95 on the null {rng([r['lambda_q95'] for r in pn])} vs "
+            f"real {rng([r['lambda_q95'] for r in pr])} at k = 3, W = 30). Clade strata remove only "
+            f"part of it: with a 0.8 identity filter plus 32 clade strata the null still reads "
+            f"{rng([r['lambda_q95'] for r in tn])} with {rng([r['n_bonferroni_asym'] for r in tn])} "
+            f"Bonferroni hits (real {rng([r['lambda_q95'] for r in tr])}). No treatment tested is a "
+            "full control for phylogeny. Pairwise contact enrichment survives and improves with "
+            "strata (top-L/2 precision about 18 % → 35 % against a 5 % base rate); k ≥ 3 "
+            "co-evolution is not confirmed. Write-up: `msa_phylo.md`, Findings and Conclusions.")
+    return dict(rows=rows, paragraph=para, sources=s.lines)
+
+
+def ex_hivdb(d):
+    R, s = d["records"], Src("hivdb.json")
+    sets = ["PI", "NRTI", "NNRTI"]
+    p2 = {x: one(R, dataset=x, subset="mix_as_mutant", strata="none", k=2) for x in sets}
+    c2 = {x: one(R, dataset=x, subset="mix_as_mutant", strata="clade_8", k=2) for x in sets}
+    p3 = {x: one(R, dataset=x, subset="mix_as_mutant", strata="none", k=3) for x in sets}
+    c3 = {x: one(R, dataset=x, subset="mix_as_mutant", strata="clade_8", k=3) for x in sets}
+    s.add("inflation by order, plain vs clade_8", "records[dataset, subset='mix_as_mutant', "
+          "strata in none/clade_8, k=2,3]", "lambda_q95, n_bonferroni_asym, frac_unidentifiable")
+    tb = [t for r in sel(R, subset="mix_as_mutant", strata="none")
+          for t in (r.get("textbook_hits") or [])]
+    n_tb = len(tb)
+    n_ok = sum(1 for t in tb if t.get("survives_bonf_exact"))
+    s.add("textbook combinations", "records[subset='mix_as_mutant', strata='none'].textbook_hits[]",
+          "survives_bonf_exact")
+    pv = d.get("pairwise_vs_threeway", {})
+    plain = [t for x in pv.values() for t in x.get("plain", [])]
+    pure = [t for t in plain if t.get("pure_3way_bonf_exact")]
+    n_pure = len(pure)
+    n_neg = sum(1 for t in pure if (t.get("triple_z") or 0) < 0)
+    s.add("pure 3-way among textbook triples", "pairwise_vs_threeway[dataset].plain[]",
+          "pure_3way_bonf_exact, triple_z")
+    rows = [dict(design="all k-tuples of each protein (Window(k, L−1)), native binary",
+                 M=rng([p2[x]["M"] for x in sets]), L=rng([p2[x]["L"] for x in sets]),
+                 orders="2–4", before="k = 2: " + slash(lam(p2[x]) for x in sets) + "; k = 3: "
+                 + slash(lam(p3[x]) for x in sets),
+                 treatment="clade strata (8 identity clusters)",
+                 after="k = 2: " + slash(lam(c2[x]) for x in sets) + "; k = 3: "
+                 + slash(lam(c3[x]) for x in sets),
+                 hits="k = 3: " + slash(hits(p3[x]) for x in sets) + " → "
+                 + slash(hits(c3[x]) for x in sets),
+                 testable="k = 3: " + slash(pct(1 - c3[x]["frac_unidentifiable"], 0) for x in sets),
+                 gate=f"positive control: textbook combinations Bonferroni-significant (exact), "
+                 f"plain: {n_ok} of {n_tb}", ok=None)]
+    para = (f"Therapy-selected HIV isolates are a positive control with no clean null: phylogeny "
+            f"and treatment-driven co-selection both create dependence. Pairwise inflation is large "
+            f"(k = 2 λ_q95 PI / NRTI / NNRTI {slash(lam(p2[x]) for x in sets)}) and clade strata "
+            f"halve it ({slash(lam(c2[x]) for x in sets)}); k = 3 inflation is modest "
+            f"({slash(lam(p3[x]) for x in sets)}). {n_ok} of {n_tb} textbook resistance "
+            f"combinations reach exact Bonferroni significance in the plain scans. Of "
+            f"{len(plain)} textbook triples, {n_pure} carry an exact Bonferroni-significant pure "
+            f"three-way term beyond their pairwise margins, {n_neg} of them negative (z < 0): "
+            "strongly co-selected mutations behave as redundant on the log-linear scale, which is "
+            "not synergy. All terms are conditional on unmeasured covariates (drug regimen, subtype). "
+            "Twins here used hand-set short-sequence overrides (written before M7.6b; the HIVdb "
+            "re-run on the new defaults is still open). Write-up: `hivdb.md` §2–4.")
+    return dict(rows=rows, paragraph=para, sources=s.lines)
+
+
+def ex_selex(d):
+    R, s = d["records"], Src("selex.json")
+    bg = sel(R, subset=lambda x: x.startswith("bg") and x != "bg_motif_aligned",
+             k=lambda k: k >= 3)
+    bg2 = sel(R, subset="bg_full", k=2, reduction="onehot")
+    fg = {k: one(R, dataset="ATF7_TGGGCG30NCGT_AI", reduction="R/Y", subset="fg", k=k)
+          for k in (3, 4)}
+    fd = {k: one(R, dataset="ATF7_TGGGCG30NCGT_AI", reduction="R/Y", subset="fg_dedup", k=k)
+          for k in (3, 4)}
+    s.add("background k ≥ 3", "records[subset startswith 'bg' (not bg_motif_aligned), k>=3]",
+          "lambda_gc_sample, lambda_q95_sample, n_bonferroni_asym, rej_asym_5pct")
+    s.add("background k = 2", "records[subset='bg_full', reduction='onehot', k=2]",
+          "lambda_gc_sample, n_bonferroni_asym")
+    s.add("duplicates", "records[dataset='ATF7_TGGGCG30NCGT_AI', reduction='R/Y', subset in "
+          "fg/fg_dedup, k=3,4]", "lambda_gc_sample, n_bonferroni_asym")
+    ok = max(r["lambda_gc_sample"] for r in bg) <= 1.1
+    rows = [dict(design=f"background (unselected) reads, k ≥ 3 ({len(bg)} configurations)",
+                 M=rng([r["M"] for r in bg]), L=rng([r["L"] for r in bg]), orders="2–4",
+                 before="λ_gc " + rng([r["lambda_gc_sample"] for r in bg]) + "; λ_q95 "
+                 + rng([r["lambda_q95_sample"] for r in bg]),
+                 treatment="none (k = 2 is not null: library bias)",
+                 after="k = 2 λ_gc " + rng([r["lambda_gc_sample"] for r in bg2]),
+                 hits=f"{sum(r.get('n_bonferroni_asym') or 0 for r in bg)} in total (k ≥ 3)",
+                 testable=rng([1 - r["frac_unidentifiable"] for r in bg], 2),
+                 gate="background k ≥ 3: λ_gc ≤ 1.1", ok=ok),
+            dict(design="selected reads, ATF7, R/Y, k = 3 / 4", M=g(fg[3]["M"]), L=g(fg[3]["L"]),
+                 orders="3–4", before="λ_gc " + slash(g(fg[k]["lambda_gc_sample"]) for k in (3, 4)),
+                 treatment=f"collapse PCR duplicates (M = {g(fd[3]['M'])})",
+                 after="λ_gc " + slash(g(fd[k]["lambda_gc_sample"]) for k in (3, 4)),
+                 hits=slash(hits(fg[k]) for k in (3, 4)) + " → " + slash(hits(fd[k]) for k in (3, 4)),
+                 testable="—", gate="(selected reads carry real signal: no null gate)", ok=None)]
+    para = (f"Unselected background reads are a clean null at k ≥ 3 (λ_gc "
+            f"{rng([r['lambda_gc_sample'] for r in bg])} over {len(bg)} configurations, "
+            f"{sum(r.get('n_bonferroni_asym') or 0 for r in bg)} Bonferroni hits in total, small "
+            f"real effects at large M) but not at k = 2: adjacent-position library bias grows with "
+            f"M (full-library onehot λ_gc {rng([r['lambda_gc_sample'] for r in bg2])}). In selected "
+            f"reads PCR duplicates dominate the higher-order signal: ATF7 R/Y λ_gc "
+            f"{slash(g(fg[k]['lambda_gc_sample']) for k in (3, 4))} → "
+            f"{slash(g(fd[k]['lambda_gc_sample']) for k in (3, 4))} at k = 3 / 4 after "
+            "de-duplication; a motif at variable offsets makes unaligned scans report dependence "
+            "at every order. Write-up: `selex.md`, Findings 1–6.")
+    return dict(rows=rows, paragraph=para, sources=s.lines)
+
+
+def ex_selex_replicates(d):
+    C, s = d["comparisons"], Src("selex_replicates.json")
+    raw3 = sel(C, frame="raw_read", reduction="onehot", k=3, subset="fg_raw")
+    ded3 = sel(C, frame="raw_read", reduction="onehot", k=3, subset="fg_dedup")
+    bg2 = sel(C, frame="raw_read", reduction="onehot", k=2, subset="bg")
+    s.add("replication, raw-read frame", "comparisons[frame='raw_read', reduction='onehot', "
+          "subset in fg_raw/fg_dedup/bg, k]", "n_bonf_A, n_bonf_B, frac_index_A_in_B_bonf")
+
+    def mx(rs, *keys):
+        return max((r.get(k) or 0) for r in rs for k in keys) if rs else None
+    ok = mx(bg2, "n_bonf_A", "n_bonf_B") == 0
+    R = d["records"]
+    rows = [dict(design="raw-read frame, independent libraries / cycles (pairs of libraries)",
+                 M=rng([r["M"] for r in R]), L=rng([r["L"] for r in R]), orders="2–3",
+                 before=f"k = 3 fg raw: ≤ {g(mx(raw3, 'n_bonf_A', 'n_bonf_B'))} Bonferroni hits",
+                 treatment="de-duplicated reads",
+                 after=f"≤ {g(mx(ded3, 'n_bonf_A', 'n_bonf_B'))} hits",
+                 hits="index replication A→B " + rng([r.get("frac_index_A_in_B_bonf")
+                                                      for r in raw3], 2)
+                 + " → " + rng([r.get("frac_index_A_in_B_bonf") for r in ded3], 2),
+                 testable="—",
+                 gate=f"unselected background has no replicating k = 2 hits (bg: up to "
+                 f"{g(mx(bg2, 'n_bonf_A', 'n_bonf_B'))} Bonferroni pairs, index replication "
+                 f"{rng([r.get('frac_index_A_in_B_bonf') for r in bg2], 2)})", ok=ok)]
+    para = (f"Raw selected reads gave up to {g(mx(raw3, 'n_bonf_A', 'n_bonf_B'))} Bonferroni "
+            f"three-way hits per library; after de-duplication at most "
+            f"{g(mx(ded3, 'n_bonf_A', 'n_bonf_B'))} remain and index-hit replication across "
+            f"libraries falls from {rng([r.get('frac_index_A_in_B_bonf') for r in raw3], 2)} to "
+            f"{rng([r.get('frac_index_A_in_B_bonf') for r in ded3], 2)}: most raw three-way hits "
+            f"were PCR jackpots. Unselected background libraries carry up to "
+            f"{g(mx(bg2, 'n_bonf_A', 'n_bonf_B'))} Bonferroni pairs that partly replicate across "
+            "libraries (library synthesis bias), so a selected-vs-reference contrast (plan §18, "
+            "M9) is needed before pairwise SELEX hits can be read as selection. Write-up: "
+            "`selex_replicates.md` §2–3.")
+    return dict(rows=rows, paragraph=para, sources=s.lines)
+
+
+def ex_epistasis(d):
+    R, s = d["records"], Src("epistasis.json")
+    fl = sel(R, subset="full_library")
+    mm = sel(R, subset="library_minus_missing_phenotype")
+    s.add("complete libraries", "records[subset='full_library']", "max_g2")
+    s.add("library minus missing phenotypes", "records[subset='library_minus_missing_phenotype']",
+          "max_g2, n_bonferroni_asym")
+    ok = max(r["max_g2"] for r in fl) < 1e-6
+    rows = [dict(design=f"complete combinatorial libraries ({len(fl)} scans)",
+                 M=rng([r["M"] for r in fl]), L=rng([r["L"] for r in fl]), orders="2–4",
+                 before="max G² " + g(max(r["max_g2"] for r in fl)),
+                 treatment="(minus genotypes without phenotype)",
+                 after="max G² " + rng([r["max_g2"] for r in mm]),
+                 hits=f"{sum(r.get('n_bonferroni_asym') or 0 for r in fl)} → "
+                 f"{sum(r.get('n_bonferroni_asym') or 0 for r in mm)}",
+                 testable="—", gate="complete library: max G² = 0 (exact null)", ok=ok)]
+    para = (f"A complete combinatorial library is balanced, so every k-way term is exactly zero and "
+            f"the scan agrees (max G² {g(max(r['max_g2'] for r in fl))} over {len(fl)} scans). On "
+            "selected subsets g2 measures interaction in the selection, which a purely additive "
+            "phenotype produces at every order: agreement with published regression epistasis "
+            "(CH65, eqFP611, Tetrahymena) is only meaningful as the excess over an additive "
+            "control thresholded the same way, and strict thresholds leave sparse, unidentifiable "
+            "tables. Write-up: `epistasis.md`, Findings 1–5.")
+    return dict(rows=rows, paragraph=para, sources=s.lines)
+
+
+def ex_gb1(d):
+    R, C, s = d["records"], d["comparisons"], Src("gb1.json")
+    cn = sel(R, subset="complete_20_4_null")
+    thr = one(C, group="top10pct:obs_vs_additive_noiseless", k=2)
+    fw = one(C, group="fitness_weighted_vs_additive_exp_weighted", k=2)
+    fwg = one(C, group="fitness_weighted_vs_global_epistasis_weighted", k=2)
+    ci = sel(R, subset="resample_count_input", reduction="onehot")
+    s.add("complete null", "records[subset='complete_20_4_null']", "max_g2")
+    s.add("threshold vs weighting", "comparisons[group in 'top10pct:obs_vs_additive_noiseless', "
+          "'fitness_weighted_vs_additive_exp_weighted', "
+          "'fitness_weighted_vs_global_epistasis_weighted'; k=2]",
+          "n_bonf_obs, n_bonf_ctrl, frac_obs_bonf_reproduced")
+    s.add("input library", "records[subset='resample_count_input', reduction='onehot']",
+          "lambda_q95, n_bonferroni_asym")
+    ok = max(r["max_g2"] for r in cn) < 1e-6
+    rows = [dict(design="complete 20⁴ library (null) and threshold vs weighting controls",
+                 M=g(d["dataset"]["n_observed"]), L="4 sites × 20", orders="2–4",
+                 before="additive + top-10 % threshold reproduces "
+                 + pct(thr["frac_obs_bonf_reproduced"], 0) + " of k = 2 Bonferroni hits",
+                 treatment="fitness-weighted resampling instead of a threshold",
+                 after="additive reproduces " + pct(fw["frac_obs_bonf_reproduced"], 1)
+                 + " (global epistasis " + pct(fwg["frac_obs_bonf_reproduced"], 1) + ")",
+                 hits=f"{g(thr['n_bonf_obs'])} / {g(fw['n_bonf_obs'])} observed (k = 2)",
+                 testable="—", gate="complete library: max G² = 0", ok=ok)]
+    para = (f"The complete 20⁴ library is an exact null (max G² {g(max(r['max_g2'] for r in cn))}). "
+            f"Thresholding a continuous phenotype manufactures interactions: with top-10 % "
+            f"selection an additive model plus the same threshold reproduces "
+            f"{pct(thr['frac_obs_bonf_reproduced'], 0)} of the {g(thr['n_bonf_obs'])} pairwise "
+            f"Bonferroni hits, against {pct(fw['frac_obs_bonf_reproduced'], 1)} "
+            f"({pct(fwg['frac_obs_bonf_reproduced'], 1)} for the global-epistasis control) when "
+            f"rows are resampled in proportion to fitness. The unselected input library is not a "
+            f"uniform null: count-weighted resampling shows k = 2–4 structure from mutagenesis bias "
+            f"(λ_q95 {slash(lam(r) for r in sorted(ci, key=lambda r: r['k']))} at k = 2–4). "
+            "Write-up: `gb1.md` §2–4 and §6.")
+    return dict(rows=rows, paragraph=para, sources=s.lines)
+
+
+def _twins_curve(R):
+    """Mean z_rank / z_paired over replicates at n_twins 1 and 8, per (regime, D)."""
+    agg = {}
+    for r in R:
+        agg.setdefault((r["regime"], r["D"]), []).append(r)
+    out = []
+    for (reg, D), rs in agg.items():
+        def m(stat, n):
+            v = [x["curve"][str(n)][stat] for x in rs if x["curve"][str(n)].get(stat) is not None]
+            return sum(v) / len(v) if v else None
+        zr1, zr8, zp1, zp8 = m("z_rank", 1), m("z_rank", 8), m("z_paired", 1), m("z_paired", 8)
+        out.append(dict(regime=reg, D=D, zr1=zr1, zr8=zr8, zp1=zp1, zp8=zp8,
+                        gr=zr8 / zr1 if D > 0 and zr1 and zr1 >= 1 else None,
+                        gp=zp8 / zp1 if D > 0 and zp1 and zp1 >= 1 else None,
+                        found=sum(x["library_n8"]["mean_twins_found"] for x in rs) / len(rs)))
+    return out
+
+
+def ex_twins(d):
+    s = Src("twins.json")
+    q1 = [r for r in d.get("q1", []) if r.get("gated")]
+    by = {k: sum(1 for r in q1 if r[k].get("gate")) for k in ("z_paired", "z_perm", "z_rank")}
+    s.add("Q1 calibration gates", "q1[gated=true]", "z_rank.gate, z_perm.gate, z_paired.gate, "
+          "mean_twins_found")
+    gains = [x for x in _twins_curve(d.get("q4a", [])) if x["D"] > 0 and x["gr"]]
+    s.add("Q4a n_twins curve", "q4a[] grouped by (regime, D), mean over replicates",
+          "curve['1'|'8'].z_rank, curve['1'|'8'].z_paired, library_n8.mean_twins_found")
+    q2 = d.get("q2", [])
+    pooled = [r for r in q2 if r["regime"].startswith("human_FOUNDERS") or "pooled" in r["regime"]]
+    s.add("Q2 pooled founders", "q2[regime=pooled founders]", "n_index, twins.default."
+          "n_survive_rescaled, strata rows")
+    q3 = (d.get("q3") or {}).get("records", [])
+    sim3 = [r for r in q3 if r["source"].startswith("sim") and r["k"] == 3]
+    s.add("Q3 neutral windows", "q3.records[source startswith 'sim', k=3]",
+          "n_index, default.n_survive_rescaled, default.mean_twins_found")
+    pool = (d.get("q5") or {}).get("pool", [])
+    s.add("Q5 replacement pool", "q5.pool[]", "config, mean_twins_found, frac_short")
+    found = [r["mean_twins_found"] for r in q1]
+    ok = by["z_rank"] >= len(q1) - 2 if q1 else None
+    q3txt = ", ".join(f"{(r.get('default') or {}).get('n_survive_rescaled')}/{r.get('n_index')}"
+                      for r in sim3)
+    rows = [dict(design=f"random pre-specified targets on real nulls ({len(q1)} gated rows)",
+                 M=rng([r["M"] for r in q1]), L="—", orders="2–4",
+                 before="z_paired passes " + f"{by['z_paired']}/{len(q1)}",
+                 treatment="z_rank (primary since M7.6b)",
+                 after=f"z_rank passes {by['z_rank']}/{len(q1)}; z_perm {by['z_perm']}/{len(q1)}",
+                 hits="neutral windows k = 3: " + (q3txt or "n/a") + " survive twins",
+                 testable="twins found " + rng(found, 3),
+                 gate="aggregate z calibrated (mean ±0.2, sd 0.85–1.15, rejections in binomial "
+                 "range) in all but ≤ 2 gated rows", ok=ok)]
+    bad = [r for r in q1 if not r["z_rank"].get("gate")]
+    s.add("Q1 failing z_rank rows", "q1[gated=true, z_rank.gate=false]",
+          "regime, k, variant, z_rank.mean, z_rank.rej05, z_rank.n, z_rank.binom95")
+    btxt = "; ".join(f"{r['regime']} k = {r['k']} ({r.get('variant')}): mean {g(r['z_rank']['mean'])}, "
+                     f"{r['z_rank']['rej05']} of {r['z_rank']['n']} rejected at 5 % (binomial range "
+                     f"{r['z_rank']['binom95'][0]}–{r['z_rank']['binom95'][1]})" for r in bad) or "none"
+    gtxt = ", ".join(f"{x['regime']} D={x['D']}: {g(x['gr'])}×" for x in gains) or "n/a"
+    ptxt = "; ".join(f"{x['config']}: {g(x['mean_twins_found'])} found, {pct(x['frac_short'], 1)} "
+                     "short" for x in pool) or "n/a"
+    para = (f"For pre-specified targets the aggregate twins test is calibrated on real nulls with "
+            f"`z_rank` ({by['z_rank']} of {len(q1)} gated rows pass all three gates; `z_perm` "
+            f"{by['z_perm']}, `z_paired` {by['z_paired']}, which right-skewed g2 contrasts bias "
+            f"low). Rows where z_rank fails: {btxt}. The EUR k = 4 default row passed in the "
+            "pre-M7.6b run (`twins.json` previous_run), when the default pool found few twins at "
+            "k = 4; on the same targets the deep-pool row passes, so at k = 4 under LD the deep "
+            "pool is the safer setting (twins.md, 'Changed by the M7.6b defaults'). The 1 → 8 twins gain in z_rank on planted signals with real backgrounds is "
+            f"{gtxt}. Replacement pool on k = 4 under LD (Q5): {ptxt}. Twins do not give a local "
+            f"background inside LD: on neutral coalescent windows (k = 3) index hits surviving "
+            f"twin rescaling: {q3txt or 'n/a'}. They do not fix pooled ancestry; strata do. "
+            "Write-up: `twins.md`, Q1–Q6 and the section on changes since M7.6b.")
+    return dict(rows=rows, paragraph=para, sources=s.lines)
+
+
+EXTRACTORS = dict(human_ld=ex_human_ld, human_strata=ex_human_strata, coalescent=ex_coalescent,
+                  yeast=ex_yeast, hgdp_missing=ex_hgdp_missing, hgdp_batch=ex_hgdp_batch,
+                  msa=ex_msa, msa_phylo=ex_msa_phylo, hivdb=ex_hivdb, selex=ex_selex,
+                  selex_replicates=ex_selex_replicates, epistasis=ex_epistasis, gb1=ex_gb1,
+                  twins=ex_twins)
+
+
+# =======================================================================================
+# Summary: document
+# =======================================================================================
+CLAIMS = """
+## What the engine can and cannot claim
+
+**Can claim (supported by the rows above).**
+- On an exact null with real marginals and real LD inside blocks (single-ancestry
+  cross-chromosome tuples, shuffled alignments, background reads at k ≥ 3, complete
+  libraries) `g2` is calibrated in the tail at k = 2–4: λ_q95 ≈ 1 and no or very few
+  Bonferroni hits. At k = 5 and in sparse tables the χ²₁ reference is anti-conservative; the
+  exact conditional p-value controls it (conservatively).
+- Sample strata (`strata=`) with correct group labels remove ancestry-driven inflation on
+  unlinked tuples at every order (human, simulated and HGDP rows), on CPU and GPU with
+  identical hits.
+- Per-candidate complete-case counting (`missing="complete_case"`) removes the missing-data
+  artefact of shared gap patterns without discarding rows or columns.
+- De-duplication (one sample per family, `collapse_duplicates`) removes the relatedness and
+  PCR-duplicate inflation that no other treatment touches.
+- For pre-specified targets, the k-twins aggregate test (`z_rank`) is calibrated on real
+  nulls in most regimes and gains power with more twins (Q4a gains in the twins row). Exceptions are listed in the twins row: at k = 4 under LD use the deep
+  pool, and at k = 2 on EUR the test is conservative.
+
+**Cannot claim.**
+- A significant k-way term is a property of the joint distribution of the sampled rows, on
+  the log-linear scale. It is not evidence of biological interaction (epistasis, synergy)
+  unless the design excludes the alternatives listed here; the engine cannot exclude them.
+- Within-window hits on haplotype data are haplotype structure: a neutral coalescent model
+  with zero epistasis produces them in the same numbers, and they replicate across halves.
+  Neither strata nor twins provide a null for them.
+- Phylogeny in alignments is only partly controlled (clade strata, identity filtering); no
+  tested treatment returns a phylogeny null to λ_q95 ≈ 1.
+- Hits in selected libraries measure the selection: thresholding a continuous phenotype
+  manufactures interactions (GB1 row), library synthesis bias and PCR duplicates produce
+  replicable terms (SELEX rows). A reference-library contrast is planned (plan §18, M9), not
+  built.
+- k-way terms are conditional on whatever was not measured (treatment history, subtype,
+  batch): the HIVdb triples are terms of the sampled isolates, not of a mechanism. Negative
+  higher-order terms among strongly co-selected sites read as redundancy on the log-linear
+  scale, not synergy.
+- Relatedness cannot be expressed as strata (families are far below `min_stratum_size`);
+  the engine's `structure_report` flags it from labels or IBS, but only de-duplication
+  fixes it.
+- The tuner does not yet sample the unidentifiable (untestable) fraction before a scan
+  (plan §16.10, §17.1 item 3): none of the JSON files carries a pre-flight estimate. The
+  testable fractions in the table are measured by the scans themselves; at k ≥ 4 on dense
+  LD most candidates are not tests at all, and they still count in `n_evaluated`.
+- Each real-data configuration is one realisation; Bonferroni counts are single draws, not
+  FWER estimates.
+"""
+
+
+# Engine milestones whose changes alter stored numbers (commit that introduced them).
+ENGINE_MARKS = [("ac05f9c", "M7.1 histogram (582 bins): histogram λ and local-null values of "
+                 "older runs can be saturated at 37.5 / 316.5"),
+                ("22e5d99", "M7.4 onehot complement de-duplication (default since then): "
+                 "older onehot runs evaluate both channels of a two-symbol locus; matters only "
+                 "for onehot records with such loci")]
+
+
+def _git(*a):
+    r = subprocess.run(["git", "-C", REPO, *a], capture_output=True, text=True)
+    return r.stdout.strip() if r.returncode == 0 else None
+
+
+def file_commit(path):
+    """(commit, dirty): last commit that changed the file, and whether the working tree
+    differs from it."""
+    rel = os.path.relpath(path, REPO)
+    c = _git("log", "-1", "--format=%h", "--", rel)
+    dirty = bool(_git("status", "--porcelain", "--", rel))
+    return c, dirty
+
+
+def predates(commit, mark):
+    if not commit:
+        return None
+    r = subprocess.run(["git", "-C", REPO, "merge-base", "--is-ancestor", mark, commit],
+                       capture_output=True)
+    return r.returncode != 0
+
+
+def provenance_section(meta, quick):
+    s = ["\n## Provenance and engine version of each result file\n\n",
+         "`results commit` = last commit that changed the JSON (`re-run here` = regenerated in "
+         "the working tree of this summary). A mark means the file was produced before that "
+         "engine change: ",
+         "; ".join(f"**{i + 1}** = {txt} ({c})" for i, (c, txt) in enumerate(ENGINE_MARKS)),
+         ". Plain-scan λ from unsaturated quantiles and asymptotic Bonferroni counts are not "
+         "affected by either change; the quick re-runs (next section) confirm this.\n\n",
+         "| script | device | git head recorded in the JSON | results commit | produced before |\n"
+         "|---|---|---|---|---|\n"]
+    for name, dev, q, gh in meta:
+        c, dirty = file_commit(result_paths(name, quick)[0])
+        if dirty:
+            marks = "—"
+            ctxt = "re-run here"
+        else:
+            marks = ", ".join(str(i + 1) for i, (mk, _) in enumerate(ENGINE_MARKS)
+                              if predates(c, mk)) or "—"
+            ctxt = c or "untracked"
+        s.append(f"| `{name}` | {dev} | {gh[:9] if gh else 'not recorded'} | {ctxt} | {marks} |\n")
+    return "".join(s)
+
+
+def smoke_section():
+    p = os.path.join(RESULTS, "run_all.quick.json")
+    if not os.path.exists(p):
+        return ""
+    with open(p) as f:
+        log = json.load(f)
+    s = ["\n## Reproducibility: quick re-runs against the committed quick JSON\n\n",
+         f"From `validation/results/run_all.quick.json` ({log.get('finished', '')}): every "
+         "script re-run in `--quick` mode on the current engine, outputs kept out of the "
+         "results directory, and compared leaf by leaf with the committed quick JSON, ignoring "
+         "timing, provenance and device keys (relative tolerance 1e-6). "
+         + (log.get("note") or "") + "\n\n",
+         "| script | device passed | exit | wall s | differing leaves | cause |\n"
+         "|---|---|---|---|---|---|\n"]
+    for r in log.get("runs", []):
+        c = r.get("compare")
+        nd = c.get("n_differences") if isinstance(c, dict) else None
+        nd_txt = "n/a" if nd is None else (f"≥{nd}" if c.get("truncated") else str(nd))
+        s.append(f"| `{os.path.basename(r['script'])}` | {r.get('device_passed')} | "
+                 f"{r.get('exit_code')} | {r.get('wall_seconds')} | {nd_txt} | "
+                 f"{r.get('cause', '')} |\n")
+    return "".join(s)
+
+
+def build_summary(quick=False):
+    out = ["# HGSSE validation summary (M7.7)\n",
+           "Generated by `validation/run_all.py --summary-only` from the "
+           f"{'quick' if quick else 'full'}-run JSON files in `validation/results/`. No number "
+           "below is typed by hand: each one is read from the JSON file and record named in the "
+           "regime's source list. Written for reviewers and other LLMs checking this work; the "
+           "per-regime write-ups (`validation/results/<regime>.md`) hold the full tables.\n",
+           "\n**Conventions.** λ_q95 = Q95(G²)/3.84 over identifiable candidates (the tail "
+           "summary to read; λ_gc = median/0.455 is biased up by sparse tables at k ≥ 3). "
+           "`≥` = lower bound (histogram overflow or the 20,000-hit retention cap). Bonferroni "
+           "hits are asymptotic at 0.05 over `n_evaluated` unless stated. Values separated by "
+           "`/` are per order in the order listed. *Testable* = share of candidates whose table "
+           "is identifiable (measured by the scan; no tuner pre-flight estimate exists). "
+           "*Gate*: the check that decides whether the treatment is adequate in that regime; "
+           "`FAIL (expected)` rows document a limitation the regime was designed to expose.\n"]
+    meta, missing, errors, regs = [], [], [], []
+    for name, label, kind in SCRIPTS:
+        d = load(name, quick)
+        if d is None:
+            missing.append(name)
+            continue
+        try:
+            res = EXTRACTORS[name](d)
+        except Exception as e:  # keep the rest of the summary
+            errors.append(f"{name}: {e!r}")
+            continue
+        m = d["meta"] if isinstance(d.get("meta"), dict) else d
+        prov = m.get("provenance") if isinstance(m.get("provenance"), dict) else {}
+        meta.append((name, m.get("device"), m.get("quick"), prov.get("git_head")))
+        regs.append((name, label, kind, res))
+    # table
+    out.append("\n## Cross-regime table\n\n")
+    head = ["regime", "data", "design (arm)", "M", "L", "k", "λ_q95 before", "treatment",
+            "after", "Bonferroni hits before → after", "testable", "gate", "result"]
+    out.append("| " + " | ".join(head) + " |\n|" + "---|" * len(head) + "\n")
+    for name, label, kind, res in regs:
+        for i, r in enumerate(res["rows"]):
+            ok = r["ok"]
+            exp = "expected to fail" in r["gate"]
+            vtxt = verdict(ok) + (" (expected)" if exp and ok is False else "")
+            if exp and ok:
+                vtxt = "PASS (unexpected)"
+            out.append("| " + " | ".join([
+                f"**{label}** (`{name}`)" if i == 0 else "″", kind if i == 0 else "″",
+                r["design"], r["M"], r["L"], r["orders"], r["before"], r["treatment"],
+                r["after"], r["hits"], r["testable"], r["gate"].replace(" (expected to fail)", ""),
+                vtxt]) + " |\n")
+    # paragraphs
+    out.append("\n## Regimes\n")
+    for name, label, kind, res in regs:
+        out.append(f"\n### {label} (`{name}`)\n\n{res['paragraph']}\n\n*Sources:*\n")
+        for line in res["sources"]:
+            out.append(f"- {line}\n")
+    out.append(CLAIMS)
+    out.append(provenance_section(meta, quick))
+    out.append(smoke_section())
+    if missing:
+        out.append(f"\nMissing result files: {', '.join(missing)}.\n")
+    if errors:
+        out.append("\nExtraction errors (rows omitted):\n" + "".join(f"- {e}\n" for e in errors))
+    path = os.path.join(RESULTS, "SUMMARY.quick.md" if quick else "SUMMARY.md")
+    with open(path, "w") as f:
+        f.write("".join(out))
+    print(f"[run_all] wrote {os.path.relpath(path, REPO)} ({len(regs)} regimes"
+          f"{', errors: ' + '; '.join(errors) if errors else ''})")
+    return path, errors
+
+
+# =======================================================================================
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--quick", action="store_true", help="run the scripts in --quick mode")
+    ap.add_argument("--device", choices=("cpu", "cuda", "auto"), default=None,
+                    help="passed to scripts that accept it (default: each script's default)")
+    ap.add_argument("--only", default=None, help="comma list of scripts (default: all)")
+    ap.add_argument("--skip", default="", help="comma list of scripts to skip")
+    ap.add_argument("--summary-only", action="store_true",
+                    help="rebuild SUMMARY.md from the existing JSON; run nothing")
+    ap.add_argument("--summary-quick", action="store_true",
+                    help="build SUMMARY.quick.md from the quick JSON instead")
+    ap.add_argument("--no-summary", action="store_true", help="do not rebuild the summary")
+    ap.add_argument("--outdir", default=None,
+                    help="copy each run's result files here and restore the committed ones")
+    ap.add_argument("--compare", action="store_true",
+                    help="diff each fresh JSON against the committed (HEAD) JSON, ignoring "
+                         "timing / provenance / device keys")
+    ap.add_argument("--log-dir", default=None, help="run log directory (default: --outdir or "
+                                                     "validation/results)")
+    ap.add_argument("--list", action="store_true", help="list the scripts and exit")
+    args, extra = ap.parse_known_args(argv)
+    if args.list:
+        for n, label, kind in SCRIPTS:
+            print(f"{n:18s} {label} — {kind}")
+        return 0
+    if args.summary_only:
+        _, err = build_summary(args.summary_quick)
+        return 1 if err else 0
+    names = NAMES if not args.only else [n for n in args.only.split(",") if n]
+    bad = [n for n in names if n not in NAMES]
+    if bad:
+        ap.error(f"unknown scripts: {bad}")
+    names = [n for n in names if n not in args.skip.split(",")]
+    if args.outdir:
+        os.makedirs(args.outdir, exist_ok=True)
+    log_dir = args.log_dir or args.outdir or RESULTS
+    os.makedirs(log_dir, exist_ok=True)
+    py = python_exe()
+    recs = []
+    for n in names:
+        rec = run_one(py, n, args.quick, args.device, args.outdir, log_dir, extra)
+        if args.compare:
+            compare_with_committed(rec, n, args.quick)
+            c = rec["compare"]
+            print(f"[run_all]   compare: {c if isinstance(c, str) else str(c['n_differences']) + ' differences'}")
+        recs.append(rec)
+    log = dict(runner="validation/run_all.py", argv=sys.argv[1:] if argv is None else argv,
+               quick=args.quick, device=args.device, python=py,
+               finished=time.strftime("%Y-%m-%d %H:%M:%S"), runs=recs)
+    lp = os.path.join(log_dir, f"run_all{'.quick' if args.quick else ''}.json")
+    with open(lp, "w") as f:
+        json.dump(log, f, indent=1)
+    print(f"[run_all] run log: {lp}")
+    if not args.no_summary and not args.outdir:
+        build_summary(args.quick and args.summary_quick)
+    return 0 if all(r["exit_code"] == 0 for r in recs) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

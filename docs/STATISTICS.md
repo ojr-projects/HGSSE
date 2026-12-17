@@ -1022,9 +1022,63 @@ binary k-way term at k ≥ 3 is therefore mostly not a term among the two domina
 An unconfirmed hit is not necessarily false: the interaction may involve a third residue,
 which the omnibus test sees, or the dominant-pair subset may be too small.
 
-### Synthetic validation only
+### Validation on real data
 
-Every calibration statement above was measured on synthetic data: Markov-chain LD
-backgrounds, Balding–Nichols mixtures and planted log-linear interactions. Real LD (with
-haplotype blocks and recombination hot spots), real structure and real alignments with
-gaps have not been evaluated.
+The calibration statements above were first measured on synthetic data (Markov-chain LD
+backgrounds, Balding–Nichols mixtures, planted log-linear interactions). Fourteen real-data
+and simulation regimes have since been run by the scripts in `validation/`; the cross-regime
+table, the treatment each regime needs and what the engine can and cannot claim are in
+[validation/results/SUMMARY.md](../validation/results/SUMMARY.md), generated from the JSON
+records by `validation/run_all.py`.
+
+## Scope: what belongs at the endpoint
+
+The engine tests k-way log-linear terms in the joint distribution of the rows it is given.
+Several decisions that determine what those rows mean are made before the scan, by the
+calling tool, and stay there. The engine documents them; it does not implement them.
+
+**Stays with the calling tool.**
+- *Choice of reference.* Which library, cohort or background is the comparison (an
+  unselected library, the input library of a deep mutational scan, a population panel).
+  When the question is "does the term differ between selected and reference", that is a
+  group contrast (plan §18, M9; not yet built), not a scan of the selected rows alone.
+- *Alignment and frame.* Motif alignment of sequencing reads, read-frame and offset
+  choices, multiple-sequence-alignment construction and column selection. Unaligned reads
+  with a motif at variable offsets make every position covered by the motif dependent at
+  every order (`validation/results/selex.md`, Finding 5); aligning on a PWM selects reads by
+  an additive score and itself induces pairwise dependence.
+- *Additive and global-nonlinearity controls, covariates.* An additive (or monotone
+  global-epistasis) model of the phenotype, thresholded or weighted the same way as the
+  data, is the control for any claim about phenotypic epistasis; treatment history, subtype
+  or batch covariates belong in the model that produces the rows or in a two-stage rescoring
+  (`hgsse.rescore.logistic_kway`), not in the scan.
+
+**How a continuous phenotype becomes rows.** Thresholding a continuous phenotype
+manufactures interactions: selecting the top of an additive phenotype creates log-linear
+terms of every order among the sites with large main effects. On the GB1 four-site library
+(`validation/results/gb1.json`, `comparisons`), with the top 10 % selected, an additive
+model with the same threshold reproduces 76 of the 184 pairwise Bonferroni hits (41 %;
+group `top10pct:obs_vs_additive_noiseless`, `frac_obs_bonf_reproduced` 0.413); with the top
+5 % it reproduces 40 % (45 of 112), and with fitness ≥ 1 it reproduces 24 % (19 of 79). When
+rows are instead resampled in proportion to fitness, the additive control reproduces 1 of
+467 pairwise hits (0.2 %; `fitness_weighted_vs_additive_exp_weighted`) and the
+global-epistasis control 3 of 467 (0.6 %; `fitness_weighted_vs_global_epistasis_weighted`).
+Prefer weighting (resample rows in proportion to the phenotype, or to read counts) over a
+threshold; if a threshold is used, report only the excess over an additive control
+thresholded the same way (`validation/results/epistasis.md` shows the same for CH65). The
+engine counts rows and has no row weights; resampling stands in for them (plan §19.2).
+
+**A k-way term is conditional on what was not measured.** A "pure three-way" term is
+conditional on every covariate that shaped the sample and is absent from the table. In the
+HIVdb isolates (`validation/results/hivdb.json`, `pairwise_vs_threeway`) the drug regimens
+that selected each isolate are not recorded, so the triples are terms of the sampled
+isolates, not of a resistance mechanism. Only 2 of the 11 textbook triples (PI
+M46I+I54V+V82A, z −7.46; I54V+V82A+L90M, z −6.24) carry an exact Bonferroni-significant
+three-way term beyond their pairwise margins, and both are negative.
+
+**Negative higher-order terms among co-selected sites are redundancy.** When sites are
+strongly co-selected (large positive pairwise terms, here z 17–27 for the PI pairs above),
+a negative three-way term means the triple is less over-represented than the three pairs
+together predict on the log-linear scale: once two of the mutations are present the third
+adds less. That reads as redundancy (diminishing returns) on this scale, not synergy, and
+its sign can change under another scale or another selection.
