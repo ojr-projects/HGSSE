@@ -293,17 +293,30 @@ follows:
   (hit lists in a window, alignments, short sequences) would leave few shifts, so there
   twins may sit on other targets' loci. `True` / `False` force either.
 - **Short sequences.** When the window spans most of a short sequence (HIVdb: L = 99–318,
-  `Window(k, L − 1)`), disjoint shifts do not fit. If fewer than `2 × n_twins` shifts of
-  at least span + 1 fit in the sequence, the default `min_shift` falls back per target to
-  `min(span + 1, max(1, (L − extent) // 4))` and, if that is still short, to 1
-  (overlapping shifts; loci stay distinct). `min_shift_level` (0 / 1 / 2) records the
-  level, `n_eligible` the number of eligible shifts per target, and a
-  `TwinShortfallWarning` is emitted when the median target has fewer than `2 × n_twins`.
-  Overlapping twins share the target's neighbourhood closely (in LD they are partial
-  copies of the target, see `min_shift` under Tuning), so they are a weaker local null.
-  The fallback
-  depends only on the sequence length, never on a small user `max_shift`, so long
-  sequences are unchanged.
+  `Window(k, L − 1)`), disjoint shifts do not fit. The default `min_shift` then falls back
+  per target from span + 1 to `min(span + 1, max(1, (L − extent) // 4))` and, if that is
+  still short, to 1 (overlapping shifts; loci stay distinct). Two triggers (M7.6b, M7.6c):
+  fewer than `2 × n_twins` shifts of at least span + 1 fit in the sequence (geometry), or —
+  on a short sequence (both sequence ends within 4 × the unwidened `max_shift` of the
+  target) whose shift range already reaches both ends — fewer than `2 × n_twins`
+  **eligible** shifts (valid columns, MAF match, exclusion; also LD match when asked) at
+  the current level. The second matters when many columns are constant or filtered: on
+  HIVdb 47–67 % of positions are, so shifts fit geometrically but land on invalid or
+  unmatched columns, and with the geometric trigger alone 60 % of targets stayed at level 0
+  with 1.3–4 of 8 twins. `min_shift_level` (0 / 1 / 2) records the level, `n_eligible` the
+  number of eligible shifts per target, and a `TwinShortfallWarning` is emitted when the
+  median target has fewer than `2 × n_twins`. Overlapping twins share the target's
+  neighbourhood closely (in LD they are partial copies of the target, see `min_shift`
+  under Tuning), so they are a weaker local null. Targets with enough eligible shifts keep
+  span + 1, and long sequences are unchanged bit for bit (a small user `max_shift` never
+  triggers the fallback). Synthetic gate (L = 100–300, half the columns invalid at random
+  or in runs, random pre-specified pairs and triples, 200 null sets per design): k = 3
+  finds 4.6–7.5 of 8 twins (38–92 % of targets with ≥ 6), the same as the hand-set
+  `min_shift=1, max_shift=L, exclude_targets=False, widen=True`; k = 2 finds 2.4–6.1
+  (6–67 % with ≥ 6), the most any setting finds without relaxing the MAF tolerance
+  (hand-set with `widen=True`: 7.4–8.0); z_rank mean within ±0.13 and 5 % rejection
+  1.5–7.5 % in all 24 designs (two LD levels; one design at 1.5 %, just under the
+  binomial band, i.e. conservative), although most twins overlap their target's span.
 - **Frequency-matched.** Each twin column's MAF is within `maf_tol` of the corresponding
   target column's (absolute, relative, or the same MAF bin). The channel is preserved, and
   invalid columns are never used.
@@ -325,7 +338,9 @@ flagged as `shortfall`. With `widen=` the shift range (and, if asked, the MAF to
 widened step by step for those targets, and the level used is recorded as `widen_level`.
 The default `"auto"` widens only the **shift range** at k ≥ 4 (levels ×2, ×4, ×8, ×16 of
 `max_shift`, capped at L − 1), at k = 3 the same followed by two tolerance levels (×2, ×4)
-as a last resort for short sequences, and nothing at k = 2. `widen=True` keeps the M7.6b
+as a last resort for short sequences, and at k = 2 the shift range only (×2, ×4), and
+only for targets on a short sequence (both ends within 4 × `max_shift`; M7.6c: longer
+k = 2 sequences are never widened, as before). `widen=True` keeps the M7.6b
 levels `(2, 1), (2, 2), (4, 4)`. **Why the tolerance is not relaxed at k ≥ 4** (M7.10,
 `validation/repro/repro_twins_k4_widen.py`): the targets that are short of twins are the
 sparse ones (rare sites, whose 2^4 tables are mostly unidentifiable). Relaxing their
@@ -703,6 +718,32 @@ order, or `reference=`): `theta_diff = θ̂_other − θ̂_reference` and
 within-group 1-df common-effect fit and test, so a hit can be read as "present in selected
 (`g2_sel` large), absent in reference (`g2_ref` ≈ 0)".
 
+**What a contrast hit means, and its direction (M9b).** The contrast tests whether the
+k-way term **differs** between groups. It does not remove structure that is present in a
+reference group: a reference term that the other group amplifies, weakens or reverses is a
+legitimate contrast hit. On real data this is most of the reference structure. Of 1,317
+pairwise Bonferroni hits of the unselected SELEX background libraries, 35 % are no longer
+hits in the selected-against-background contrast, 13 % are contrast hits carried by the
+background and 51 % contrast hits carried by the selected library; on GB1, 13 of 207
+(6.3 %) pairwise hits of the input library alone are contrast hits carried by the input
+(plan §20.1). Reading a hit therefore needs its direction, given per hit in `carried_by`
+from the within-group signed tests `z_g = sign(θ̂_g) · √g2_g`:
+
+- `"neither"`: no group is nominally significant alone (every |z_g| < 2): the groups
+  differ, but neither term is clear by itself;
+- `"reversed"` (two groups): both groups are nominally significant (|z_g| ≥ 2) with
+  opposite signs;
+- otherwise the name of the group with the larger within-group `g2_g` (the two terms have
+  the same sign, or one is ~0): a term present in that group and absent, weaker or of the
+  same sign but smaller in the other.
+
+With more than two groups `carried_by` is the group with the largest `g2_g` (or
+`"neither"`); it is descriptive only and does not say which pairs of groups differ.
+`Hits.is_carried_by(group)` gives the boolean mask (also `"reversed"` / `"neither"`), e.g.
+to keep the hits carried by the selected library or to clump them; the counts are in
+`Hits.meta["contrast"]["carried_by_counts"]`. The threshold 2 is a reading aid, not a
+test: the within-group tests are not corrected for multiple testing.
+
 **Exact p (two groups, no strata).** Condition on each group's (k−1)-margins and on the sum
 of the two k-way deviations. With the §4.5 parametrisation of group g's tables
 `c^g − u_g s`, the conditioning fixes `u_0 + u_1 = 0`, so the conditional distribution is
@@ -768,6 +809,9 @@ minimum size is `min_group_size`.
   strata is calibrated (λ_q95 < 1.25, no Bonferroni hits).
 - Power: a 3-way term in one group only is the top hit (`theta_sel` > 1.5, `g2_ref` ≈ 0);
   the within-group scan of the selected group alone is more powerful, as expected.
+- Direction (`tests/test_contrast_direction.py`, k = 2 and 3): a term only in group A is a
+  contrast hit carried by A, only in B carried by B, in both with equal strength no hit,
+  in both with opposite signs a hit marked `"reversed"`.
 
 ## Two-stage correction (`hgsse.rescore`)
 

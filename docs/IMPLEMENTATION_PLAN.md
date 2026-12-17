@@ -1605,3 +1605,90 @@ orchestrator: safe I/O, quick modes reproduce the stored JSON exactly.
 4. Add the three scripts to `validation/run_all.py` and regenerate `SUMMARY.md` (with
    M7.6c, so the twins row is final).
 
+
+### M7.6c / M9b progress log
+
+**M7.6c — twins fallback counts eligible shifts (§20.2 item 1; `calibrate.py`).**
+
+Rule as implemented (`_default_min_shift_levels`, per target, at every widening level):
+
+1. Start at the M7.6b geometric floor per shifted unit (level 0 `span + 1`, 1
+   `min(span + 1, max(1, (L − extent) // 4))`, 2 `1`; the first level at which
+   `2 × n_twins` shifts fit geometrically).
+2. A target is on a **short sequence** when both sequence ends lie within
+   `_SHORT_SEQ_FACTOR = 4` unwidened shift radii (`reach = max(lo, L − 1 − hi) ≤ 4 × mx0`,
+   `mx0` the default `max(200, 2 span)` or the user `max_shift`, capped at L − 1).
+3. If the target is on a short sequence, its shift range at the current widening level
+   reaches both ends (saturated: a wider range adds nothing), and it has fewer than
+   `2 × n_twins` **eligible** shifts (validity, MAF match, exclusion, LD match;
+   `_draw_twins` with a pool of 1), it escalates one level, and again if still short.
+4. k = 2 `widen="auto"`: shift-only levels `((2, 1), (4, 1))`, applied only to short-sequence
+   targets whose unwidened range does not yet reach both ends (`params["widen_scope"] =
+   "short_sequence"`); the MAF tolerance is never relaxed at k = 2. k = 3 and k ≥ 4 rules
+   unchanged.
+
+The short-sequence condition in (3) was added after a first version (saturation only)
+changed twins on the 4,000-locus test sequence at k = 3–4 with a tight `maf_tol`, where the
+×16 widening reaches both ends; with it the long-sequence draws are bit-identical to M7.6b
+(test: SHA-256 digests of the twins, shifts and diagnostics from commit 2926d62 at k = 2, 3,
+4, joint / independent blocks / tight tolerance). Diagnostics: `min_shift_level` is the
+level actually used (max over units), `n_eligible` the count of the kept draw.
+
+Gates (synthetic, `binary_ld` M = 800, MAF 0.05–0.5, ρ 0.2; half the columns constant at
+random or in runs of 3–12; 40 random pre-specified tuples of valid columns per set, 200
+sets per design; script in the agent scratchpad, numbers below):
+
+| design | new defaults: twins / 8 (≥ 6 twins) | M7.6b defaults | hand-set (`min_shift=1, max_shift=L, exclude_targets=False, widen=True`) |
+|---|---|---|---|
+| L = 100, k = 2 | 2.41–2.46 (6–9 %) | 1.50–1.61 (3–5 %) | 7.44–7.59 (90–93 %) |
+| L = 200, k = 2 | 4.58–4.68 (39–40 %) | 2.79–3.04 (17–18 %) | 7.89–7.90 (98 %) |
+| L = 300, k = 2 | 6.02–6.12 (65–67 %) | 3.80–4.04 (30–32 %) | 7.95 (99 %) |
+| L = 100, k = 3 | 4.58–5.11 (38–48 %) | 2.33–2.88 (10–15 %) | 4.58–5.11 (38–48 %) |
+| L = 200, k = 3 | 6.93–6.95 (81 %) | 3.89–5.00 (35–45 %) | 6.93–6.95 (81 %) |
+| L = 300, k = 3 | 7.51–7.53 (91–92 %) | 5.19–6.26 (54–68 %) | 7.51–7.53 (91–92 %) |
+
+- **(a) partly met.** k = 3 equals the hand-set overrides in every design (≥ 6 twins for
+  most targets at L = 200, 300; at L = 100 the hand-set settings find no more). k = 2 does
+  not reach ≥ 6 for most targets at L = 100, 200: the new defaults find exactly what
+  `min_shift=1, max_shift=L, exclude_targets=False, widen=None` finds (checked), so this is
+  the ceiling without relaxing the MAF tolerance, which the brief excludes at k = 2. The
+  hand-set gap at k = 2 is entirely `widen=True`'s tolerance levels. Measured for the
+  owner: a k = 2 tolerance tail `((2, 1), (4, 1), (16, 2), (16, 4))` (as k = 3) reaches the
+  hand-set counts (7.4–8.0) and was calibrated on the same designs (z_rank mean −0.11 to
+  +0.04, 5 % rejection 4.0–7.5 %). Not implemented: decision needed (it would mirror k = 3;
+  the k ≥ 4 bias argument for sparse tables applies least at k = 2).
+- **(b) met.** Null calibration, new defaults, 200 sets per design: z_rank mean −0.128 to
+  +0.077 (ρ 0.2) and −0.123 to +0.067 (ρ 0.6), 5 % rejection 3.0–6.0 % (ρ 0.2) and 1.5–7.5 %
+  (ρ 0.6; binomial band 2.0–8.0 %; the one design at 1.5 %, L = 300 k = 3 runs, is
+  conservative), z_rank SD 0.91–1.08. Most twins sit at `min_shift_level` 2 (overlapping
+  their target's span, 7,000–8,000 of 8,000 targets); this did not break calibration on
+  these LD chains. Stress (all targets spanning ≥ 60 % of L): z_rank mean within ±0.14,
+  rejection 2.5–6.5 %, twins 0.9–6.6. Real LD with overlapping twins may still differ:
+  re-run `validation/hivdb_twins.py` gate 3 (not run here, as instructed).
+- **(c) met.** Existing twins tests pass, including `tests/test_twins_k4_calibration.py`.
+
+**M9b — direction of a contrast hit (§20.2 item 2; `hits.py`).** Column `carried_by` (str)
+from the within-group signed tests `z_g = sign(θ̂_g) √g2_g` (`theta_group`, `g2_group`;
+NaN = 0): `"neither"` when every |z_g| < 2 (incl. untestable hits); two groups
+`"reversed"` when both |z_g| ≥ 2 with opposite signs; otherwise the name of the group with
+the largest `g2_g` (G > 2: descriptive, never "reversed"). A group named "reversed" /
+"neither" is shown as `"group:<name>"`. `Hits.is_carried_by(group)` returns the boolean
+mask (labels compared as strings; ValueError for unknown values or non-contrast hits), a
+mask like `clump(mask=)`; a method named `carried_by` would have shadowed the column
+attribute. `meta["contrast"]` gains `carried_by_rule` and `carried_by_counts`; Arrow /
+Parquet round-trips tested with non-identifier names ("ref lib", "sel-1") and integer
+labels. Docs: STATISTICS.md "Group contrast" (what a hit means, direction, §20.1 numbers),
+API.md, `examples/contrast_groups.py` (adds a reversed reference term: a contrast hit
+marked "reversed"). Gate 2 restated (§20.2): the SELEX script should report the fraction
+of background hits that are contrast hits with `carried_by` = background (13 % in §20.1);
+updating `validation/selex_contrast.py` to use the column is left to the real-data session.
+
+Tests: new `tests/test_contrast_direction.py` (A only, B only, equal in both = no hit,
+opposite = "reversed", k = 2 and 3, three label types; hand-made rule cases; G = 3; round
+trip); `tests/test_twins_defaults.py` +9 (bit-identical long sequences ×3, eligible-count
+fallback ×2, stop when enough eligible, k = 2 short-sequence widening, null calibration at
+k = 2, 3 with 100 sets). Changed pre-existing test: `test_widen_default_depends_on_k`
+asserted `params["widen"] == []` at k = 2; it now asserts the k = 2 short-sequence levels,
+`widen_scope`, and that the 4,000-locus k = 2 targets are never widened.
+
+Tests: `scripts/test.sh` 1246 passed, 1 skipped (was 1227; +19 new).

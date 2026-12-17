@@ -93,7 +93,17 @@ groups?); docs/STATISTICS.md "Group contrast" has the definitions:
 ``log10_p_<g>``                identifier and no column name collides
 ``g2_pooled`` ...              the unstratified pooled-table statistics, as above
 ``cell_table``                 (n, G·S, 2^k) per-cell tables with ``strata_tables=True``
+``carried_by``                 direction (M9b, str): the group whose within-group term
+                               is larger (by ``g2_g``), ``"reversed"`` (two groups, both
+                               ``|z_g| >= 2`` with opposite signs) or ``"neither"`` (no
+                               ``|z_g| >= 2``); see :func:`carried_by`;
+                               :meth:`Hits.is_carried_by` gives the mask
 =============================  =======================================================
+
+The contrast tests whether the k-way term **differs** between groups; it does not remove
+structure present in a reference group. A reference term that another group amplifies,
+weakens or reverses is a legitimate hit, so reading a hit needs its direction
+(``carried_by``, ``theta_<g>``).
 
 Bonferroni columns use ``n_evaluated``; ``log10_p_exact_testable_bonf`` uses
 ``n_testable`` = candidates informative in at least two groups. BH is exact over the
@@ -260,6 +270,27 @@ class Hits(HitArrays):
                                          masked=mask is not None))
         return Clumps(is_index=is_idx, index_of=irow, clump_id=cid, clump_size=size,
                       distance=c.distance)
+
+    # -- direction of contrast hits (M9b) ------------------------------------------
+    def is_carried_by(self, group) -> np.ndarray:
+        """Boolean mask (one entry per hit) of contrast hits whose ``carried_by`` is
+        ``group``: a group label as passed to ``contrast=`` (any type; compared as its
+        string), ``"reversed"`` or ``"neither"``. Use it to subset columns
+        (``hits.g2[hits.is_carried_by("selected")]``) or as ``mask=`` of :meth:`clump`.
+        Raises ValueError for a value that is not a group of this scan or a reserved one."""
+        if "contrast" not in self.meta or "carried_by" not in self.data:
+            raise ValueError("is_carried_by() needs the hits of a contrast scan "
+                             "(scan(..., contrast=labels))")
+        names = [str(_name_of(x)) for x in self.meta["contrast"].get("groups", [])]
+        g = str(_name_of(group))
+        if g in (CARRIED_REVERSED, CARRIED_NEITHER) or g in names:
+            key = g          # a group named "reversed" / "neither": pass "group:<name>"
+        elif g.startswith("group:") and g[6:] in names:
+            key = g
+        else:
+            raise ValueError(f"{group!r} is not a contrast group ({names}) nor "
+                             f"{CARRIED_REVERSED!r} / {CARRIED_NEITHER!r}")
+        return np.asarray(self.data["carried_by"]).astype(str) == key
 
     # -- verification against the original symbols (M7.4) ----------------------
     def verify(self, seq, ds, **kwargs) -> dict:
@@ -571,7 +602,12 @@ def annotate(res, ds=None, *, exact: bool = True, local_null=None, permutation_n
                       "lower-order terms free per group (x stratum); df = informative "
                       "groups - 1",
             multiple_testing="Bonferroni over n_evaluated (asymptotic) and n_testable "
-                             "(candidates informative in >= 2 groups; exact p)")
+                             "(candidates informative in >= 2 groups; exact p)",
+            carried_by_rule=(f"z_g = sign(theta_g) sqrt(g2_g) per group; 'neither' if every "
+                             f"|z_g| < {CARRIED_BY_Z:g}; two groups: 'reversed' if both "
+                             f"|z_g| >= {CARRIED_BY_Z:g} with opposite signs; otherwise the "
+                             "group with the largest g2_g (G > 2: descriptive)"),
+            carried_by_counts=_counts(data.get("carried_by")))
     elif sample_ss is not None:
         meta["sample_strata"] = dict(
             sample_ss.describe(), score=extra.get("strata_score", "common"),
@@ -632,12 +668,68 @@ def _contrast_columns(data: dict, ca: dict, pooled: dict, cs, strata_tables: boo
             data[f"theta_{n}"] = th[:, j]
             data[f"g2_{n}"] = g2g[:, j]
             data[f"log10_p_{n}"] = lpg[:, j]
+    data["carried_by"] = carried_by(th, g2g, names)
     data["g2_pooled"] = pooled["g2"]
     data["delta_pooled"] = pooled["delta"]
     data["z_pooled"] = pooled["z"]
     data["log10_p_pooled"] = pooled["log10_p"]
     if strata_tables:
         data["cell_table"] = ca["cell_table"]
+
+
+def _counts(v) -> dict:
+    if v is None:
+        return {}
+    u, c = np.unique(np.asarray(v).astype(str), return_counts=True)
+    return {str(a): int(b) for a, b in zip(u, c)}
+
+
+#: ``carried_by`` (M9b): a group's within-group term counts as nominally significant when
+#: ``|z_g| = sqrt(g2_g) >= CARRIED_BY_Z`` (two-sided p <= 0.046 on its own).
+CARRIED_BY_Z = 2.0
+#: Reserved ``carried_by`` values (never a group name: see :func:`carried_by`).
+CARRIED_REVERSED = "reversed"
+CARRIED_NEITHER = "neither"
+
+
+def carried_by(theta_group, g2_group, names, z_min: float = CARRIED_BY_Z) -> np.ndarray:
+    """Direction of contrast hits (M9b): (n,) array of str.
+
+    ``z_g = sign(theta_g) sqrt(g2_g)`` is the signed within-group 1-df test of group g
+    (columns ``theta_group`` / ``g2_group``; NaN counts as 0). Per hit:
+
+    * ``"neither"`` when no group is nominally significant alone (every ``|z_g| < z_min``,
+      including untestable hits): the groups differ, but neither term is clear by itself;
+    * ``"reversed"`` (two groups) when both groups are nominally significant
+      (``|z_g| >= z_min``) with opposite signs;
+    * otherwise the name (``str``) of the group with the largest within-group ``g2``: both
+      terms have the same sign, or one is ~0 (not significant). For G > 2 this is the
+      group with the largest ``g2_g`` (descriptive only: it does not say which pairs of
+      groups differ, and "reversed" is not used).
+
+    A group literally named ``"reversed"`` or ``"neither"`` is shown as ``"group:<name>"``.
+    """
+    th = np.asarray(theta_group, dtype=np.float64)
+    g2 = np.asarray(g2_group, dtype=np.float64)
+    n = th.shape[0] if th.ndim else 0
+    G = len(names)
+    if n == 0:
+        return np.zeros(0, dtype=object).astype(str)
+    th = th.reshape(n, G)
+    g2 = np.nan_to_num(g2.reshape(n, G), nan=0.0, posinf=np.inf)
+    g2 = np.maximum(g2, 0.0)
+    absz = np.sqrt(g2)
+    sig = absz >= float(z_min)
+    sgn = np.sign(np.nan_to_num(th, nan=0.0))
+    labels = [f"group:{x}" if x in (CARRIED_REVERSED, CARRIED_NEITHER) else str(x)
+              for x in names]
+    best = np.argmax(g2, axis=1)
+    out = np.array(labels, dtype=object)[best]
+    out[~sig.any(axis=1)] = CARRIED_NEITHER
+    if G == 2:
+        rev = sig.all(axis=1) & (sgn[:, 0] * sgn[:, 1] < 0)
+        out[rev] = CARRIED_REVERSED
+    return out.astype(str)
 
 
 def _name_of(x):

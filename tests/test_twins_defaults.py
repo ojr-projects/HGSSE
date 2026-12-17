@@ -16,7 +16,7 @@ from hgsse import synth
 pytestmark = pytest.mark.skipif(not hgsse.core_available(), reason="hgsse._core not built")
 
 if hgsse.core_available():
-    from hgsse.calibrate import (_AUTO_WIDEN, _AUTO_WIDEN_K3, _DEFAULT_WIDEN,
+    from hgsse.calibrate import (_AUTO_WIDEN, _AUTO_WIDEN_K2, _AUTO_WIDEN_K3, _DEFAULT_WIDEN,
                                  TwinSelectionWarning, TwinShortfallWarning,
                                  TwinTargetsWarning, twin_background)
 
@@ -137,7 +137,12 @@ def test_widen_default_depends_on_k(ld_ds):
     T3 = _random_targets(rng, 50, 3900, 60, 3, step=13)
     t2 = twin_background(ld_ds, T2, units="loci", **QUIET)
     t3 = twin_background(ld_ds, T3, units="loci", **QUIET)
-    assert t2.params["widen"] == [] and t2.params["widen_requested"] == "auto"
+    # M7.6c: at k = 2 "auto" widens the shift range only, and only on short sequences
+    assert t2.params["widen"] == [list(x) for x in _AUTO_WIDEN_K2]
+    assert t2.params["widen_requested"] == "auto" and t2.params["widen_scope"] == "short_sequence"
+    assert t3.params["widen_scope"] == "all"
+    assert all(b == 1.0 for _, b in _AUTO_WIDEN_K2)
+    assert np.all(t2.widen_level == 0)                  # L = 4000: never widened at k = 2
     # M7.10: "auto" widens the shift range first (tol factor 1; at k >= 4 only that), with
     # two tolerance levels last at k = 3; True keeps the old levels
     assert t3.params["widen"] == [list(x) for x in _AUTO_WIDEN_K3]
@@ -329,3 +334,125 @@ def test_power_not_worse_than_old_defaults():
     print("\npower (z_rank new, old, twins new, old):", np.round(rows, 2).tolist())
     for zn, zo, fn, fo in rows:
         assert zn > 3 and zn >= zo - 0.5 and fn >= fo - 1e-9
+
+
+# ---------------------------------------------------------------------------
+# M7.6c: the short-sequence fallback counts eligible shifts, not geometric ones
+# ---------------------------------------------------------------------------
+def _short_invalid(L, pattern, seed, M=800):
+    """Short sequence with half the columns invalid (constant), at random or in runs."""
+    X, _ = synth.binary_ld(M=M, L=L, maf=(0.05, 0.5), rho=0.2, seed=seed)
+    rng = np.random.default_rng(seed + 7)
+    bad = np.zeros(L, bool)
+    if pattern == "random":
+        bad[rng.choice(L, L // 2, replace=False)] = True
+    else:
+        while bad.sum() < L // 2:
+            a = rng.integers(0, L)
+            bad[a:a + rng.integers(3, 13)] = True
+    X[:, bad] = 0
+    return hgsse.Dataset.from_numpy(X, min_maf=0.05, compact=False)
+
+
+def _valid_targets(ds, k, n, seed):
+    v = np.flatnonzero(np.asarray(ds.col_valid) != 0)
+    rng = np.random.default_rng(seed)
+    return np.array([np.sort(rng.choice(v, k, replace=False)) for _ in range(n)])
+
+
+# Digests of the twins drawn by the M7.6b code (commit 2926d62) on the long ld_ds sequence:
+# M7.6c must not change any of them (long sequences never take the eligible-count fallback).
+_LONG_DIGESTS = {
+    (2, "joint"): "3138b80cf3c21dee", (2, "indep"): "6ba50237b1fce8bc",
+    (2, "tight"): "4a3800aea0c70c4c", (3, "joint"): "f5ccf32a1983ef39",
+    (3, "indep"): "b55d78320761e6a7", (3, "tight"): "63cc2452950d72ac",
+    (4, "joint"): "83d55790d2080694", (4, "indep"): "09df6dbea503ec7e",
+    (4, "tight"): "bfe3cfa7733a10eb"}
+
+
+@pytest.mark.parametrize("k", [2, 3, 4])
+def test_long_sequence_twins_bit_identical_to_m76b(ld_ds, k):
+    import hashlib
+    T = _random_targets(np.random.default_rng(10 + k), 5, 3990, 150, k, step=7)
+    for name, kw in (("joint", {}), ("indep", dict(block_shift="independent", blocks=(1, k - 1))),
+                     ("tight", dict(maf_tol=0.02))):       # "tight": many targets short
+        tr = twin_background(ld_ds, T, units="loci", seed=k, **QUIET, **kw)
+        h = hashlib.sha256()
+        for a in (tr.twin_columns, tr.twin_shift, tr.n_found, tr.widen_level, tr.n_eligible,
+                  tr.min_shift_used, tr.min_shift_level, tr.max_shift_used):
+            h.update(np.ascontiguousarray(a).astype(np.int64).tobytes())
+        assert h.hexdigest()[:16] == _LONG_DIGESTS[(k, name)], (k, name)
+
+
+@pytest.mark.parametrize("pattern", ["random", "runs"])
+def test_short_sequence_fallback_counts_eligible_shifts(pattern):
+    ds = _short_invalid(200, pattern, seed=3)
+    for k in (2, 3):
+        T = _valid_targets(ds, k, 60, seed=k)
+        tr = twin_background(ds, T, units="loci", seed=1, **QUIET)
+        # half the columns invalid: shifts fit geometrically (M7.6b level 0 for most targets)
+        # but few are eligible, so the fallback escalates on the eligible count
+        assert np.mean(tr.min_shift_level == 2) > 0.8
+        # never escalated while enough eligible shifts remain
+        ok = tr.twin_columns[:, :, 0] >= 0
+        s = np.abs(tr.twin_shift[:, :, 0])
+        lim = np.broadcast_to(tr.min_shift_used[:, None], ok.shape)
+        assert np.all(s[ok] >= lim[ok])
+        # without MAF relaxation nothing finds more twins than the defaults now do
+        hand = twin_background(ds, T, units="loci", seed=1, min_shift=1, max_shift=10**6,
+                               exclude_targets=False, widen=None if k == 2 else "auto",
+                               **QUIET)
+        assert tr.n_found.mean() >= hand.n_found.mean() - 1e-9
+        if k == 3:
+            assert tr.n_found.mean() > 6.5 and np.mean(tr.n_found >= 6) > 0.75
+        else:
+            assert tr.n_found.mean() > 4
+        # diagnostics: the eligible count is the one of the kept draw
+        assert np.all(tr.n_eligible[tr.shortfall] < 2 * 8)
+
+
+def test_short_sequence_fallback_stops_when_enough_eligible():
+    """A target with enough eligible shifts at span + 1 keeps level 0 on a short sequence."""
+    X, _ = synth.binary_ld(M=800, L=300, maf=(0.3, 0.5), rho=0.2, seed=5)
+    ds = hgsse.Dataset.from_numpy(X, min_maf=0.05, compact=False)
+    T = np.array([[140, 142], [100, 104], [150, 151]])
+    tr = twin_background(ds, T, units="loci", **QUIET)
+    assert np.all(tr.min_shift_level == 0) and np.all(tr.n_eligible >= 16)
+    np.testing.assert_array_equal(tr.min_shift_used, T[:, 1] - T[:, 0] + 1)
+
+
+def test_k2_shift_only_widening_on_short_sequences():
+    ds = _short_invalid(600, "random", seed=8)
+    T = _valid_targets(ds, 2, 80, seed=2)
+    T = T[(T[:, 1] - T[:, 0] < 60) & ((T[:, 0] < 150) | (T[:, 1] > 450))]   # mx0 = 200 < reach
+    tr = twin_background(ds, T, units="loci", seed=0, **QUIET)
+    assert tr.params["widen_scope"] == "short_sequence"
+    w = tr.widen_level > 0
+    assert w.any()
+    assert np.all(tr.max_shift_used[w] > 200)
+    none = twin_background(ds, T, units="loci", seed=0, widen=None, **QUIET)
+    assert tr.n_found.mean() > none.n_found.mean()
+    np.testing.assert_array_equal(tr.twin_columns[~w], none.twin_columns[~w])
+    # the MAF tolerance is never relaxed at k = 2
+    assert all(b == 1.0 for _, b in tr.params["widen"])
+
+
+@pytest.mark.parametrize("k", [2, 3])
+def test_short_sequence_null_calibrated(k):
+    """Gate (b) at reduced size (the full gate, 200 sets per design, is in the M7.6c log):
+    random pre-specified targets on null short sequences with half the columns invalid;
+    twins overlap their targets' spans (min_shift 1)."""
+    R = 100
+    z, p = [], []
+    for r in range(R):
+        ds = _short_invalid(200, "random" if r % 2 else "runs", seed=7000 + 10 * k + r)
+        T = _valid_targets(ds, k, 40, seed=r)
+        tr = twin_background(ds, T, units="loci", seed=r, **QUIET)
+        z.append(tr.aggregate["z"])
+        p.append(tr.aggregate["p"])
+    z, p = np.array(z), np.array(p)
+    print(f"\nk={k}: z_rank mean {z.mean():+.3f} sd {z.std(ddof=1):.2f}, "
+          f"5 % rejections {np.mean(p < 0.05):.3f}")
+    assert abs(z.mean()) < 0.25 and 0.75 < z.std(ddof=1) < 1.25
+    assert stats.binom.cdf((p < 0.05).sum(), R, 0.05) > 0.001
+    assert stats.binom.sf((p < 0.05).sum() - 1, R, 0.05) > 0.001

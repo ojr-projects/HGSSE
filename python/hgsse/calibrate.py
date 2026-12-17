@@ -775,6 +775,13 @@ _DEFAULT_WIDEN = ((2.0, 1.0), (2.0, 2.0), (4.0, 4.0))          # widen=True (opt
 # resort, for short sequences where the shift range is capped at L - 1 (HIVdb-like windows).
 _AUTO_WIDEN = ((2.0, 1.0), (4.0, 1.0), (8.0, 1.0), (16.0, 1.0))
 _AUTO_WIDEN_K3 = _AUTO_WIDEN + ((16.0, 2.0), (16.0, 4.0))
+# widen="auto" at k = 2 (M7.6c): shift range only, applied only to targets on short
+# sequences (the widest range reaches both sequence ends); long-sequence k = 2 targets are
+# never widened, as before.
+_AUTO_WIDEN_K2 = ((2.0, 1.0), (4.0, 1.0))
+# M7.6c: "short sequence" for a target = both sequence ends within this many default shift
+# radii (max_shift before widening); long sequences never take the eligible-count fallback.
+_SHORT_SEQ_FACTOR = 4
 _SELECTION_NOTE = (
     "targets were selected by the statistic on the same data (scan hits): they beat their "
     "twins by construction, so the aggregate contrast is not a test. Use the twins only for "
@@ -1109,23 +1116,72 @@ def _n_geometric_shifts(lo, hi, L, ms, mx):
     return pos + neg
 
 
-def _default_min_shift(lo, hi, span, L, need):
-    """Default ``min_shift`` per target and unit, degrading on short sequences.
-
-    Level 0: ``span + 1`` (each shifted block is disjoint from the original). If fewer than
-    ``need`` such shifts fit in the sequence (geometry only, whatever ``max_shift``), level
-    1: ``min(span + 1, max(1, (L - extent) // 4))`` (overlapping shifts, still a quarter of
-    the free room away), and if that is still short, level 2: 1 (any shift; ``exclusion``
-    keeps loci distinct). On long sequences level 0 always has room, so nothing changes
-    there; a small user ``max_shift`` does not trigger the fallback."""
+def _min_shift_table(lo, hi, span, L, need):
+    """The default ``min_shift`` levels per target of one shifted unit: ``(ms, geo)`` with
+    ``ms`` (3, n) the value at level 0 (``span + 1``: the shifted block is disjoint from the
+    original), 1 (``min(span + 1, max(1, (L - extent) // 4))``: overlapping shifts, still a
+    quarter of the free room away) and 2 (1: any shift; ``exclusion`` keeps the loci
+    distinct), and ``geo`` (n,) the geometric floor (M7.6b): the first level at which at
+    least ``need`` shifts fit in the sequence (geometry only, whatever ``max_shift``)."""
     mx = max(1, L - 1)
     ms0 = span + 1
     ms1 = np.minimum(ms0, np.maximum(1, (L - (hi - lo)) // 4))
     g0 = _n_geometric_shifts(lo, hi, L, ms0, mx)
     g1 = _n_geometric_shifts(lo, hi, L, ms1, mx)
-    level = np.where(g0 >= need, 0, np.where(g1 >= need, 1, 2)).astype(np.int8)
-    ms = np.where(level == 0, ms0, np.where(level == 1, ms1, 1)).astype(np.int64)
-    return ms, level
+    geo = np.where(g0 >= need, 0, np.where(g1 >= need, 1, 2)).astype(np.int8)
+    ms = np.stack([ms0, ms1, np.ones_like(ms0)]).astype(np.int64)
+    return ms, geo
+
+
+def _default_min_shift(lo, hi, span, L, need):
+    """Geometric default ``min_shift`` per target and unit (M7.6b; the floor of the M7.6c
+    rule in :func:`_default_min_shift_levels`). Returns ``(ms, level)``."""
+    ms, geo = _min_shift_table(lo, hi, span, L, need)
+    return ms[geo, np.arange(geo.size)], geo
+
+
+def _default_min_shift_levels(units, rows, L, mx, need, count, short):
+    """Default ``min_shift`` per target (rows ``rows`` of the units) at one widening level
+    with ``max_shift`` ``mx`` (M7.6c): the fallback level follows the number of **eligible**
+    shifts, not only the geometric ones.
+
+    Each target starts at the geometric floor of every unit (:func:`_min_shift_table`). A
+    target on a **short sequence** (``short``, (n_rows,): both sequence ends within
+    ``_SHORT_SEQ_FACTOR`` default shift radii) whose shift range is **saturated** (``mx``
+    reaches both sequence ends for every unit, so a wider range adds nothing) and that has
+    fewer than ``need``
+    eligible shifts (validity, MAF match, exclusion, LD match: ``count(sub_rows, msu)``)
+    escalates to the next level (span + 1 -> a quarter of the free room -> 1), until it
+    has ``need`` eligible shifts or the levels run out. Targets with enough eligible shifts,
+    and every target whose range is not saturated (long sequences), keep their geometric
+    level, so their twins are unchanged. Returns ``(msu, level)``: list of (n,) per unit,
+    and the level per target (the largest over its units)."""
+    n = rows.size
+    tabs = [_min_shift_table(lo[rows], hi[rows], span[rows], L, need)
+            for _sl, span, lo, hi in units]
+    ar = np.arange(n)
+    e = np.zeros(n, dtype=np.int8)
+
+    def _msu(e_):
+        return [ms[np.maximum(geo, e_), ar] for ms, geo in tabs]
+
+    def _lev(e_):
+        return np.max(np.stack([np.maximum(geo, e_) for _ms, geo in tabs]), axis=0)
+
+    sat = np.asarray(short, dtype=bool) & np.logical_and.reduce(
+        [mx >= np.maximum(lo[rows], L - 1 - hi[rows]) for _sl, _sp, lo, hi in units])
+    lev = _lev(e)
+    for _ in range(2):
+        cand = np.flatnonzero(sat & (lev < 2))
+        if cand.size == 0:
+            break
+        nel = count(cand, [m[cand] for m in _msu(e)])
+        short = cand[nel < need]
+        if short.size == 0:
+            break
+        e[short] = lev[short] + 1
+        lev = _lev(e)
+    return _msu(e), lev.astype(np.int8)
 
 
 def _draw_twins(loci, ch, tfeat, h, *, blocks, block_shift, min_shift, max_shift, L, c,
@@ -1746,10 +1802,15 @@ def twin_background(ds, targets, n_twins: int = 8, *, metric: str = "g2", blocks
         within-block patterns are preserved, between-block gaps change).
     min_shift, max_shift : ``min_shift <= |shift| <= max_shift`` loci.
         ``min_shift=None`` (default): the block span + 1 (the shifted block is disjoint from
-        the original); on short sequences where fewer than ``2 * n_twins`` such shifts fit
-        (a window spanning most of the sequence), it falls back per target to
+        the original); on short sequences it falls back per target to
         ``min(span + 1, max(1, (L - extent) // 4))`` and then to 1 (overlapping shifts;
-        ``exclusion`` keeps the loci distinct). The level used is ``min_shift_level``.
+        ``exclusion`` keeps the loci distinct) when fewer than ``2 * n_twins`` such shifts
+        fit in the sequence (M7.6b) or — on a short sequence (both ends within
+        4 x the unwidened ``max_shift``) whose shift range reaches both ends — fewer than
+        ``2 * n_twins`` shifts are *eligible* (valid columns, MAF match, exclusion, LD
+        match; M7.6c: many constant or filtered columns). Targets with enough eligible
+        shifts, and long sequences, keep ``span + 1``. The level used is
+        ``min_shift_level``.
         ``max_shift`` is the "regional" radius; ``None`` (default): ``max(200, 2 * span)``
         per target. Both shift limits are capped at ``L - 1`` (also after widening).
         ``n_eligible`` records the eligible shifts per target, and a
@@ -1780,7 +1841,9 @@ def twin_background(ds, targets, n_twins: int = 8, *, metric: str = "g2", blocks
     widen : ``"auto"`` (default: at k >= 4 the shift-only levels
         ``((2, 1), (4, 1), (8, 1), (16, 1))``; at k = 3 the same followed by ``(16, 2)``,
         ``(16, 4)`` as a last resort for short sequences, where the shift range is capped at
-        ``L - 1``; none at k = 2), None / False (none), True
+        ``L - 1``; at k = 2 ``((2, 1), (4, 1))``, shift range only and only for targets on a
+        short sequence, ``params["widen_scope"] = "short_sequence"``), None / False (none),
+        True
         (``((2, 1), (2, 2), (4, 4))``) or a sequence of ``(shift_factor, tol_factor)``
         levels. Targets with fewer than ``n_twins`` twins are redrawn at the next level
         (``max_shift`` and ``maf_tol`` multiplied; in ``"bin"`` mode a tol factor of 2 allows
@@ -1908,10 +1971,12 @@ def twin_background(ds, targets, n_twins: int = 8, *, metric: str = "g2", blocks
     if n and (sum(blocks) != k or min(blocks) < 1):
         raise ValueError(f"blocks {blocks} do not sum to the tuple size k = {k}")
     widen_req = widen
+    widen_short_only = False
     if isinstance(widen, str):
         if widen != "auto":
             raise ValueError("widen must be 'auto', None, True or a sequence of levels")
-        widen = _AUTO_WIDEN if k >= 4 else _AUTO_WIDEN_K3 if k == 3 else None
+        widen = _AUTO_WIDEN if k >= 4 else _AUTO_WIDEN_K3 if k == 3 else _AUTO_WIDEN_K2
+        widen_short_only = k <= 2
     if widen is True:
         widen = _DEFAULT_WIDEN
     levels = [(1.0, 1.0)] + [(float(a), float(b)) for a, b in (widen or ())]
@@ -1951,6 +2016,15 @@ def twin_background(ds, targets, n_twins: int = 8, *, metric: str = "g2", blocks
     else:
         mx0 = np.full(n, min(int(max_shift), Lcap), dtype=np.int64)
     need_geo = 2 * n_twins
+    # M7.6c: a target is on a short sequence when both sequence ends lie within
+    # _SHORT_SEQ_FACTOR default shift radii (mx0). Only there does the min_shift fallback
+    # follow the eligible shifts, and only there does k = 2 "auto" widen (shift range only).
+    reach = (np.maximum(loci.min(axis=1), L - 1 - loci.max(axis=1)) if n
+             else np.zeros(0, np.int64))
+    short_seq = reach <= _SHORT_SEQ_FACTOR * mx0
+    widen_gate = None
+    if widen_short_only and n:
+        widen_gate = short_seq & (mx0 < reach)
     ld_units = ld_table = None
     if ld_match is not None and n:
         ld_units, ld_table = _ld_units(ds, loci, ch, units_, ld_match)
@@ -1968,21 +2042,29 @@ def twin_background(ds, targets, n_twins: int = 8, *, metric: str = "g2", blocks
     for lvl, (fs, ft) in enumerate(levels):
         if todo.size == 0:
             break
+        if lvl > 0 and widen_gate is not None:     # k = 2 "auto": short sequences only
+            todo = todo[widen_gate[todo]]
+            if todo.size == 0:
+                break
         mx_l = np.minimum(np.maximum(1, np.round(mx0[todo] * fs)), Lcap).astype(np.int64)
         matcher = _maf_matcher(maf_match, float(maf_tol) * ft)
-        msu, lev = [], np.full(todo.size, -1, dtype=np.int8)
-        for _sl, span_u, lo_u, hi_u in units_:
-            if min_shift is None:
-                mu, lu = _default_min_shift(lo_u[todo], hi_u[todo], span_u[todo], L,
-                                            need_geo)
-                lev = np.maximum(lev, lu)
-            else:
-                mu = np.full(todo.size, int(min_shift), dtype=np.int64)
-            msu.append(mu)
         ld_l = None
         if ld_units is not None:
             ld_l = _ld_rows(dict(mode=ld_match, tol=ld_tol, table=ld_table,
                                  units=ld_units), todo)
+        if min_shift is None:
+            def _count(sub, msu_sub, _todo=todo, _mx=mx_l, _m=matcher, _ld=ld_l):
+                r = _todo[sub]
+                return _draw_twins(
+                    loci[r], ch[r], tfeat[r], h[r], blocks=blocks, block_shift=block_shift,
+                    min_shift=msu_sub, max_shift=_mx[sub], L=L, c=c, colok=colok, feat=feat,
+                    matcher=_m, exclusion=exclusion, prefer=prefer, n_pool=1,
+                    ld=_ld_rows(_ld, sub))[3]
+            msu, lev = _default_min_shift_levels(units_, todo, L, mx_l, need_geo, _count,
+                                                 short_seq[todo])
+        else:
+            msu = [np.full(todo.size, int(min_shift), dtype=np.int64) for _ in units_]
+            lev = np.full(todo.size, -1, dtype=np.int8)
         cc, ss, ok, nel, unid, sc = _twin_pool_rounds(
             loci[todo], ch[todo], tfeat[todo], h[todo], score_cols, metric,
             blocks=blocks, block_shift=block_shift, min_shift=msu, max_shift=mx_l, L=L, c=c,
@@ -2083,6 +2165,7 @@ def twin_background(ds, targets, n_twins: int = 8, *, metric: str = "g2", blocks
                   target_locus_cover=float(target_cover),
                   exclude_unidentifiable=bool(exclude_unidentifiable), prefer=prefer,
                   widen=[list(x) for x in levels[1:]],
+                  widen_scope="short_sequence" if widen_short_only else "all",
                   widen_requested=(widen_req if isinstance(widen_req, str) or widen_req is None
                                    else bool(widen_req) if isinstance(widen_req, bool)
                                    else "levels"),

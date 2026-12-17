@@ -642,6 +642,17 @@ Hits columns of a contrast scan (the generic `g2`, `z`, `unidentifiable`, `log10
 | `group_table` | (n, G, 2^k) | per-group tables (summed over strata) |
 | `cell_table` | (n, G·S, 2^k) | per-cell tables (`strata_tables=True`) |
 | `g2_pooled`, `delta_pooled`, `z_pooled`, `log10_p_pooled` | (n,) | the ordinary pooled-table test |
+| `carried_by` | (n,) str | direction (M9b): the name of the group with the larger within-group `g2_g`; `"reversed"` (two groups) when both within-group terms are nominally significant (\|z_g\| = √g2_g ≥ 2) with opposite signs; `"neither"` when no \|z_g\| ≥ 2. G > 2: the group with the largest `g2_g` (descriptive). A group named `"reversed"` / `"neither"` appears as `"group:<name>"` |
+
+The contrast tests whether the term **differs**; it does not remove structure present in
+the reference group. A reference term that the other group amplifies, weakens or reverses
+is a legitimate hit (SELEX: of 1,317 pairwise hits of the background libraries, 13 % are
+contrast hits carried by the background and 51 % carried by the selected library), so read
+hits with their direction. `Hits.is_carried_by(group)` returns the boolean mask of the
+hits carried by `group` (a label as passed to `contrast=`, compared as a string, or
+`"reversed"` / `"neither"`; `ValueError` otherwise or for a non-contrast scan), e.g.
+`h.loci[h.is_carried_by("selected")]` or `h.clump(5, mask=h.is_carried_by("selected"))`.
+`Hits.meta["contrast"]` records `carried_by_rule` and `carried_by_counts`.
 
 `log10_p_exact_testable_bonf` uses `n_testable` (candidates informative in at least two
 groups). There is no `delta` column. With more than two groups `log10_q_bh` holds upper
@@ -1029,13 +1040,13 @@ only, on top of `annotate_columns`. It handles 50 000 targets × 8 twins at k = 
 | `targets` | `(n, k)` int array of columns (`units="columns"`) or loci (`units="loci"`, with `channels` if `c > 1`), or `Hits` / `HitArrays` / `ScanResult` |
 | `metric` | `"g2"`, `"z"` (signed), `"abs_z"`, `"coinfo"`, `"parity"` (absolute values). The twins' g2 and z are always kept |
 | `blocks`, `block_shift` | block sizes (default one block); `"joint"` shifts all blocks together, `"independent"` gives each block its own shift |
-| `min_shift`, `max_shift` | `min_shift` ≤ \|shift\| ≤ `max_shift` loci. `min_shift=None`: block span + 1, falling back per target on short sequences (fewer than `2 * n_twins` such shifts fit) to `min(span + 1, max(1, (L − extent) // 4))` and then 1 (`min_shift_level` 0 / 1 / 2). `max_shift=None`: `max(200, 2 * span)` per target. Both capped at `L − 1`. A `TwinShortfallWarning` is emitted when the median target has fewer than `2 * n_twins` eligible shifts (`n_eligible`) |
+| `min_shift`, `max_shift` | `min_shift` ≤ \|shift\| ≤ `max_shift` loci. `min_shift=None`: block span + 1, falling back per target on short sequences to `min(span + 1, max(1, (L − extent) // 4))` and then 1 (`min_shift_level` 0 / 1 / 2) when fewer than `2 * n_twins` such shifts fit (geometry) or, on a short sequence (both ends within 4 × the unwidened `max_shift`) whose shift range reaches both ends, when fewer than `2 * n_twins` shifts are **eligible** (valid, MAF-matched, outside the exclusion zone; M7.6c). Targets with enough eligible shifts and long sequences are unchanged. `max_shift=None`: `max(200, 2 * span)` per target. Both capped at `L − 1`. A `TwinShortfallWarning` is emitted when the median target has fewer than `2 * n_twins` eligible shifts (`n_eligible`) |
 | `exclusion` | twin loci are at least this far from every locus of their own target |
 | `maf_match`, `maf_tol`, `maf_edges` | per-column MAF matching: `"abs"` (\|Δ\| ≤ tol), `"rel"` (\|Δ\| ≤ tol·MAF), `"bin"` (same bin) |
 | `exclude_targets` | `"auto"` (default): twin loci avoid every target's loci when the targets cover under 10 % of the valid loci (`params["target_locus_cover"]`), otherwise not; `True` / `False` force it. Resolved value in `params["exclude_targets"]` |
 | `exclude_unidentifiable` | replace unidentifiable twins with the next eligible shift (in rounds: the candidate pool doubles until `n_twins` identifiable twins are found or the eligible shifts run out); leave unidentifiable targets out of the aggregate |
 | `prefer` | `"random"` (hashed order; deterministic and nested in `n_twins` at the same widening level) or `"nearest"` |
-| `widen` | levels `(shift_factor, tol_factor)` for targets that are short of twins. `"auto"` (default): at k ≥ 4 the shift-only levels `((2, 1), (4, 1), (8, 1), (16, 1))`; at k = 3 the same followed by `(16, 2), (16, 4)` (a last resort for short sequences, where shifts are capped at `L − 1`); none at k = 2. `None` / `False`: none. `True`: `((2, 1), (2, 2), (4, 4))`, which relaxes the MAF tolerance and biases the aggregate test at k ≥ 4 (M7.10; STATISTICS.md) |
+| `widen` | levels `(shift_factor, tol_factor)` for targets that are short of twins. `"auto"` (default): at k ≥ 4 the shift-only levels `((2, 1), (4, 1), (8, 1), (16, 1))`; at k = 3 the same followed by `(16, 2), (16, 4)` (a last resort for short sequences, where shifts are capped at `L − 1`); at k = 2 `((2, 1), (4, 1))`, shift range only and only for targets on a short sequence (both ends within 4 × `max_shift`; `params["widen_scope"] = "short_sequence"`), so longer k = 2 sequences are never widened. `None` / `False`: none. `True`: `((2, 1), (2, 2), (4, 4))`, which relaxes the MAF tolerance and biases the aggregate test at k ≥ 4 (M7.10; STATISTICS.md) |
 | `ld_match`, `ld_tol` | opt-in matching on the LD inside the tuple (M7.10; default off): `"r2"` (mean pairwise r² within `ld_tol`, default 0.05) or `"margins"` (every within-unit pair's minor-allele-oriented correlation within `ld_tol`, default 0.1). Pairs are the site pairs inside each shifted unit; `ld_tol` is not widened. Adds `ld_target` / `ld_twin` (mean r²) to the result and `params["ld_pairs_per_target"]`. Not a null for hits inside LD (`validation/results/twins_ld.md`) |
 | `shortfall` | `"keep"` (flag it), `"drop"` (complete targets only in the aggregate) or `"raise"` |
 | `alternative`, `n_permutations` | aggregate p-value direction and Monte Carlo randomisation replicates |
