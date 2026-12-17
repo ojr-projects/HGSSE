@@ -1187,3 +1187,69 @@ Python only (no C++/CUDA change); synthetic gates in `tests/test_twins_defaults.
   4 regions × (2 × 150 + 10 × 12), Fst 0.15 / 0.01, k = 2): flat labels warn (remainder
   29 %, Fst 0.117 vs 0.090 between strata), λ_q95 1.82; hierarchical labels silent
   (remainder Fst 0.007–0.009 vs 0.123), λ_q95 1.00; unstratified 8.8.
+
+### M8 progress log
+
+Python only (no C++/CUDA change): new module `python/hgsse/allocator.py`
+(`hgsse.allocate`, `Plan`, `PlanScan`, `PlanResult`, `marginal_return`), shape-aware front
+in `tuner.auto_tune`, tests in `tests/test_allocator.py` (one pre-existing assertion in
+`tests/test_tuner.py::test_portfolio_power_filter_and_pareto` now checks non-dominance
+within (family, block shape) instead of within family, as item 6 requires).
+
+*Current state of §17 verified:* every statement holds. Nuances: the Pareto front is over
+(k, reach, ε), so 2+2 lost to 1+3 / 3+1 through ε (more candidates → higher z), not cost
+directly (confirmed: `auto_tune(..., ks=(4,), families=("split",))` on M = 1000,
+L = 20 000 returned only 1+3 and 3+1); "power uses all candidates" means
+`Topology.count`, which even includes candidates touching invalid columns.
+
+- **Objective, as settled.** Keys = (k, family, block shape) with the tuner's grid as
+  ladders. Secure, in order of cost, the cheapest powered configuration of every key
+  that fits; then spend greedily by `w_k · Δ ln(testable) / Δ seconds`; no step may leave
+  any chosen scan unpowered at the joint threshold. `objective="equal_time"` and a fixed
+  `{k: fraction}` split are options; `order_weights` weight the gain.
+- **Alpha split (open, decided):** weighted Bonferroni behind `alpha_split`, default
+  `"union"` (`w_s ∝ N_s`, i.e. the single threshold `alpha / Σ N` that §17.1 names as the
+  default; it is valid without assumptions and does not depend on how the plan is
+  partitioned into scans); `"equal"` and `"weights"` (∝ order weights) are the options.
+  `count="testable"` (default, as §17.1) or `"evaluated"`. Scans not reached keep their
+  planned share (conservative). Overlapping candidates are counted in every scan that
+  reaches them; the combined table keeps one row per tuple (`also_in`). Caveat recorded:
+  a k-scan's testable count depends on (k − 1)-way margins, which for a (k − 1)-tuple are
+  its full table, so across orders the testable counts are not strictly ancillary for
+  the lower-order tests; `count="evaluated"` is the strictly data-free alternative. The
+  plan also depends on the data through aggregate cell profiles of random candidates.
+- **"Powered" (open, decided):** detectable θ at the joint threshold (50 % power) =
+  `z_s · sqrt(V)`, `V = Σ_c 1/(n_c + ½)` of the testable sampled tables (strata:
+  `1 / Σ_s 1/V_s`), reported as ε = tanh(θ / 2^k) (= the tuner's z/√M for balanced
+  tables; test: within 5 %) at the median and the 10th-percentile profile. Powered:
+  ε at `powered_at="median"` ≤ `eps_cap` (default 0.5) and median smallest testable cell
+  ≥ `min_cell` (5).
+- **Strata / dedup interplay (open, decided):** `structure=StructureReport` is an input:
+  "strata" picks from a dict of labelings the one with the fewest counted strata that
+  passes λ_q95 ≤ tol; "dedup" and "twins" become notes plus `PlanWarning` (the plan cannot
+  de-duplicate). `strata_score` must be "common" (the joint test needs its exact p).
+- **Cost model:** per (device, k) window scans of growing size on the dataset itself in
+  the plan's mode (affine fit, best of two runs); per other family / shape two scans of
+  its own kind (GPU rates differ by shape: 3+1 runs at half the rate of 1+3); calibration
+  priced as scoring + per-topology draw cost; one GPU warm-up (0.3 s) priced when GPU
+  scans are planned, GPU scans run first. Seed rates from `bench/RESULTS.md` for
+  `benchmark=False`. Planning cost ≈ 2 × `bench_seconds` per key and device (~15 s for 11
+  keys on CPU + GPU at M = 1000, L = 5000).
+- **Gate 1 (time):** 3 keys at k = 3 (window, 1+2, 2+1), budget 2 s, sizes M × L =
+  500 × 3000 and 2000 × 6000. CPU (top-K, histogram, strata S = 4, local null,
+  complete-case): actual / estimate 0.76–1.24. GPU (top-K, histogram, strata, local
+  null): 0.81–1.13 in an isolated run. Asserted: 2× on the CPU for scans ≥ 0.1 s (shorter:
+  within 50 ms), 1.5× on the GPU for scans ≥ 0.25 s (shorter: within 0.1 s). In the full
+  suite one GPU strata scan of 0.24 s estimated ran in 0.16 s (0.65): GPU scans of
+  0.1–0.25 s are dominated by fixed costs and vary by about ±0.08 s between runs, hence
+  the absolute tolerance there.
+- **Gate 2 (joint threshold, LD null):** 100 Markov-chain nulls (M = 300, L = 120, k = 3, 4,
+  window + split, 7 scans, alpha = 0.5): exact-p FWER 0.010, E[V] 0.010 (bound 0.5);
+  the asymptotic p over the same plan gives FWER 0.29, E[V] 0.40 (close to the bound:
+  χ²₁ is anti-conservative on the sparse k = 4 tables, as documented).
+- **Gate 3 (allocation sanity):** budget ladder ÷4 … ×16: no doubling is worse on every
+  axis (keys covered, max order, log10 Σ N, Σ reach); keys and log10 Σ N never fall.
+  Planted XORs at 1.5 × the plan's detectable ε, inside each window scan's reach
+  (k = 3 and 4, 3 replicates each): all found significant at the plan level.
+- **Not done:** gate 4 (1000 Genomes slice, single ancestry and pooled with strata, two
+  budgets with the marginal-return curve, in `validation/`) needs the real data.

@@ -672,15 +672,18 @@ def auto_tune(ds, budget_minutes: float = 15.0, device: str = "auto",
     5. Keep configurations within ``budget_minutes`` (per profile) that pass the power
        check (median-MAF expected minimum cell >= ``min_cell``; ``require_power=False``
        keeps them anyway, flagged); per (family, k, block shape) keep the one with the
-       largest reach, then the most candidates (coverage); return, per family, the Pareto
-       front over (k ↑, span reach ↑, detectable ε ↓). (Per family because a sparse
-       dilated profile would otherwise dominate every dense window of smaller reach.)
+       largest reach, then the most candidates (coverage); return, per family and block
+       shape, the Pareto front over (k ↑, span reach ↑, detectable ε ↓). (Per family
+       because a sparse dilated profile would otherwise dominate every dense window of
+       smaller reach; per block shape (M8) because 2+2, 1+3 and 3+1 splits look for
+       different interactions — before M8 a 2+2 profile was always dominated by the
+       1+3 / 3+1 profiles of equal reach, which have fewer candidates.)
 
     ``split_shapes`` restricts the split family to the given block shapes (e.g.
-    ``[(2, 2)]``); by default every shape on the grid is considered. Because the Pareto
-    front does not distinguish shapes, a 2+2 profile is usually dominated by the 1+3 / 3+1
-    profiles of equal reach (they have fewer candidates), although the shapes look for
-    different interactions; restrict the shapes when you want a specific one.
+    ``[(2, 2)]``); by default every shape on the grid is considered.
+
+    To spend the budget on a *set* of scans tested at one family-wise level, use the
+    budget allocator :func:`hgsse.allocator.allocate` (M8).
 
     ``gpu_budget_minutes`` is accepted as an alias of ``budget_minutes``.
 
@@ -846,9 +849,15 @@ def auto_tune(ds, budget_minutes: float = 15.0, device: str = "auto",
         cur = best.get(key)
         if cur is None or (p.span_reach, p.candidates) > (cur.span_reach, cur.candidates):
             best[key] = p
+    # M8 (spec §17.1 item 6): dominance is judged within (family, block shape): 2+2, 1+3
+    # and 3+1 splits look for different interactions and no longer eliminate one another
     front = []
+    groups: dict = {}
+    for p in best.values():
+        groups.setdefault((p.family, tuple(p.params.get("blocks", ()))), []).append(p)
     for fam in families:
-        front += _pareto([p for p in best.values() if p.family == fam])
+        for key in sorted(g for g in groups if g[0] == fam):
+            front += _pareto(groups[key])
     front.sort(key=lambda p: (-p.k, p.family, -p.span_reach, p.name))
 
     if not front:

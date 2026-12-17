@@ -6,7 +6,7 @@ further detail. The statistics behind the scores and p-values are explained in
 
 ```python
 import hgsse
-hgsse.Dataset, hgsse.Topology, hgsse.scan, hgsse.auto_tune, hgsse.Hits
+hgsse.Dataset, hgsse.Topology, hgsse.scan, hgsse.auto_tune, hgsse.allocate, hgsse.Hits
 hgsse.core_available()    # the compiled extension hgsse._core can be imported
 hgsse.has_cuda()          # ... and was built with the CUDA backend
 hgsse.__version__
@@ -14,7 +14,7 @@ hgsse.__version__
 
 Submodules: `hgsse.dataset`, `hgsse.topology`, `hgsse.scan`, `hgsse.scan_cuda`,
 `hgsse.hits`, `hgsse.strata`, `hgsse.samples`, `hgsse.calibrate`, `hgsse.rescore`,
-`hgsse.tuner`, `hgsse.synth` and `hgsse.reference` (a slow
+`hgsse.tuner`, `hgsse.allocator`, `hgsse.synth` and `hgsse.reference` (a slow
 pure-NumPy oracle used by the tests). `import hgsse` never requires the compiled extension.
 Functions that need it raise `ImportError` with build instructions.
 
@@ -664,11 +664,14 @@ The tuner works in five steps:
    check (expected smallest cell `M·MAF^k` at the median MAF ≥ `min_cell`;
    `require_power=False` keeps the others, flagged). For each family, k and block shape,
    keep the deepest. Then return the Pareto front over (k ↑, span reach ↑, detectable
-   ε ↓), computed within each family.
+   ε ↓), computed within each family and block shape.
 
-The Pareto front does not distinguish block shapes. With equal reach, 1+3 and 3+1 splits
-have fewer candidates than 2+2, so they dominate it. Pass `split_shapes=[(2, 2)]` to
-restrict the split family to the shapes you want.
+Since M8 the front is shape-aware: 2+2, 1+3 and 3+1 splits look for different
+interactions, so they no longer eliminate one another (before, 1+3 and 3+1 always
+dominated 2+2 of equal reach because they have fewer candidates). `split_shapes=[(2, 2)]`
+still restricts the split family to the shapes you want. The portfolio only filters
+profiles to the budget, each with its own threshold; to spend a budget on a *set* of
+scans tested at one family-wise level, use the budget allocator below.
 
 `throughput(k, *, M, metric="g2", device="cpu", n_threads=None, histogram=True,
 min_seconds=0.05, target_seconds=0.5)` returns evaluations/s. On the GPU it warms the
@@ -722,6 +725,141 @@ slower than this estimate on the GPU.
 | `expected_min_cell(M, maf, k)` | `M · maf^k` |
 | `choose_reduction(...)` | the `"auto"` rule above |
 | `ld_decay(ds, *, max_lag=None, n_anchors=400, seed=0)` | dict with `lags`, `r2`, `se`, `n_pairs`, `background`, `decay_length`, `reached` |
+
+---
+
+## Budget allocator (`hgsse.allocator`, M8)
+
+"Here's the compute I'm willing to pay to discover the next few things visible that we're
+powered for." The allocator chooses a *set* of scans that together fit the budget, pushes
+their reach up to it, and tests all of them at one family-wise level.
+
+```python
+plan = hgsse.allocate(ds, budget_minutes=15.0, *, orders=None, eps_cap=0.5,
+                      objective="marginal", order_weights=None, alpha=0.05,
+                      alpha_split="union", count="testable", powered_at="median",
+                      min_cell=5.0, families=("window", "split", "dilated"),
+                      split_shapes=None, device="auto", strata=None,
+                      min_stratum_size=None, strata_score="common", structure=None,
+                      local_null=None, calibration="sample", n_calibration=20000,
+                      n_power_samples=1000, benchmark=True, bench_seconds=0.1,
+                      retain_factor=100.0, n_threads=None, seed=0) -> Plan
+plan.print_summary()
+res = plan.run(ds)                  # -> PlanResult
+res.significant()                   # rows with plan-level adjusted p <= alpha
+curve = hgsse.allocator.marginal_return(ds, 15.0)   # what each doubling buys
+```
+
+**Keys and ladders.** Every (order k, family, block shape) is a *key* (`window`,
+`split 1+3`, `split 2+2`, ..., `dilated`), with a ladder of configurations from the
+tuner's grid (window W; split `inner_w` with `gap_min` beyond the LD decay; dilated).
+At most one scan per key enters the plan.
+
+**Objective** (owner decision). `orders` are the orders that matter (default: every order
+2..6 that is powered); `eps_cap` caps the detectable ε. The allocator first *secures*, in
+order of cost, the cheapest powered configuration of every key that fits, then *spends*
+the rest greedily by the largest marginal gain `w_k · Δ ln(testable candidates) / Δ
+seconds` (`order_weights` `w_k`, default 1), moving one key up its ladder per step. No
+step is taken that would leave any chosen scan unpowered at the plan's joint threshold.
+`objective="equal_time"` gives every covered order the same share of the budget; a dict
+`{k: fraction}` fixes the split.
+
+**Joint multiple testing.** Weighted Bonferroni over the whole plan: scan s gets weight
+`w_s` (Σ w_s = 1) and its tests the per-test level `alpha · w_s / N_s`, with `N_s` its
+testable count (`count="testable"`, the scan's `n_testable`; `"evaluated"`:
+`n_evaluated`). `alpha_split="union"` (default) sets `w_s ∝ N_s`, a single threshold
+`alpha / Σ N` over the summed counts; `"equal"` gives every scan `1/S`; `"weights"`
+splits by `order_weights`. Each hit gets `log10_p_plan = min(0, log10_p_exact + log10(N_s
+/ w_s))` (exact conditional p; `log10_p_plan_asym` from χ²₁) and `significant`.
+Candidates reachable by two scans (a window and a dilated scan, a window and a split with
+a long window) are counted in both (conservative); the combined table keeps one row per
+column tuple.
+
+**Power over testable candidates.** `n_power_samples` random candidates per configuration
+are scored in the plan's mode (strata, complete-case): the valid and unidentifiable
+fractions give the testable count `N ≈ C · f_valid · (1 − f_unid)`; the testable tables
+give the smallest cell and the variance of the k-way log contrast θ̂, `V = Σ_c 1/(n_c +
+½)` (with strata `1 / Σ_s 1/V_s`). The detectable θ at the joint threshold (50 % power)
+is `z_s · √V`, reported as `ε = tanh(θ / 2^k)` (equal to the tuner's `z/√M` for balanced
+tables) at the median and the 10th-percentile testable profile (90th percentile of V). A
+configuration is powered when ε at `powered_at` ("median" or "p10") is at most `eps_cap`
+and the median smallest cell of the testable sample is at least `min_cell`.
+Identifiability depends only on the (k − 1)-way margins, so the testable count is
+selection-safe for the exact conditional p-value. The plan itself depends on the data only
+through these summaries of random candidates.
+
+**Cost model** (mode-aware). Seconds = fixed cost + candidates / rate per (device, key), in
+the plan's mode (top-K at the plan's retention threshold, histogram, sample strata,
+complete-case, local null). Per (device, k) window scans of growing size on the dataset
+itself give the fixed cost and rate (affine fit of the two largest, best of two runs
+each); every other family / shape gets its own rate from one scan of its own kind sized
+to about the target time (`bench_seconds`, GPU 3×). `device="auto"` runs each scan on the
+device with the smaller estimate, within the capability table (complete-case: CPU); the
+GPU is only benchmarked for orders whose largest configuration is near the GPU size rule
+and would take ≥ 50 ms on the CPU. GPU plans include one warm-up
+(`gpu_warmup_seconds`, 0.3 s), and run their GPU scans first. `benchmark=False` uses the
+`bench/RESULTS.md` rates (`SEED_RATES`; rough). Calibration is priced too:
+`calibration="sample"` (default) scores `n_calibration` random candidates per scan for
+`lambda_gc` / `lambda_q95` (a subsampled pass); `"histogram"` runs every scan in
+histogram mode; None skips it. Planning costs roughly `2 × bench_seconds` per key and
+device (about 15 s for 11 keys on two devices at the default) plus the power samples.
+
+**Structure input.** `structure=` a `StructureReport`: with `treatments` "strata" the plan
+takes the labeling it recommends from a dict `strata={name: labels}` (fewest counted
+strata among those with λ_q95 ≤ tol); "dedup" and "twins" become notes and a
+`PlanWarning` (the plan cannot de-duplicate). `strata_score` must be "common" (the
+joint test uses the common-effect exact p-value).
+
+**`Plan`**: `scans` (`PlanScan`, in run order), `budget_seconds`, `est_seconds`,
+`budget_left`, `gpu_warmup_seconds`, `alpha`, `alpha_split`, `count`, `n_tests_est`,
+`objective`, `orders`, `eps_cap`, `powered_at`, `order_weights`, `not_covered`, `mode`,
+`cost_model`, `notes`, `plan_seconds`, `dataset_summary`; `names`, `covered`,
+`plan[name]`, `summary()` / `print_summary()`, `to_dict()` / `to_json()` /
+`Plan.from_json(s)`. **`not_covered`** lists every (order, family, shape) left out with
+`reason` — "not affordable" (with `budget_needed_seconds`), "not powered" (testable
+fraction, median smallest cell, ε at the joint threshold vs the cap), "not powered at the
+joint threshold" (powered alone, but adding it would leave another scan above the cap)
+or "not supported" (e.g. dilated at k = 2, no configuration fits L) — and `detail`.
+
+**`PlanScan`**: `profile` (a tuner `Profile`; `hgsse.scan(ds, profile=s.profile)` runs
+it), `key`, `shape`, `candidates`, `testable_est`, `tests_est` (the Bonferroni count
+used), `valid_fraction`, `testable_fraction`, `est_seconds` (`est_scan_seconds` +
+`est_calibration_seconds`), `device`, `device_reason`, `alpha_weight`, `log10_level`,
+`z_joint`, `theta_detectable_median` / `_p10`, `eps_detectable_median` / `_p10`,
+`min_cell_median` / `_p10` (sampled testable tables), `lambda_q95_sample`, `stage`
+("secured" or "extended"), `cumulative_seconds`.
+
+**`plan.run(ds, *, strata=None, stop_at_budget=True, budget_slack=1.0, top_k=10000,
+retain_factor=100.0, n_threads=None, seed=0)`** runs the scans in order. Each scan keeps
+the candidates whose asymptotic p is within `retain_factor` (× 4 for count uncertainty)
+of its planned per-test level, at most `top_k`, and annotates them with the exact
+p-value. Afterwards the levels are recomputed from the realised counts (planned estimates
+for scans not run, which keep their share of alpha), and every hit gets `log10_p_plan`,
+`log10_p_plan_asym`, `significant` and `Hits.meta["plan"]`. A scan whose realised level
+is looser than its retention level is flagged (`retention_ok=False`, `PlanWarning`).
+`stop_at_budget`: a scan is not started when elapsed time plus its estimate exceeds
+`budget_slack × budget_seconds` (reported in `not_reached`).
+
+**`PlanResult`**: `scans` (per scan: `ran`, `device`, `est_seconds`, `actual_seconds`,
+`ratio`, the scan / calibration split of both, `n_evaluated`, `n_testable`,
+`testable_est`, `n_retained`, `truncated`, `n_significant`, `lambda_gc`, `lambda_q95`,
+`alpha_weight`, `n_tests`, `log10_level`, `retention_ok`), `results` (the
+`ScanResult` per scan), `not_reached`, `seconds`, `gpu_warmup_seconds`, `hits` (combined
+table: `scan`, `k`, `family`, `shape`, `loci`, `columns`, `orig_pos`, `label`, `score`,
+`g2`, `z`, `log10_p`, `log10_p_exact`, `log10_p_plan`, `log10_p_plan_asym`,
+`significant`, `unidentifiable`, `also_in`; sorted by `log10_p_plan`),
+`significant()`, `n_significant`, `to_pandas()`, `to_arrow()`, `to_parquet(path)`
+(metadata key `hgsse`, format `hgsse.plan_hits/1`), `summary()`.
+
+**`marginal_return(ds, budget_minutes=15.0, *, factors=(0.25, 0.5, 1, 2, 4, 8, 16),
+min_gain=0.05, **allocate_kwargs) -> MarginalReturn`** re-runs the allocator on a ladder
+of budgets with one cost model and power sample. `rows` (per budget: scans, orders, keys
+with reach / candidates / testable / ε, best ε per order, log10 Σ N), `steps` (what each
+step buys: a new order, a new shape, a longer reach or more candidates for a key, a lower
+detectable ε at an order) and `stops_paying_at` (first budget whose step buys no new
+order or shape and adds less than `min_gain` to log10 Σ N). More tests raise the joint
+threshold, so ε at an order usually *rises* with the budget; the curve shows that
+trade-off.
 
 ---
 

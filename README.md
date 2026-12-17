@@ -269,6 +269,18 @@ of the measured CPU and GPU rates for its size) and stores it in `Profile.device
 `hgsse.scan(ds, profile=portfolio["name"])` to use one; the scan runs on the profile's
 device. The dataset summary includes the pre-flight alphabet report.
 
+### Budget allocator
+
+`hgsse.allocate(ds, budget_minutes)` spends a budget on a *set* of scans: it secures the
+cheapest powered scan of every (order, block shape), spends the rest by marginal gain in
+testable candidates per second, and tests the whole plan at one family-wise level
+(weighted Bonferroni over testable counts, exact p-values). Power and the Bonferroni count
+come from testable candidates (sampled), costs from benchmarks on the dataset in the
+plan's mode (strata, complete-case, histogram, local null, device). The plan lists what it
+leaves out and why; `plan.run(ds)` returns one combined hit table with a plan-level
+adjusted p per hit, and `hgsse.allocator.marginal_return` shows what each doubling of the
+budget buys. See [docs/API.md](docs/API.md#budget-allocator-hgsseallocator-m8).
+
 ### Binary reductions of multi-symbol data
 
 A binary reduction (`major_minor`, `R/Y`, `physicochemical`, ...) collapses each locus to

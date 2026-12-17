@@ -159,8 +159,9 @@ def test_portfolio_power_filter_and_pareto():
     assert all(not p.underpowered for p in pf)
     assert max(p.k for p in pf) < 5           # k >= 5 fail the minimum-cell check here
     assert any("underpowered" in n for n in pf.notes)
-    for fam in {p.family for p in pf}:        # per-family Pareto: no profile dominated
-        ps = [p for p in pf if p.family == fam]
+    for grp in {(p.family, tuple(p.params.get("blocks", ()))) for p in pf}:
+        # per (family, block shape) Pareto (M8): no profile dominated within its group
+        ps = [p for p in pf if (p.family, tuple(p.params.get("blocks", ()))) == grp]
         for a in ps:
             for b in ps:
                 if a is b:
