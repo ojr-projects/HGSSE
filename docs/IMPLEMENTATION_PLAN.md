@@ -904,3 +904,22 @@ Still to settle when planning:
   for is found.
 - The allocator's choice shown on the 1000 Genomes slice (single ancestry, and pooled with
   strata) at two budgets, with the marginal-return curve, in `validation/`.
+
+### 16.14 Progress log (second wave, 1,026 tests)
+
+- **M7.3 done (oracle + CPU).** Gate passed on all 12 raw-alignment configurations
+  (residue-shuffle null λ_q95 0.98–1.06, ≤ 1 Bonferroni hit; imputing policies 13–640).
+  Complete-case removes the gap artefact, not phylogeny. Open: twins with strata on a
+  complete-case dataset raises NotImplementedError (wire through
+  `complete_case.annotate_strata`); `block_permute` rejected for complete-case.
+- **M6b done, both parts.** GPU strata identical to CPU; existing kernels byte-identical;
+  histogram mode falls back to the CPU above 64 counted strata. Real data (`human_strata`):
+  super-population strata return pooled cross-chromosome tuples to the single-ancestry level
+  at k = 2–5 (POOLED λ_q95 15.5/4.46/1.95/1.56 → 1.03/1.03/1.11/1.29, 0 Bonferroni hits);
+  strata do not fix relatedness (offspring: 1.30/1.20/1.26/1.50 with strata vs 1.08/1.04/
+  1.15/1.42 founders only) or within-window LD terms; k-means on PCs matches labels, crossed
+  PC quantile bins do not; with 26-population strata the χ²₁ p is anti-conservative at k = 4
+  (14.8 % at nominal 5 %; exact p 1.65 %) — use the exact p with many strata. All §16.1
+  ad hoc numbers now reproduce from `validation/human_strata.py`.
+- Open from M6b: `structure_report` does not identify relatedness as a cause on real data
+  (no duplicate rows, no odd-order deficit with trios); give it a pedigree/IBS-based check.
