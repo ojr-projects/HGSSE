@@ -1057,7 +1057,7 @@ anchor column and no new topology: the scan space is unchanged, only the score.
   so the per-stratum solver, the stratum-sorted layout and the complete-case counting are
   reusable as they are.
 
-### 18.2 Proposed API (to be confirmed by the owner before building)
+### 18.2 API (approved by the owner 2026-12-17: "worth implementing and seeing how it behaves")
 
 ```python
 hits = hgsse.scan(ds, topo, k, contrast=labels,          # (M,) group label per sample
