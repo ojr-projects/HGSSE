@@ -10,6 +10,10 @@ under `validation/`.
   write anything in those directories. Do not fetch any other data.
 - Cached slices go under `validation/cache/` (gitignored). Keep them small. Never commit raw or
   extracted data; commit scripts, JSON records and write-ups only.
+- The scripts `hivdb.py`, `gb1.py`, `selex_replicates.py` and `hgdp_batch.py` were written in a
+  separate session with a different model class, because automated agents on the default model
+  were stopped by its biology safeguards when given this task. They follow the same
+  conventions and were reviewed here (safe I/O, quick modes reproduce the stored JSON).
 - Each validation script is self-contained (own loader, `--device cpu|cuda`, `--quick`, fixed
   seeds), rebuilds its cache from the raw path when missing, and regenerates
   `validation/results/<name>.{json,md}`. Every number in a write-up comes from its JSON.
@@ -114,7 +118,7 @@ Path prefixes used below:
   where needed). This is the phylogeny-aware null the MSA report lacked: it says how much of
   the inflation on cleaned alignments is phylogeny, and whether clade strata remove it.
 
-### 3.4 HIV drug-resistance isolates (Stanford HIVdb) — planned (M7.8)
+### 3.4 HIV drug-resistance isolates (Stanford HIVdb) — used (`validation/hivdb.py`)
 - `EXTRAS/HIVdb_PI_DataSet.txt` (2,171 isolates, `P1..P99`, 8 protease-inhibitor fold changes,
   `CompMutList`; D30N 114, N88D 124, both 95)
 - `EXTRAS/HIVdb_NRTI_DataSet.txt` (1,867 isolates, `P1..P240`; M41L 725, T215Y 635, both 563)
@@ -128,7 +132,7 @@ Path prefixes used below:
 
 ## 4. Sequencing libraries
 
-### 4.1 HT-SELEX — used (`validation/selex.py`); replicates planned (M7.8)
+### 4.1 HT-SELEX — used (`validation/selex.py`, `validation/selex_replicates.py`)
 - `SELEX/<TF_DIR>/{fg.fa, bg.fa, truth.json}`, about 218 directories. Fixed-length gapless
   DNA; `fg.fa` selected reads, `bg.fa` unselected library reads, `truth.json` consensus/PWMs.
 - Used so far: `ALX3_TGCAAG20NGA_AE`, `ATF7_TGGGCG30NCGT_AI`, `BARHL2_TCCAGT40NGAC_AI`.
@@ -154,7 +158,7 @@ Path prefixes used below:
   interactions. Note that g2 on a phenotype-selected set measures the selection, so every
   analysis needs the additive-model control used in the script.
 
-### 5.2 GB1 four-site library (Wu et al. 2016) — planned (M7.8)
+### 5.2 GB1 four-site library (Wu et al. 2016) — used (`validation/gb1.py`)
 - `EXTRAS/GB1_Wu2016.tsv`: 149,361 of 20^4 variants; columns `Variants` (4-letter strings),
   `HD`, `Count input`, `Count selected`, `Fitness` (0 to 8.762; wild type `VDGV` = 1).
 - **Role:** first positive control for `alphabet="protein"` with `onehot` against known

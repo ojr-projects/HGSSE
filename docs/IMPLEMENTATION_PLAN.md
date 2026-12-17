@@ -924,7 +924,7 @@ Still to settle when planning:
 - Open from M6b: `structure_report` does not identify relatedness as a cause on real data
   (no duplicate rows, no odd-order deficit with trios); give it a pedigree/IBS-based check.
 
-### 16.15 Progress log (third wave, 1,076 tests)
+### 16.14a Progress log (third wave, 1,076 tests)
 
 - **M7.9 done (`device="auto"`, default of `scan`, the conveniences and `auto_tune`).**
   `hgsse.scan.device_capabilities()` is the one capability table; unsupported combinations
@@ -943,3 +943,197 @@ Still to settle when planning:
 - **Closed from M7.3/M6b:** twins with strata on complete-case data
   (`complete_case.annotate_strata`); `structure_report` relatedness check (group labels,
   else IBS high-identity excess and frequency dispersion) recommends "one per family".
+### 16.15 Third-wave findings and decisions (2026-12-17)
+
+- **M7.8 items 3–6 done** (`validation/{hivdb,gb1,selex_replicates,hgdp_batch}.py`), written in
+  a separate session with another model class and reviewed by the orchestrator.
+- **M7.6 done** (`validation/twins.py`). Findings: the aggregate test is calibrated on real
+  nulls with `z_rank` (18 of 20 gated rows) or `z_perm` (16), not `z_paired` (11; biased low
+  by right-skewed contrasts); the 1 → 8 twins gain for `z_rank` is 1.57–1.75× on real
+  single-ancestry data (synthetic 1.28×); contact pairs are detected as pre-specified targets
+  (z_rank 2.1–7.3 in 3 of 4 families); twins do **not** give a usable local background inside
+  LD (5–352 survivors on neutral coalescent data) and do not fix pooled ancestry (strata do).
+- **Owner decision: apply five twins changes** (M7.6b): (1) `z_rank` primary, `z_perm` and
+  `z_paired` secondary; (2) replacement pool drawn in rounds until `n_twins` identifiable
+  twins are found or shifts run out, keeping order and nestedness, then `widen=True` default
+  at k ≥ 3; (3) `exclude_targets` default "auto": exclude only when targets cover under ~10 %
+  of loci; (4) default `max_shift = max(200, 2 × span)`; (5) docs: twins calibrate regional
+  site effects for pre-specified targets and are not a null for hits inside LD. Also close the
+  guard gap where hit columns passed as a plain array return an aggregate p-value.
+
+### 16.16 M7.10 — Investigation: twins matched on within-tuple LD (owner request)
+
+**Why.** On neutral coalescent data, hits inside LD have less LD within the tuple than their
+twins (mean r² 0.17–0.18 vs 0.31–0.45). Twins match geometry and marginal frequency, not the
+within-tuple dependence pattern that generates neutral k-way terms, so they are not a local
+null there.
+
+**When.** After M7.6b lands and M7 closes (M7.7 summary), in parallel with M8 planning: it is
+Python-only (`calibrate.py`, `validation/twins.py`), independent of the allocator, and must
+not delay it. It is an investigation with a stop rule, not a committed feature.
+
+**What to try, in order of cost.**
+1. Matching on a scalar summary of within-tuple LD: mean / max pairwise r² (or D′) over the
+   tuple's site pairs, within a tolerance, in addition to MAF and geometry.
+2. Matching on the full lower-order table: twins whose (k−1)-way margins are close to the
+   target's (distance on pairwise haplotype frequencies) — the quantities the k-way test
+   conditions on.
+3. A model-based local null instead of matching: predicted variance of the k-way term from
+   the tuple's own lower-order margins under a haplotype-copying or coalescent approximation.
+
+**Gates (stop rule).**
+- Primary: on the neutral coalescent control (`validation/coalescent.py` generator), clumped
+  window hits surviving twin rescaling fall to about the nominal number (order of 0–5) at
+  k = 3, where today 5–352 survive; the same on real single-ancestry windows is then read as
+  the number of tuples exceeding their local haplotype background.
+- No loss elsewhere: aggregate-test calibration on the real nulls unchanged (the M7.6 gates);
+  shortfall (targets with fewer than `n_twins` twins) reported, since stricter matching
+  shrinks the eligible pool; power on planted signals inside LD measured.
+- If neither 1 nor 2 passes the primary gate, record the negative result, keep the current
+  documentation (twins are not a null inside LD), and decide on 3 separately.
+
+### 16.17 Follow-ups from the four M7.8 scripts (owner request, 2026-12-17)
+
+Current state was checked against the code at `90ed26b` before writing; each item says what
+was found.
+
+**M7.6b item 6 — twins on short sequences** (joins the five changes of §16.15).
+*Verified:* `min_shift=None` resolves to block span + 1 (`calibrate.py`, `_draw_twins`) and
+`max_shift` is a fixed 200. When the window spans most of the sequence no shift satisfies
+`span + 1 <= |s|` inside `[0, L)`, so HIVdb (L = 99–318, `Window(k, L-1)`) had to override
+`min_shift`, `max_shift`, `exclude_targets` and `widen`.
+*Do:* default `min_shift = min(span + 1, max(1, (L - span) // 4))` or an equivalent rule that
+falls back towards overlapping shifts (down to 1) when disjoint shifts do not fit; cap
+`max_shift` at `L - 1`; record in the result how many shifts were eligible per target and
+which fallback level was used; warn when the median target has fewer than `2 × n_twins`
+eligible shifts. Gate: the HIVdb twins section runs on defaults and reproduces the numbers it
+got with the hand-set overrides to within sampling noise; no change on long-sequence data.
+
+**M7.4b — duplicate-row line in the pre-flight report.**
+*Verified:* `structure_report` already estimates the duplicate share (identical on 2,000
+evenly spaced columns, `calibrate.py`) and points to `collapse_duplicates`, but only when
+that report is called. The pre-flight path being built in M7.4 (`Dataset.alphabet_report`,
+the tuner's report) has no duplicate line.
+*Do:* an exact duplicate-row fraction (hash of packed rows; `collapse_duplicates` already
+computes it) in the pre-flight report and the tuner report, with a warning above 5 % that
+names `hgsse.samples.collapse_duplicates`, and a stronger one above 20 %. Motivation: SELEX
+raw reads gave up to 16,611 three-way Bonferroni hits that mostly vanished or failed to
+replicate after de-duplication. Runs as a follow-up once the M7.4 agent has reported.
+
+**M7.2b — small-stratum merging warnings.**
+*Verified:* `strata_from_labels(..., small="merge")` is the default and is a hierarchical
+fallback; with a single label column every small cell goes to one global remainder `"*"`.
+The only related warning fires when more than half of all samples sit in small cells; nothing
+looks at the remainder itself. On HGDP, flat population labels pooled the small populations
+of every continent and tail inflation returned to 3.66 (1.13 with region strata).
+*Do:* (1) warn when a remainder holds more than 10 % of samples or is the largest stratum;
+(2) warn when a top-level remainder pools cells from a single-column labelling, naming the
+hierarchical form `{"region": ..., "population": ...}`; (3) where genotypes are available
+(`structure_report`, `scan` with a `LabelStrata`), a cheap heterogeneity check of the
+remainder — 1-site frequency variance between its member cells against the other strata —
+and a warning when it is the most heterogeneous stratum; (4) docs: hierarchical labels are
+the recommended route. *Default:* keep `"merge"` (dropping samples silently is worse, and
+`"keep"` loses them as well), but make the single-column global remainder loud. Revisit if the
+warning proves insufficient. Gate: the HGDP flat-label case warns, the hierarchical case does
+not.
+
+**Order.** These three and the five twins changes go to one Opus agent as soon as the M7.4 /
+M7.9 agent has reported (they touch the same files), before M7.7.
+
+## 18. M9 — Group contrast: does a k-way term differ between groups of samples?
+
+Owner request. A general, domain-agnostic test, e.g. selected against reference library. No
+anchor column and no new topology: the scan space is unchanged, only the score.
+
+### 18.1 Current state (verified)
+
+- `g2_het = g2_sum − g2_common` exists, but only as an annotation column of `Hits` for a
+  stratified scan, with an asymptotic χ² p-value on `n_informative − 1` df.
+- It is **not** a scan-time score: `strata_score` accepts `"common"` and `"sum"` only, on
+  both CPU and CUDA, so tuples cannot be ranked or thresholded by it and its histogram is
+  not collected.
+- It has **no exact p-value**: `exact_log10_p_stratified` covers the common effect only.
+- The unstratified two-group contrast is mathematically `g2_het` with the groups as strata,
+  so the per-stratum solver, the stratum-sorted layout and the complete-case counting are
+  reusable as they are.
+
+### 18.2 Proposed API (to be confirmed by the owner before building)
+
+```python
+hits = hgsse.scan(ds, topo, k, contrast=labels,          # (M,) group label per sample
+                  strata=None, min_group_size=None)       # optional, composes
+```
+
+- **Statistic.** `g2_contrast`: LRT of "one k-way term θ shared by all groups" against "one
+  θ_g per group", all lower-order terms free in every group. χ² with G − 1 df (1 df for two
+  groups). For G = 2 also a signed `z_contrast = sign(θ_1 − θ_0) √g2_contrast` and
+  `theta_diff`, with the first label in sorted order as reference (`reference=` to choose).
+- **With strata** (contrast within strata): cells are group × stratum; lower-order terms free
+  per cell; null θ shared by all cells, alternative θ_g shared across strata within a group.
+  `g2_contrast = Σ_g g2_common(group g over its strata) − g2_common(all cells)`. Without
+  strata this reduces to `g2_het`. A stratum that lacks one of the groups cannot inform the
+  contrast and is reported.
+- **Output.** Rank by `g2_contrast`; also `theta_<group>`, `g2_<group>` (the within-group
+  1-df tests, so a hit can be read as "present in selected, absent in reference"),
+  `n_informative_groups`, the usual Bonferroni / BH columns and `n_testable`.
+- **Exact p.** Two groups: conditional test of homogeneity (Zelen-type): condition on each
+  group's margins and on the sum of the two k-way deviations, giving a one-dimensional
+  distribution obtainable from the per-table conditional distributions already computed for
+  the convolution. G > 2 and the stratified case: asymptotic first, exact as a later step.
+- **CUDA.** `g2_contrast ≤ g2_sum`, so the existing certified float32 `g2_sum` bound can
+  screen and the CPU rescoring keeps hits identical; a tighter dedicated bound is an
+  optimisation, not a prerequisite.
+
+### 18.3 Limits to document
+
+- Power is bounded by the sparser group, usually the reference.
+- A tuple is untestable when any group has an empty cell on both sides (unidentifiable
+  within that group); with two groups that removes the tuple, with more it lowers the df.
+  `n_testable` counts only tuples informative in at least two groups.
+- `complete_case`: the table of each group is over its own samples present at all k sites;
+  missingness that differs between groups changes the per-group sample, which is valid for
+  the contrast unless missingness depends jointly on all k residues within a group.
+- Groups below `min_group_size` (default the stratum minimum, 20) are an error, not a merge.
+- A difference in θ is a difference on the log-linear scale; equal θ with very different
+  margins is "no contrast" by construction.
+
+### 18.4 Gates
+
+1. Synthetic: calibrated (λ ≈ 1, uniform p) when both groups carry the same planted k-way
+   term, including strong shared terms and unequal group sizes; powered when only one group
+   has it; oracle agreement CPU = reference, CUDA hits = CPU hits.
+2. GB1: selected against the count-weighted input library — the k = 2–4 structure the input
+   library shows on its own must not appear as contrast hits attributable to it.
+3. SELEX: selected against background libraries — pairwise hits that replicate across
+   unselected background libraries (up to 355 Bonferroni hits) are removed.
+4. Report the resampling noise of count-weighted rows across seeds; this decides §19.2.
+
+### 18.5 Schedule
+
+After M7 closes. Step 1 is Python-only on CPU (scan-time score from the existing solver,
+annotation, two-group exact p, synthetic gate) and can run alongside M8, which touches the
+tuner; step 2 is the CUDA score (the one agent allowed to rebuild); step 3 the real-data
+gates. M7.10 (LD-matched twins) stays an independent investigation.
+
+## 19. Scope boundary and open questions from the M7.8 scripts
+
+### 19.1 Stays at the endpoint; documentation only in the core (M7.5 docs pass)
+
+- Choice of reference library, motif alignment and read-frame choices, additive and
+  global-nonlinearity controls, treatment-history covariates.
+- How a continuous phenotype becomes rows. Thresholding manufactures interactions: on GB1
+  top-10 % selection an additive model plus the threshold reproduces 41 % of pairwise
+  Bonferroni hits, against under 1 % under fitness weighting. Recommend weighting or count
+  resampling.
+- "Pure three-way" terms are conditional on unmeasured covariates (HIVdb drug regimens).
+  Negative three-way terms among strongly co-selected sites read as redundancy on the
+  log-linear scale, not synergy.
+
+### 19.2 Open question, deferred: per-row integer multiplicities in the core
+
+*Verified:* the engine counts samples; there are no row weights anywhere in the counting
+path (`samples.py` states this, and `collapse_duplicates` reports counts without using
+them). GB1 and SELEX handled multiplicity by resampling rows. Weights touch every counting
+kernel (popcount of AND words no longer suffices), so this is revisited only if gate 4 of
+§18.4 shows that resampling noise is a problem.
+
