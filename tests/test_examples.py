@@ -37,6 +37,12 @@ def test_split_long_range_small_cpu():
     assert "on cpu" in out and "top hit = planted sites (150, 153, 1050, 1054)" in out
 
 
+def test_twins_aggregate():
+    out = run_example("twins_aggregate.py")
+    assert "targets passing Bonferroni individually: 0 of 3000" in out
+    assert "aggregate test detects the weak targets" in out
+
+
 @pytest.mark.slow
 def test_split_long_range_full():
     out = run_example("split_long_range.py")

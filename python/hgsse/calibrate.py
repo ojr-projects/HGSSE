@@ -11,6 +11,9 @@ Contents
   built from the engine's opt-in stratified histogram (region × MAF bin × span bin).
 * Permutation null for multi-block topologies: :func:`block_permute_null` /
   :class:`PermutationNull` (eFDR for retained hits).
+* Matched local background ("k-twins", target-side): :func:`twin_background` /
+  :class:`TwinResult` — for each target tuple, ``n_twins`` shifted, frequency-matched
+  control tuples scored with the same statistic; per-target and aggregate contrasts.
 
 All p-values are carried as ``log10 p`` so values far below 1e-308 stay representable.
 
@@ -34,7 +37,7 @@ __all__ = [
     "abs_z_counts", "hist_abs_z_quantile", "lambda_from_histogram", "gc_adjust_log10_p",
     "remove_unidentifiable",
     "StrataSpec", "LocalNull", "PermutationNull", "block_permute_null",
-    "default_segment_length",
+    "default_segment_length", "twin_background", "TwinResult", "TwinSelectionWarning",
 ]
 
 #: Median of the χ²₁ distribution (``scipy.stats.chi2.ppf(0.5, 1)``), the "0.4549" of
@@ -637,3 +640,792 @@ def _frac_decoupled(topo, L, c, S, rng, n_samples: int = 2000) -> float:
         ok = all(segs_first[b] > segs_last[b - 1] for b in range(1, nb))
         hits += ok
     return hits / tot if tot else float("nan")
+
+
+# ---------------------------------------------------------------------------
+# Matched local background ("k-twins", target-side)
+# ---------------------------------------------------------------------------
+class TwinSelectionWarning(UserWarning):
+    """The targets were selected by the statistic on the same data (e.g. scan hits): they
+    beat their twins by construction, so the aggregate p-values are withheld."""
+
+
+_TWIN_METRICS = ("g2", "z", "abs_z", "coinfo", "parity")
+_U64_MAX = np.uint64(np.iinfo(np.uint64).max)
+_DEFAULT_WIDEN = ((2.0, 1.0), (2.0, 2.0), (4.0, 4.0))
+_SELECTION_NOTE = (
+    "targets were selected by the statistic on the same data (scan hits): they beat their "
+    "twins by construction, so the aggregate contrast is not a test. Use the twins only for "
+    "lambda-style rescaling (pooled lambda, log10_p_twin). Pass selected=False only if the "
+    "targets were chosen independently of this data (e.g. discovered in another cohort).")
+
+
+def _splitmix(x) -> np.ndarray:
+    """SplitMix64 finaliser (vectorised, wrapping uint64 arithmetic)."""
+    z = np.asarray(x, dtype=np.uint64)
+    with np.errstate(over="ignore"):
+        z = z + np.uint64(0x9E3779B97F4A7C15)
+        z = (z ^ (z >> np.uint64(30))) * np.uint64(0xBF58476D1CE4E5B9)
+        z = (z ^ (z >> np.uint64(27))) * np.uint64(0x94D049BB133111EB)
+        return z ^ (z >> np.uint64(31))
+
+
+def _seed64(seed) -> np.uint64:
+    if seed is None:
+        seed = 0
+    return np.uint64(int(seed) & 0xFFFFFFFFFFFFFFFF)
+
+
+def _metric_values(a: dict, metric: str) -> np.ndarray:
+    if metric == "g2":
+        return np.asarray(a["g2"], dtype=np.float64)
+    if metric == "z":
+        return np.asarray(a["z"], dtype=np.float64)
+    if metric == "abs_z":
+        return np.abs(np.asarray(a["z"], dtype=np.float64))
+    if metric in ("coinfo", "parity"):
+        return np.abs(np.asarray(a[metric], dtype=np.float64))
+    raise ValueError(f"unknown twin metric {metric!r}; expected one of {_TWIN_METRICS}")
+
+
+def _coerce_targets(ds, targets, units: str, channels):
+    """(n, k) int64 columns from hits / scan results / arrays; plus 'is a hit list'."""
+    from .scan import HitArrays, ScanResult
+
+    is_hits = False
+    if isinstance(targets, ScanResult):
+        targets = targets.hits
+    if isinstance(targets, HitArrays):
+        is_hits = True
+        cols = np.asarray(targets.columns, dtype=np.int64)
+        if cols.ndim != 2:
+            k0 = int(np.asarray(targets.loci).shape[-1]) if np.ndim(targets.loci) == 2 else 0
+            cols = cols.reshape(len(targets), k0) if len(targets) else np.zeros((0, k0), np.int64)
+    else:
+        arr = np.asarray(targets, dtype=np.int64)
+        if arr.ndim != 2:
+            raise ValueError("targets must be an (n, k) array of tuples, Hits or a ScanResult")
+        if units == "columns":
+            cols = arr
+        elif units == "loci":
+            if channels is None:
+                if ds.c != 1:
+                    raise ValueError("units='loci' with c > 1 needs channels=")
+                ch = np.zeros_like(arr)
+            else:
+                ch = np.broadcast_to(np.asarray(channels, dtype=np.int64), arr.shape)
+                if np.any((ch < 0) | (ch >= ds.c)):
+                    raise ValueError("channel out of range")
+            if np.any((arr < 0) | (arr >= ds.L)):
+                raise ValueError("locus out of range")
+            cols = arr * ds.c + ch
+        else:
+            raise ValueError("units must be 'columns' or 'loci'")
+    cols = np.ascontiguousarray(cols, dtype=np.int64)
+    if cols.shape[0] and (cols.shape[1] < 1 or cols.shape[1] > 6):
+        raise ValueError("tuples must have 1..6 sites")
+    if np.any((cols < 0) | (cols >= ds.n_cols)):
+        raise ValueError("column index out of range")
+    loci = cols // ds.c
+    if cols.shape[1] > 1:
+        s = np.sort(loci, axis=1)
+        if np.any(s[:, 1:] == s[:, :-1]):
+            raise ValueError("a target tuple uses the same locus twice")
+    return cols, is_hits
+
+
+def _maf_feature(mode: str, maf: np.ndarray, edges: np.ndarray) -> np.ndarray:
+    """Per-column quantity compared by the MAF matcher: the MAF, or its bin index."""
+    if mode in ("abs", "rel"):
+        return maf.astype(np.float32)
+    if mode == "bin":
+        return np.searchsorted(edges, maf, side="right").astype(np.float32)
+    raise ValueError("maf_match must be 'abs', 'rel' or 'bin'")
+
+
+def _maf_matcher(mode: str, tol: float):
+    """Function (twin feature, target feature) -> bool, for one widening level."""
+    if mode == "abs":
+        t = np.float32(tol + 1e-6)
+        return lambda m, x: np.abs(m - x) <= t
+    if mode == "rel":
+        t = np.float32(tol)
+        return lambda m, x: np.abs(m - x) <= t * x + np.float32(1e-6)
+    if mode == "bin":
+        slack = np.float32(max(0, int(round(tol)) - 1))  # tol is the widening factor here
+        return lambda m, x: np.abs(m - x) <= slack
+    raise ValueError("maf_match must be 'abs', 'rel' or 'bin'")
+
+
+def _eligible_shifts(loci_b, ch_b, tfeat_b, all_loci, min_shift, max_shift, *, okpad, featpad,
+                     Lp, P, matcher, exclusion, h, block_index, prefer, n_pool):
+    """Shift the sites ``loci_b`` (n, kb) of each target by every s with
+    ``min_shift_i <= |s| <= max_shift`` and keep the ``n_pool`` eligible shifts with the
+    smallest keys. Returns ``(shifts, ok)`` of shape (n, n_pool), sorted by key.
+
+    ``okpad`` / ``featpad`` are per-(channel, locus) lookup tables padded with ``P``
+    ineligible loci on both sides (row length ``Lp``), so no bounds checks are needed."""
+    n, kb = loci_b.shape
+    k = all_loci.shape[1]
+    out_s = np.zeros((n, n_pool), dtype=np.int64)
+    out_ok = np.zeros((n, n_pool), dtype=bool)
+    g = np.concatenate([np.arange(-max_shift, 0), np.arange(1, max_shift + 1)]).astype(np.int64)
+    S = g.size
+    if S == 0 or n == 0:
+        return out_s, out_ok
+    ag = np.abs(g)
+    gh = _splitmix((np.uint64(block_index) << np.uint64(40))
+                   ^ (g + (1 << 31)).astype(np.uint64))
+    if prefer == "nearest":
+        gnear = ag.astype(np.uint64) << np.uint64(32)
+    m = min(n_pool, S)
+    base = ch_b * Lp + loci_b + P                                    # (n, kb)
+    B = max(1, (1 << 20) // S)
+    for a in range(0, n, B):
+        sl = slice(a, min(n, a + B))
+        ok = ag[None, :] >= min_shift[sl][:, None]                   # (b, S)
+        for j in range(kb):
+            idx = base[sl, j][:, None] + g[None, :]
+            ok &= okpad[idx]
+            ok &= matcher(featpad[idx], tfeat_b[sl, j][:, None])
+        # Exclusion zone around the target's own loci: a shifted site l_a + s is too close
+        # to target locus l_b iff |s - (l_b - l_a)| < exclusion. Skipped when min_shift
+        # already rules it out for every target of the chunk.
+        ms = min_shift[sl]
+        for ja in range(kb):
+            for jb in range(k):
+                d = all_loci[sl, jb] - loci_b[sl, ja]
+                if np.any(np.abs(d) + exclusion > ms):
+                    ok &= np.abs(g[None, :] - d[:, None]) >= exclusion
+        key = _splitmix(h[sl][:, None] ^ gh[None, :])
+        if prefer == "nearest":
+            key = gnear[None, :] | (key >> np.uint64(32))
+        key[~ok] = _U64_MAX
+        if m < S:
+            idx = np.argpartition(key, m - 1, axis=1)[:, :m]
+        else:
+            idx = np.broadcast_to(np.arange(S), key.shape)
+        o = np.argsort(np.take_along_axis(key, idx, 1), axis=1, kind="stable")
+        idx = np.take_along_axis(idx, o, 1)
+        out_s[sl, :m] = g[idx]
+        out_ok[sl, :m] = np.take_along_axis(ok, idx, 1)
+    return out_s, out_ok
+
+
+def _draw_twins(loci, ch, tfeat, h, *, blocks, block_shift, min_shift, max_shift, L, c,
+                colok, feat, matcher, exclusion, prefer, n_pool):
+    """Candidate twins (key order): columns (n, n_pool, k), shifts (n, n_pool, n_blocks),
+    ok (n, n_pool)."""
+    n, k = loci.shape
+    P = int(max_shift)
+    Lp = L + 2 * P
+    okpad = np.zeros((c, Lp), dtype=bool)
+    okpad[:, P:P + L] = colok.reshape(L, c).T
+    featpad = np.zeros((c, Lp), dtype=np.float32)
+    featpad[:, P:P + L] = feat.reshape(L, c).T
+    okpad, featpad = okpad.ravel(), featpad.ravel()
+    kw = dict(okpad=okpad, featpad=featpad, Lp=Lp, P=P, matcher=matcher, exclusion=exclusion,
+              h=h, prefer=prefer, n_pool=n_pool)
+    starts = np.cumsum([0] + list(blocks))
+    spans = []
+    for b in range(len(blocks)):
+        blk = loci[:, starts[b]:starts[b + 1]]
+        spans.append(blk.max(axis=1) - blk.min(axis=1))
+    if block_shift == "joint":
+        ms = (np.max(np.stack(spans), axis=0) + 1 if min_shift is None
+              else np.full(n, int(min_shift), dtype=np.int64))
+        s, ok = _eligible_shifts(loci, ch, tfeat, loci, ms, max_shift, block_index=0, **kw)
+        shifts = np.repeat(s[:, :, None], len(blocks), axis=2)
+    else:
+        per_s, per_ok = [], []
+        for b in range(len(blocks)):
+            sl = slice(starts[b], starts[b + 1])
+            ms = (spans[b] + 1 if min_shift is None
+                  else np.full(n, int(min_shift), dtype=np.int64))
+            s, okb = _eligible_shifts(loci[:, sl], ch[:, sl], tfeat[:, sl], loci, ms, max_shift,
+                                      block_index=b + 1, **kw)
+            per_s.append(s)
+            per_ok.append(okb)
+        shifts = np.stack(per_s, axis=2)
+        ok = np.logical_and.reduce(per_ok)
+    site_block = np.repeat(np.arange(len(blocks)), blocks)
+    tl = loci[:, None, :] + shifts[:, :, site_block]                 # (n, n_pool, k)
+    if block_shift == "independent" and k > 1:                       # blocks may collide
+        st = np.sort(tl, axis=2)
+        ok &= ~(st[:, :, 1:] == st[:, :, :-1]).any(axis=2)
+        order = np.argsort(~ok, axis=1, kind="stable")               # eligible first
+        ok = np.take_along_axis(ok, order, 1)
+        shifts = np.take_along_axis(shifts, order[:, :, None], 1)
+        tl = np.take_along_axis(tl, order[:, :, None], 1)
+    cols = np.where(ok[:, :, None], np.clip(tl, 0, L - 1) * c + ch[:, None, :], -1)
+    return cols, shifts, ok
+
+
+@dataclass
+class TwinResult:
+    """Result of :func:`twin_background`: targets, their twins and the contrasts.
+
+    Per target (arrays of length ``n``): ``target_columns`` / ``target_loci`` (n, k),
+    ``target_score`` (the requested ``metric``), ``target_g2``, ``target_z``,
+    ``target_valid`` (no invalid column), ``target_unidentifiable``; ``twin_columns``
+    (n, n_twins, k; -1 where no twin), ``twin_shift`` (n, n_twins, n_blocks),
+    ``twin_score`` / ``twin_g2`` / ``twin_z`` (n, n_twins; NaN where no twin), ``n_found``,
+    ``shortfall`` (``n_found < n_twins``), ``widen_level`` (level whose draw was kept;
+    0 = base), ``used``
+    (included in the aggregate), and the statistics ``twin_mean``, ``twin_median``,
+    ``twin_sd``, ``contrast`` (score − twin mean), ``ratio`` (score / twin mean),
+    ``rank`` (twins below the target, ties counted ½; uniform on 0..n under
+    exchangeability), ``emp_p`` (``(1 + #twins >= score) / (n + 1)``; never below
+    ``1/(n+1)``), ``twin_lambda`` (mean twin g2 = local inflation with ``n`` twins of
+    smoothing) and ``log10_p_f`` (target g2 / twin mean g2 against F(1, n): the local
+    lambda test, exact when target and twins are i.i.d. scaled χ²₁).
+
+    ``aggregate`` (dict): paired contrast over the used targets, ``z_paired`` (mean
+    contrast / SE), ``z_perm`` (randomisation test: within every set the target label is
+    exchangeable; CLT with the exact conditional variance), ``p_perm_mc`` (Monte Carlo
+    version), ``z_rank`` (rank-sum / generalised sign test) and their p-values (None when
+    ``selected``). ``pooled`` (dict): the pooled twin g2 distribution, ``lambda_median``,
+    ``lambda_q95``. See :func:`twin_background` for the meaning and limits of each.
+    """
+
+    n_twins: int
+    metric: str
+    params: dict
+    selected: bool
+    target_columns: np.ndarray
+    target_loci: np.ndarray
+    target_score: np.ndarray
+    target_g2: np.ndarray
+    target_z: np.ndarray
+    target_valid: np.ndarray
+    target_unidentifiable: np.ndarray
+    twin_columns: np.ndarray
+    twin_shift: np.ndarray
+    twin_score: np.ndarray
+    twin_g2: np.ndarray
+    twin_z: np.ndarray
+    n_found: np.ndarray
+    shortfall: np.ndarray
+    widen_level: np.ndarray
+    used: np.ndarray
+    twin_mean: np.ndarray
+    twin_median: np.ndarray
+    twin_sd: np.ndarray
+    contrast: np.ndarray
+    ratio: np.ndarray
+    rank: np.ndarray
+    emp_p: np.ndarray
+    twin_lambda: np.ndarray
+    log10_p_f: np.ndarray
+    aggregate: dict
+    pooled: dict
+    seconds: float = 0.0
+
+    def __len__(self) -> int:
+        return int(self.target_score.shape[0])
+
+    # -- pooled matched null ----------------------------------------------------
+    def pooled_twin_g2(self) -> np.ndarray:
+        """All used targets' twin g2 values (the pooled matched null), flattened."""
+        tw = self.twin_g2[self.used]
+        return tw[np.isfinite(tw)]
+
+    def pooled_lambda(self, quantile: float = 0.95) -> float:
+        """``Q_q(pooled twin g2) / Q_q(χ²₁)`` (q = 0.5: genomic-control median)."""
+        tw = self.pooled_twin_g2()
+        if tw.size == 0:
+            return float("nan")
+        return float(np.quantile(tw, quantile) / stats.chi2.ppf(quantile, 1))
+
+    def rescaled_log10_p(self, g2=None, quantile: float = 0.95, *, clamp: bool = True):
+        """χ²₁ tail at ``g2 / pooled_lambda(quantile)`` (default: the targets' g2); lambda
+        below 1 is treated as 1 when ``clamp``. Valid for scan hits (the selection does not
+        enter the twins' distribution), unlike the aggregate test."""
+        g = self.target_g2 if g2 is None else np.asarray(g2, dtype=np.float64)
+        return gc_adjust_log10_p(g, self.pooled_lambda(quantile), clamp=clamp)
+
+    def pooled_empirical_log10_p(self, g2=None) -> np.ndarray:
+        """``log10 (1 + #{pooled twin g2 >= g2}) / (n_pool + 1)``: an empirical tail
+        probability against the pooled matched null (resolution ``1 / (n_pool + 1)``)."""
+        g = self.target_g2 if g2 is None else np.asarray(g2, dtype=np.float64)
+        tw = np.sort(self.pooled_twin_g2())
+        ge = tw.size - np.searchsorted(tw, g, side="left")
+        return np.log10((1.0 + ge) / (tw.size + 1.0))
+
+    # -- export -----------------------------------------------------------------
+    def target_table(self) -> dict:
+        """Per-target columns as a dict of arrays (2-D arrays are per-twin / per-site)."""
+        n = len(self)
+        return dict(
+            target_columns=self.target_columns, target_loci=self.target_loci,
+            target_score=self.target_score, target_g2=self.target_g2,
+            target_z=self.target_z, target_valid=self.target_valid,
+            target_unidentifiable=self.target_unidentifiable,
+            twin_n=self.n_found, twin_shortfall=self.shortfall,
+            twin_widen_level=self.widen_level, twin_used=self.used,
+            twin_mean=self.twin_mean, twin_median=self.twin_median, twin_sd=self.twin_sd,
+            twin_contrast=self.contrast, twin_ratio=self.ratio, twin_rank=self.rank,
+            twin_emp_p=self.emp_p, twin_lambda=self.twin_lambda,
+            log10_p_twin_f=self.log10_p_f,
+            twin_score=self.twin_score, twin_g2=self.twin_g2, twin_z=self.twin_z,
+            twin_columns=self.twin_columns.reshape(n, -1),
+            twin_shift=self.twin_shift.reshape(n, -1))
+
+    def hit_columns(self, n_evaluated: int | None = None, quantile: float = 0.95) -> dict:
+        """Columns added to a :class:`hgsse.hits.Hits` table by ``Hits.twins``."""
+        t = self.target_table()
+        out = {k: v for k, v in t.items() if k.startswith("twin_") or k == "log10_p_twin_f"}
+        lam = self.pooled_lambda(quantile)
+        out["lambda_twin"] = np.full(len(self), lam)
+        lp = self.rescaled_log10_p(quantile=quantile)
+        out["log10_p_twin"] = lp
+        if n_evaluated:
+            out["log10_p_twin_bonf"] = bonferroni_log10(lp, int(n_evaluated))
+        return out
+
+    def to_dict(self) -> dict:
+        """JSON-friendly summary: parameters, counts, aggregate and pooled statistics."""
+        return _clean_json(dict(
+            format="hgsse.twins/1", n_targets=len(self), n_twins=self.n_twins,
+            metric=self.metric, selected=self.selected, params=self.params,
+            n_used=int(self.used.sum()), n_shortfall=int(self.shortfall.sum()),
+            n_no_twins=int((self.n_found == 0).sum()),
+            n_widened=int((self.widen_level > 0).sum()),
+            widen_level_counts=np.bincount(self.widen_level.astype(np.int64)).tolist()
+            if len(self) else [],
+            aggregate=self.aggregate, pooled=self.pooled, seconds=self.seconds))
+
+    def to_arrow(self):
+        """``pyarrow.Table`` with one row per target (per-site / per-twin values as list
+        columns) and :meth:`to_dict` as JSON in the schema metadata (key ``hgsse``)."""
+        import json
+
+        import pyarrow as pa
+
+        from .hits import META_KEY, _to_arrow_array
+
+        t = self.target_table()
+        tbl = pa.table([_to_arrow_array(pa, v, np.ndim(v) == 2) for v in t.values()],
+                       names=list(t))
+        return tbl.replace_schema_metadata({META_KEY: json.dumps(self.to_dict()).encode()})
+
+    def to_parquet(self, path, **kwargs) -> None:
+        import pyarrow.parquet as pq
+
+        pq.write_table(self.to_arrow(), path, **kwargs)
+
+    def summary(self) -> str:
+        """Human-readable summary of the aggregate and pooled statistics."""
+        a, p, prm = self.aggregate, self.pooled, self.params
+
+        def f(x, fmt=".3g"):
+            return "n/a" if x is None or (isinstance(x, float) and not math.isfinite(x)) \
+                else format(x, fmt)
+
+        lines = [
+            f"k-twins: {len(self)} targets, n_twins={self.n_twins}, metric={self.metric}, "
+            f"block_shift={prm.get('block_shift')}, "
+            f"|shift| {prm.get('min_shift') or 'span+1'}..{prm.get('max_shift')}, "
+            f"maf {prm.get('maf_match')} tol {prm.get('maf_tol')}",
+            f"  twins found: mean {f(float(np.mean(self.n_found)) if len(self) else None)}; "
+            f"{int(self.shortfall.sum())} targets short, {int((self.n_found == 0).sum())} "
+            f"with none, {int((self.widen_level > 0).sum())} widened; "
+            f"{int(self.used.sum())} used in the aggregate",
+            f"  aggregate ({a.get('alternative')}): mean contrast {f(a.get('mean_contrast'))} "
+            f"± {f(a.get('se'))} (sum {f(a.get('sum_contrast'))}); "
+            f"z_paired {f(a.get('z_paired'), '.2f')}, z_perm {f(a.get('z_perm'), '.2f')}, "
+            f"z_rank {f(a.get('z_rank'), '.2f')}",
+        ]
+        if self.selected:
+            lines.append("  aggregate p-values withheld: " + _SELECTION_NOTE)
+        else:
+            lines.append(
+                f"  p_paired {f(a.get('p_paired'))}, p_perm {f(a.get('p_perm'))}, "
+                f"p_perm_mc {f(a.get('p_perm_mc'))} ({a.get('n_permutations')} perms), "
+                f"p_rank {f(a.get('p_rank'))}")
+        lines.append(
+            f"  pooled twins: n={p.get('n')}, lambda median {f(p.get('lambda_median'))}, "
+            f"lambda q95 {f(p.get('lambda_q95'))}; min attainable per-target empirical p "
+            f"= 1/(n+1) = {f(1.0 / (self.n_twins + 1))}")
+        return "\n".join(lines)
+
+    def __repr__(self) -> str:
+        return (f"TwinResult(n_targets={len(self)}, n_twins={self.n_twins}, "
+                f"metric={self.metric!r}, used={int(self.used.sum())}, "
+                f"z_paired={self.aggregate.get('z_paired')}, selected={self.selected})")
+
+
+def _clean_json(x):
+    if isinstance(x, dict):
+        return {str(k): _clean_json(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [_clean_json(v) for v in x]
+    if isinstance(x, (bool, np.bool_)):
+        return bool(x)
+    if isinstance(x, (int, np.integer)):
+        return int(x)
+    if isinstance(x, (float, np.floating)):
+        return _jnum(x)
+    if isinstance(x, np.ndarray):
+        return _clean_json(x.tolist())
+    return x
+
+
+def _p_from_z(z: float, alternative: str) -> float:
+    if not math.isfinite(z):
+        return float("nan")
+    if alternative == "greater":
+        return float(stats.norm.sf(z))
+    if alternative == "less":
+        return float(stats.norm.cdf(z))
+    return float(min(1.0, 2.0 * stats.norm.sf(abs(z))))
+
+
+def _twin_aggregate(t, tw, used, *, alternative, n_permutations, seed, selected) -> dict:
+    """Aggregate paired / randomisation / rank tests over the used target sets."""
+    tu = t[used]
+    W = tw[used]
+    nf = np.isfinite(W).sum(axis=1).astype(np.float64)
+    N = int(tu.shape[0])
+    out = dict(alternative=alternative, n_sets=N, n_permutations=0)
+    if N == 0:
+        return out
+    with np.errstate(invalid="ignore", divide="ignore"):
+        mean_tw = np.nanmean(W, axis=1)
+    d = tu - mean_tw
+    out["sum_contrast"] = float(d.sum())
+    out["mean_contrast"] = float(d.mean())
+    out["mean_target"] = float(tu.mean())
+    out["mean_twin"] = float(mean_tw.mean())
+    sd = float(d.std(ddof=1)) if N > 1 else float("nan")
+    se = sd / math.sqrt(N) if N > 1 else float("nan")
+    out["sd_contrast"] = sd
+    out["se"] = se
+    out["z_paired"] = float(d.mean() / se) if se and math.isfinite(se) and se > 0 else float("nan")
+    # Randomisation test: within each set {target, twins} the target label is uniform under
+    # exchangeability; d(pi) = v_pi (1 + 1/n) - S/n has conditional mean 0 and variance
+    # (1 + 1/n)^2 var_pop(v). CLT over the independent sets.
+    V = np.concatenate([tu[:, None], W], axis=1)
+    var_pop = np.nanvar(V, axis=1)
+    var_i = (1.0 + 1.0 / nf) ** 2 * var_pop
+    vs = float(var_i.sum())
+    T = float(d.sum())
+    out["z_perm"] = T / math.sqrt(vs) if vs > 0 else float("nan")
+    # Rank (generalised sign) test: the target's mid-rank among its n twins is uniform on
+    # {0..n} under exchangeability (mean n/2, variance n(n+2)/12).
+    with np.errstate(invalid="ignore"):
+        r = (W < tu[:, None]).sum(axis=1) + 0.5 * (W == tu[:, None]).sum(axis=1)
+    vr = float((nf * (nf + 2.0) / 12.0).sum())
+    out["mean_rank_frac"] = float((r / nf).mean())
+    out["z_rank"] = float((r.sum() - nf.sum() / 2.0) / math.sqrt(vr)) if vr > 0 else float("nan")
+    # Monte Carlo randomisation p-value (same statistic T, target label re-drawn per set).
+    B = int(n_permutations)
+    if B > 0 and N * B <= 200_000_000:
+        rng = np.random.default_rng(seed)
+        S = np.nansum(V, axis=1)
+        fac = 1.0 + 1.0 / nf
+        ge = le = absge = 0
+        rows = np.arange(N)
+        bb = max(1, 2_000_000 // N)
+        for a in range(0, B, bb):
+            m = min(bb, B - a)
+            idx = np.floor(rng.random((m, N)) * (nf + 1.0)).astype(np.int64)
+            vals = V[rows[None, :], idx]
+            Ts = (vals * fac - S / nf).sum(axis=1)
+            tol = 1e-9 * max(1.0, abs(T))
+            ge += int((Ts >= T - tol).sum())
+            le += int((Ts <= T + tol).sum())
+            absge += int((np.abs(Ts) >= abs(T) - tol).sum())
+        cnt = {"greater": ge, "less": le}.get(alternative, absge)
+        out["p_perm_mc"] = (1.0 + cnt) / (B + 1.0)
+        out["n_permutations"] = B
+    for key in ("paired", "perm", "rank"):
+        p = _p_from_z(out[f"z_{key}"], alternative)
+        out[f"p_{key}"] = p
+        out[f"log10_p_{key}"] = float(stats.norm.logsf(out[f"z_{key}"]) / _LN10) \
+            if alternative == "greater" and math.isfinite(out[f"z_{key}"]) else (
+            math.log10(p) if p > 0 and math.isfinite(p) else float("nan"))
+    out["valid"] = not selected
+    if selected:
+        for key in list(out):
+            if key.startswith("p_") or key.startswith("log10_p_"):
+                out[key] = None
+        out["note"] = _SELECTION_NOTE
+    return out
+
+
+def twin_background(ds, targets, n_twins: int = 8, *, metric: str = "g2", blocks=None,
+                    block_shift: str = "joint", min_shift: int | None = None,
+                    max_shift: int = 200, exclusion: int = 1, maf_match: str = "abs",
+                    maf_tol: float = 0.1, maf_edges: Sequence[float] = (0.1, 0.2, 0.3, 0.4),
+                    exclude_targets: bool = True, exclude_unidentifiable: bool = True,
+                    prefer: str = "random", widen=None, shortfall: str = "keep",
+                    alternative: str = "greater", n_permutations: int = 999, seed=0,
+                    selected: bool | None = None, units: str = "columns", channels=None,
+                    n_threads: int | None = None, stacklevel: int = 2) -> TwinResult:
+    """Matched local background ("k-twins"): ``n_twins`` control tuples per target.
+
+    For every target tuple (scan hits, or any list of locus/column tuples, e.g. a
+    downstream tool's event-anchored tuples) this draws up to ``n_twins`` **twins**: tuples
+    with the target's exact geometry (offset pattern), shifted along the locus axis by a
+    nearby offset, and frequency-matched column by column. Targets and twins are scored
+    with the same statistic (one batched C++ call), and the result reports per-target and
+    aggregate contrasts. It is the general, tunable form of comparing each event with a
+    matched local background sampled nearby: far enough not to overlap, close enough to
+    share regional effects (LD, frequency spectrum, data quality, local structure).
+
+    **Two uses.**
+
+    1. *Aggregate test of a pre-specified target set* (``aggregate``). Each target is
+       compared with the mean of its own twins (paired design), and the contrasts are
+       summed over the set. A single 1-vs-n comparison is noisy; the power comes from
+       summing many of them, and from averaging n twins per target: the variance of a
+       contrast is ``Var(target) + Var(twin)/n``, so going from 1 to 8 twins removes most of
+       the background noise, with diminishing returns beyond. This is valid only if the
+       target set was chosen **independently of the statistic on this data**.
+    2. *Local calibration of individual scan hits* (``pooled``,
+       :meth:`TwinResult.rescaled_log10_p`).
+       The pooled twins of all hits form a matched empirical null; its ``lambda_q95`` /
+       ``lambda_median`` rescale hit p-values like the stratified local null, but matched
+       on each hit's own geometry, neighbourhood and per-column MAF. Hits are selected
+       because they scored high in this data, so they beat their twins by construction:
+       for them the aggregate contrast is **not** a test. When ``targets`` is a hit list
+       (``Hits``, ``HitArrays`` or ``ScanResult``; ``selected=None`` detects this) a
+       :class:`TwinSelectionWarning` is emitted and the aggregate p-values are None.
+
+    **Limits.** With n twins the smallest attainable per-target empirical p-value is
+    ``1/(n+1)`` (1/9 for n = 8), and the F(1, n) local-lambda p-value has a heavy tail, so
+    twins can never certify a single extreme hit; they calibrate the bulk and the aggregate.
+    Twins are not independent of their target when they lie within the LD range (raise
+    ``min_shift`` or ``exclusion`` beyond the LD decay length if that matters).
+
+    Twin construction
+    -----------------
+    blocks : block sizes of the tuples (e.g. ``(2, 2)``; default one block of k sites).
+        Inferred from the topology for hit lists.
+    block_shift : ``"joint"`` (default; all blocks move by the same shift, the full offset
+        pattern is preserved) or ``"independent"`` (each block gets its own nearby shift:
+        within-block patterns are preserved, between-block gaps change).
+    min_shift, max_shift : ``min_shift <= |shift| <= max_shift`` loci. ``min_shift=None``:
+        the block span + 1 (the shifted block is disjoint from the original). ``max_shift``
+        is the "regional" radius.
+    exclusion : every twin locus is at least this many loci from every locus of its own
+        target (default 1: no shared locus). Set it to the LD decay length for twins that
+        are approximately independent of the target.
+    maf_match, maf_tol : per-column frequency matching against the corresponding target
+        column (MAF = min(f, 1-f)): ``"abs"`` |Δ| <= tol (default 0.1), ``"rel"``
+        |Δ| <= tol · MAF, ``"bin"`` same bin of ``maf_edges``. Channels are preserved
+        (onehot data); invalid columns are never used.
+    exclude_targets : twin loci never coincide with any target's loci (default True).
+    exclude_unidentifiable : twins whose table is unidentifiable (g2 = 0 by convention,
+        not a test) are replaced by the next eligible shift, and unidentifiable targets are
+        left out of the aggregate (default True; otherwise the two sides would be treated
+        differently and the contrast biased).
+    prefer : ``"random"`` (default; uniform among eligible shifts) or ``"nearest"``.
+        Twin sets are nested in ``n_twins``: the first n twins of a target are the same
+        for every larger n. Deterministic given ``seed`` and the target's columns.
+    widen : None (default) or a sequence of ``(shift_factor, tol_factor)`` levels (True:
+        ``((2, 1), (2, 2), (4, 4))``). Targets with fewer than ``n_twins`` twins are redrawn
+        at the next level (``max_shift`` and ``maf_tol`` multiplied; in ``"bin"`` mode a
+        tol factor of 2 allows adjacent bins); the level used is ``widen_level``.
+    shortfall : policy for targets that still have fewer than ``n_twins`` twins:
+        ``"keep"`` (use what exists, flagged; targets with no twin are not used),
+        ``"drop"`` (only complete targets enter the aggregate) or ``"raise"``.
+
+    Scoring and tests
+    -----------------
+    metric : ``"g2"`` (default), ``"z"`` (signed), ``"abs_z"``, ``"coinfo"`` or
+        ``"parity"`` (absolute values, as scan scores). g2 and z of every twin are
+        always kept.
+    alternative : ``"greater"`` (default; targets exceed their background),
+        ``"two-sided"`` or ``"less"``, for the aggregate p-values.
+    n_permutations : Monte Carlo randomisation replicates for ``p_perm_mc`` (0 to skip).
+    selected : True if the targets were selected by the statistic on this data (hits).
+        None (default): True for Hits / HitArrays / ScanResult, False for arrays.
+    units : ``"columns"`` (default; targets are column indices) or ``"loci"`` (with
+        ``channels`` when ``ds.c > 1``).
+    n_threads : threads for the batched scoring; stacklevel : of the selection warning.
+
+    Aggregate statistics (``TwinResult.aggregate``): ``z_paired`` = mean contrast /
+    standard error (contrast = target − mean of its twins); ``z_perm`` = randomisation
+    test valid under exchangeability of target and twins within each set (the target label
+    is re-drawn uniformly per set; normal approximation with the exact conditional
+    variance), ``p_perm_mc`` its Monte Carlo version; ``z_rank`` = sum of the targets'
+    ranks among their twins (a generalised sign test, robust to outliers).
+    """
+    import time
+    import warnings
+
+    from ._native import core
+
+    t0 = time.perf_counter()
+    n_twins = int(n_twins)
+    if n_twins < 1:
+        raise ValueError("n_twins must be >= 1")
+    if metric not in _TWIN_METRICS:
+        raise ValueError(f"unknown twin metric {metric!r}; expected one of {_TWIN_METRICS}")
+    if block_shift not in ("joint", "independent"):
+        raise ValueError("block_shift must be 'joint' or 'independent'")
+    if prefer not in ("random", "nearest"):
+        raise ValueError("prefer must be 'random' or 'nearest'")
+    if shortfall not in ("keep", "drop", "raise"):
+        raise ValueError("shortfall must be 'keep', 'drop' or 'raise'")
+    if alternative not in ("greater", "less", "two-sided"):
+        raise ValueError("alternative must be 'greater', 'less' or 'two-sided'")
+    max_shift = int(max_shift)
+    if max_shift < 1:
+        raise ValueError("max_shift must be >= 1")
+    if min_shift is not None and int(min_shift) < 1:
+        raise ValueError("min_shift must be >= 1")
+    exclusion = int(exclusion)
+    if exclusion < 1:
+        raise ValueError("exclusion must be >= 1")
+    _maf_matcher(maf_match, float(maf_tol))  # validate mode
+
+    cols, is_hits = _coerce_targets(ds, targets, units, channels)
+    if selected is None:
+        selected = is_hits
+    selected = bool(selected)
+    if selected:
+        warnings.warn(_SELECTION_NOTE, TwinSelectionWarning, stacklevel=int(stacklevel))
+    n, k = cols.shape
+    if blocks is None or len(tuple(blocks)) == 0:
+        blocks = (k,)
+    blocks = tuple(int(b) for b in blocks)
+    if n and (sum(blocks) != k or min(blocks) < 1):
+        raise ValueError(f"blocks {blocks} do not sum to the tuple size k = {k}")
+    if widen is True:
+        widen = _DEFAULT_WIDEN
+    levels = [(1.0, 1.0)] + [(float(a), float(b)) for a, b in (widen or ())]
+
+    L, c = int(ds.L), int(ds.c)
+    valid = np.asarray(ds.col_valid) != 0
+    maf = np.minimum(ds.col_freq, 1.0 - ds.col_freq).astype(np.float64)
+    edges = np.asarray(sorted(float(e) for e in maf_edges), dtype=np.float64)
+    feat = _maf_feature(maf_match, maf, edges)
+    loci = cols // c
+    ch = cols % c
+    tfeat = feat[cols]
+    colok = valid.copy()
+    if exclude_targets and n:
+        tmask = np.zeros(L, dtype=bool)
+        tmask[loci.ravel()] = True
+        colok &= np.repeat(~tmask, c)
+    h = np.full(n, _splitmix(_seed64(seed)), dtype=np.uint64)
+    for j in range(k):
+        h = _splitmix(h ^ cols[:, j].astype(np.uint64))
+    nt = 0 if n_threads is None else int(n_threads)
+    n_pool = n_twins + (n_twins // 2 + 2 if exclude_unidentifiable else 0)
+    nb = len(blocks)
+
+    tw_cols = np.full((n, n_twins, k), -1, dtype=np.int64)
+    tw_shift = np.zeros((n, n_twins, nb), dtype=np.int64)
+    tw = {key: np.full((n, n_twins), np.nan) for key in ("score", "g2", "z")}
+    n_found = np.zeros(n, dtype=np.int64)
+    wl = np.zeros(n, dtype=np.int8)
+    todo = np.arange(n)
+    for lvl, (fs, ft) in enumerate(levels):
+        if todo.size == 0:
+            break
+        ms_l = max(1, int(round(max_shift * fs)))
+        matcher = _maf_matcher(maf_match, float(maf_tol) * ft)
+        cc, ss, ok = _draw_twins(loci[todo], ch[todo], tfeat[todo], h[todo], blocks=blocks,
+                                 block_shift=block_shift, min_shift=min_shift,
+                                 max_shift=ms_l, L=L, c=c, colok=colok, feat=feat,
+                                 matcher=matcher, exclusion=exclusion, prefer=prefer,
+                                 n_pool=n_pool)
+        m = todo.size
+        flat = np.ascontiguousarray(cc[ok])
+        sc = {key: np.full((m, n_pool), np.nan) for key in ("score", "g2", "z")}
+        unid = np.zeros((m, n_pool), dtype=bool)
+        if flat.shape[0]:
+            a = core().annotate_columns(ds.bits, flat, False, nt)
+            sc["score"][ok] = _metric_values(a, metric)
+            sc["g2"][ok] = a["g2"]
+            sc["z"][ok] = a["z"]
+            unid[ok] = a["unidentifiable"].astype(bool)
+        usable = ok & ~unid if exclude_unidentifiable else ok
+        keep = usable & (np.cumsum(usable, axis=1) <= n_twins)
+        order = np.argsort(~keep, axis=1, kind="stable")[:, :n_twins]
+        kp = np.take_along_axis(keep, order, 1)
+        nf = kp.sum(axis=1)
+        better = (nf > n_found[todo]) | (lvl == 0)     # a wider level never loses twins
+        upd, kp, order = todo[better], kp[better], order[better]
+        tw_cols[upd] = np.where(kp[:, :, None],
+                                np.take_along_axis(cc[better], order[:, :, None], 1), -1)
+        tw_shift[upd] = np.where(kp[:, :, None],
+                                 np.take_along_axis(ss[better], order[:, :, None], 1), 0)
+        for key in sc:
+            tw[key][upd] = np.where(kp, np.take_along_axis(sc[key][better], order, 1), np.nan)
+        n_found[upd] = nf[better]
+        wl[upd] = lvl
+        todo = todo[n_found[todo] < n_twins]
+    short = n_found < n_twins
+    if shortfall == "raise" and short.any():
+        raise ValueError(f"{int(short.sum())} of {n} targets have fewer than {n_twins} "
+                         f"eligible twins (widen the shift range or MAF tolerance, or use "
+                         f"shortfall='keep')")
+
+    # Score the targets.
+    if n:
+        a = core().annotate_columns(ds.bits, cols, False, nt)
+        t_score = _metric_values(a, metric)
+        t_g2, t_z = np.asarray(a["g2"], float), np.asarray(a["z"], float)
+        t_unid = a["unidentifiable"].astype(bool)
+    else:
+        t_score = t_g2 = t_z = np.zeros(0)
+        t_unid = np.zeros(0, dtype=bool)
+    t_valid = valid[cols].all(axis=1) if n else np.zeros(0, dtype=bool)
+    used = t_valid & (n_found > 0)
+    if exclude_unidentifiable:     # not tests (g2 = 0 by convention); twins exclude them too
+        used &= ~t_unid
+    if shortfall == "drop":
+        used &= ~short
+
+    # Per-target statistics.
+    W = tw["score"]
+    with np.errstate(invalid="ignore", divide="ignore"), warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        t_mean = np.nanmean(W, axis=1)
+        t_med = np.nanmedian(W, axis=1)
+        t_sd = np.where(n_found > 1, np.nanstd(W, axis=1, ddof=1), np.nan)
+        contrast = t_score - t_mean
+        ratio = t_score / t_mean
+        nfz = np.maximum(n_found, 1)
+        below = (W < t_score[:, None]).sum(axis=1) + 0.5 * (W == t_score[:, None]).sum(axis=1)
+        rank = np.where(n_found > 0, below, np.nan)
+        geq = (W >= t_score[:, None]).sum(axis=1)
+        emp_p = np.where(n_found > 0, (1.0 + geq) / (n_found + 1.0), np.nan)
+        lam_i = np.nanmean(tw["g2"], axis=1)
+        fr = t_g2 / lam_i
+        lpf = np.where(n_found > 0, stats.f.logsf(fr, 1, nfz) / _LN10, np.nan)
+    agg = _twin_aggregate(t_score, W, used, alternative=alternative,
+                          n_permutations=n_permutations, seed=seed, selected=selected)
+    pool = tw["g2"][used]
+    pool = pool[np.isfinite(pool)]
+    pooled = dict(n=int(pool.size))
+    if pool.size:
+        pooled.update(
+            mean=float(pool.mean()), median=float(np.median(pool)),
+            q95=float(np.quantile(pool, 0.95)),
+            lambda_median=float(np.median(pool) / CHI2_1_MEDIAN),
+            lambda_q95=float(np.quantile(pool, 0.95) / stats.chi2.ppf(0.95, 1)),
+            lambda_mean=float(pool.mean()))
+    params = dict(blocks=list(blocks), block_shift=block_shift,
+                  min_shift=None if min_shift is None else int(min_shift),
+                  max_shift=max_shift, exclusion=exclusion, maf_match=maf_match,
+                  maf_tol=float(maf_tol), maf_edges=edges.tolist(),
+                  exclude_targets=bool(exclude_targets),
+                  exclude_unidentifiable=bool(exclude_unidentifiable), prefer=prefer,
+                  widen=[list(x) for x in levels[1:]], shortfall=shortfall,
+                  alternative=alternative, n_permutations=int(n_permutations),
+                  seed=_jseed(seed), units=units)
+    return TwinResult(
+        n_twins=n_twins, metric=metric, params=params, selected=selected,
+        target_columns=cols, target_loci=loci, target_score=t_score, target_g2=t_g2,
+        target_z=t_z, target_valid=t_valid, target_unidentifiable=t_unid,
+        twin_columns=tw_cols, twin_shift=tw_shift, twin_score=W, twin_g2=tw["g2"],
+        twin_z=tw["z"], n_found=n_found, shortfall=short, widen_level=wl, used=used,
+        twin_mean=t_mean, twin_median=t_med, twin_sd=t_sd, contrast=contrast, ratio=ratio,
+        rank=rank, emp_p=emp_p, twin_lambda=lam_i, log10_p_f=lpf, aggregate=agg,
+        pooled=pooled, seconds=time.perf_counter() - t0)
