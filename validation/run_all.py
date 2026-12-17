@@ -55,6 +55,7 @@ SCRIPTS = [
     ("epistasis", "Combinatorial libraries", "CH65, eqFP611, Tetrahymena complete libraries"),
     ("gb1", "Deep mutational scan (GB1)", "GB1 4-site 20^4 library with counts and fitness"),
     ("twins", "Matched local background (k-twins)", "1000G / yeast / SELEX / MSA / HGDP"),
+    ("allocator", "Budget allocator (M8 plans)", "1000 Genomes founders, single ancestry and pooled"),
 ]
 NAMES = [s[0] for s in SCRIPTS]
 
@@ -947,11 +948,114 @@ def ex_twins(d):
     return dict(rows=rows, paragraph=para, sources=s.lines)
 
 
+def ex_allocator(d):
+    """M8 gate 4: plans on the 1000 Genomes founders (validation/allocator.py)."""
+    R, s = d["records"], Src("allocator.json")
+    runs = [(r, b, rb) for r in R for b, rb in r["runs"].items() if "scans" in rb]
+
+    def bud(b):
+        b = float(b)
+        return f"{b / 60:g} min" if b >= 60 else f"{b:g} s"
+
+    def split_l(rr):
+        return [x["lambda_q95"] for _, _, rb in rr for x in rb["scans"]
+                if x["ran"] and x.get("family") == "split" and x.get("lambda_q95") is not None]
+
+    def nsplit(rr, key="n_significant"):
+        return sum(rb["hits"]["split"][key] for _, _, rb in rr)
+
+    single = [x for x in runs if x[0]["arm"] in ("EUR_F", "AFR_F")]
+    pooled = [x for x in runs if x[0]["arm"] == "FOUNDERS"]
+    none = [x for x in runs if x[0]["arm"] == "FOUNDERS_NONE"]
+    s.add("runs", "records[arm, device].runs[budget]",
+          "scans[].lambda_q95 (family='split'), hits.split.n_significant, "
+          "hits.window.n_significant, expected_null_bound, total_ratio, total_time_ok")
+    s.add("plans", "records[arm, device].plans[budget].scans", "name, k, device, testable_est")
+    def orders_of(rr):
+        ks = sorted({x["k"] for _, _, rb in rr for x in rb["plan"]["scans"]})
+        return ", ".join(map(str, ks)) or "n/a"
+
+    tot_ok = [rb["total_time_ok"] for _, _, rb in runs]
+    nscan = [x for _, _, rb in runs for x in rb["scans"] if x["ran"]]
+    ratios = [rb["total_ratio"] for _, _, rb in runs]
+    meta = d["meta"]
+    budgets = "/".join(bud(b) for b in meta["run_budgets_seconds"])
+    devs = "/".join(meta["devices"])
+
+    def M(arm):
+        return g(meta["arms"][arm]["M"]) if arm in meta["arms"] else "n/a"
+    rows = []
+    if single:
+        win = [rb["hits"]["window"]["n_significant"] for _, _, rb in single]
+        wtr = any(rb["hits"]["window"]["truncated"] for _, _, rb in single)
+        bound = max(rb["expected_null_bound"] for _, _, rb in single)
+        rows.append(dict(
+            design=f"far split vs window, single-ancestry founders (EUR_F M = {M('EUR_F')}, "
+                   f"AFR_F M = {M('AFR_F')}); plans at {budgets} on {devs}",
+            M=f"{M('EUR_F')} / {M('AFR_F')}", L=g(meta["arms"]["EUR_F"]["L"]),
+            orders=", ".join(sorted({str(x["k"]) for _, _, rb in single for x in rb["scans"]})),
+            before="far-split λ_q95 " + rng(split_l(single)),
+            treatment="hgsse.allocate plan: joint weighted Bonferroni, exact p",
+            after=f"{nsplit(single, 'n_cross_chr')} cross-chromosome far-split hits in "
+                  f"{len(single)} runs (expected ≤ {g(bound)} per run)",
+            hits=f"far split cross-chr {nsplit(single, 'n_cross_chr')}, same-chr "
+                 f"{nsplit(single, 'n_same_chr')} (long-range LD); window {min(win):,}–"
+                 f"{max(win):,}{'+' if wtr else ''} per run (haplotype structure)",
+            testable="—",
+            gate="cross-chromosome far-split plan-significant hits consistent with alpha "
+                 "(≤ 1 over all runs)",
+            ok=nsplit(single, "n_cross_chr") <= 1))
+    if pooled and none:
+        chosen = sorted({n for _, _, rb in pooled for n in rb["plan"]["notes"]
+                         if n.startswith("strata:")})
+        lp = split_l(pooled)
+        rows.append(dict(
+            design=f"pooled founders (five continents), plans at {budgets}",
+            M=M("FOUNDERS"), L=g(meta["arms"]["FOUNDERS"]["L"]), orders="2–6",
+            before="far-split λ_q95 " + rng(split_l(none)) + " (no strata)",
+            treatment="structure= report + strata dict {super, pop}"
+                      + (f" ({chosen[0]})" if chosen else ""),
+            after="far-split λ_q95 " + rng(lp),
+            hits=f"far split cross-chr {nsplit(none, 'n_cross_chr'):,} → "
+                 f"{nsplit(pooled, 'n_cross_chr')} (all far split {nsplit(none):,} → "
+                 f"{nsplit(pooled)}; retention-capped without strata)",
+            testable="—",
+            gate="plan takes the recommended strata; far-split λ_q95 ≤ 1.15 and ≤ 1 "
+                 "cross-chromosome hit",
+            ok=bool(chosen) and bool(lp) and max(lp) <= 1.15
+            and nsplit(pooled, "n_cross_chr") <= 1))
+    rows.append(dict(
+        design=f"estimated vs actual plan time, all arms ({len(runs)} runs, {len(nscan)} scans)",
+        M="—", L="—", orders="—", before="—", treatment="cost model measured on the dataset",
+        after=f"actual / estimate {min(ratios):.2f}–{max(ratios):.2f}",
+        hits="—", testable="—",
+        gate="plan totals within 2× (CPU) / 1.5× (GPU)",
+        ok=all(tot_ok)))
+    para = (f"The allocator planned and ran portfolios on the 1000 Genomes founders at {budgets} "
+            f"on {devs}. On single-ancestry founders the far-split scans gave "
+            f"{nsplit(single, 'n_cross_chr') if single else 'n/a'} plan-significant "
+            "cross-chromosome hits (the exact null) and "
+            f"{nsplit(single, 'n_same_chr') if single else 'n/a'} on one chromosome (long-range "
+            f"LD beyond the measured decay length), with far-split λ_q95 "
+            f"{rng(split_l(single)) if single else 'n/a'}; within-window scans give thousands "
+            "of plan-significant hits, which are haplotype structure, not interactions. On "
+            "pooled founders the plan takes super-population strata from the structure report "
+            f"and far-split λ_q95 falls from {rng(split_l(none)) if none else 'n/a'} to "
+            f"{rng(split_l(pooled)) if pooled else 'n/a'}. Plan totals ran within the time "
+            f"tolerance in {sum(tot_ok)} of {len(tot_ok)} runs (actual / estimate "
+            f"{min(ratios):.2f}–{max(ratios):.2f}). Orders in the plans: single ancestry "
+            f"{orders_of(single)}, pooled with strata {orders_of(pooled)}; the orders left out "
+            "are not powered at any reach (sparse tables), so extra budget buys reach, not "
+            "orders, there. Write-up: `allocator.md` (plans, marginal-return tables, naive "
+            "baseline).")
+    return dict(rows=rows, paragraph=para, sources=s.lines)
+
+
 EXTRACTORS = dict(human_ld=ex_human_ld, human_strata=ex_human_strata, coalescent=ex_coalescent,
                   yeast=ex_yeast, hgdp_missing=ex_hgdp_missing, hgdp_batch=ex_hgdp_batch,
                   msa=ex_msa, msa_phylo=ex_msa_phylo, hivdb=ex_hivdb, selex=ex_selex,
                   selex_replicates=ex_selex_replicates, epistasis=ex_epistasis, gb1=ex_gb1,
-                  twins=ex_twins)
+                  twins=ex_twins, allocator=ex_allocator)
 
 
 # =======================================================================================

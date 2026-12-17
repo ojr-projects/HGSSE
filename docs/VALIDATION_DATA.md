@@ -38,7 +38,7 @@ Path prefixes used below:
 
 ## 1. Human haplotypes: LD, ancestry, relatedness, batch
 
-### 1.1 1000 Genomes 30× phased, chr21 and chr22 — used (`validation/human_ld.py`, `validation/human_strata.py`, `validation/twins.py`)
+### 1.1 1000 Genomes 30× phased, chr21 and chr22 — used (`validation/human_ld.py`, `validation/human_strata.py`, `validation/twins.py`, `validation/allocator.py`)
 - `MAGE/chr21.phased.vcf.gz`, `MAGE/chr22.phased.vcf.gz`: 3,202 diploid individuals = 6,404
   binary haplotypes, `GT` phased. No `.tbi` index: stream a contiguous window and stop early.
 - `MAGE/MAGE_Geuvadis_GTEx_AFGR.top_PCs.txt.gz`: super-population labels and PCs for 1,372
@@ -47,7 +47,7 @@ Path prefixes used below:
 - **Role:** real LD with and without continental structure on identical SNPs; cross-chromosome
   tuples (chr21 × chr22) are the real null within one ancestry.
 
-### 1.2 1000 Genomes pedigree — used (`validation/human_strata.py`, `validation/twins.py`)
+### 1.2 1000 Genomes pedigree — used (`validation/human_strata.py`, `validation/twins.py`, `validation/allocator.py`)
 - `EXTRAS/20130606_g1k_3202_samples_ped_population.txt`: 3,202 rows matching the VCFs 1:1;
   2,590 unrelated founders (`FatherID=0, MotherID=0`), 612 offspring; AFR 893, EUR 633,
   SAS 601, EAS 585, AMR 490. Gives super-population labels for **all** samples.

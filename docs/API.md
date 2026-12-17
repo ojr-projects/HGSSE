@@ -823,6 +823,10 @@ order of cost, the cheapest powered configuration of every key that fits, then *
 the rest greedily by the largest marginal gain `w_k · Δ ln(testable candidates) / Δ
 seconds` (`order_weights` `w_k`, default 1), moving one key up its ladder per step. No
 step is taken that would leave any chosen scan unpowered at the plan's joint threshold.
+When a key's cheapest powered configuration would leave a chosen scan unpowered, the next
+affordable configurations of its ladder are tried (detectable ε is not monotone in reach:
+short windows hold the most skewed LD tables), and keys rejected this way are retried after
+each extension round, until nothing changes.
 `objective="equal_time"` gives every covered order the same share of the budget; a dict
 `{k: fraction}` fixes the split.
 
@@ -854,7 +858,8 @@ through these summaries of random candidates.
 the plan's mode (top-K at the plan's retention threshold, histogram, sample strata,
 complete-case, local null). Per (device, k) window scans of growing size on the dataset
 itself give the fixed cost and rate (affine fit of the two largest, best of two runs
-each); every other family / shape gets its own rate from one scan of its own kind sized
+each; the ladder grows until a scan takes the target time and at least twice the smallest
+benchmark scan, so that the slope does not come from the fixed-cost range); every other family / shape gets its own rate from one scan of its own kind sized
 to about the target time (`bench_seconds`, GPU 3×). `device="auto"` runs each scan on the
 device with the smaller estimate, within the capability table (complete-case: CPU); the
 GPU is only benchmarked for orders whose largest configuration is near the GPU size rule

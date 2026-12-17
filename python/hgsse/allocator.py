@@ -25,7 +25,8 @@ The allocator
    key up its ladder,
 
 and never takes a step that would leave any chosen scan unpowered at the plan's joint
-threshold. ``objective="equal_time"`` gives every covered order the same share of the
+threshold (a key blocked that way tries its next configurations and is retried after each
+extension round).``objective="equal_time"`` gives every covered order the same share of the
 budget; a dict ``{k: fraction}`` fixes the split.
 
 Joint multiple testing
@@ -803,6 +804,19 @@ _W_BENCH = (2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30, 40, 50, 75, 100, 150, 200,
             750, 1000, 1500, 2000, 3000, 4000)
 
 
+def _slope_settled(pts, drop: float = 0.8) -> bool:
+    """True when the time per candidate of the last benchmark segment is at least ``drop``
+    times that of the previous one (needs three points; two points cannot tell)."""
+    if len(pts) < 3:
+        return False
+    (c0, t0), (c1, t1), (c2, t2) = pts[-3:]
+    s_prev = (t1 - t0) / max(c1 - c0, 1)
+    s_last = (t2 - t1) / max(c2 - c1, 1)
+    if s_prev <= 0:
+        return s_last > 0
+    return s_last >= drop * s_prev
+
+
 def _ds_fingerprint(ds) -> tuple:
     w = np.asarray(ds.words)
     step = max(1, w.shape[0] // 64)
@@ -1146,7 +1160,14 @@ class _Planner:
             if C == 0:
                 continue
             pts.append((C, self._time(topo, device)))
-            if pts[-1][1] >= target:
+            # stop at the target time, but not while the fixed cost still dominates (the
+            # largest point must take at least twice the smallest) and not while the time
+            # per candidate is still falling (> 20 % between the last two segments): the
+            # affine fit extrapolates the last slope, and on real data the per-candidate
+            # cost of small windows is several times that of large ones (GPU occupancy,
+            # CPU prefix reuse, sample strata; validation/allocator.py)
+            if pts[-1][1] >= target and (len(pts) == 1 or (
+                    pts[-1][1] >= 2.0 * pts[0][1] and _slope_settled(pts))):
                 break
         return self._fit(pts, device, k, "measured")
 
@@ -1183,8 +1204,11 @@ class _Planner:
         if t - a > 0.3 * t:
             return dict(overhead=a, rate=float(C / (t - a)), source="measured (shape, 1 point)",
                         points=pts)
-        # fixed cost dominated: keep the larger of the window rate and the point's bound
-        return dict(overhead=float(max(a, t - C / base["rate"])), rate=base["rate"],
+        # fixed cost dominated: keep the larger of the window rate and the point's bound,
+        # but never more than the measured time (the window's fixed cost can include work
+        # this shape does not do, e.g. annotating the 10,000 retained hits of a dense
+        # k = 2 window, which no sparse split pays)
+        return dict(overhead=float(min(t, max(a, t - C / base["rate"]))), rate=base["rate"],
                     source="window rate (shape point fixed-cost dominated)", points=pts)
 
     def _bench_topologies(self, k: int, family: str, blocks: tuple):
@@ -1434,66 +1458,103 @@ class _Planner:
         spent = 0.0
         spent_k = {k: 0.0 for k in self.ks}
         order = sorted(first, key=lambda key: (E(first[key]), key))
-        for key in order:
-            cfg = first[key]
-            t = E(cfg)
-            cap_ok = caps is None or spent_k[key[0]] + t <= caps.get(key[0], 0.0) + 1e-12
-            if spent + t > budget or not cap_ok:
+        jointly = "not powered at the joint threshold"
+
+        def try_add(key) -> bool:
+            """Secure ``key``: its cheapest powered configuration, or (when that one leaves a
+            chosen scan unpowered at the joint threshold) the next affordable one of its
+            ladder that does not: detectable ε is not monotone in reach (short windows hold
+            the most skewed LD tables)."""
+            nonlocal spent
+            cfg0 = first[key]
+            t0_ = E(cfg0)
+            cap_ok = caps is None or spent_k[key[0]] + t0_ <= caps.get(key[0], 0.0) + 1e-12
+            if spent + t0_ > budget or not cap_ok:
                 why_not[key] = ("not affordable",
-                                f"cheapest powered configuration {cfg.name} needs "
-                                f"{t:.3g} s; {max(budget - spent, 0):.3g} s left"
+                                f"cheapest powered configuration {cfg0.name} needs "
+                                f"{t0_:.3g} s; {max(budget - spent, 0):.3g} s left"
                                 + ("" if caps is None else
-                                   f" (order share {caps.get(key[0], 0.0):.3g} s)"), cfg)
-                continue
-            trial = list(chosen.values()) + [cfg]
-            ok, bad, e = self._plan_powered(trial)
-            if not ok:
-                why_not[key] = ("not powered at the joint threshold",
-                                f"adding {cfg.name} leaves {bad.name} at ε {e:.3g} > cap "
-                                f"{self.eps_cap:g}", cfg)
-                continue
-            chosen[key] = cfg
-            stage[key] = "secured"
-            spent += t
-            spent_k[key[0]] += t
+                                   f" (order share {caps.get(key[0], 0.0):.3g} s)"), cfg0)
+                return False
+            fail = None
+            for cfg in [cfg0] + [c for c in ladders[key] if c is not cfg0 and E(c) >= t0_]:
+                t = E(cfg)
+                if spent + t > budget + 1e-12 or (
+                        caps is not None
+                        and spent_k[key[0]] + t > caps.get(key[0], 0.0) + 1e-12):
+                    continue
+                if cfg is not cfg0 and not self._static_ok(cfg)[0]:
+                    continue
+                ok, bad, e = self._plan_powered(list(chosen.values()) + [cfg])
+                if not ok:
+                    if fail is None:
+                        fail = (bad, e)
+                    continue
+                chosen[key] = cfg
+                stage[key] = "secured"
+                spent += t
+                spent_k[key[0]] += t
+                why_not.pop(key, None)
+                return True
+            bad, e = fail
+            why_not[key] = (jointly, f"adding {cfg0.name} leaves {bad.name} at ε {e:.3g} > cap "
+                            f"{self.eps_cap:g}", cfg0)
+            return False
+
+        for key in order:
+            try_add(key)
         # spend the rest by marginal gain in ln(testable) per second
         rejected = set()
+
+        def extend():
+            nonlocal spent
+            while True:
+                opts = []
+                for key, cur in chosen.items():
+                    n_cur = max(self.power_sample(cur)["N"], 1.0)
+                    t_cur = E(cur)
+                    w = self.order_weights.get(key[0], 1.0)
+                    for cfg in ladders[key]:
+                        if cfg.candidates <= cur.candidates or (key, id(cfg)) in rejected:
+                            continue
+                        dt = E(cfg) - t_cur
+                        if spent + dt > budget + 1e-12:
+                            continue
+                        if caps is not None and \
+                                spent_k[key[0]] + dt > caps.get(key[0], 0.0) + 1e-12:
+                            continue
+                        if not self._static_ok(cfg)[0]:
+                            continue
+                        dn = math.log(max(self.power_sample(cfg)["N"], 1.0)) - math.log(n_cur)
+                        if dn <= 0:
+                            continue
+                        gain = w * dn / dt if dt > 0 else float("inf")
+                        opts.append((gain, key, cfg, dt))
+                if not opts:
+                    return
+                opts.sort(key=lambda o: (-o[0], o[1], o[2].candidates))
+                applied = False
+                for gain, key, cfg, dt in opts:
+                    trial = [cfg if kk == key else cc for kk, cc in chosen.items()]
+                    if self._plan_powered(trial)[0]:
+                        chosen[key] = cfg
+                        stage[key] = "extended"
+                        spent += dt
+                        spent_k[key[0]] += dt
+                        applied = True
+                        break
+                    rejected.add((key, id(cfg)))
+                if not applied:
+                    return
+
+        # extending can make a key rejected at the joint threshold affordable in power (the
+        # scan it would have left unpowered moved to a better-powered configuration): retry
+        # those keys after each extension until nothing changes
         while True:
-            opts = []
-            for key, cur in chosen.items():
-                n_cur = max(self.power_sample(cur)["N"], 1.0)
-                t_cur = E(cur)
-                w = self.order_weights.get(key[0], 1.0)
-                for cfg in ladders[key]:
-                    if cfg.candidates <= cur.candidates or (key, id(cfg)) in rejected:
-                        continue
-                    dt = E(cfg) - t_cur
-                    if spent + dt > budget + 1e-12:
-                        continue
-                    if caps is not None and spent_k[key[0]] + dt > caps.get(key[0], 0.0) + 1e-12:
-                        continue
-                    if not self._static_ok(cfg)[0]:
-                        continue
-                    dn = math.log(max(self.power_sample(cfg)["N"], 1.0)) - math.log(n_cur)
-                    if dn <= 0:
-                        continue
-                    gain = w * dn / dt if dt > 0 else float("inf")
-                    opts.append((gain, key, cfg, dt))
-            if not opts:
-                break
-            opts.sort(key=lambda o: (-o[0], o[1], o[2].candidates))
-            applied = False
-            for gain, key, cfg, dt in opts:
-                trial = [cfg if kk == key else cc for kk, cc in chosen.items()]
-                if self._plan_powered(trial)[0]:
-                    chosen[key] = cfg
-                    stage[key] = "extended"
-                    spent += dt
-                    spent_k[key[0]] += dt
-                    applied = True
-                    break
-                rejected.add((key, id(cfg)))
-            if not applied:
+            extend()
+            retry = [key for key in order if key not in chosen
+                     and why_not.get(key, ("",))[0] == jointly]
+            if not any([try_add(key) for key in retry]):
                 break
         # build the plan
         # run order: GPU scans first (one warm-up, kept warm), then CPU; cheapest first

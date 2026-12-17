@@ -474,6 +474,31 @@ def test_time_estimates_gpu_all_modes_two_sizes(mode, size):
     _check_times("cuda", *size, mode, 1.5)
 
 
+def test_window_benchmark_leaves_the_fixed_cost_range():
+    """The window benchmark must not stop while the fixed cost dominates. Fake timing with
+    the GPU signature seen on real data with sample strata (validation/allocator.py): a
+    fixed cost just below the target time and a higher marginal cost per candidate below
+    saturation. Stopping at the first scan >= target fitted the slope from the ramp and
+    overestimated large scans about 3x; the fit must now come from the linear range."""
+    ds, _ = ld_ds(M=200, L=300)
+    pl = A._Planner(ds, **A._planner_kwargs(
+        (3,), ("window",), None, "cpu", 0.05, "union", None, 0.5, 5.0, "median", None,
+        None, "common", None, None, None, 20000, 300, True, None, 0, "testable",
+        100.0, 0.1))
+
+    def truth(C):
+        return 0.07 + C / 1e6 + 0.02 * min(1.0, C / 1e4)
+
+    pl._time = lambda topo, device: truth(topo.count(pl.L, pl.c))
+    pl._seed_cost = lambda device, k: dict(overhead=0.01, rate=1e3, source="test")
+    cm = pl._measure_window("cpu", 3)
+    big = max(c.candidates for c in pl.ladders[(3, "window", ())])
+    pred = cm["overhead"] + big / cm["rate"]
+    assert len(cm["points"]) >= 3
+    assert cm["points"][-1][1] >= 2 * cm["points"][0][1]
+    assert 0.8 <= pred / truth(big) <= 1.25, (pred, truth(big), cm)
+
+
 def test_auto_device_and_capability_fallback(monkeypatch):
     from hgsse import scan_cuda
     ds, _ = ld_ds(M=300, L=200)
@@ -495,3 +520,41 @@ def test_argument_validation(small):
                 dict(order_weights={3: -1})):
         with pytest.raises(ValueError):
             hgsse.allocate(ds, budget_minutes=0.01, **{**FAST, **bad})
+
+
+def test_key_rejected_at_joint_threshold_is_retried_after_extension():
+    """Securing is greedy in order of cost: a key whose cheapest powered scan would leave an
+    already chosen scan unpowered at the joint threshold was dropped for good, even when the
+    extension stage then moved that scan to a better-powered configuration (on real
+    haplotypes short k = 2 windows hold the most skewed LD tables, so ε falls with reach;
+    validation/allocator.py: the EUR plan on the CPU lost its k = 3 window and spent 0.3 s of
+    600 s). Stubbed power and cost: a1 (k = 2, ε near the cap) blocks b1 (k = 3, many tests)
+    until a1 is extended to a2; b1 must then be secured."""
+    ds, _ = ld_ds(M=200, L=300)
+    pl = A._Planner(ds, **A._planner_kwargs(
+        (2, 3), ("window",), None, "cpu", 0.05, "union", None, 0.5, 5.0, "median", None,
+        None, "common", None, None, None, 20000, 300, False, None, 0, "testable",
+        100.0, 0.1))
+    ka, kb = (2, "window", ()), (3, "window", ())
+    a1, a2 = sorted(pl.ladders[ka], key=lambda c: c.candidates)[:2]
+    b1 = sorted(pl.ladders[kb], key=lambda c: c.candidates)[0]
+    pl.ladders = {ka: [a1, a2], kb: [b1]}
+    pl.all_keys = [ka, kb]
+    prof = {id(a1): (1e4, 0.4 ** 2, 1.0), id(a2): (1e5, 0.25 ** 2, 2.0),
+            id(b1): (1e9, 0.5 ** 2, 3.0)}
+
+    def power_sample(cfg):
+        N, V, _ = prof[id(cfg)]
+        return dict(N=N, N_eval=N, V_med=V, V_p90=V, min_cell_median=20.0, min_cell_p10=10.0,
+                    valid_fraction=1.0, testable_fraction=1.0, lambda_q95=1.0, n=300,
+                    draw_seconds_per_candidate=0.0)
+
+    pl.power_sample = power_sample
+    pl.estimate = lambda cfg: ("cpu", prof[id(cfg)][2], 0.0, "requested")
+    # the blocking situation: a1 alone powered, a1 + b1 not, a2 + b1 powered
+    assert pl._plan_powered([a1])[0] and not pl._plan_powered([a1, b1])[0]
+    assert pl._plan_powered([a2, b1])[0]
+    plan = pl.allocate(10.0)
+    assert sorted(plan.names) == sorted([a2.name, b1.name]), (plan.names, plan.not_covered)
+    assert {s.name: s.stage for s in plan.scans}[b1.name] == "secured"
+    assert all(nc["reason"] != "not powered at the joint threshold" for nc in plan.not_covered)

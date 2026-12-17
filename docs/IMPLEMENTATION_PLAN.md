@@ -342,6 +342,10 @@ docstrings are authoritative where this section is terse.
   per regime and what the engine can and cannot claim.
 - M7.5 (this pass): README and STATISTICS point to SUMMARY.md; STATISTICS has a "Scope: what
   belongs at the endpoint" section (§19.1); VALIDATION_DATA statuses are current.
+- M8 (§17): `hgsse.allocate` / `Plan.run` / `marginal_return` with the joint weighted
+  Bonferroni threshold, power over testable candidates and the mode-aware cost model; gates
+  1–3 on synthetic data, gate 4 on the 1000 Genomes founders (`validation/allocator.py`,
+  fifteenth regime of SUMMARY.md).
 
 **What the validation established** (numbers in `validation/results/SUMMARY.md`): g2 is
 calibrated in the tail on exact real nulls at k = 2–4 (k = 5 and sparse tables need the exact
@@ -378,8 +382,16 @@ selection.
   complete-case counting run on the CPU only; the tuner's GPU rate is measured on a wide
   window.
 - Out of scope for v1: lossless 4^k multi-allelic tables (D9); VCF / FASTA readers.
-- Next: M8 budget allocator (§17), M9 group contrast (§18). M7.10 LD-matched twins (§16.16)
-  ended with a negative result; approach 3 (model-based local null) is not scheduled.
+- *M8 cost model on the CPU at long windows:* the affine cost per (device, k) is fitted on
+  benchmark windows of about 0.1 s and overestimates long k = 3 windows on the CPU 2.5–4×
+  (time per candidate falls with the window length: prefix reuse; worst with sample strata),
+  so CPU plans at large budgets underspend (M8 gate 4: 2 of 31 plan totals outside 2×).
+  `bench_seconds=1.0` mitigates it; a prefix-aware cost term (candidates and (k − 1)-prefixes
+  per configuration) would fix it. The plan's split `gap_min` comes from the LD decay of the
+  pooled data even when strata are used (pooled founders: 2,000 loci, the cap).
+- Next: M9 group contrast (§18). M8 (§17) is complete, gate 4 included. M7.10 LD-matched
+  twins (§16.16) ended with a negative result; approach 3 (model-based local null) is not
+  scheduled.
 
 ## 15. M6 — Sample-side deconfounder (owner decision, supersedes the "parked" status)
 
@@ -928,6 +940,12 @@ Still to settle when planning:
   for is found.
 - The allocator's choice shown on the 1000 Genomes slice (single ancestry, and pooled with
   strata) at two budgets, with the marginal-return curve, in `validation/`.
+  **Done (M8 gate 4, `validation/allocator.py` → `validation/results/allocator.{json,md}`):**
+  plans at 30 s / 2 min / 10 min on cpu, cuda and auto; 0 cross-chromosome plan-significant
+  hits on single-ancestry founders; pooled founders take super-population strata from
+  `structure=` (far-split λ_q95 5.3–20.5 → 1.04–1.12); plan totals within the time tolerance
+  in 29 of 31 runs (the two misses: CPU 10-min plans, long k = 3 windows overestimated
+  2.5–4×). Two planner defects found and fixed on the way; see the M8 gate 4 progress log.
 
 ### 16.14 Progress log (second wave, 1,026 tests)
 
@@ -1448,3 +1466,89 @@ Negative result recorded; `ld_match` stays as an opt-in diagnostic; the document
 twins_ld.md`).
 
 Tests: `scripts/test.sh` 1183 passed, 1 skipped (was 1174).
+
+### M8 gate 4 progress log
+
+New `validation/allocator.py` → `validation/results/allocator.{json,md}` (+ `.quick`), in
+`validation/run_all.py` (fifteenth regime of `SUMMARY.md`); data: the `human_ld.py` slice
+(L = 10,000: 5,000 SNVs each on chr21 and chr22) and the pedigree, loaded through
+`human_ld` / `human_strata`. Arms (founders only): `EUR_F` (M = 1,050) and `AFR_F`
+(M = 1,372), single ancestry; `FOUNDERS` (M = 5,180, five continents) planned with
+`structure=` (the founders' `structure_report` on the cross-chromosome designs of
+`human_strata.py`) and `strata={"super", "pop"}`; `FOUNDERS_NONE` (same samples, structure
+given, no strata; auto only); `FOUNDERS_B1` (`FOUNDERS` on the CPU with `bench_seconds=1.0`,
+2 min only). Per arm and device one planner over the budget ladder 7.5 s … 20 min
+(`marginal_return`); plans run at 30 s, 2 min and 10 min on cpu, cuda and auto; naive
+baseline priced with the same planner. Full run 1,466 s.
+
+**Plans chosen.** Single ancestry: the far split 1+1 (gap > LD decay: 786 / 1,409 loci), the
+dilated k = 3 scan, the k = 2 window and the k = 3 window at the largest affordable reach
+(W = 2,000 on the GPU at every budget; on the CPU W = 750 / 1,500 / 2,000 at 30 s / 2 min /
+10 min), plus the far splits 1+2 and 2+1 on AFR; k ≥ 4 not powered at any reach (median
+smallest cell < 5). Pooled with strata: the plan takes `super` ("strata: labeling 'super'
+chosen from the structure report"; `pop` fails λ_q95 ≤ 1.15 at k = 4) and covers k = 2–6
+(window k = 5 W = 5, dilated k = 3, 4, 6, far splits 1+1, 1+2, 2+1, windows k = 2, 3 and,
+from 2 min on the GPU, window k = 4 W = 300).
+
+**Gate results.**
+- *False positives (single ancestry):* 0 plan-significant cross-chromosome far-split hits in
+  18 runs (expected ≤ 0.043 per run under the null). Same-chromosome far-split tuples beyond
+  the decay length give 114 (EUR) / 129–170 (AFR) hits per run, all long-range LD (listed
+  examples: one pair of blocks at chr22 19.0 × 20.3 Mb); far-split λ_q95 1.04–1.07. Window
+  scans: 9,888–19,950 plan-significant hits per run (retention cap 10,000 per scan; λ_q95 of
+  the k = 2 window 5.0–10.0): haplotype structure, reported as such.
+- *Pooled ancestry:* far-split λ_q95 without strata 5.30–20.50 (≥ 30,000 retention-capped
+  far-split hits per run, 11,909 cross-chromosome), with the recommended strata 1.04–1.12
+  and 0 cross-chromosome hits (293–348 same-chromosome per run). Without strata the plan
+  emits the `PlanWarning` that the structure report recommends strata.
+- *Time:* plan totals within the §17.3 factors in 29 of 31 runs (actual / estimate
+  0.41–1.10; every GPU and auto run 0.89–1.10 after the fixes below); the two misses are the
+  CPU 10-min plans of AFR_F (0.41) and FOUNDERS (0.48), each from one long k = 3 window
+  (214 → 79 s, 293 → 69 s). 192 of 204 scans within the per-scan tolerance (the rest: those
+  CPU windows and GPU scans under 0.7 s). The GPU warm-up the plan prices is counted only
+  when the run performed one (raw ratios also recorded). `bench_seconds=1.0` (B1): pooled CPU
+  2 min total 1.01 vs 0.91, planning 78 s vs 17 s.
+- *Marginal return:* single ancestry saturates at the first ladder budget on the GPU (est.
+  2.9 / 4.4 s) and at 5 min on the CPU (est. 163 / 234 s); pooled with strata saturates at
+  2 min on the GPU / auto (78 s; window k = 4 is the last purchase) and is still buying reach
+  at 20 min on the CPU. Extra budget buys reach, and on the pooled sample new orders; it
+  never buys an order whose tables are too sparse.
+- *Naive baseline* (one window per covered order, equal shares): plan / baseline testable
+  (baseline's powered windows) 1.00–11.86 over 31 runs (median 1.15); the plan covers 4–10
+  (order, shape) keys including 1–3 far-split scans (the only near-null designs) against
+  2–5 windows, 31 of which were unpowered at the baseline's own threshold. In the quick run
+  the plan was below the baseline once (pooled, GPU, 5 s: 0.02): securing every key first
+  spent 3.9 s on a dense k = 2 window whose cost is mostly the exact-p annotation of its
+  10,000 retained LD hits (breadth before depth, as settled).
+
+**Library fixes (Python, `allocator.py`; each with a test in `tests/test_allocator.py`).**
+1. *Window benchmark stop rule.* It stopped at the first scan reaching the target time, so
+   on the GPU with sample strata (fixed cost ≈ 0.25 s ≈ target) the slope came from the
+   fixed-cost range: window k = 3 W = 2,000 estimated 38 s, ran in 10.6 s. Now the ladder
+   grows until the largest scan also takes twice the smallest and the time per candidate
+   has stopped falling (> 20 % between the last two segments), within the existing 20 ×
+   target cap. GPU strata estimate for that window: 10.56 s vs 10.63 s actual.
+   `test_window_benchmark_leaves_the_fixed_cost_range` (fake timing with a ramp).
+2. *Shape fallback overhead.* When a shape's own benchmark was fixed-cost dominated its
+   overhead became `max(window overhead, …)`, even above the shape's measured time; the
+   GPU strata k = 2 window overhead (6.2 s: annotating 10,000 retained hits) was thus
+   charged to the far split 1+1, priced 6.08 s, ran in 0.3–0.4 s. Now capped at the
+   measured time (no separate test: the code path needs a real retention-heavy window;
+   covered by the gate-1 timing tests and this run).
+3. *Securing order.* A key whose cheapest powered scan left an already chosen scan
+   unpowered at the joint threshold was dropped for good, although ε is not monotone in
+   reach (short k = 2 windows hold the most skewed LD tables) and the blocking scan was
+   later extended to a better-powered configuration: EUR founders on the CPU lost the k = 3
+   window and spent 0.28 s of a 10-min budget (dominated by the naive baseline). Now the
+   key tries its next affordable configurations, and keys rejected this way are retried
+   after each extension round. `test_key_rejected_at_joint_threshold_is_retried_after_
+   extension` (stubbed power and cost).
+API.md (objective, cost model) and the module docstring describe the changes.
+
+**Not fixed (recorded in §14).** CPU cost per candidate keeps falling with the window
+length (prefix reuse, strongest with strata: about 9 M candidates/s at W ≈ 25 against 38 M/s at
+W = 750 on the pooled founders), so long CPU windows stay overestimated 2.5–4× (conservative: the plan
+underspends). The split `gap_min` comes from `ld_decay` of the pooled data even with strata
+(2,000 loci, the cap, on pooled founders; 786 / 1,409 within EUR / AFR).
+
+Tests: `scripts/test.sh` 1227 passed, 1 skipped (was 1225).
