@@ -80,7 +80,7 @@ def test_hist_bin_gpu_parity_values_in_tails():
     bits = core().BitMatrix(X)
     topo = Topology.window(2, 5)
     for metric in ("parity", "coinfo"):
-        a = scan_bits(bits, 1, None, topo, metric=metric, histogram=True)
+        a = scan_bits(bits, 1, None, topo, metric=metric, histogram=True, device="cpu")
         b = scan_bits_cuda(bits, 1, None, topo, metric=metric, histogram=True)
         np.testing.assert_array_equal(a.histogram, b.histogram)
 
@@ -148,7 +148,7 @@ def _ztol(z):
 
 def _gpu_vs_cpu_bins(bits, topo, k):
     from hgsse.scan_cuda import scan_bits_cuda
-    a = scan_bits(bits, 1, None, topo, top_k=3, histogram=True)
+    a = scan_bits(bits, 1, None, topo, top_k=3, histogram=True, device="cpu")
     b = scan_bits_cuda(bits, 1, None, topo, top_k=3, histogram=True, debug_verify=True,
                        debug_screen_all=True, debug_rows=True)
     d = np.asarray(b.extra["debug_rows"]).reshape(-1, 7)
@@ -214,7 +214,8 @@ def test_gpu_stratified_hist_adversarial():
     strata = cal.StrataSpec(region_size=40, span_edges=[3]).resolve(ds)
     a, b, z = _gpu_vs_cpu_bins(ds.bits, topo, k)
     near = int(_near_edge(z, _ztol(z)).sum())
-    ra = scan_bits(ds.bits, 1, ds.col_valid, topo, top_k=3, histogram=True, strata=strata)
+    ra = scan_bits(ds.bits, 1, ds.col_valid, topo, top_k=3, histogram=True, strata=strata,
+                   device="cpu")
     rb = scan_bits(ds.bits, 1, ds.col_valid, topo, top_k=3, histogram=True, strata=strata,
                    device="cuda")
     ha, hb = ra.extra["strat_histogram"], rb.extra["strat_histogram"]
@@ -324,7 +325,7 @@ def test_n_unidentifiable_every_scan_matches_oracle(k):
     hi = float(np.max([h.score for h in ref.hits]))
     for kw in (dict(), dict(histogram=True), dict(g2_bound_skip=False), dict(path="simple"),
                dict(min_score=hi * 0.5), dict(top_k=1), dict(n_threads=3)):
-        r = scan_bits(ds.bits, 1, ds.col_valid, topo, **kw)
+        r = scan_bits(ds.bits, 1, ds.col_valid, topo, device="cpu", **kw)   # CPU options
         assert r.n_unidentifiable == n_u, kw
         assert r.n_testable == r.n_evaluated - n_u
     if cuda_usable():
@@ -446,7 +447,7 @@ def test_gpu_large_pattern_small_L_identity():
     X = (np.random.default_rng(4).random((300, 70)) < 0.4).astype(np.uint8)
     bits = core().BitMatrix(X)
     topo = Topology.window(5, 30)          # 23 751 pattern rows, few anchors
-    a = scan_bits(bits, 1, None, topo, top_k=50)
+    a = scan_bits(bits, 1, None, topo, top_k=50, device="cpu")
     for kw in (dict(), dict(initial_batch=2000, capacity=64, target_launch_seconds=1e-5)):
         b = scan_bits_cuda(bits, 1, None, topo, top_k=50, debug_verify=True, **kw)
         np.testing.assert_array_equal(a.hits.rank, b.hits.rank)

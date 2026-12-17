@@ -923,3 +923,23 @@ Still to settle when planning:
   ad hoc numbers now reproduce from `validation/human_strata.py`.
 - Open from M6b: `structure_report` does not identify relatedness as a cause on real data
   (no duplicate rows, no odd-order deficit with trios); give it a pedigree/IBS-based check.
+
+### 16.15 Progress log (third wave, 1,076 tests)
+
+- **M7.9 done (`device="auto"`, default of `scan`, the conveniences and `auto_tune`).**
+  `hgsse.scan.device_capabilities()` is the one capability table; unsupported combinations
+  (complete-case, `block_permute`, `path="simple"`, `g2_bound_skip=False`) run on the CPU
+  with a `DeviceFallbackWarning` only when the GPU would have been faster; explicit
+  `device="cuda"` still raises. Rule measured on RTX 4070 vs 24 CPU threads
+  (`bench/bench_auto_device.py`, `bench/RESULTS.md`): GPU when the candidate count reaches
+  1e7 (k = 2 top-K), 4e6 (k ≥ 3 top-K), 1.5e6 (histogram / strata top-K at S ≤ 4, scaled
+  by 4/S), 2e5 (strata + histogram); tuner throughput overrides the rule when cached.
+  `device_requested` / `device` / `device_reason` in results and Parquet metadata; tuner
+  profiles carry their device and `scan(profile=...)` honours it.
+- **M7.4 done.** `Dataset.alphabet_report()` + `AlphabetWarning`; `hits.verify` (dominant
+  pair 1-df g2 + exact p, primary; omnibus no-k-way G² with parametric-bootstrap p);
+  exact-complement channel dedup at ingestion (`dedup_complements=True`). MSA section I
+  (dominant-pair confirmation rate) added to `validation/msa.py`.
+- **Closed from M7.3/M6b:** twins with strata on complete-case data
+  (`complete_case.annotate_strata`); `structure_report` relatedness check (group labels,
+  else IBS high-identity excess and frequency dispersion) recommends "one per family".

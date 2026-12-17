@@ -239,7 +239,8 @@ def ld_decay(ds, *, max_lag: int | None = None, n_anchors: int = 400, seed=0) ->
 # Throughput micro-benchmark
 # ---------------------------------------------------------------------------
 _THROUGHPUT_CACHE: dict = {}
-_GPU_WARM = False
+_GPU_WARM = None       # time.monotonic() of the last GPU warm-up or benchmark scan
+_GPU_COOL_SECONDS = 5.0  # GPU idle longer than this: clocks may have dropped, warm again
 
 #: GPU calibration geometry per k: window widths with many patterns per anchor (so a scan
 #: of ~1e9 candidates needs few loci) and partly filled last-site groups like real windows.
@@ -261,10 +262,11 @@ def _random_bits(M: int, L: int, seed: int):
 
 
 def _gpu_warm_up(seconds: float = 1.0) -> None:
-    """Run small GPU scans for ``seconds`` once per process (GPU clocks ramp up from idle;
-    an unwarmed first scan is several times slower)."""
+    """Run small GPU scans for ``seconds`` unless the GPU was busy benchmarking within the
+    last ``_GPU_COOL_SECONDS`` (GPU clocks ramp up from idle; an unwarmed first scan is
+    several times slower, and clocks drop again after a few idle seconds)."""
     global _GPU_WARM
-    if _GPU_WARM:
+    if _GPU_WARM is not None and time.monotonic() - _GPU_WARM < _GPU_COOL_SECONDS:
         return
     from .scan_cuda import scan_bits_cuda
     from .topology import Topology
@@ -273,7 +275,7 @@ def _gpu_warm_up(seconds: float = 1.0) -> None:
     t0 = time.perf_counter()
     while time.perf_counter() - t0 < seconds:
         scan_bits_cuda(bits, 1, None, topo, metric="g2", top_k=10)
-    _GPU_WARM = True
+    _GPU_WARM = time.monotonic()
 
 
 def _throughput_cuda(k: int, M: int, metric: str, n_threads, histogram: bool,
@@ -297,8 +299,10 @@ def _throughput_cuda(k: int, M: int, metric: str, n_threads, histogram: bool,
     # the staging limit is reached). The rate is end-to-end (upload, all launches, host
     # rescoring), as for a real scan.
     L = int(min(L_max, max(W + 2, 1e8 / per_anchor)))
+    global _GPU_WARM
     while True:
         n, dt = run(L)
+        _GPU_WARM = time.monotonic()
         if dt >= 0.5 * target_seconds or L >= L_max:
             return n / max(dt, 1e-9)
         L = int(min(L_max, L * min(16.0, max(2.0, target_seconds / max(dt, 1e-4)))))
@@ -368,7 +372,8 @@ def throughput(k: int, *, M: int, metric: str = "g2", device: str = "cpu",
 _PROFILE_FIELDS = ("name", "family", "k", "params", "metric", "histogram", "reduction",
                    "candidates", "rank_space", "span_reach", "z_threshold", "eps_detectable",
                    "maf_median", "maf_p10", "min_cell_median", "min_cell_p10", "underpowered",
-                   "underpowered_p10", "est_seconds", "alpha", "L", "c", "M")
+                   "underpowered_p10", "est_seconds", "alpha", "L", "c", "M", "device",
+                   "device_reason")
 
 
 @dataclass
@@ -377,7 +382,10 @@ class Profile:
     ``Topology.<family>`` builder. ``candidates`` is ``Topology.count(L, c)`` — exactly
     ``scan().n_evaluated + scan().n_skipped_invalid`` (in-bounds candidates; holes of the
     rank space excluded, ``rank_space`` includes them). The Bonferroni threshold uses
-    ``candidates`` (an upper bound on ``n_evaluated``, so it is conservative)."""
+    ``candidates`` (an upper bound on ``n_evaluated``, so it is conservative).
+    ``device`` is the device the profile was calibrated for (``est_seconds`` is on it);
+    ``hgsse.scan(ds, profile=p)`` with the default ``device="auto"`` runs it there (an
+    explicit ``device=`` overrides it). None (profiles from older JSON): the auto rule."""
 
     name: str
     family: str
@@ -402,6 +410,8 @@ class Profile:
     L: int = 0
     c: int = 1
     M: int = 0
+    device: str | None = None
+    device_reason: str | None = None
 
     def topology(self):
         from .topology import Topology
@@ -454,6 +464,7 @@ class Portfolio:
     n_considered: int = 0
     notes: list = field(default_factory=list)
     tune_seconds: float = 0.0
+    throughput_by_device: dict = field(default_factory=dict)
 
     @property
     def names(self) -> list[str]:
@@ -481,7 +492,9 @@ class Portfolio:
                     metric=self.metric,
                     throughput={str(k): v for k, v in self.throughput.items()},
                     n_considered=self.n_considered, notes=list(self.notes),
-                    tune_seconds=self.tune_seconds)
+                    tune_seconds=self.tune_seconds,
+                    throughput_by_device={d: {str(k): v for k, v in r.items()}
+                                          for d, r in self.throughput_by_device.items()})
 
     def to_json(self, **kwargs) -> str:
         kwargs.setdefault("indent", 2)
@@ -495,7 +508,9 @@ class Portfolio:
                    budget_seconds=d["budget_seconds"], device=d["device"], metric=d["metric"],
                    throughput={int(k): v for k, v in d["throughput"].items()},
                    n_considered=d.get("n_considered", 0), notes=d.get("notes", []),
-                   tune_seconds=d.get("tune_seconds", 0.0))
+                   tune_seconds=d.get("tune_seconds", 0.0),
+                   throughput_by_device={dv: {int(k): v for k, v in r.items()} for dv, r in
+                                         d.get("throughput_by_device", {}).items()})
 
     def summary(self) -> str:
         ds = self.dataset_summary
@@ -508,19 +523,23 @@ class Portfolio:
             f"missing={ds['missing_rate']:.3g}",
             f"  LD decay length: {self.ld['decay_length']}"
             f"{'' if self.ld.get('reached') else ' (background not reached)'}",
-            f"  throughput (evals/s): " + ", ".join(
-                f"k={k}: {v:.3g}" for k, v in sorted(self.throughput.items())),
+            *([f"  throughput (evals/s): " + ", ".join(
+                f"k={k}: {v:.3g}" for k, v in sorted(self.throughput.items()))]
+              if not self.throughput_by_device else
+              [f"  throughput on {dv} (evals/s): " + ", ".join(
+                  f"k={k}: {v:.3g}" for k, v in sorted(r.items()))
+               for dv, r in self.throughput_by_device.items()]),
             f"  {len(self.profiles)} profiles (Pareto front of {self.n_considered} "
             f"configurations considered):",
             f"    {'name':34s} {'k':>2s} {'candidates':>14s} {'reach':>6s} {'z_C':>6s} "
-            f"{'eps':>6s} {'mincell':>8s} {'p10cell':>8s} {'est s':>8s}",
+            f"{'eps':>6s} {'mincell':>8s} {'p10cell':>8s} {'est s':>8s} {'device':>6s}",
         ]
         for p in self.profiles:
             lines.append(
                 f"    {p.name:34s} {p.k:2d} {p.candidates:14,d} {p.span_reach:6d} "
                 f"{p.z_threshold:6.2f} {p.eps_detectable:6.3f} {p.min_cell_median:8.1f} "
                 f"{p.min_cell_p10:8.1f}{'*' if p.underpowered_p10 else ' '}"
-                f"{p.est_seconds:8.3g}")
+                f"{p.est_seconds:8.3g} {p.device or '-':>6s}")
         if any(p.underpowered_p10 for p in self.profiles):
             lines.append("    * expected minimum cell < min_cell at the 10th-percentile MAF")
         for n in self.notes:
@@ -625,7 +644,7 @@ def _pareto(profiles: list) -> list:
     return keep
 
 
-def auto_tune(ds, budget_minutes: float = 15.0, device: str = "cpu",
+def auto_tune(ds, budget_minutes: float = 15.0, device: str = "auto",
               ks: Sequence[int] = (2, 3, 4, 5, 6), *, metric: str = "g2",
               alpha: float = 0.05, min_cell: float = DEFAULT_MIN_CELL,
               families: Sequence[str] = ("window", "split", "dilated"),
@@ -638,7 +657,14 @@ def auto_tune(ds, budget_minutes: float = 15.0, device: str = "cpu",
     1. Dataset summary (M, L, c, valid columns, MAF distribution of valid columns, missing).
     2. LD decay (:func:`ld_decay`).
     3. Throughput per k on ``device`` (:func:`throughput`, cached; ``benchmark=False`` uses
-       a fixed nominal 2·10⁷ evaluations/s scaled by 1024/M).
+       a fixed nominal 2·10⁷ evaluations/s on the CPU and 10⁹ on the GPU, scaled by
+       1024/M). ``device="auto"`` (default) calibrates each profile on the device it will
+       run on: the CPU rate is always measured; the GPU rate (when CUDA is usable and the
+       data are not complete-case) only for orders whose largest configuration is within
+       a factor 4 of the size rule :data:`hgsse.scan.AUTO_GPU_MIN_CANDIDATES`; each
+       profile then takes the device with the smaller estimate (GPU estimate + 15 ms fixed
+       cost; without a benchmark: the size rule) and stores it in ``Profile.device``
+       (``hgsse.scan(ds, profile=p)`` runs it there). Complete-case data: CPU only.
     4. Grid of configurations (window W; split shapes with inner_w and ``gap_min`` beyond
        the LD decay length; dilated) for every ``k`` in ``ks``; exact candidate counts via
        ``Topology.count``; power per :func:`power`; estimated seconds = candidates / rate.
@@ -660,7 +686,13 @@ def auto_tune(ds, budget_minutes: float = 15.0, device: str = "cpu",
     from .hits import dataset_summary
     from .topology import Topology
 
+    from . import scan_cuda
+    from .scan import (AUTO_GPU_OVERHEAD_SECONDS, DEVICES, _auto_threshold,
+                       gpu_expected_faster)
+
     t_start = time.perf_counter()
+    if device not in DEVICES:
+        raise ValueError(f"unknown device {device!r}; expected one of {DEVICES}")
     if gpu_budget_minutes is not None:
         budget_minutes = gpu_budget_minutes
     budget = float(budget_minutes) * 60.0
@@ -675,6 +707,11 @@ def auto_tune(ds, budget_minutes: float = 15.0, device: str = "cpu",
     summ["maf_quartiles"] = ([float(x) for x in np.percentile(maf, [25, 50, 75])]
                              if maf.size else [])
     notes = []
+    if getattr(ds, "symbol_counts", None) is not None and getattr(ds, "channel_map", None) is not None:
+        arep = ds.alphabet_report()           # M7.4 pre-flight alphabet report
+        summ["alphabet_report"] = arep.to_dict()
+        if arep.warn:
+            notes.append("alphabet: " + arep.message)
 
     ld = ld_decay(ds, max_lag=max_lag, seed=seed)
     summ["linkage_decay_length"] = ld["decay_length"]
@@ -690,25 +727,40 @@ def auto_tune(ds, budget_minutes: float = 15.0, device: str = "cpu",
         notes.append("complete-case data: power uses the median per-locus present count "
                      f"({M_pow}), an upper bound on a candidate's complete count; "
                      "throughput is the complete-case CPU rate")
-        if device == "cuda":
+        if device in ("cuda", "auto"):
             notes.append("complete-case counting runs on the CPU only: rates and scans use "
                          "device='cpu'")
-            device = "cpu"
-    rates = {}
-    for k in ks:
-        if benchmark:
-            rates[k] = throughput(k, M=M, metric=metric, device=device, n_threads=n_threads,
-                                  histogram=histogram, complete_case=cc)
-        else:
-            rates[k] = (0.5 if cc else 1.0) * 2e7 * 1024.0 / max(M, 1)
+            device = "cpu" if device == "cuda" else device
+    requested = device
+    cuda_ok = requested != "cpu" and not cc and bool(scan_cuda.cuda_usable())
+    if requested == "auto" and not cuda_ok:
+        auto_reason = "complete_case is CPU-only" if cc else "cuda unavailable"
+    else:
+        auto_reason = None
+    rate_cache: dict = {}
+
+    def rate(dev: str, k: int) -> float:
+        key = (dev, k)
+        if key not in rate_cache:
+            if benchmark:
+                rate_cache[key] = throughput(k, M=M, metric=metric, device=dev,
+                                             n_threads=n_threads, histogram=histogram,
+                                             complete_case=cc and dev == "cpu")
+            elif dev == "cuda":
+                rate_cache[key] = 1e9 * 1024.0 / max(M, 1)
+            else:
+                rate_cache[key] = (0.5 if cc else 1.0) * 2e7 * 1024.0 / max(M, 1)
+        return rate_cache[key]
+
+    primary = "cpu" if requested == "auto" else requested
+    rates = {k: rate(primary, k) for k in ks}
 
     if split_shapes is not None:
         split_shapes = [tuple(int(b) for b in s) for s in split_shapes]
         if any(len(s) < 2 or len(s) > 3 or min(s) < 1 or sum(s) > 6 for s in split_shapes):
             raise ValueError("split_shapes: 2 or 3 blocks of size >= 1, total order <= 6")
     configs = _candidate_configs(L, ks, decay, set(families), split_shapes)
-    feasible = []
-    n_considered = 0
+    counted = []
     for family, k, params, reach in configs:
         try:
             topo = {"window": Topology.window, "split": Topology.split,
@@ -722,9 +774,41 @@ def auto_tune(ds, budget_minutes: float = 15.0, device: str = "cpu",
             rs = topo.rank_space_size(L, c)
         except OverflowError:
             continue
+        counted.append((family, k, params, reach, C, rs))
+    # device="auto": measure the GPU only for orders where it can matter
+    gpu_ks = set()
+    if requested == "auto" and cuda_ok:
+        for k in ks:
+            cmax = max((x[4] for x in counted if x[1] == k), default=0)
+            if cmax >= 0.25 * _auto_threshold(k, histogram):
+                gpu_ks.add(k)
+
+    def choose(k: int, C: int) -> tuple[str, float, str]:
+        if requested != "auto":
+            return requested, C / rate(requested, k), "requested"
+        if auto_reason is not None:
+            return "cpu", C / rate("cpu", k), auto_reason
+        t_cpu = C / rate("cpu", k)
+        if benchmark:
+            if k not in gpu_ks:
+                return "cpu", t_cpu, (f"scan too small for GPU ({C:.3g} candidates; GPU not "
+                                      "benchmarked at this order)")
+            t_gpu = C / rate("cuda", k) + AUTO_GPU_OVERHEAD_SECONDS
+            dev = "cuda" if t_gpu < t_cpu else "cpu"
+            return dev, min(t_cpu, t_gpu), (f"tuned: est. {t_gpu:.3g} s on cuda vs "
+                                            f"{t_cpu:.3g} s on cpu")
+        faster, why = gpu_expected_faster(C, k, M=M, metric=metric, histogram=histogram,
+                                          n_threads=n_threads)
+        if faster:
+            return "cuda", C / rate("cuda", k) + AUTO_GPU_OVERHEAD_SECONDS, why
+        return "cpu", t_cpu, why
+
+    feasible = []
+    n_considered = 0
+    for family, k, params, reach, C, rs in counted:
         n_considered += 1
         pw = power(M_pow, maf, k, C, alpha=alpha, min_cell=min_cell)
-        est = C / rates[k]
+        dev, est, dev_reason = choose(k, C)
         if est > budget:
             continue
         if require_power and pw["underpowered"]:
@@ -740,7 +824,7 @@ def auto_tune(ds, budget_minutes: float = 15.0, device: str = "cpu",
             maf_p10=pw["maf_p10"], min_cell_median=pw["min_cell_median"],
             min_cell_p10=pw["min_cell_p10"], underpowered=pw["underpowered"],
             underpowered_p10=pw["underpowered_p10"], est_seconds=float(est), alpha=alpha,
-            L=L, c=c, M=M))
+            L=L, c=c, M=M, device=dev, device_reason=dev_reason))
 
     # Deepest affordable configuration per (family, k, block shape).
     best: dict = {}
@@ -764,7 +848,13 @@ def auto_tune(ds, budget_minutes: float = 15.0, device: str = "cpu",
     if c > 1 and ds.alphabet.size > 2:
         notes.append("multi-channel (onehot) encoding: complement channels of biallelic "
                      "sites duplicate tests; reduction='major_minor' is lossless there")
+    by_dev: dict = {}
+    for (dv, k), r in sorted(rate_cache.items()):
+        by_dev.setdefault(dv, {})[k] = r
+    if requested == "auto" and auto_reason is not None:
+        notes.append(f"device='auto': {auto_reason}; every profile runs on the CPU")
     return Portfolio(dataset_summary=summ, ld=ld, profiles=front, budget_seconds=budget,
-                     device=device, metric=metric, throughput=rates,
+                     device=requested, metric=metric, throughput=rates,
                      n_considered=n_considered, notes=notes,
-                     tune_seconds=time.perf_counter() - t_start)
+                     tune_seconds=time.perf_counter() - t_start,
+                     throughput_by_device=by_dev)

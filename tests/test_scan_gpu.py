@@ -35,7 +35,7 @@ def gpu(bits, c, cv, topo, metric, **kw):
 
 
 def cpu(bits, c, cv, topo, metric, **kw):
-    return scan_bits(bits, c, cv, topo, metric=metric, **kw)
+    return scan_bits(bits, c, cv, topo, metric=metric, device="cpu", **kw)
 
 
 def assert_same(a, b):
@@ -166,7 +166,7 @@ def test_scan_api_device_cuda_and_kernel_variants():
     X = binary(400, 60, seed=9)
     ds = hgsse.Dataset.from_numpy(X, min_maf=0.0)
     topo = hgsse.Topology.window(4, 6)
-    a = hgsse.scan(ds, topo, top_k=12)
+    a = hgsse.scan(ds, topo, top_k=12, device="cpu")
     b = hgsse.scan(ds, topo, top_k=12, device="cuda")
     assert_same(a, b)
     assert b.device == "cuda" and b.path == "gpu"

@@ -30,8 +30,12 @@ Sample strata (``sample_strata=``, M6): hits, ``n_evaluated``, ``n_skipped_inval
 rules; the histogram value is the signed common z, solved on the device in float32 (same
 tolerance as the unstratified g2 histogram). Top-K scans take any number of strata; a scan
 with a histogram (or ``local_null``) and more than 64 counted strata runs on the CPU engine
-(``path == "cpu-fallback(...)"``, with a warning). ``null="block_permute"`` replicates
-always run on the CPU.
+(``path == "cpu-fallback(...)"``, ``device == "cpu"`` and the reason in
+``device_reason``, with a warning; ``device="auto"`` sends such scans to the CPU directly).
+``null="block_permute"`` replicates always run on the CPU.
+
+``device="auto"`` (the default of :func:`hgsse.scan`) chooses between this engine and the
+CPU: see :func:`hgsse.scan.select_device` and :func:`hgsse.scan.device_capabilities`.
 """
 
 from __future__ import annotations
@@ -127,6 +131,7 @@ def scan_bits_cuda(bits, c: int, col_valid, topology, *, metric: str = "g2", top
         import warnings
         warnings.warn(f"scan_cuda: {d['path']}: the GPU histogram supports at most 64 counted "
                       "sample strata; this scan ran on the CPU engine", stacklevel=2)
+    fallback = str(d["path"]).startswith("cpu-fallback(")
     st = dict(d["cuda_stats"])
     extra = {"cuda_stats": st, "histogram_exact": bool(st["histogram_exact"]),
              "histogram_fraction": float(st["histogram_fraction"]),
@@ -146,12 +151,15 @@ def scan_bits_cuda(bits, c: int, col_valid, topology, *, metric: str = "g2", top
         metric=metric,
         k=int(d["k"]),
         topology=topo,
-        device=str(d["device"]),
+        device="cpu" if fallback else str(d["device"]),
         path=str(d["path"]),
         n_threads=int(d["n_threads"]),
         seconds=float(d["seconds"]),
         wall_seconds=wall,
         extra=extra,
+        device_requested="cuda",
+        device_reason=(f"requested; {str(d['path'])[len('cpu-fallback('):-1]}: ran on the "
+                       "CPU engine") if fallback else "requested",
     )
 
 

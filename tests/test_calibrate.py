@@ -90,11 +90,12 @@ def test_stratified_histogram_exact_and_deterministic(name, make, topo, kw):
     spec = cal.StrataSpec(**kw)
     strata = spec.resolve(ds)
     exp_hist, exp_unid, n_valid = brute_force_strata(ds, topo, strata)
-    base = scan_bits(ds.bits, ds.c, ds.col_valid, topo, top_k=7, histogram=True)
+    # device="cpu": exact (oracle) histograms, both CPU paths and thread counts
+    base = scan_bits(ds.bits, ds.c, ds.col_valid, topo, top_k=7, histogram=True, device="cpu")
     for path in ("fast", "simple"):
         for nt in (1, 3, MANY):
             r = scan_bits(ds.bits, ds.c, ds.col_valid, topo, top_k=7, histogram=True,
-                          path=path, n_threads=nt, strata=strata)
+                          path=path, n_threads=nt, strata=strata, device="cpu")
             np.testing.assert_array_equal(r.extra["strat_histogram"], exp_hist)
             np.testing.assert_array_equal(r.extra["strat_unidentifiable"], exp_unid)
             np.testing.assert_array_equal(r.extra["strat_histogram"].sum(axis=(0, 1, 2)),
@@ -111,7 +112,7 @@ def test_stratified_off_is_unchanged():
     ds = ld_ds(M=400, L=120, seed=4)
     topo = Topology.window(4, 6)
     for hist in (False, True):
-        a = scan_bits(ds.bits, 1, ds.col_valid, topo, top_k=30, histogram=hist)
+        a = scan_bits(ds.bits, 1, ds.col_valid, topo, top_k=30, histogram=hist, device="cpu")
         assert "strat_histogram" not in a.extra
         d = core().scan_cpu(ds.bits, 1, ds.col_valid, topo.native, "g2", 30, None, hist, 0,
                             "fast", True)

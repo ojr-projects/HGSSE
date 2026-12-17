@@ -49,7 +49,8 @@ def gpu(bits, c, cv, topo, ss, score="common", **kw):
 
 
 def cpu(bits, c, cv, topo, ss, score="common", **kw):
-    return scan_bits(bits, c, cv, topo, sample_strata=ss, strata_score=score, **kw)
+    return scan_bits(bits, c, cv, topo, sample_strata=ss, strata_score=score, device="cpu",
+                     **kw)
 
 
 def assert_same(a, b):

@@ -76,7 +76,8 @@ There is no ``delta`` column with strata (the shift is per stratum; see
 ``strata_delta_*``).  ``Hits.meta["sample_strata"]`` records the strata names, sizes,
 ``min_stratum_size``, the score rule and ``n_unidentifiable``.
 
-Scan metadata (topology, metric, counts incl. ``n_unidentifiable`` / ``n_testable`` /
+Scan metadata (topology, metric, ``device`` (used), ``device_requested`` and
+``device_reason`` (see :func:`hgsse.scan.select_device`), counts incl. ``n_unidentifiable`` / ``n_testable`` /
 ``truncated``, dataset summary, ``lambda_gc`` / ``lambda_q95`` with their ``*_censored``
 flags, versions, nulls) is kept in ``Hits.meta`` and written to the Parquet/Arrow schema
 metadata under the key ``hgsse`` (JSON).
@@ -95,14 +96,16 @@ from ._native import core
 from .scan import HitArrays
 
 __all__ = ["Hits", "annotate", "describe_topology", "read_parquet", "META_KEY", "clump",
-           "Clumps"]
+           "Clumps", "verify", "loglinear_no_kway_g2"]
 
 META_KEY = b"hgsse"
 # Columns that hold one value per site (n, k) or per cell (n, 2^k): exported as lists.
 _LIST_COLS = ("loci", "columns", "orig_pos", "channel", "label", "table",
               # M6 per-stratum columns (multi-dimensional ones are flattened per row)
               "strata_table", "strata_g2", "strata_delta_null", "strata_delta_common",
-              "strata_informative", "strata_m_complete")
+              "strata_informative", "strata_m_complete",
+              # M7.4 verify()
+              "dp_table", "dp_symbols", "verify_table")
 
 
 @dataclass
@@ -214,6 +217,11 @@ class Hits(HitArrays):
                                          masked=mask is not None))
         return Clumps(is_index=is_idx, index_of=irow, clump_id=cid, clump_size=size,
                       distance=c.distance)
+
+    # -- verification against the original symbols (M7.4) ----------------------
+    def verify(self, seq, ds, **kwargs) -> dict:
+        """:func:`verify` these hits against the original ``seq`` (adds the columns)."""
+        return verify(self, seq, ds, **kwargs)
 
     # -- export ----------------------------------------------------------------
     def to_arrow(self):
@@ -475,7 +483,9 @@ def annotate(res, ds=None, *, exact: bool = True, local_null=None, permutation_n
         n_evaluated=n_eval, n_skipped_invalid=int(res.n_skipped_invalid),
         n_candidates=int(res.n_candidates),
         topology=describe_topology(res.topology),
-        device=res.device, path=res.path, n_threads=int(res.n_threads),
+        device=res.device, device_requested=getattr(res, "device_requested", None),
+        device_reason=getattr(res, "device_reason", None),
+        path=res.path, n_threads=int(res.n_threads),
         seconds=float(res.seconds),
         lambda_gc=lam,
         lambda_gc_censored=getattr(res, "lambda_gc_censored", None),
@@ -634,3 +644,243 @@ def clump(loci, distance: int, *, score=None, rank=None) -> Clumps:
     clump_size = np.where(clump_id >= 0, sizes[np.maximum(clump_id, 0)] if n else 0, 0)
     return Clumps(is_index=is_index, index_of=index_of, clump_id=clump_id,
                   clump_size=np.asarray(clump_size, dtype=np.int64), distance=d)
+
+
+# ---------------------------------------------------------------------------
+# verify (M7.4): dominant-pair sub-table and omnibus check on the original symbols
+# ---------------------------------------------------------------------------
+def _ipf_no_kway(obs: np.ndarray, k: int, tol: float = 1e-10, max_iter: int = 500):
+    """Fitted counts of the no-k-way-interaction log-linear model (every (k-1)-way margin
+    fixed) by iterative proportional fitting; ``obs`` has shape (B, d_1, ..., d_k)."""
+    obs = np.asarray(obs, dtype=np.float64)
+    fit = np.ones_like(obs) * (obs.sum(axis=tuple(range(1, k + 1)), keepdims=True)
+                               / max(int(np.prod(obs.shape[1:])), 1))
+    margins = [obs.sum(axis=j + 1, keepdims=True) for j in range(k)]
+    scale = max(float(obs.sum(axis=tuple(range(1, k + 1))).max()), 1.0)
+    for _ in range(max_iter):
+        prev = fit
+        for j in range(k):
+            fm = fit.sum(axis=j + 1, keepdims=True)
+            with np.errstate(invalid="ignore", divide="ignore"):
+                ratio = np.where(fm > 0, margins[j] / np.where(fm > 0, fm, 1.0), 0.0)
+            fit = fit * ratio
+        if np.max(np.abs(fit - prev)) <= tol * scale:
+            break
+    return fit
+
+
+def _g2_dev(obs: np.ndarray, fit: np.ndarray, k: int) -> np.ndarray:
+    with np.errstate(invalid="ignore", divide="ignore"):
+        t = np.where(obs > 0, obs * np.log(np.where(obs > 0, obs, 1.0) /
+                                           np.where(fit > 0, fit, 1.0)), 0.0)
+    return np.maximum(2.0 * t.sum(axis=tuple(range(1, k + 1))), 0.0)
+
+
+def loglinear_no_kway_g2(table, *, n_boot: int = 200, seed=0) -> tuple[float, float]:
+    """Omnibus test of "no k-way interaction" on a k-dimensional contingency table of any
+    shape: G² of the log-linear model with every (k−1)-way margin fixed (IPF fit), and a
+    **parametric-bootstrap** p-value ``(1 + #{G²_b >= G²}) / (n_boot + 1)`` from
+    multinomial tables drawn from the fitted model (each refitted). No χ² p-value with
+    nominal df is given: sparse multi-symbol tables make it unreliable. Returns (G², p);
+    p is NaN when ``n_boot == 0``."""
+    obs = np.asarray(table, dtype=np.float64)
+    k = obs.ndim
+    fit = _ipf_no_kway(obs[None], k)
+    g2 = float(_g2_dev(obs[None], fit, k)[0])
+    if n_boot <= 0:
+        return g2, float("nan")
+    n = int(round(obs.sum()))
+    if n == 0:
+        return g2, 1.0
+    rng = np.random.default_rng(seed)
+    p = (fit[0] / fit[0].sum()).reshape(-1)
+    p = p / p.sum()
+    sims = rng.multinomial(n, p, size=int(n_boot)).reshape((int(n_boot),) + obs.shape)
+    gb = _g2_dev(sims, _ipf_no_kway(sims, k), k)
+    pval = (1.0 + float(np.sum(gb >= g2 * (1.0 - 1e-9) - 1e-9))) / (n_boot + 1.0)
+    return g2, pval
+
+
+def _raw_codes(seq, ds) -> np.ndarray:
+    from .dataset import _encode_codes
+    codes = _encode_codes(seq, ds.alphabet)
+    if codes.shape != (ds.M, ds.n_sites_input):
+        raise ValueError(f"seq has shape {codes.shape}; the dataset was built from "
+                         f"({ds.M}, {ds.n_sites_input})")
+    return codes
+
+
+def verify(hits, seq, ds, *, n_boot: int = 200, seed=0, min_freq: float | None = None,
+           alpha: float = 0.05, max_omnibus_cells: int = 50_000,
+           n_omnibus: int | None = None, add_columns: bool = True,
+           n_threads: int | None = None) -> dict:
+    """Check hits against the original symbols (spec §16.6).
+
+    ``seq`` is the array the dataset ``ds`` was built from (no codes are stored). For each
+    hit the columns' bits are recomputed from ``seq`` with the dataset's alphabet, missing
+    policy and channel map (:attr:`hgsse.Dataset.channel_map`) and compared with the packed
+    matrix (``ValueError`` on a mismatch: wrong ``seq``); ``verify_table`` is the
+    recomputed binary table (complete-case data: over the complete samples).
+
+    **Primary output — dominant-pair sub-table.** At each site the channel splits the
+    symbols into class 0 and class 1; keep the commonest symbol of each class (``dp_symbols``
+    ``"class0|class1"``), drop the samples carrying any other symbol (or missing) at any of
+    the k sites, and test the k-way interaction of the remaining 2^k table: ``dp_g2``,
+    ``dp_z``, ``dp_log10_p`` (χ²₁), ``dp_log10_p_exact`` (exact conditional, spec §4.5),
+    ``dp_m`` samples kept and ``dp_frac_kept`` (of M). A binary hit that is a collapse
+    artefact (a mixture of minor symbols) has a null sub-table; an allele-specific
+    interaction of the dominant symbols keeps it. ``dp_confirmed``: ``dp_log10_p_exact <=
+    log10(alpha / n_hits)`` (Bonferroni over the hits verified). The sub-table shares its
+    samples with the hit's table, so this is a specificity check, not an independent
+    replication.
+
+    **Secondary output — omnibus.** The table of each site's active symbols (frequency
+    >= ``min_freq``, default the dataset's ``min_maf``; the dominant pair always) plus an
+    "other" class: G² of the no-k-way-interaction log-linear model (``omni_g2``) with a
+    parametric-bootstrap p-value from ``n_boot`` tables (``omni_log10_p_boot``; NaN when the
+    table has more than ``max_omnibus_cells`` cells). No χ² p-value with nominal df is
+    reported (the multi-symbol tables are sparse). ``n_omnibus``: compute it for the first
+    ``n_omnibus`` hits only (the strongest; NaN for the rest), to bound the bootstrap cost.
+
+    Missing entries are excluded from both tables (except under ``missing="symbol"``, where
+    missing is a symbol). Sample strata are ignored (pooled tables). Adds the columns to
+    ``hits`` (``add_columns``) and a summary to ``hits.meta["verify"]``; returns the
+    columns as a dict.
+    """
+    from . import reference as ref
+    from .strata import unpack_columns
+
+    del n_threads
+    if ds.channel_map is None:
+        raise ValueError("verify needs a Dataset built by Dataset.from_numpy (channel map)")
+    n = len(hits)
+    k = int(np.asarray(hits.loci).shape[1]) if n else int(getattr(hits, "k", 0))
+    codes = _raw_codes(seq, ds)
+    S = ds.alphabet.size
+    sym_miss = ds.missing == "symbol"
+    S_all = S + 1 if sym_miss else S            # codes that count as symbols
+    cmap = np.asarray(ds.channel_map)
+    mf = float(ds.min_maf if min_freq is None else min_freq)
+    loci = np.asarray(hits.loci, dtype=np.int64).reshape(n, k)
+    cols = np.asarray(hits.columns, dtype=np.int64).reshape(n, k)
+    ch = cols % ds.c
+    opos = np.asarray(ds.orig_pos)[loci] if n else np.zeros((0, k), np.int64)
+
+    # -- recompute bits of every column used and compare with the packed matrix --------
+    ucols = np.unique(cols)
+    packed = unpack_columns(ds, ucols)
+    pres_all = ds.unpack_presence() if ds.presence is not None else None
+    cache = {}
+    for j, col in enumerate(ucols):
+        l, chn = divmod(int(col), ds.c)
+        raw = codes[:, int(ds.orig_pos[l])]
+        miss = raw < 0
+        if ds.missing in ("major", "drop_site"):
+            x = np.where(miss, int(ds.major[l]), raw)
+        elif ds.missing in ("symbol", "complete_case"):
+            x = np.where(miss, S, raw)
+        else:
+            x = raw
+        m = cmap[0 if cmap.shape[0] == 1 else l, chn]
+        b = m[np.clip(x, 0, m.shape[0] - 1)].astype(np.uint8)
+        if np.any(x >= m.shape[0]) or np.any(x < 0):
+            raise ValueError(f"seq has missing entries at input site {int(ds.orig_pos[l])}; "
+                             f"the dataset was built with missing={ds.missing!r}")
+        if not np.array_equal(b, packed[:, j]):
+            raise ValueError(f"seq does not match the dataset at column {int(col)} (input "
+                             f"site {int(ds.orig_pos[l])}): pass the array ds was built from")
+        cache[int(col)] = b
+
+    rng = np.random.default_rng(seed)
+    out = {key: np.full(n, np.nan) for key in (
+        "dp_g2", "dp_z", "dp_log10_p", "dp_log10_p_exact", "dp_frac_kept", "omni_g2",
+        "omni_log10_p_boot")}
+    out["dp_m"] = np.zeros(n, np.int64)
+    out["omni_m"] = np.zeros(n, np.int64)
+    out["omni_cells"] = np.zeros(n, np.int64)
+    out["dp_table"] = np.zeros((n, 1 << k), np.int64)
+    out["verify_table"] = np.zeros((n, 1 << k), np.int64)
+    out["dp_symbols"] = np.empty((n, k), dtype=object)
+    syms = list(ds.alphabet.symbols) + (["missing"] if sym_miss else [])
+    seeds = rng.integers(0, 2**63 - 1, size=max(n, 1))
+    for i in range(n):
+        Xb = np.stack([cache[int(cols[i, j])] for j in range(k)], axis=1)
+        if pres_all is not None:
+            okc = pres_all[:, loci[i]].all(axis=1)
+            Xb = Xb[okc]
+        out["verify_table"][i] = ref.cell_table(Xb, range(k))
+        X = np.stack([codes[:, int(opos[i, j])] for j in range(k)], axis=1).astype(np.int64)
+        if sym_miss:
+            X = np.where(X < 0, S, X)
+        dom = np.full((k, 2), -1, np.int64)
+        okrow = np.ones(ds.M, bool)
+        active = []
+        for j in range(k):
+            x = X[:, j]
+            cnt = np.bincount(x[x >= 0], minlength=S_all)[:S_all]
+            m = cmap[0 if cmap.shape[0] == 1 else loci[i, j], ch[i, j], :S_all].astype(bool)
+            for cls_, member in ((0, ~m), (1, m)):
+                cc = np.where(member, cnt, -1)
+                if cc.max() > 0:
+                    dom[j, cls_] = int(np.argmax(cc))
+            nobs = max(int(cnt.sum()), 1)
+            act = set(np.flatnonzero(cnt >= max(mf * nobs, 1e-12) - 1e-9).tolist()) if mf > 0 \
+                else set(np.flatnonzero(cnt > 0).tolist())
+            act |= {int(d) for d in dom[j] if d >= 0}
+            active.append(sorted(act))
+            okrow &= x >= 0
+            out["dp_symbols"][i, j] = (f"{syms[dom[j, 0]] if dom[j, 0] >= 0 else '-'}|"
+                                       f"{syms[dom[j, 1]] if dom[j, 1] >= 0 else '-'}")
+        # dominant-pair sub-table
+        if (dom >= 0).all():
+            keep = np.all((X == dom[:, 0][None, :]) | (X == dom[:, 1][None, :]), axis=1)
+            sub = (X[keep] == dom[:, 1][None, :]).astype(np.uint8)
+            tab = ref.cell_table(sub, range(k)) if sub.shape[0] else np.zeros(1 << k, np.int64)
+            out["dp_table"][i] = tab
+            out["dp_m"][i] = int(keep.sum())
+            out["dp_frac_kept"][i] = keep.mean()
+            if keep.sum() > 0:
+                a = core().annotate_columns(core().BitMatrix(np.ascontiguousarray(sub)),
+                                            np.arange(k, dtype=np.int64)[None, :], True, 1)
+                out["dp_g2"][i] = float(a["g2"][0])
+                out["dp_z"][i] = float(a["z"][0])
+                out["dp_log10_p"][i] = float(a["log10_p"][0])
+                out["dp_log10_p_exact"][i] = float(a["log10_p_exact"][0])
+        # omnibus: active symbols + "other"
+        Xo = X[okrow]
+        shape, idx = [], np.zeros(Xo.shape[0], np.int64)
+        for j in range(k):
+            act = active[j]
+            lut = np.full(S_all, len(act), np.int64)
+            lut[act] = np.arange(len(act))
+            v = lut[Xo[:, j]]
+            d = len(act) + (1 if np.any(v == len(act)) else 0)
+            v = np.minimum(v, d - 1)
+            idx = idx * d + v
+            shape.append(d)
+        ncell = int(np.prod(shape))
+        out["omni_m"][i] = int(Xo.shape[0])
+        out["omni_cells"][i] = ncell
+        do_omni = n_omnibus is None or i < int(n_omnibus)
+        if do_omni and ncell <= max_omnibus_cells and Xo.shape[0] > 0 and min(shape) >= 2:
+            tab = np.bincount(idx, minlength=ncell).reshape(shape)
+            g2, p = loglinear_no_kway_g2(tab, n_boot=n_boot, seed=int(seeds[i]))
+            out["omni_g2"][i] = g2
+            out["omni_log10_p_boot"][i] = math.log10(p) if p == p else float("nan")
+    thr = math.log10(alpha / max(n, 1))
+    out["dp_confirmed"] = np.nan_to_num(out["dp_log10_p_exact"], nan=0.0) <= thr
+    out["verify_bits_ok"] = np.ones(n, bool)
+    summary = dict(
+        n_hits=n, n_boot=int(n_boot), min_freq=mf, alpha=float(alpha),
+        n_dp_confirmed=int(out["dp_confirmed"].sum()),
+        dp_confirmation_rate=float(out["dp_confirmed"].mean()) if n else None,
+        median_dp_frac_kept=float(np.nanmedian(out["dp_frac_kept"])) if n else None,
+        rule="dominant pair: commonest symbol of each channel class per site, other samples "
+             "dropped, 1-df g2 + exact conditional p; confirmed iff exact p <= alpha / n_hits."
+             " omnibus: active symbols + other, no-k-way log-linear G2, parametric bootstrap")
+    if add_columns and hasattr(hits, "data"):
+        for key, v in out.items():
+            hits.data[key] = v
+        hits.meta["verify"] = _clean(summary)
+    out["summary"] = summary
+    return out

@@ -193,6 +193,14 @@ structure. `lambda_q95 = Q95(G²) / 3.841` is reported next to it (same exclusio
 cells inflate the median more than the tail, so on calibrated nulls at k = 3–5 the median
 reads 1.3–2.7 where `lambda_q95` reads 1.0–1.1; the local null uses the 95th percentile.
 
+**CPU and GPU.** The scan runs on either engine (`device="auto"`, the default, picks one;
+see `docs/API.md`). Hits (loci, columns, scores, p-values), `n_evaluated` and the
+unidentifiable count are identical on both. The g2 histogram, and so `lambda_gc`,
+`lambda_q95` and the per-stratum and local lambdas, agrees only to tolerance: the GPU bins
+a float32 z, and a candidate within ~10⁻⁴ of a bin edge can land in the neighbouring bin.
+Compare lambdas across devices with a tolerance, not exactly; `result.device` records the
+engine that ran.
+
 **Histogram range and censoring.** The histogram has 480 bins of width 0.05 over
 |z| < 12 and 50 tail bins per sign (edges 12, 14, 16, 20, 24, 28, 32, 40, …, 65536, each
 14–25 % wider than the last), so quantiles stay estimable up to G² ≈ 4.3·10⁹ (interpolated
@@ -399,6 +407,12 @@ twin λ_q95 of random targets is above 3 without strata and 0.8–1.25 with the 
 tuple of differentiated sites, wherever it is, so a local background matched by position
 and MAF inherits it and rescaling by it restores only the bulk.
 
+On a complete-case dataset (`missing="complete_case"`) twins with strata are scored like
+the scan's hits: each tuple over its complete samples, the strata restricted to those
+samples (`complete_case.annotate_strata`, `min_stratum_size` applied per tuple), so a twin
+whose complete set leaves no informative stratum is unidentifiable. `min_complete` is not
+supported there (ValueError).
+
 ## Sample strata (`strata=`)
 
 `hgsse.scan(ds, topology, strata=labels)` (opt-in, metric `g2`, CPU for now) tests each
@@ -545,6 +559,19 @@ candidates and the Bonferroni count, next to the pooled-twin λ of random target
 a null design (sites beyond LD, e.g. different chromosomes). Its recommendation is a stated
 heuristic (none / dedup / strata / twins); read the findings it prints.
 
+It also checks for related samples (`relatedness_check`, on by default), since relatedness
+calls for de-duplication or one sample per family rather than strata. With
+`groups=` (family / pedigree labels) it counts samples in groups of size ≥ 2 and flags
+≥ 1 %. Without labels it computes pairwise identity-by-state on a subsample
+(`relatedness_samples` = 600 samples, `relatedness_markers` = 3,000 loci) and flags an
+excess of high-identity pairs: pairs above median + 6 robust SD of the pair distribution,
+when there are ≥ 3 of them and more than 10× what a normal tail would give. With
+`expected_freq=` (e.g. 0.5 for a cross) it also flags allele-frequency dispersion outside
+0.7–1.5× the binomial expectation. A flag turns the recommendation into "de-duplicate /
+keep one sample per family" (`hgsse.samples.one_per_group`). It is a screen: IBS misses
+relatives whose identity overlaps the unrelated distribution (see
+[Related samples](#related-samples-and-phylogeny)).
+
 ## Two-stage correction (`hgsse.rescore`)
 
 Discrete strata cannot express a continuous covariate (an admixture cline, a PC gradient),
@@ -625,7 +652,8 @@ by the channels of a one-hot locus). Measured CPU throughput is 0.55–0.97 of a
 scan. Each candidate has its own sample size `m_complete`, reported per hit, so power varies
 with the missingness pattern, and the χ²₁ approximation is as good as the complete set is
 large (see [Sparse cells](#sparse-cells)); `min_complete` drops candidates with too few
-complete samples. CPU only (`device="cuda"` raises `NotImplementedError`), metric g2 only,
+complete samples. CPU only (`device="cuda"` raises `NotImplementedError`; the default
+`device="auto"` runs it on the CPU), metric g2 only,
 and no `null="block_permute"`. Under `onehot` there is no gap channel: co-occurring indels
 are not tested.
 
@@ -787,6 +815,42 @@ for biallelic sites, complementary channels that duplicate tests. Imputing missi
 the major symbol (`missing="major"`) also biases tables, so use it only when missingness is
 rare (or use `missing="complete_case"`). `reduction="auto"` chooses `major_minor` for strictly biallelic data, where it is
 lossless.
+
+**Complementary channels.** At a strictly biallelic locus the two one-hot channels are bit
+complements over the valid samples, and every table containing one is a relabelling of the
+table with the other: the tests are duplicates. `from_numpy(..., dedup_complements=True)`
+(default) keeps the first channel of each such pair, generically (any reduction, any
+alphabet); `n_complement_dropped` counts the dropped channels.
+
+**Before the scan: `Dataset.alphabet_report()`** lists the symbols seen and, per locus,
+how many pass `min_freq`, and gives the fraction of polymorphic loci that are multi-allelic
+and the fraction of minor-allele mass a binary reduction merges. When a binary reduction is
+applied to a >2-symbol alphabet and more than half the polymorphic loci are multi-allelic,
+ingestion emits an `AlphabetWarning`.
+
+**After the scan: `hits.verify(seq, ds)`** re-tests each hit on the raw symbols, so a
+binary-reduction artefact can be told from an interaction among specific alleles:
+
+- **Dominant pair (primary).** At each locus keep the two most frequent symbols; samples
+  carrying another symbol (or missing) are dropped, and the 2^k table of the remaining
+  samples is tested with the scan's g2 (asymptotic and exact-conditional p). A hit is
+  *confirmed* when its exact p passes Bonferroni over the verified hits at level `alpha`. It
+  is a single 1-df test per hit, comparable to the scan's.
+- **Omnibus (secondary).** The full r₁ × … × r_k table of observed symbols is tested for
+  the absence of the k-way term: the no-k-way log-linear model (all (k−1)-margins) is
+  fitted by iterative proportional fitting, and G² is taken against the saturated table.
+  The χ² reference with ∏(r_i − 1) df is unusable for sparse multi-symbol tables, so no
+  nominal p-value is reported; the p-value is a parametric bootstrap (`n_boot`, default
+  200: multinomial tables drawn from the fitted model and refitted; p = (1 + #{G²* ≥
+  G²})/(n_boot + 1)). Tables beyond `max_omnibus_cells` are skipped.
+
+On the four fold-switch alignments (`validation/results/msa.md`, section I; strongest 500
+Bonferroni hits of each `major_minor` scan) the dominant-pair test confirms 0.78–0.97 of the
+complete-case hits at k = 2, 0.39–0.69 at k = 3 and 0.02–0.10 at k = 4 (cleaned alignments:
+0.53–0.92, 0.22–0.64, 0.01–0.09); the omnibus bootstrap rejects for nearly all of them. A
+binary k-way term at k ≥ 3 is therefore mostly not a term among the two dominant residues.
+An unconfirmed hit is not necessarily false: the interaction may involve a third residue,
+which the omnibus test sees, or the dominant-pair subset may be too small.
 
 ### Synthetic validation only
 

@@ -12,7 +12,9 @@ a sequence-redundancy ablation (greedy identity filters vs random subsets of mat
 clade strata (identity clusters as scan(..., strata=...), the spec 15.4 MSA gate; CPU only),
 and complete-case counting (missing="complete_case", M7.3 / spec 16.5; CPU only) on the raw
 alignments, alone and with clade strata, against the residue-shuffle null (the 16.5 gate).
-Cleaning, identity clustering and strata labels come from hgsse.samples.
+Cleaning, identity clustering and strata labels come from hgsse.samples. Section I (M7.4,
+spec 16.6): the dominant-pair confirmation rate of the binary (major_minor) Bonferroni hits
+with hgsse.hits.verify (--no-verify skips it).
 
 Usage:  .venv/bin/python validation/msa.py [--device cpu|cuda] [--quick]
 Writes validation/results/msa.json and msa.md (--quick: msa.quick.json / msa.quick.md).
@@ -487,6 +489,8 @@ def main():
                     help="re-render the .md from the existing .json without rescanning")
     ap.add_argument("--n-sample", type=int, default=20000,
                     help="random evaluated candidates per configuration for rejection rates")
+    ap.add_argument("--no-verify", action="store_true",
+                    help="skip section I (hgsse.hits.verify dominant-pair confirmation)")
     args = ap.parse_args()
     if args.md_only:
         stem = "msa.quick" if args.quick else "msa"
@@ -536,7 +540,7 @@ def main():
         base0 = dict(regime="msa", dataset=name)
 
         def run(Adat, reduction, missing, mm, k, subset, windows=WINDOWS, extra_fields=None,
-                gapdiag=True, seed_off=0, strata=None, min_stratum_size=None):
+                gapdiag=True, seed_off=0, strata=None, min_stratum_size=None, verify=False):
             ds = make_ds(Adat, reduction, missing, mm if mm is not None else 0.1)
             topo = hgsse.Topology.window(k, windows[k])
             base = dict(base0, subset=subset, reduction=reduction,
@@ -551,6 +555,8 @@ def main():
             if gapdiag and n_eval_ok(rec):
                 gfa = (aa_codes(Adat) < 0).mean(axis=0)
                 rec["gap"] = gap_diagnostics(ds, hits, sample, gfa)
+            if verify and not args.no_verify and n_eval_ok(rec):
+                rec["verify"] = verify_hits(hits, Adat, ds, seed=args.seed + 31 * k + seed_off)
             add(rec)
             return rec, hits
 
@@ -624,7 +630,8 @@ def main():
               "clean_null_column_shuffle": column_shuffle(C, rng)}
         for sub, Cd in Cn.items():
             for k in ks:
-                run(Cd, "major_minor", "major", None, k, sub, extra_fields=cf)
+                run(Cd, "major_minor", "major", None, k, sub, extra_fields=cf,
+                    verify=sub == "clean")
 
         # E. redundancy ablation on the clean alignment: greedy identity filters
         # (hgsse.samples.identity_clusters representatives) vs random subsets of the same
@@ -682,7 +689,7 @@ def main():
         A_null = nulls["null_residue_shuffle"]
         for sub, Adat in (("all", A), ("null_residue_shuffle", A_null)):
             for k in ks:
-                run(Adat, "major_minor", "complete_case", None, k, sub)
+                run(Adat, "major_minor", "complete_case", None, k, sub, verify=sub == "all")
             if not quick:
                 for k in ks:
                     run(Adat, "onehot", "complete_case", None, k, sub, windows=WINDOWS_ONEHOT)
@@ -699,7 +706,7 @@ def main():
                 run(Adat, "major_minor", "complete_case", None, k, f"{sub}+clade_strata_id{thr}",
                     extra_fields=dict(identity_threshold=thr, strata_min_size=MIN_STRATUM,
                                       n_clusters=ic.n_clusters),
-                    strata=gs.labels, min_stratum_size=MIN_STRATUM)
+                    strata=gs.labels, min_stratum_size=MIN_STRATUM, verify=sub == "all")
 
     out = dict(regime="msa", quick=quick, device=args.device, seed=args.seed,
                n_sample=n_sample, windows=WINDOWS, windows_onehot=WINDOWS_ONEHOT,
@@ -722,6 +729,47 @@ def main():
 
 def n_eval_ok(rec):
     return rec.get("n_evaluated", 0) > 0
+
+
+VERIFY_MAX_HITS = 500        # dominant-pair test on at most this many Bonferroni hits
+VERIFY_OMNIBUS_HITS = 100    # omnibus bootstrap on the strongest this many
+VERIFY_N_BOOT = 100
+
+
+def verify_hits(hits, seq, ds, seed=0):
+    """Section I (M7.4): hgsse.hits.verify on the asymptotic Bonferroni hits (the strongest
+    VERIFY_MAX_HITS): the dominant-pair sub-table (commonest residue of each class per
+    column; other rows dropped) and the omnibus no-k-way G2 with a parametric bootstrap."""
+    from hgsse.hits import verify as _verify
+    t0 = time.time()
+    bsel = np.flatnonzero(np.asarray(hits.log10_p_bonf) < LOG10_005)
+    n_bonf = int(bsel.size)
+    if n_bonf == 0:
+        return dict(n_bonferroni=0, n_verified=0)
+    rows = bsel[:VERIFY_MAX_HITS]
+    sub = hgsse.hits.Hits(rank=hits.rank[rows], loci=hits.loci[rows],
+                          columns=hits.columns[rows], score=hits.score[rows],
+                          data={"g2": np.asarray(hits.g2)[rows]}, meta={})
+    v = _verify(sub, seq, ds, n_boot=VERIFY_N_BOOT, seed=seed,
+                n_omnibus=VERIFY_OMNIBUS_HITS, add_columns=False)
+    dp = np.asarray(v["dp_log10_p_exact"])
+    fin = np.isfinite(dp)
+    om = np.asarray(v["omni_log10_p_boot"])
+    omf = np.isfinite(om)
+    g2 = np.asarray(sub.data["g2"])
+    ratio = np.asarray(v["dp_g2"]) / np.where(g2 > 0, g2, np.nan)
+    return dict(
+        n_bonferroni=n_bonf, n_verified=int(rows.size),
+        dp_confirmation_rate=float(np.mean(v["dp_confirmed"])),
+        dp_nominal_rate=float(np.mean(np.where(fin, dp, 0.0) <= LOG10_005)),
+        dp_defined=float(np.mean(fin)),
+        median_frac_kept=float(np.nanmedian(v["dp_frac_kept"])),
+        median_dp_g2_ratio=float(np.nanmedian(ratio)) if np.isfinite(ratio).any() else None,
+        n_omnibus=int(omf.sum()),
+        omnibus_rate=float(np.mean(om[omf] <= LOG10_005)) if omf.any() else None,
+        both_null_rate=(float(np.mean((dp[omf] > LOG10_005) & (om[omf] > LOG10_005)))
+                        if omf.any() else None),
+        seconds=time.time() - t0)
 
 
 # ---------------------------------------------------------------------------
@@ -983,6 +1031,10 @@ def render_md(out):
                      "n_skipped_invalid", "frac unident.", "λgc", "λq95", "local rej5",
                      "Bonf asym", "Bonf local"], rows))
 
+    # ---- I. dominant-pair confirmation (M7.4)
+    if any(r.get("verify") for r in R):
+        s.append(VERIFY_SECTION(out))
+
     s.append(MSA_FINDINGS(out))
 
     # ---- appendix
@@ -1001,6 +1053,49 @@ def render_md(out):
                      "unident.", "λgc hist", "λgc sample", "λq95 hist", "λq95 sample",
                      "rej5 asym (hist)", "rej5 asym", "rej5 exact", "rej5 local",
                      "rej0.1 local", "Bonf asym", "Bonf exact", "Bonf local", "BH", "s"], rows))
+    return "\n".join(s) + "\n"
+
+
+def VERIFY_SECTION(out):
+    """Section I: dominant-pair confirmation rate per MSA, configuration and k."""
+    R = out["records"]
+    s = ["\n## I. Dominant-pair confirmation of binary hits (`hgsse.hits.verify`, M7.4)\n",
+         "For the asymptotic Bonferroni hits of the binary `major_minor` scans (the strongest "
+         f"{VERIFY_MAX_HITS}), `hgsse.hits.verify` recomputes each hit from the residues: at "
+         "every column it keeps the commonest residue of the major class and of the minor "
+         "class (the *dominant pair*), drops the rows carrying any other residue (or a gap) "
+         "at any of the k columns, and tests the k-way term of the remaining 2^k table "
+         "(1-df g2, exact conditional p). **confirmed** = exact p <= 0.05 / (hits verified); "
+         "**nominal** = exact p <= 0.05; **kept** = median fraction of rows in the sub-table; "
+         "**g2 ratio** = median dp g2 / binary g2. The omnibus (active residues + other, "
+         f"no-k-way G2, parametric bootstrap with {VERIFY_N_BOOT} replicates) is computed for "
+         f"the strongest {VERIFY_OMNIBUS_HITS}: **omni rej** = bootstrap p <= 0.05, **both "
+         "null** = neither the sub-table nor the omnibus rejects at 0.05 (a collapse "
+         "artefact). The sub-table shares rows with the binary table, so this is a "
+         "specificity check, not an independent replication. Clade-strata hits are verified "
+         "on pooled tables.\n"]
+    rows = []
+    for r in R:
+        v = r.get("verify")
+        if not v:
+            continue
+        rows.append([r["dataset"].replace("fs_fam_", ""), r["subset"], r["missing"], r["k"],
+                     v.get("n_bonferroni"), v.get("n_verified"),
+                     v.get("dp_confirmation_rate"), v.get("dp_nominal_rate"),
+                     v.get("median_frac_kept"), v.get("median_dp_g2_ratio"),
+                     v.get("n_omnibus"), v.get("omnibus_rate"), v.get("both_null_rate")])
+    s.append(_table(["MSA", "subset", "missing", "k", "Bonf hits", "verified", "confirmed",
+                     "nominal", "kept", "g2 ratio", "omnibus n", "omni rej", "both null"],
+                    rows))
+    by_k = {}
+    for r in R:
+        v = r.get("verify")
+        if v and v.get("n_verified"):
+            by_k.setdefault((r["subset"], r["k"]), []).append(v["dp_confirmation_rate"])
+    if by_k:
+        s.append("\nConfirmation rate by configuration and k (range over MSAs): " + "; ".join(
+            f"{sub} k={k}: {_f(min(x), 2)}–{_f(max(x), 2)}" for (sub, k), x in sorted(by_k.items()))
+            + ".\n")
     return "\n".join(s) + "\n"
 
 

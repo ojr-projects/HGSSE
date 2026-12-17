@@ -434,7 +434,17 @@ def test_dataset_complete_case_model():
                     maj = np.argmax(np.bincount(present, minlength=4))
                     np.testing.assert_array_equal(X[~miss[:, l], l], present != maj)
             ok = (ds.col_freq >= 0.05 - 1e-12) & (ds.col_freq <= 0.95 + 1e-12)
-            np.testing.assert_array_equal(ds.col_valid.astype(bool), ok)
+            # M7.4 exact-complement dedup: of two valid channels of a locus that are
+            # complements over its present samples, the more frequent one (tie: the
+            # later) is invalid
+            okr = ok.reshape(N, ds.c)
+            for l in range(N):
+                for a in range(ds.c):
+                    for b in range(a + 1, ds.c):
+                        xa, xb = X[:, l * ds.c + a], X[:, l * ds.c + b]
+                        if okr[l, a] and okr[l, b] and np.array_equal(xa + xb, P[:, l]):
+                            okr[l, b if xb.sum() >= xa.sum() else a] = False
+            np.testing.assert_array_equal(ds.col_valid.astype(bool), okr.reshape(-1))
     # max_missing (optional): drop hopeless loci, impute nothing
     ds = _cc_ds(seq, compact=False, max_missing=0.5)
     assert not ds.col_valid[3] and ds.col_valid.reshape(-1)[[0, 1, 2]].any()
@@ -661,3 +671,40 @@ def test_documented_limit_joint_k_way_missingness():
     for miss in (miss_own, miss_two, miss_block):
         g, m = _g2_of_triple(X, miss)
         assert g < 15.0 and m < M     # chi2_1: p > 1e-4; no k-way term created
+
+
+def test_twins_with_strata_on_complete_case_data():
+    """§16.14 open item: twin_background with sample strata on a complete-case dataset
+    scores targets and twins with the stratified statistic on per-stratum complete-case
+    tables (complete_case.annotate_strata), exactly as the stratified scan annotates."""
+    from hgsse import complete_case as CC
+    from hgsse.calibrate import TwinSelectionWarning, twin_background
+    rng = np.random.default_rng(8)
+    M, N = 300, 50
+    codes = _dna_codes(M, N, seed=8)
+    seq = _apply(codes, _missing_blocks(M, N, rng))
+    ds = _cc_ds(seq)
+    labels = rng.integers(0, 3, M)
+    topo = Topology.window(2, 4)
+    r = hgsse.scan(ds, topo, top_k=10, strata=labels, min_stratum_size=10)
+    with pytest.warns(TwinSelectionWarning):
+        tr = r.twins(4, max_shift=20)
+    # targets: the scan's stratified g2 (g2_common)
+    np.testing.assert_allclose(tr.target_g2, r.hits.g2, rtol=1e-12, atol=1e-12)
+    assert tr.params["strata"]["complete_case"] is True
+    # twins: per-stratum complete-case tables
+    ss = r.hits._sample_strata
+    ok = tr.n_found > 0
+    assert ok.any()
+    tc = tr.twin_columns[ok][:, 0, :]
+    sa = CC.annotate_strata(ss, ds, tc, exact=False)
+    np.testing.assert_allclose(tr.twin_g2[ok][:, 0], sa["g2_common"], rtol=1e-12, atol=1e-12)
+    # differs from the imputation-free unstratified complete-case score in general
+    plain = CC.annotate_columns(ds, tc, exact=False)
+    assert not np.allclose(plain["g2"], sa["g2_common"])
+    # sum score and direct call with labels
+    tr2 = twin_background(ds, tc, 2, strata=labels, min_stratum_size=10, strata_score="sum",
+                          selected=False, max_shift=20)
+    assert np.all(np.isfinite(tr2.target_g2))
+    with pytest.raises(ValueError, match="min_stratum_size"):
+        twin_background(ds, tc, 2, strata=labels, min_complete=5, selected=False)

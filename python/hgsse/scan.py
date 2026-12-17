@@ -21,9 +21,14 @@ from ._native import core
 from .topology import Topology
 
 __all__ = ["scan", "scan_bits", "ScanResult", "HitArrays", "METRICS", "HIST_EDGES",
-           "min_score_for_bonferroni"]
+           "min_score_for_bonferroni", "device_capabilities", "select_device",
+           "gpu_expected_faster",
+           "DeviceFallbackWarning", "DEVICES", "AUTO_GPU_MIN_CANDIDATES"]
 
 METRICS = ("g2", "coinfo", "parity")
+#: Accepted values of ``device=``; ``"auto"`` is the default of :func:`scan`,
+#: :func:`scan_bits` and :func:`hgsse.tuner.auto_tune`.
+DEVICES = ("auto", "cpu", "cuda")
 #: Inner histogram bin edges, ascending (581 edges): the negative tail (-65536, -57344, ...,
 #: -16, -14), the 480 linear bins of width 0.05 over [-12, 12], and the positive tail
 #: (14, 16, 20, 24, 28, 32, 40, ..., 65536). Bin 0 is underflow (v <= -65536) and bin 581
@@ -72,7 +77,12 @@ class ScanResult:
     truncated : bool | None     more candidates qualified (score >= min_score, if set) than
                                 ``top_k`` hits were kept; exact on both devices
     histogram : ndarray | None  582-bin int64 histogram (signed z for g2, else the score)
-    metric, k, topology, device, path, n_threads
+    metric, k, topology, path, n_threads
+    device : str                the device the scan ran on ("cpu" or "cuda")
+    device_requested : str      the ``device=`` argument ("auto", "cpu" or "cuda")
+    device_reason : str         why ``device`` was used ("requested", "cuda unavailable",
+                                "complete_case is CPU-only", "scan too small for GPU (...)",
+                                ...; see :func:`select_device`)
     seconds : float             engine wall time; ``wall_seconds`` includes the Python call
     local_null : hgsse.calibrate.LocalNull | None        (scan(..., local_null=...))
     permutation_null : hgsse.calibrate.PermutationNull | None  (scan(..., null=...))
@@ -104,6 +114,8 @@ class ScanResult:
     permutation_null: object = None
     dataset: object = field(default=None, repr=False, compare=False)
     truncated: bool | None = None
+    device_requested: str | None = None
+    device_reason: str | None = None
 
     @property
     def n_candidates(self) -> int:
@@ -217,6 +229,209 @@ class ScanResult:
                 f"seconds={self.seconds:.4g})")
 
 
+# ---------------------------------------------------------------------------
+# Device selection (M7.9, spec §16.13)
+# ---------------------------------------------------------------------------
+class DeviceFallbackWarning(UserWarning):
+    """``device="auto"`` would have used the GPU but the requested combination is CPU-only,
+    so the scan runs on the CPU. Silence with
+    ``warnings.simplefilter("ignore", hgsse.scan.DeviceFallbackWarning)``."""
+
+
+#: ``device="auto"`` size rule (used when the tuner has no cached throughput for the mode):
+#: the GPU is chosen when ``topology.count(L, c)`` is at least this many candidates.
+#: Measured on an RTX 4070 vs 24 CPU threads (``bench/bench_auto_device.py``,
+#: ``bench/RESULTS.md``): the crossover is set by the GPU's fixed cost per scan (about
+#: 15 ms: upload, launch ramp-up, threshold settling) and lies at 2–5·10⁶ candidates for
+#: top-K scans at k >= 3 (10⁷ at k = 2, where the CPU is fastest per candidate), about
+#: 10⁶ for histogram scans (also ``local_null``), and lower with sample strata (the CPU
+#: cost grows with the number of counted strata S). It is nearly independent of M over
+#: M = 256–4096 because both engines scale with the words per column, so the rule is on
+#: the candidate count alone. Near the crossover both devices take 10–30 ms, so a wrong
+#: pick there costs milliseconds.
+AUTO_GPU_MIN_CANDIDATES = {
+    "topk": {2: 1.0e7, "k>=3": 4.0e6},
+    "histogram": 1.5e6,
+    "strata_topk_S4": 1.5e6,       # scaled by 4 / max(S_counted, 4)
+    "strata_histogram": 2.0e5,
+}
+#: Fixed GPU cost per scan (seconds) added to the cached-throughput estimate.
+AUTO_GPU_OVERHEAD_SECONDS = 0.015
+
+
+def device_capabilities() -> dict:
+    """The capability table behind ``device="auto"`` (spec §16.13): for each feature,
+    whether each device runs it (``True``, ``False`` or ``"limited"``) and a note.
+
+    ``device="auto"`` falls back to the CPU for rows marked ``False`` (and for ``"limited"``
+    rows beyond the limit), with a :class:`DeviceFallbackWarning` when the GPU would
+    otherwise have been used; an explicit ``device="cuda"`` raises for ``False`` rows as
+    before. The table is derived from the checks in :func:`scan_bits` /
+    :mod:`hgsse.scan_cuda` / :mod:`hgsse.complete_case` and tested row by row.
+    """
+    rows = {
+        "metric=g2": (True, True, "identical hits and counters"),
+        "metric=coinfo": (True, True, "identical hits, counters and histogram"),
+        "metric=parity": (True, True, "identical hits, counters and histogram"),
+        "histogram": (True, True, "g2: the GPU bins a float32 z, so a candidate within "
+                      "~1e-4 of a bin edge can move one bin (lambdas agree to that "
+                      "tolerance); coinfo / parity bins identical"),
+        "local_null": (True, "limited",
+                       "site-side stratified histogram; GPU: at most 31 span edges "
+                       "(more: CPU), bins approximate as for the g2 histogram"),
+        "sample_strata": (True, True, "top-K with any number of strata; hits and counters "
+                          "identical"),
+        "strata_score": (True, True, "'common' and 'sum' on both devices"),
+        "sample_strata+histogram": (True, "limited", "GPU: at most 64 counted strata; "
+                                    "auto runs larger ones on the CPU (an explicit "
+                                    "device='cuda' falls back internally with a warning)"),
+        "complete_case": (True, False, "missing='complete_case' counting is CPU-only "
+                          "(explicit device='cuda' raises NotImplementedError)"),
+        "null=block_permute": (True, False, "the permutation replicates always run on the "
+                               "CPU; the observed scan follows the device"),
+        "path='simple'": (True, False, "CPU cross-check path (the GPU ignores path)"),
+        "g2_bound_skip=False": (True, False, "CPU option of scan_bits"),
+    }
+    return {name: dict(cpu=c, cuda=g, note=n) for name, (c, g, n) in rows.items()}
+
+
+def _warn_user(msg: str, category, stacklevel: int) -> None:
+    """Warn at the first caller outside the hgsse package (Python >= 3.12; else
+    ``stacklevel``)."""
+    import os
+    import sys
+    import warnings
+    if sys.version_info >= (3, 12):
+        warnings.warn(msg, category,
+                      skip_file_prefixes=(os.path.dirname(os.path.abspath(__file__)),))
+    else:  # pragma: no cover
+        warnings.warn(msg, category, stacklevel=stacklevel)
+
+
+def _cuda_is_usable() -> bool:
+    from . import scan_cuda
+    return bool(scan_cuda.cuda_usable())  # module attribute: tests monkeypatch it
+
+
+def _cpu_only_reason(*, complete_case=False, path="fast", g2_bound_skip=True,
+                     sample_strata_counted=None, histogram=False, local_null_span_edges=None):
+    """First reason the combination cannot run on the GPU, or None (capability table)."""
+    if complete_case:
+        return "complete_case is CPU-only"
+    if path != "fast":
+        return f"path={path!r} is CPU-only"
+    if not g2_bound_skip:
+        return "g2_bound_skip=False is CPU-only"
+    if local_null_span_edges is not None and local_null_span_edges > 31:
+        return (f"local_null with {local_null_span_edges} span edges is CPU-only "
+                "(GPU: at most 31)")
+    if sample_strata_counted is not None:
+        if sample_strata_counted == 0:
+            return "no counted sample stratum (CPU semantics)"
+        if histogram and sample_strata_counted > 64:
+            return (f"histogram with {sample_strata_counted} counted sample strata is "
+                    "CPU-only (GPU: at most 64)")
+    return None
+
+
+def _auto_threshold(k: int, histogram: bool, sample_strata_counted=None) -> float:
+    t = AUTO_GPU_MIN_CANDIDATES
+    if sample_strata_counted is not None:
+        if histogram:
+            return float(t["strata_histogram"])
+        return float(t["strata_topk_S4"]) * 4.0 / max(int(sample_strata_counted), 4)
+    if histogram:
+        return float(t["histogram"])
+    return float(t["topk"].get(int(k), t["topk"]["k>=3"]))
+
+
+def _cached_rates(k, M, metric, histogram, n_threads, complete_case=False):
+    """(cpu rate, cuda rate) from the tuner's throughput cache, or None."""
+    try:
+        from .tuner import _THROUGHPUT_CACHE
+    except ImportError:  # pragma: no cover
+        return None
+    out = []
+    for dev in ("cpu", "cuda"):
+        key = (dev, int(k), metric, int(M), n_threads, bool(histogram))
+        if complete_case:
+            key = key + ("complete_case",)
+        r = _THROUGHPUT_CACHE.get(key)
+        if not r:
+            return None
+        out.append(float(r))
+    return tuple(out)
+
+
+def gpu_expected_faster(n_candidates: int, k: int, *, M: int, metric: str = "g2",
+                        histogram: bool = False, n_threads=None,
+                        sample_strata_counted=None) -> tuple[bool, str]:
+    """Whether the GPU is expected to be faster for a scan of ``n_candidates`` (spec
+    §16.13): the tuner's cached throughput for the mode when both devices have been
+    measured (:func:`hgsse.tuner.throughput`; unstratified modes), else the size rule
+    :data:`AUTO_GPU_MIN_CANDIDATES`. Returns (faster, reason)."""
+    n = int(n_candidates)
+    rates = (None if sample_strata_counted is not None
+             else _cached_rates(k, M, metric, histogram, n_threads))
+    if rates is not None:
+        t_cpu = n / rates[0]
+        t_gpu = n / rates[1] + AUTO_GPU_OVERHEAD_SECONDS
+        faster = t_gpu < t_cpu
+        return faster, (f"cached throughput: est. {t_gpu:.3g} s on cuda vs {t_cpu:.3g} s "
+                        f"on cpu")
+    thr = _auto_threshold(k, histogram, sample_strata_counted)
+    if n >= thr:
+        return True, f"large scan ({n:.3g} candidates >= {thr:.3g}): GPU expected faster"
+    return False, f"scan too small for GPU ({n:.3g} candidates < {thr:.3g})"
+
+
+def select_device(device: str = "auto", *, topology=None, L: int | None = None,
+                  c: int = 1, M: int = 0, n_candidates: int | None = None,
+                  metric: str = "g2", histogram: bool = False, n_threads=None,
+                  complete_case: bool = False, path: str = "fast",
+                  g2_bound_skip: bool = True, sample_strata_counted=None,
+                  local_null_span_edges=None, preferred: str | None = None,
+                  warn: bool = True, stacklevel: int = 3) -> tuple[str, str]:
+    """Resolve ``device`` to ``("cpu" | "cuda", reason)`` (spec §16.13).
+
+    Explicit ``"cpu"`` / ``"cuda"`` are returned unchanged (reason ``"requested"``; an
+    explicit ``"cuda"`` still raises later for CPU-only combinations). ``"auto"``:
+
+    1. ``"cuda unavailable"`` → CPU when :func:`hgsse.scan_cuda.cuda_usable` is false;
+    2. a CPU-only combination (:func:`device_capabilities`) → CPU with that reason, and a
+       :class:`DeviceFallbackWarning` if the GPU would otherwise have been used;
+    3. ``preferred`` (a tuned profile's device) when given;
+    4. otherwise :func:`gpu_expected_faster` on ``n_candidates`` (default
+       ``topology.count(L, c)``).
+    """
+    if device not in DEVICES:
+        raise ValueError(f"unknown device {device!r}; expected one of {DEVICES}")
+    if device != "auto":
+        return device, "requested"
+    if not _cuda_is_usable():
+        return "cpu", "cuda unavailable"
+    why_cpu = _cpu_only_reason(complete_case=complete_case, path=path,
+                               g2_bound_skip=g2_bound_skip,
+                               sample_strata_counted=sample_strata_counted,
+                               histogram=histogram,
+                               local_null_span_edges=local_null_span_edges)
+    if preferred in ("cpu", "cuda"):
+        faster, reason = preferred == "cuda", f"profile device ({preferred})"
+    else:
+        if n_candidates is None:
+            n_candidates = _as_topology(topology).count(int(L), int(c))
+        k = _as_topology(topology).k if topology is not None else 3
+        faster, reason = gpu_expected_faster(n_candidates, k, M=M, metric=metric,
+                                             histogram=histogram, n_threads=n_threads,
+                                             sample_strata_counted=sample_strata_counted)
+    if why_cpu is not None:
+        if faster and warn:
+            _warn_user(f"device='auto': {why_cpu}; running on the CPU",
+                       DeviceFallbackWarning, stacklevel)
+        return "cpu", why_cpu
+    return ("cuda" if faster else "cpu"), reason
+
+
 def _as_topology(topology) -> Topology:
     if isinstance(topology, Topology):
         return topology
@@ -227,7 +442,7 @@ def _as_topology(topology) -> Topology:
 
 
 def scan_bits(bits, c: int, col_valid, topology, *, metric: str = "g2", top_k: int = 100,
-              min_score: float | None = None, histogram: bool = False, device: str = "cpu",
+              min_score: float | None = None, histogram: bool = False, device: str = "auto",
               n_threads: int | None = None, path: str = "fast",
               g2_bound_skip: bool = True, strata: dict | None = None,
               sample_strata=None, strata_score: str = "common", presence=None,
@@ -247,12 +462,18 @@ def scan_bits(bits, c: int, col_valid, topology, *, metric: str = "g2", top_k: i
     counting, see :mod:`hgsse.complete_case`; CPU and g2 only), with ``min_complete`` the
     unstratified complete-count floor (default 1); with ``sample_strata`` its stratum-sorted
     copy is built and kept on the SampleStrata object.
+    ``device``: "auto" (default; see :func:`select_device`), "cpu" or "cuda".
     See :func:`scan` for the other arguments.
     """
     import time
 
     if metric not in METRICS:
         raise ValueError(f"unknown metric {metric!r}; expected one of {METRICS}")
+    device_requested = device
+    device, device_reason = _resolve_device(
+        device, bits=bits, c=c, topology=topology, metric=metric,
+        histogram=histogram, n_threads=n_threads, path=path, g2_bound_skip=g2_bound_skip,
+        strata=strata, sample_strata=sample_strata, presence=presence)
     if presence is not None:  # M7.3 complete-case counting (CPU only)
         from .complete_case import check_scan
         min_complete = check_scan(metric=metric, device=device, min_complete=min_complete)
@@ -263,6 +484,47 @@ def scan_bits(bits, c: int, col_valid, topology, *, metric: str = "g2", top_k: i
     top_k = int(top_k)
     if top_k < 0:
         raise ValueError("top_k must be >= 0")
+    res = _scan_bits_on(device, bits, c, col_valid, topology, metric=metric, top_k=top_k,
+                        min_score=min_score, histogram=histogram, n_threads=n_threads,
+                        path=path, g2_bound_skip=g2_bound_skip, strata=strata,
+                        sample_strata=sample_strata, strata_score=strata_score,
+                        presence=presence, min_complete=min_complete)
+    res.device_requested = device_requested
+    if res.device_reason is None:
+        res.device_reason = device_reason
+    return res
+
+
+def _resolve_device(device, *, bits, c, topology, metric, histogram, n_threads, path,
+                    g2_bound_skip, strata, sample_strata, presence, preferred=None,
+                    stacklevel=4):
+    """``select_device`` with the arguments of :func:`scan_bits`."""
+    if device not in DEVICES:
+        raise ValueError(f"unknown device {device!r}; expected one of {DEVICES}")
+    if device != "auto":
+        return device, "requested"
+    if not _cuda_is_usable():
+        return "cpu", "cuda unavailable"
+    topo = _as_topology(topology)
+    M = int(bits.M)
+    L = int(bits.n_cols) // max(int(c), 1)
+    n_counted = None
+    if sample_strata is not None:
+        n_counted = int(getattr(sample_strata, "n_counted", 1))
+    return select_device(
+        "auto", topology=topo, L=L, c=int(c), M=M, metric=metric,
+        histogram=bool(histogram) or bool(strata), n_threads=n_threads,
+        complete_case=presence is not None, path=path, g2_bound_skip=g2_bound_skip,
+        sample_strata_counted=n_counted,
+        local_null_span_edges=(len(strata.get("span_edges", ())) if strata else None),
+        preferred=preferred, stacklevel=stacklevel)
+
+
+def _scan_bits_on(device, bits, c: int, col_valid, topology, *, metric, top_k, min_score,
+                  histogram, n_threads, path, g2_bound_skip, strata, sample_strata,
+                  strata_score, presence, min_complete) -> ScanResult:
+    """:func:`scan_bits` on a resolved device."""
+    import time
     # ``truncated``: the engine keeps one hit more than asked; if it fills that slot, more
     # candidates qualified than were kept. The extra hit is the (top_k + 1)-th of the exact
     # top-K order, so dropping it leaves exactly the top_k hits (identical on both devices).
@@ -274,8 +536,6 @@ def scan_bits(bits, c: int, col_valid, topology, *, metric: str = "g2", top_k: i
                            min_score=min_score, histogram=histogram, n_threads=n_threads,
                            strata=strata, sample_strata=sample_strata,
                            strata_score=strata_score), top_k)
-    if device != "cpu":
-        raise ValueError(f"unknown device {device!r}")
     if path not in ("fast", "simple"):
         raise ValueError("path must be 'fast' or 'simple'")
     topo = _as_topology(topology)
@@ -398,7 +658,7 @@ METRIC_ALIASES = {"interaction_info": "coinfo", "walsh_parity": "parity"}
 
 
 def scan(ds, topology=None, *, metric: str | None = None, top_k: int = 100,
-         min_score: float | None = None, histogram: bool | None = None, device: str = "cpu",
+         min_score: float | None = None, histogram: bool | None = None, device: str = "auto",
          n_threads: int | None = None, path: str = "fast", profile=None, local_null=None,
          null: str | None = None, n_permutations: int = 5,
          null_permutations: int | None = None, null_seed=0, segment_length: int | None = None,
@@ -419,7 +679,18 @@ def scan(ds, topology=None, *, metric: str | None = None, top_k: int = 100,
         broken by ascending candidate rank
     histogram : also return the 582-bin histogram over all evaluated candidates
         (signed z = sign(delta) sqrt(g2) for g2, the score otherwise)
-    device : "cpu" or "cuda" (GPU; same hits and counters, see :mod:`hgsse.scan_cuda`)
+    device : "auto" (default), "cpu" or "cuda" (GPU; same hits and counters, see
+        :mod:`hgsse.scan_cuda`). ``"auto"`` uses the GPU when it is usable, the combination
+        is supported there (:func:`device_capabilities`) and it is expected to be faster
+        (the tuner's cached throughput, else the size rule
+        :data:`AUTO_GPU_MIN_CANDIDATES`; a tuned ``profile`` 's device is honoured), and
+        the CPU otherwise; CPU-only combinations fall back to the CPU with a
+        :class:`DeviceFallbackWarning` when the GPU would have been used. An explicit
+        ``"cuda"`` raises for CPU-only combinations. The device used and the reason are
+        in ``result.device`` / ``result.device_reason`` and the Parquet metadata. Hits and
+        counters are identical on both devices; the g2 histogram (and so ``lambda_gc``,
+        ``lambda_q95`` and the local null) agrees only to the documented tolerance (a
+        candidate within ~1e-4 of a bin edge can move one bin)
     n_threads : CPU threads (default: all); with ``device="cuda"`` the host threads that
         rescore GPU survivors
     path : "fast" (default) or "simple" (reference-style cross-check path); identical results
@@ -475,6 +746,9 @@ def scan(ds, topology=None, *, metric: str | None = None, top_k: int = 100,
     """
     # The local name ``strata`` is used below for the site-side stratified histogram.
     sample_labels, strata = strata, None
+    if device not in DEVICES:
+        raise ValueError(f"unknown device {device!r}; expected one of {DEVICES}")
+    device_requested = device
     prof = None
     if profile is not None:
         from .tuner import Profile
@@ -524,7 +798,9 @@ def scan(ds, topology=None, *, metric: str | None = None, top_k: int = 100,
         if sample_ss is not None and min_complete is not None:
             raise ValueError("with strata=, complete counts are compared with "
                              "min_stratum_size; min_complete is for unstratified scans")
-        min_complete = check_scan(metric=metric, device=device, min_complete=min_complete)
+        # (device="auto" resolves to the CPU for complete-case data, below)
+        min_complete = check_scan(metric=metric, device="cpu" if device == "auto" else device,
+                                  min_complete=min_complete)
         if null is not None:
             raise ValueError("null='block_permute' is not supported with complete-case data "
                              "(missing='complete_case')")
@@ -533,6 +809,14 @@ def scan(ds, topology=None, *, metric: str | None = None, top_k: int = 100,
         raise ValueError("min_complete needs a complete-case dataset "
                          "(Dataset.from_numpy(..., missing='complete_case'))")
     topo = _as_topology(topology)
+    # M7.9: resolve device="auto" here (scan_bits gets the resolved device); a tuned
+    # profile's device is honoured under "auto"
+    preferred = getattr(prof, "device", None) if prof is not None else None
+    device, device_reason = _resolve_device(
+        device, bits=ds.bits, c=ds.c, topology=topo, metric=metric,
+        histogram=bool(histogram), n_threads=n_threads, path=path, g2_bound_skip=True,
+        strata=strata, sample_strata=sample_ss, presence=presence, preferred=preferred,
+        stacklevel=4)
     if max_log10_p_bonf is not None:
         if min_score is not None:
             raise ValueError("pass either min_score or max_log10_p_bonf, not both")
@@ -550,6 +834,9 @@ def scan(ds, topology=None, *, metric: str | None = None, top_k: int = 100,
                     **({"presence": presence, "min_complete": min_complete}
                        if presence is not None else {}))
     res.dataset = ds
+    res.device_requested = device_requested
+    if res.device_reason in (None, "requested"):
+        res.device_reason = device_reason
     if strata:
         from .calibrate import LocalNull
         res.local_null = LocalNull(res.extra["strat_histogram"], strata["region_size"],
@@ -566,7 +853,7 @@ def scan(ds, topology=None, *, metric: str | None = None, top_k: int = 100,
     if annotate:
         from .hits import annotate as _annotate
         args = dict(metric=metric, top_k=int(top_k), min_score=min_score,
-                    histogram=bool(histogram), device=device, path=path,
+                    histogram=bool(histogram), device=device_requested, path=path,
                     profile=None if prof is None else prof.name,
                     **({"max_log10_p_bonf": float(max_log10_p_bonf)}
                        if max_log10_p_bonf is not None else {}),

@@ -13,8 +13,9 @@ HGSSE is a core module: a Python package with a C++/CUDA engine, meant to sit un
 downstream bioinformatics tools. It reads a numeric or character matrix and returns hits as
 NumPy arrays, Arrow tables or Parquet files. It does not read VCF or FASTA, and it does not
 interpret hits biologically. It groups LD echoes of a hit by locus distance
-(`Hits.clump`) and has sample hygiene helpers (`hgsse.samples`: duplicates, relatedness,
-identity clusters, alignment cleaning).
+(`Hits.clump`), checks binary hits of multi-symbol data against the original symbols
+(`hgsse.hits.verify`, with a pre-flight `Dataset.alphabet_report()`), and has sample hygiene
+helpers (`hgsse.samples`: duplicates, relatedness, identity clusters, alignment cleaning).
 
 - Statistics and their limits: [docs/STATISTICS.md](docs/STATISTICS.md)
 - API reference: [docs/API.md](docs/API.md)
@@ -79,7 +80,7 @@ X, plant = synth.plant_xor(X, loci=(120, 123, 127), eps=0.25, rng=np.random.defa
 
 ds = hgsse.Dataset.from_numpy(X, alphabet="binary", reduction="native", min_maf=0.05)
 topo = hgsse.Topology.window(k=3, W=10)      # every 3 sites with span (last - first) <= 10
-res = hgsse.scan(ds, topo, metric="g2", top_k=20, histogram=True)   # device="cuda" for GPU
+res = hgsse.scan(ds, topo, metric="g2", top_k=20, histogram=True)   # device="auto" (default)
 
 hits = res.hits
 print(res.n_evaluated, res.lambda_gc)          # 13170 candidates, lambda_gc ~ 1.0
@@ -201,6 +202,29 @@ the other metrics). It is the basis of `lambda_gc` and of the local empirical nu
 
 ### CPU, GPU and the identity guarantee
 
+`hgsse.scan`, `hgsse.scan.scan_bits` and `hgsse.auto_tune` take `device="auto"` (the
+default), `"cpu"` or `"cuda"`. `"auto"` uses the GPU when CUDA is usable, the requested
+combination runs there, and the GPU is expected to be faster: from the tuner's measured
+throughput for the mode when available, otherwise from the candidate count (the GPU has a
+fixed cost of about 15 ms per scan, so it pays from about 4·10⁶ candidates for top-K scans
+at k ≥ 3, 10⁷ at k = 2, 1.5·10⁶ with a histogram, fewer with sample strata;
+`hgsse.scan.AUTO_GPU_MIN_CANDIDATES`, measured in [bench/RESULTS.md](bench/RESULTS.md)). A
+tuned profile's device is honoured. CPU-only combinations (complete-case counting,
+`path="simple"`, a histogram with more than 64 counted sample strata, a local null with
+more than 31 span edges; `hgsse.scan.device_capabilities()` lists them) run on the CPU,
+with a one-line `hgsse.scan.DeviceFallbackWarning` when the GPU would otherwise have been
+used; an explicit `device="cuda"` still raises for them. The device used and the reason are
+in `res.device`, `res.device_reason` and the Parquet metadata (`device`,
+`device_requested`, `device_reason`). Without CUDA everything runs on the CPU, as before.
+**Hits are identical on both devices; g2 histograms, and therefore `lambda_gc`,
+`lambda_q95` and the local null, agree only to the tolerance below.** Pass `device="cpu"`
+when you need bit-identical histograms across machines.
+
+Working practice: new statistics are built and validated on the CPU first; a GPU port
+follows only when a regime needs it. The GPU pays off on large top-K scans (9.5–41× at
+k = 3–4 and 6–14× at k = 5 at 10⁹ candidates) and little on small-L data such as protein
+alignments, where `"auto"` picks the CPU.
+
 `device="cuda"` returns **exactly** the CPU result: the same ranks, loci, columns and
 `n_evaluated`, and bit-identical double-precision scores, in the same order. The GPU counts
 exact integer tables and screens candidates with a certified float32 upper bound on G²
@@ -233,11 +257,27 @@ structure is not controlled.
 
 ### Auto-tuner
 
-`hgsse.auto_tune(ds, budget_minutes, device)` measures LD decay and device throughput,
-enumerates window, split and dilated configurations, and computes exact candidate counts
-and a power check (expected smallest cell, detectable effect at the Bonferroni threshold).
-It returns a `Portfolio` of named profiles that fit the time budget. Pass
-`hgsse.scan(ds, profile=portfolio["name"])` to use one.
+`hgsse.auto_tune(ds, budget_minutes, device="auto")` measures LD decay and device
+throughput, enumerates window, split and dilated configurations, and computes exact
+candidate counts and a power check (expected smallest cell, detectable effect at the
+Bonferroni threshold). It returns a `Portfolio` of named profiles that fit the time budget.
+With `device="auto"` each profile is calibrated on the device it will run on (the faster
+of the measured CPU and GPU rates for its size) and stores it in `Profile.device`. Pass
+`hgsse.scan(ds, profile=portfolio["name"])` to use one; the scan runs on the profile's
+device. The dataset summary includes the pre-flight alphabet report.
+
+### Binary reductions of multi-symbol data
+
+A binary reduction (`major_minor`, `R/Y`, `physicochemical`, ...) collapses each locus to
+two classes. When most loci carry three or more symbols, `Dataset.from_numpy` warns
+(`hgsse.dataset.AlphabetWarning`; `ds.alphabet_report()` has the per-locus numbers), because
+a binary hit can then be a mixture of minor symbols rather than an interaction.
+`hgsse.hits.verify(hits, seq, ds)` (or `hits.verify(seq, ds)`) rechecks hits from the
+original symbols: the k-way test of the dominant-pair sub-table (the commonest symbol of each
+class per site; `dp_*` columns) and an omnibus test over all active symbols with a
+parametric-bootstrap p-value (`omni_*`). With `reduction="onehot"`, channels that are exact
+complements of another channel of their locus (both symbols of a biallelic site) are
+dropped at ingestion, so each test and each hit appears once.
 
 ## Performance
 

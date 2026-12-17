@@ -35,7 +35,7 @@ Conventions used throughout:
 ```python
 Dataset.from_numpy(seq, alphabet="binary", reduction="native", min_maf=0.05,
                    missing="error", compact=True, *, classes=None, max_missing=None,
-                   auto_k=None) -> Dataset
+                   auto_k=None, dedup_complements=True) -> Dataset
 ```
 
 Builds a filtered, reduced and bit-packed sample × locus matrix.
@@ -51,6 +51,20 @@ Builds a filtered, reduced and bit-packed sample × locus matrix.
 | `compact` | `True`: drop loci with no valid channel and renumber; `False`: keep every input site, so locus = input column |
 | `classes` | for `physicochemical`: `{symbol: 0 or 1}` covering the alphabet, or an iterable of the class-1 symbols |
 | `auto_k` | interaction order used by the `"auto"` rule |
+| `dedup_complements` | exact-complement channel de-duplication (default on): of two valid channels of a locus with disjoint symbol sets whose counts sum to the samples present at the locus (bitwise complements, e.g. both one-hot channels of a biallelic site), the one with the higher frequency (tie: the later channel) is made invalid. Their tests are mirrors (same g2, opposite δ), so this removes duplicate tests and mirror hits. Only `col_valid` changes, so `n_evaluated + n_skipped_invalid == topology.count(L, c)` still holds. Generic over reductions; only multi-channel ones (onehot) can trigger it |
+
+**Pre-flight alphabet report.** A binary reduction (`major_minor`, `R/Y`, `S/W`, `M/K`,
+`physicochemical`) of an alphabet with more than two symbols issues an
+`hgsse.dataset.AlphabetWarning` when more than half of the polymorphic loci carry three or
+more symbols with frequency ≥ `min_maf` (binary hits may then be mixtures of minor
+symbols). `ds.alphabet_report(min_freq=None) -> AlphabetReport` gives the per-locus numbers:
+`n_symbols` (L,) symbols above `min_freq` (default `min_maf`) among the observed samples,
+`third_freq` (L,) frequency of the third commonest symbol, `class_share` (L, c, 2) share of
+class 0 / class 1 of each channel held by its commonest symbol, `multi_allelic` (L,); and
+`n_polymorphic`, `frac_multi_allelic`, `median_third_freq`, `median_class1_share`,
+`binary_reduction`, `warn`, `message`, `to_dict()`, `summary()`. `auto_tune` puts
+`to_dict()` in its dataset summary. Check binary hits with
+[`hgsse.hits.verify`](#verifying-hits-against-the-original-symbols-hgssehitsverify).
 
 `reduction="auto"` calls `hgsse.tuner.choose_reduction`:
 
@@ -76,11 +90,14 @@ Builds a filtered, reduced and bit-packed sample × locus matrix.
 | `missing_frac` | `float64 (L,)` |
 | `alphabet`, `reduction` (resolved), `missing`, `min_maf`, `compact`, `n_sites_input` | ingestion settings |
 | `bits` | the packed `hgsse._core.BitMatrix` |
+| `symbol_counts` | `int64 (L, |Σ|)`, per-locus counts of each real symbol over the observed samples (before imputation) |
+| `channel_map` | `uint8 (1 or L, c, S')`, the reduction as a 0/1 map: channel `ch` of locus `l` is 1 for code `s` iff `channel_map[l or 0, ch, s]` (codes `0..|Σ|−1` are the symbols; code `|Σ|`, if present, is missing under `symbol` / `complete_case`). `classes` of `physicochemical` are kept here |
+| `n_complement_dropped` | channels invalidated by `dedup_complements` |
 | `presence`, `n_present`, `complete_case` | `complete_case` only: packed `BitMatrix` with one column per locus (bit 1 = sample observed; `None` otherwise), `int64 (L,)` observed samples per locus (M otherwise), and a bool flag. `unpack_presence()` returns the dense `(M, L)` copy |
 | `words` | read-only `uint64 (n_cols, W64)` view of `bits` |
 | `n_valid_cols` | number of valid columns |
 
-**Methods:** `unpack()` returns a dense `(M, n_cols)` uint8 copy. `column(locus, channel=0)`
+**Methods:** `alphabet_report()` (above). `unpack()` returns a dense `(M, n_cols)` uint8 copy. `column(locus, channel=0)`
 returns the column index. `column_label(col)` returns `"<orig_pos>:<label>"`.
 
 `hgsse.dataset.Alphabet(name, symbols, case_insensitive=False, aliases={})` defines a
@@ -109,7 +126,8 @@ informative iff its complete count is at least `min_stratum_size`.
 - Every topology, `native` / binary reductions and `onehot` (no gap channel: missing
   samples are simply absent from the table), k = 2..6, both CPU paths, histograms,
   `local_null`, `max_log10_p_bonf`, `strata`, `twins`, `clump`, Parquet export.
-- CPU and metric g2 only. `device="cuda"` raises `NotImplementedError`;
+- CPU and metric g2 only. `device="auto"` (default) runs it on the CPU (reason
+  `"complete_case is CPU-only"`); an explicit `device="cuda"` raises `NotImplementedError`;
   `null="block_permute"` raises `ValueError` (permuting blocks would carry the presence
   pattern along unpredictably).
 - On a dataset without missing entries the results equal those of `missing="error"`.
@@ -180,7 +198,7 @@ Building a block with more than `max_rows` pattern rows raises `ValueError`.
 
 ```python
 hgsse.scan(ds, topology=None, *, metric=None, top_k=100, min_score=None, histogram=None,
-           device="cpu", n_threads=None, path="fast", profile=None, local_null=None,
+           device="auto", n_threads=None, path="fast", profile=None, local_null=None,
            null=None, n_permutations=5, null_permutations=None, null_seed=0,
            segment_length=None, annotate=True, exact_p=True, strata=None,
            min_stratum_size=None, strata_score="common", strata_tables=False,
@@ -194,10 +212,10 @@ Exhaustively scores every candidate of `topology` on dataset `ds`.
 | `metric` | `"g2"` (default), `"coinfo"` or `"parity"`; aliases `"interaction_info"` = coinfo and `"walsh_parity"` = parity. Scan scores: g2 = G² (two-sided); coinfo = \|co-information\| in bits; parity = \|Walsh coefficient\| |
 | `top_k` | number of hits kept: the `top_k` highest scores (only those `>= min_score` if given), ties broken by ascending rank, sorted by (score desc, rank asc). Deterministic for any thread count and device. `0` keeps none (useful with `histogram=True`) |
 | `histogram` | also count every evaluated candidate in a 582-bin histogram (signed z for g2, else the score; see `ScanResult.histogram`). Default `False`, or the profile's setting |
-| `device` | `"cpu"` or `"cuda"`; identical hits and counters (see below) |
+| `device` | `"auto"` (default), `"cpu"` or `"cuda"`; identical hits and counters on both devices, g2 histograms (and so `lambda_gc`, `lambda_q95`, the local null) only to the documented tolerance. See [Device selection](#device-selection-deviceauto) |
 | `n_threads` | CPU threads (default all); with `"cuda"`, host threads that rescore GPU survivors |
 | `path` | CPU only: `"fast"` (default) or `"simple"` (slow cross-check path); identical results |
-| `profile` | a tuner `Profile`, or its dict or JSON form; supplies `topology`, `metric` and `histogram` unless given. Warns if tuned for a different L or c |
+| `profile` | a tuner `Profile`, or its dict or JSON form; supplies `topology`, `metric` and `histogram` unless given, and under `device="auto"` the device it was calibrated for (`Profile.device`). Warns if tuned for a different L or c |
 | `local_null` | `True`, a `calibrate.StrataSpec` or a dict of its fields: compute the stratified histogram and per-hit local-null columns. g2 only; implies `histogram=True` |
 | `null` | `"block_permute"` (split topologies only) runs `calibrate.block_permute_null` with `n_permutations`, `null_seed` and `segment_length`; `null_permutations=R` is shorthand. Adds `efdr` columns |
 | `annotate` | `True` (default) returns `Hits`; `False` returns the raw `HitArrays` |
@@ -216,7 +234,8 @@ Exhaustively scores every candidate of `topology` on dataset `ds`.
   `min_score`, or `null="block_permute"` on a single-block topology; `strata` with
   a metric other than g2, labels of the wrong length or with missing values, more than
   1024 strata, or `min_stratum_size` / `strata_score` without `strata`.
-- For `complete_case` datasets: `NotImplementedError` with `device="cuda"`; `ValueError`
+- For `complete_case` datasets: `NotImplementedError` with an explicit `device="cuda"`
+  (`"auto"` runs on the CPU); `ValueError`
   for a metric other than g2, `null="block_permute"`, or `min_complete` together with
   `strata`. `min_complete` on any other dataset is a `ValueError`.
 - `OverflowError` for rank spaces ≥ 2⁶³.
@@ -243,6 +262,52 @@ than 64 counted strata runs on the CPU engine (`path` starts with `"cpu-fallback
 number of strata (per-stratum bounds and, with a histogram, a nested solve per candidate);
 see bench/RESULTS.md.
 
+### Device selection (`device="auto"`)
+
+`device="auto"` (the default of `scan`, `scan_bits`, `auto_tune` and `structure_report`)
+resolves to `"cpu"` or `"cuda"` with `hgsse.scan.select_device`:
+
+1. CUDA not usable (`hgsse.scan_cuda.cuda_usable()` false: built without CUDA or no
+   device) → CPU, reason `"cuda unavailable"`. Without CUDA everything behaves as before.
+2. A combination the GPU does not run (the capability table below) → CPU with that reason
+   (e.g. `"complete_case is CPU-only"`). If the GPU would otherwise have been chosen, one
+   line is issued as a `hgsse.scan.DeviceFallbackWarning` (silence with
+   `warnings.simplefilter("ignore", hgsse.scan.DeviceFallbackWarning)`).
+3. A tuned profile's device (`Profile.device`) → that device, reason
+   `"profile device (cuda)"`.
+4. Otherwise the GPU iff it is expected to be faster (`gpu_expected_faster`): from the
+   tuner's cached throughput when both devices have been measured for the mode
+   (unstratified; `hgsse.tuner.throughput`), with 15 ms of fixed GPU cost added; else the
+   size rule `hgsse.scan.AUTO_GPU_MIN_CANDIDATES` on `topology.count(L, c)`: ≥ 10⁷
+   candidates (top-K, k = 2), 4·10⁶ (top-K, k ≥ 3), 1.5·10⁶ (histogram or `local_null`),
+   1.5·10⁶·4/max(S, 4) (sample strata, top-K, S counted strata), 2·10⁵ (sample strata with
+   a histogram). Reasons `"large scan (...)"`, `"scan too small for GPU (...)"` or
+   `"cached throughput: ..."`. The rule and its measurements (RTX 4070 vs 24 threads; the
+   crossover is in the candidate count and nearly independent of M = 256–4096) are in
+   bench/RESULTS.md (`bench/bench_auto_device.py`).
+
+An explicit `"cpu"` / `"cuda"` is used as given (reason `"requested"`); an explicit
+`"cuda"` still raises for CPU-only combinations (no silent fallback).
+
+`hgsse.scan.device_capabilities()` returns the table (`{feature: {"cpu", "cuda", "note"}}`,
+values `True`, `False` or `"limited"`):
+
+| feature | CPU | CUDA | note |
+|---|---|---|---|
+| `metric=g2` / `coinfo` / `parity` | yes | yes | identical hits and counters (coinfo / parity histograms identical too) |
+| `histogram` | yes | yes | g2 bins approximate on the GPU (~10⁻⁴ of a bin edge) |
+| `local_null` | yes | limited | at most 31 span edges on the GPU (more: CPU) |
+| `sample_strata`, `strata_score` | yes | yes | top-K with any number of strata, both scores |
+| `sample_strata+histogram` | yes | limited | at most 64 counted strata on the GPU; `"auto"` runs larger ones on the CPU (explicit `"cuda"` falls back internally: `device == "cpu"`, warning, reason recorded) |
+| `complete_case` | yes | no | explicit `"cuda"` raises `NotImplementedError` |
+| `null=block_permute` | yes | no | the replicates always run on the CPU; the observed scan follows the device |
+| `path='simple'` | yes | no | CPU cross-check path (the GPU ignores `path`) |
+| `g2_bound_skip=False` | yes | no | `scan_bits` CPU option (ignored by the GPU) |
+
+The device used is `ScanResult.device`, the argument `ScanResult.device_requested` and the
+reason `ScanResult.device_reason`; all three are in `Hits.meta` and the Parquet metadata.
+Results under `"auto"` are those of the device it reports.
+
 ### `ScanResult`
 
 | field | meaning |
@@ -258,7 +323,8 @@ see bench/RESULTS.md.
 | `lambda_gc` | property: `median(g2)/0.4549` from the histogram, excluding unidentifiable tables; `None` without a g2 histogram; NaN if every table is unidentifiable |
 | `lambda_q95` | property: `Q95(g2)/3.841` from the histogram, same exclusions (the local null's default quantile; reads near 1 on calibrated nulls where sparse tables inflate the median) |
 | `lambda_gc_censored`, `lambda_q95_censored` | properties: the quantile lies in the overflow bin (\|z\| ≥ 65536), so the lambda is only a lower bound; `None` without a g2 histogram |
-| `metric`, `k`, `topology`, `device`, `path`, `n_threads` | settings used |
+| `metric`, `k`, `topology`, `path`, `n_threads` | settings used |
+| `device`, `device_requested`, `device_reason` | device the scan ran on (`"cpu"` / `"cuda"`), the `device=` argument, and why (see [Device selection](#device-selection-deviceauto)) |
 | `seconds` | engine wall time |
 | `wall_seconds` | including the Python call, without annotation |
 | `local_null` | `calibrate.LocalNull` or `None` |
@@ -288,7 +354,7 @@ stratified statistic (`strata=False` for unstratified twins). `rescore(fn, *, ds
 ### `hgsse.scan.scan_bits` and `hgsse.scan_cuda`
 
 `scan_bits(bits, c, col_valid, topology, *, metric="g2", top_k=100, min_score=None,
-histogram=False, device="cpu", n_threads=None, path="fast", g2_bound_skip=True, strata=None,
+histogram=False, device="auto", n_threads=None, path="fast", g2_bound_skip=True, strata=None,
 sample_strata=None, strata_score="common", presence=None, min_complete=None)`
 scans a packed `BitMatrix` directly and returns raw `HitArrays`. `strata` is the dict
 returned by `StrataSpec.resolve(ds)` (site-side local null); `sample_strata` is a built
@@ -350,7 +416,7 @@ attributes (`hits.g2`) and items (`hits["g2"]`). `hits.column_names` lists them 
 - `format` (`"hgsse.hits/1"`), `metric`, `k`, `n_hits`, `n_evaluated`,
   `n_skipped_invalid`, `n_candidates`;
 - `topology` (builder, parameters, block sizes, gaps, pattern rows);
-- `device`, `path`, `n_threads`, `seconds`;
+- `device` (used), `device_requested`, `device_reason`, `path`, `n_threads`, `seconds`;
 - `lambda_gc`, `lambda_gc_censored`, `lambda_q95`, `lambda_q95_censored` and `histogram`
   (582 counts, or null);
 - `n_unidentifiable`, `n_testable`, `truncated`;
@@ -358,7 +424,8 @@ attributes (`hits.g2`) and items (`hits["g2"]`). `hits.column_names` lists them 
 - `versions`, `multiple_testing`, `scan_args`;
 - `local_null` and `permutation_null` when used;
 - `twins` (the `TwinResult.to_dict()` summary) after `twins()`;
-- `complete_case` (`min_complete`, `n_present` quantiles, ...) for `complete_case` datasets.
+- `complete_case` (`min_complete`, `n_present` quantiles, ...) for `complete_case` datasets;
+- `verify` (summary) after `verify()`.
 
 **Export:**
 
@@ -371,6 +438,44 @@ attributes (`hits.g2`) and items (`hits["g2"]`). `hits.column_names` lists them 
 `hits.twins(ds, n_twins=8, **kw)` is the same as `ScanResult.twins`, with `blocks` taken
 from the topology in `meta` and the scan's sample strata inherited.
 `hits.rescore(ds, fn, **kw)` adds rescored columns (two-stage hook, `hgsse.rescore`).
+`hits.verify(seq, ds, **kw)` is `hgsse.hits.verify(hits, seq, ds, **kw)` (below).
+
+### Verifying hits against the original symbols (`hgsse.hits.verify`)
+
+```python
+hgsse.hits.verify(hits, seq, ds, *, n_boot=200, seed=0, min_freq=None, alpha=0.05,
+                  max_omnibus_cells=50000, n_omnibus=None, add_columns=True) -> dict
+```
+
+`seq` is the array `ds` was built from (no symbol codes are stored). Each hit's columns are
+recomputed from `seq` with the dataset's alphabet, missing policy and `channel_map` and
+compared with the packed bits (`ValueError` on a mismatch, i.e. a wrong `seq`).
+
+- **Primary — dominant-pair sub-table.** At each site the channel splits the symbols into
+  class 0 and class 1; the commonest symbol of each class is kept (`dp_symbols`,
+  `"class0|class1"`), samples with any other symbol (or missing) at any of the k sites are
+  dropped, and the k-way term of the remaining 2^k table is tested: `dp_g2`, `dp_z`,
+  `dp_log10_p` (χ²₁), `dp_log10_p_exact` (exact conditional), `dp_table`, `dp_m` (samples
+  kept), `dp_frac_kept` (of M), `dp_confirmed` (`dp_log10_p_exact ≤ log10(alpha / n_hits)`).
+  A collapse artefact (a mixture of minor symbols) has a null sub-table; an allele-specific
+  interaction of the dominant symbols keeps it. The sub-table shares samples with the hit's
+  table, so this is a specificity check, not an independent replication.
+- **Secondary — omnibus.** The table of each site's active symbols (frequency ≥ `min_freq`,
+  default `ds.min_maf`; the dominant pair always) plus an "other" class: G² of the
+  no-k-way-interaction log-linear model (every (k−1)-way margin fixed, IPF fit; `omni_g2`)
+  with a **parametric-bootstrap** p-value from `n_boot` tables drawn from the fitted model
+  (`omni_log10_p_boot`, floor `log10(1/(n_boot+1))`), `omni_cells`, `omni_m`. No χ² p-value
+  with nominal df is reported. NaN above `max_omnibus_cells` cells or beyond the first
+  `n_omnibus` hits.
+- `verify_table`: the binary table recomputed from `seq` (complete-case data: over the
+  complete samples); equals `hits.table` for unstratified hits.
+
+Missing entries are excluded from both tables (under `missing="symbol"` missing is a
+symbol). Sample strata are ignored (pooled tables). With `add_columns` the columns are
+added to `hits` (exported to Arrow / Parquet) and a summary to `meta["verify"]`; the
+columns are also returned as a dict (with `"summary"`).
+`hgsse.hits.loglinear_no_kway_g2(table, *, n_boot=200, seed=0) -> (G², p_boot)` is the
+omnibus test on any k-dimensional table.
 
 ### Clumping LD echoes (`Hits.clump`, `hgsse.hits.clump`)
 
@@ -510,7 +615,7 @@ strata; redundancy and clades in alignments → `identity_clusters` as a filter
 ## Auto-tuner (`hgsse.tuner`)
 
 ```python
-hgsse.auto_tune(ds, budget_minutes=15.0, device="cpu", ks=(2, 3, 4, 5, 6), *, metric="g2",
+hgsse.auto_tune(ds, budget_minutes=15.0, device="auto", ks=(2, 3, 4, 5, 6), *, metric="g2",
                 alpha=0.05, min_cell=5.0, families=("window", "split", "dilated"),
                 max_lag=None, n_threads=None, benchmark=True, seed=0,
                 gpu_budget_minutes=None, histogram=True, require_power=True,
@@ -519,12 +624,20 @@ hgsse.auto_tune(ds, budget_minutes=15.0, device="cpu", ks=(2, 3, 4, 5, 6), *, me
 
 The tuner works in five steps:
 
-1. **Summarise the dataset.**
+1. **Summarise the dataset** (with the pre-flight alphabet report; its warning becomes a
+   note).
 2. **Measure LD decay** (`ld_decay`): mean r² by lag from sampled anchors, and the decay
    length, which is the first lag where the smoothed curve is within 2 standard errors of
    the 1/M background.
 3. **Measure throughput per k** on `device` (`throughput`, cached per process).
-   `benchmark=False` uses a nominal 2·10⁷·1024/M evaluations/s instead.
+   `benchmark=False` uses a nominal 2·10⁷·1024/M evaluations/s instead (10⁹·1024/M on the
+   GPU). With `device="auto"` (default) each profile is calibrated on the device it will
+   run on: the CPU rate is always measured, the GPU rate (CUDA usable, not complete-case)
+   for orders whose largest configuration is within a factor 4 of the size rule; the
+   profile takes the device with the smaller estimate (GPU: + 15 ms fixed cost; without a
+   benchmark: the size rule), stores it in `Profile.device` / `device_reason`, and
+   `est_seconds` is on that device. `hgsse.scan(ds, profile=p)` then runs on `p.device`.
+   Complete-case data: CPU only.
 4. **Enumerate a grid of configurations.** Windows use W from 2 to 2000. Splits use every
    block shape with total k, `inner_w` in {3, 5, 10, 15, 20, 30, 40}, `gap_min` = decay + 1
    and unbounded `gap_max`. Dilated topologies use `W_local` in {5, 10}, a few strides and
@@ -548,8 +661,10 @@ for k = 3, 4, 5 at M = 1024 and 2000. Narrow windows with few patterns per ancho
 slower than this estimate on the GPU.
 
 **`Portfolio`** fields: `dataset_summary`, `ld` (decay curve dict), `profiles`,
-`budget_seconds`, `device`, `metric`, `throughput` (per k), `n_considered`, `notes`,
-`tune_seconds`.
+`budget_seconds`, `device` (the requested one: `"auto"`, `"cpu"` or `"cuda"`), `metric`,
+`throughput` (per k, on the requested device; the CPU under `"auto"`),
+`throughput_by_device` (`{"cpu": {k: rate}, "cuda": {k: rate}}`, what was measured),
+`n_considered`, `notes`, `tune_seconds`.
 
 | method | effect |
 |---|---|
@@ -576,6 +691,7 @@ slower than this estimate on the GPU.
 | `underpowered`, `underpowered_p10` | power-check flags |
 | `est_seconds` | estimated scan time |
 | `alpha`, `L`, `c`, `M` | settings and dataset size it was tuned for |
+| `device`, `device_reason` | device the profile was calibrated for and why (None in older JSON: the auto rule applies) |
 
 `topology()` builds the `Topology`. `to_dict()`, `Profile.from_dict(d)` and
 `Profile.coerce(x)` convert to and from dicts and JSON.
@@ -698,7 +814,7 @@ k = 4 in about 1 s on 24 threads.
 | `shortfall` | `"keep"` (flag it), `"drop"` (complete targets only in the aggregate) or `"raise"` |
 | `alternative`, `n_permutations` | aggregate p-value direction and Monte Carlo randomisation replicates |
 | `selected` | `True` if the targets were selected by the statistic on this data. It is detected for hit lists, triggers a `TwinSelectionWarning` and sets the aggregate p-values to None. Pass `False` only for independently chosen targets |
-| `strata`, `min_stratum_size`, `strata_score` | sample strata (labels, `SampleStrata` or a helper result): targets and twins are scored with the stratified statistic, as a stratified scan annotates its hits. `g2` holds `g2_common` (`"common"`) or the χ²₁-equivalent of `g2_sum` (`"sum"`: the χ²₁ value with the same p-value), so the pooled λ stays on the χ²₁ scale; unidentifiable = no informative stratum; `coinfo` / `parity` stay pooled. `params["strata"]` records them. `ScanResult.twins()` and `Hits.twins()` pass the scan's strata automatically (`strata=False`: unstratified twins) |
+| `strata`, `min_stratum_size`, `strata_score` | sample strata (labels, `SampleStrata` or a helper result): targets and twins are scored with the stratified statistic, as a stratified scan annotates its hits. `g2` holds `g2_common` (`"common"`) or the χ²₁-equivalent of `g2_sum` (`"sum"`: the χ²₁ value with the same p-value), so the pooled λ stays on the χ²₁ scale; unidentifiable = no informative stratum; `coinfo` / `parity` stay pooled. `params["strata"]` records them. `ScanResult.twins()` and `Hits.twins()` pass the scan's strata automatically (`strata=False`: unstratified twins). On a `complete_case` dataset each stratum's table is its complete-case table (`hgsse.complete_case.annotate_strata`, as in the stratified scan); `min_complete` is then not accepted (per-stratum complete counts are compared with `min_stratum_size`) |
 
 **`TwinResult`** fields (arrays over the n targets):
 
@@ -735,7 +851,9 @@ structure_report(ds, topology=None, ks=(2, 3, 4), *, strata=None, twins=True,
                  n_candidates=20000, n_twin_targets=2000, n_twins=8, scan=True,
                  max_scan_candidates=5e7, bonferroni_top_k=10000, exact=False,
                  min_stratum_size=None, tol=1.15, twin_kwargs=None, seed=0,
-                 n_threads=None) -> StructureReport
+                 n_threads=None, device="auto", groups=None, relatedness=True,
+                 relatedness_samples=600, relatedness_markers=3000,
+                 expected_freq=None) -> StructureReport
 ```
 
 For each order k and each labeling (`"none"` plus every entry of `strata`: labels, a helper
@@ -751,12 +869,25 @@ the targets' own λ_q95. `topology`: None (default "unlinked" design: consecutiv
 least the LD decay length apart, ~2·10⁶ candidates per k), a dict `{k: Topology}` or a
 callable `k -> Topology`. Use a null design (sites beyond LD).
 
+**Relatedness** (`relatedness=True`, `hgsse.calibrate.relatedness_check`): with `groups`
+(family / pedigree / sibling-group labels, one per sample) the samples beyond one per group
+are counted and flagged at ≥ 1 %; without labels, pairwise identity-by-state
+(`hgsse.samples.relatedness`) on `relatedness_samples` random samples and
+`relatedness_markers` evenly spaced valid columns flags an excess of high-identity pairs
+(close relatives, duplicates) or low-identity pairs (complementary siblings, e.g. tetrad
+spores) beyond 6 robust SDs of the bulk (≥ 3 pairs and > 10× the normal expectation), and,
+with `expected_freq` (crosses: 0.5), an allele-frequency SD outside 0.7–1.5× the binomial
+one. Population structure widens the bulk but does not make such a tail. A flag adds
+`dedup` ("keep one sample per family") to the recommendation. `device` is passed to the
+design scans (GPU λ's agree with the CPU's to the histogram tolerance).
+
 `StructureReport` fields: `rows`, `twins` (lists of dicts), `design`, `recommendation`
 (text), `treatments` (subset of `none`, `dedup`, `strata`, `twins`), `findings` (the
-numbers behind it), `params`, `seconds`; `to_dict()` (JSON-friendly), `table()`,
+numbers behind it), `params`, `seconds`, `relatedness` (the check's dict); `to_dict()` (JSON-friendly), `table()`,
 `summary()`, `print()`. The recommendation is a stated heuristic: `none` if λ_q95 ≤ `tol`
 and the 5 % rate ≤ 7 % at every order; `dedup` for duplicate samples (≥ 1 % on 2,000
-columns) or the relatedness signature (λ_gc inflated at even, deflated at odd orders);
+columns), a relatedness flag (above), or the relatedness signature (λ_gc inflated at even,
+deflated at odd orders);
 `strata` naming the labeling with the fewest strata that brings λ_q95 ≤ `tol` at every
 order; `twins` when strata do not remove the inflation (or none were given) or the twins
 differ from the targets by more than 25 % (regional effects).

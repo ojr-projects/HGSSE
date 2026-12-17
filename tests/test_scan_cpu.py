@@ -68,7 +68,7 @@ def run_all(bits, c, col_valid, topo, metric, top_k, min_score, histogram):
         for nt in (1, MANY):
             out.append(scan_bits(bits, c, col_valid, topo, metric=metric, top_k=top_k,
                                  min_score=min_score, histogram=histogram, path=path,
-                                 n_threads=nt))
+                                 n_threads=nt, device="cpu"))
     return out
 
 
@@ -107,7 +107,8 @@ def check_case(X, c, col_valid, topo_ref, metric, top_k, min_score=None, histogr
     # The bound-skip optimisation (active without histogram) must not change anything.
     if histogram and metric == "g2":
         no_hist = [scan_bits(bits, c, col_valid, topo, metric=metric, top_k=top_k,
-                             min_score=min_score, histogram=False, path=p, n_threads=nt)
+                             min_score=min_score, histogram=False, path=p, n_threads=nt,
+                             device="cpu")
                    for p, nt in (("fast", MANY), ("fast", 1), ("simple", 1))]
         assert_identical(no_hist)
         np.testing.assert_array_equal(no_hist[0].hits.rank, res.hits.rank)
@@ -234,7 +235,7 @@ def test_scan_counts_without_histogram_and_result_fields():
     X = binary_data(100, 20, seed=5)
     ds = hgsse.Dataset.from_numpy(X, min_maf=0.0)
     topo = hgsse.Topology.window(3, 5)
-    res = hgsse.scan(ds, topo, top_k=5)
+    res = hgsse.scan(ds, topo, top_k=5, device="cpu")
     assert res.histogram is None
     assert res.n_evaluated == topo.count(ds.L, 1) == res.n_candidates
     assert res.hits.loci.shape == (5, 3) and res.hits.columns.shape == (5, 3)

@@ -28,7 +28,9 @@ p-value and the unidentifiable rule apply to that table unchanged
   selection on the k-way pattern). It removes the gap artefact, not phylogeny.
 * **Cost.** 2^k AND-popcounts per candidate against 2^(k-1) for the ordinary fast path
   (about 2x at c = 1; the presence half is shared across the channels of a one-hot locus);
-  CPU only (``device="cuda"`` raises NotImplementedError); metric g2 only.
+  CPU only: ``device="auto"`` (the default) runs it on the CPU (``device_reason``
+  "complete_case is CPU-only", with a ``DeviceFallbackWarning`` when the GPU would otherwise
+  have been used); an explicit ``device="cuda"`` raises NotImplementedError; metric g2 only.
 * **Not supported.** ``null="block_permute"`` (raises); a gap channel under ``onehot``
   (indel co-occurrence is out of scope here; use ``missing="symbol"``).
 """

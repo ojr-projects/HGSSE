@@ -196,3 +196,53 @@ Honest notes:
   intervals) brings survivors to 1e-3 and the rate to 5.9e7 (58x).
 - Survivors still rise with S (0.1-1.5 % for "common" and histogram at S=32), because the
   certified bounds are looser than the exact solve; that, not counting, limits S=32.
+
+## M7.9: `device="auto"` crossover (`bench/bench_auto_device.py`)
+
+RTX 4070 (WSL2) vs 24 CPU threads, window scans on random binary data, best of 3, warm GPU
+(the first CUDA call of a process costs about 0.27-0.29 s of context set-up on top). Ratio =
+CPU seconds / GPU seconds; > 1 means the GPU is faster. Selected rows:
+
+| mode | k | M | C (candidates) | CPU s | GPU s | ratio |
+|---|---|---|---|---|---|---|
+| top-K | 2 | 256 | 3.98e6 | 0.0133 | 0.0156 | 0.85 |
+| top-K | 2 | 1024 | 3.98e6 | 0.0159 | 0.0149 | 1.06 |
+| top-K | 2 | 4096 | 3.98e6 | 0.0153 | 0.0203 | 0.76 |
+| top-K | 2 | 4096 | 1.60e7 | 0.0503 | 0.0401 | 1.25 |
+| top-K | 3 | 256 | 2.17e6 | 0.0120 | 0.0166 | 0.72 |
+| top-K | 3 | 1024 | 2.17e6 | 0.0158 | 0.0174 | 0.91 |
+| top-K | 3 | 4096 | 2.17e6 | 0.0162 | 0.0198 | 0.81 |
+| top-K | 3 | 1024 | 8.69e6 | 0.0362 | 0.0172 | 2.10 |
+| top-K | 4 | 256 | 2.27e6 | 0.0197 | 0.0176 | 1.12 |
+| top-K | 4 | 4096 | 2.27e6 | 0.0250 | 0.0276 | 0.91 |
+| top-K | 4 | 4096 | 9.09e6 | 0.0802 | 0.0574 | 1.40 |
+| top-K | 5 | 1024 | 1.05e6 | 0.0199 | 0.0191 | 1.04 |
+| top-K | 5 | 4096 | 4.20e6 | 0.0947 | 0.0691 | 1.37 |
+| hist | 2 | 4096 | 9.8e5 | 0.0166 | 0.0161 | 1.03 |
+| hist | 3 | 256 | 4.26e5 | 0.0087 | 0.0149 | 0.58 |
+| hist | 3 | 4096 | 2.17e6 | 0.0322 | 0.0189 | 1.70 |
+| hist | 4 | 4096 | 4.5e5 | 0.0139 | 0.0192 | 0.73 |
+| hist | 5 | 4096 | 1.05e6 | 0.0408 | 0.0241 | 1.69 |
+| strata S=4 top-K | 3 | 2048 | 4.26e5 | 0.0240 | 0.0320 | 0.75 |
+| strata S=4 top-K | 3 | 2048 | 2.17e6 | 0.0611 | 0.0408 | 1.50 |
+| strata S=32 top-K | 3 | 2048 | 4.26e5 | 0.4175 | 0.1175 | 3.55 |
+| strata S=4 hist | 3 | 2048 | 4.26e5 | 0.0699 | 0.0289 | 2.42 |
+
+Findings, and the rule in `hgsse.scan.AUTO_GPU_MIN_CANDIDATES`:
+
+- The GPU has a fixed cost of about 15 ms per scan (upload, launch ramp-up, top-K threshold
+  settling); below that both devices take 5-30 ms, so a wrong choice near the crossover
+  costs milliseconds.
+- The crossover is set by the candidate count and is nearly independent of M over
+  M = 256-4096 (both engines scale with the words per column): top-K 2-5e6 candidates at
+  k >= 3, about 1e7 at k = 2 (3e7 at M = 4096, where the CPU's k = 2 path is fastest per
+  candidate); histogram about 1e6 at every k; with sample strata it falls with the number of
+  counted strata S (S = 4: about 1e6 top-K, < 2e5 histogram; S = 32: < 2e5 for both).
+  The plan's proposed rule on `count x M` is therefore a rule on `count` alone.
+- Rule: GPU iff `topology.count(L, c)` >= 1e7 (top-K, k = 2), 4e6 (top-K, k >= 3), 1.5e6
+  (histogram or `local_null`), 1.5e6 x 4 / max(S, 4) (sample strata, top-K), 2e5 (sample
+  strata, histogram). When the tuner has measured both devices for the mode
+  (`hgsse.tuner.throughput`, unstratified modes), the measured rates (plus the 15 ms) are
+  used instead.
+- Large scans: 2-7x at 1.6-3.6e7 candidates here, and the 9.5-41x (k = 3-4) and 6-14x
+  (k = 5) of the M2 table above at 1e9 candidates.

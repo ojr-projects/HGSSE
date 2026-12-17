@@ -425,7 +425,8 @@ def _check_scan(ds, X01, topo_native, topo_ref, labels, c, *, top_k=15, mss=10,
         for hist, nt in ((True, 1), (False, 3)):
             r = hgsse.scan(ds, topo_native, top_k=top_k, histogram=hist, strata=labels,
                            min_stratum_size=mss, strata_score=score, path=path,
-                           n_threads=nt, annotate=False, min_score=min_score)
+                           n_threads=nt, annotate=False, min_score=min_score,
+                           device="cpu")   # exact oracle histogram, CPU paths
             assert r.n_evaluated == ref.n_evaluated
             assert r.n_skipped_invalid == ref.n_skipped_invalid
             assert r.extra["n_unidentifiable"] == ref.extra["n_unidentifiable"]
@@ -482,10 +483,10 @@ def test_single_stratum_scan_bit_identical(k, W):
     for path in ("fast", "simple"):
         for hist in (False, True):
             r0 = hgsse.scan(ds, topo, top_k=25, histogram=hist, path=path, annotate=False,
-                            local_null=dict(region_size=10) if hist else None)
+                            local_null=dict(region_size=10) if hist else None, device="cpu")
             r1 = hgsse.scan(ds, topo, top_k=25, histogram=hist, path=path, annotate=False,
                             local_null=dict(region_size=10) if hist else None,
-                            strata=np.full(300, 7), min_stratum_size=0)
+                            strata=np.full(300, 7), min_stratum_size=0, device="cpu")
             np.testing.assert_array_equal(r0.hits.rank, r1.hits.rank)
             np.testing.assert_array_equal(r0.hits.score, r1.hits.score)
             assert r0.n_evaluated == r1.n_evaluated
@@ -502,13 +503,14 @@ def test_label_and_sample_order_invariance():
     labels = bg.extra["labels"]
     topo = Topology.window(3, 5)
     ds = hgsse.Dataset.from_numpy(X)
-    r0 = hgsse.scan(ds, topo, top_k=30, histogram=True, strata=labels, min_stratum_size=5)
+    r0 = hgsse.scan(ds, topo, top_k=30, histogram=True, strata=labels, min_stratum_size=5,
+                    device="cpu")
     rng = np.random.default_rng(0)
     perm = rng.permutation(260)
     relabel = np.array(["z", "x", "y"])[labels]      # different codes and order of strata
     ds2 = hgsse.Dataset.from_numpy(X[perm])
     r1 = hgsse.scan(ds2, topo, top_k=30, histogram=True, strata=relabel[perm],
-                    min_stratum_size=5)
+                    min_stratum_size=5, device="cpu")
     np.testing.assert_array_equal(r0.hits.rank, r1.hits.rank)
     np.testing.assert_allclose(r0.hits.score, r1.hits.score, rtol=1e-12, atol=1e-12)
     np.testing.assert_array_equal(r0.histogram, r1.histogram)
@@ -525,9 +527,11 @@ def test_bound_skipping_is_exact_and_effective():
     labels = bg.extra["labels"] * 4 + np.random.default_rng(1).integers(0, 4, 500)
     topo = Topology.window(3, 8)
     for score in ("common", "sum"):
-        a = hgsse.scan(ds, topo, top_k=20, strata=labels, strata_score=score, annotate=False)
+        # device="cpu": n_bound_skipped is the CPU engine's counter
+        a = hgsse.scan(ds, topo, top_k=20, strata=labels, strata_score=score, annotate=False,
+                       device="cpu")
         b = hgsse.scan(ds, topo, top_k=20, strata=labels, strata_score=score, annotate=False,
-                       histogram=True)
+                       histogram=True, device="cpu")
         np.testing.assert_array_equal(a.hits.rank, b.hits.rank)
         np.testing.assert_array_equal(a.hits.score, b.hits.score)
         assert a.extra["n_bound_skipped"] > a.n_evaluated // 3

@@ -259,6 +259,69 @@ def test_structure_report_clean_data_says_none_and_sample_mode(capsys):
     assert "No structure inflation" in capsys.readouterr().out
 
 
+def _sibling_data(n_fam=150, sibs=3, L=400, seed=0):
+    """Haplotype families: each child copies blocks of 20 loci from one of its two
+    parents' haplotypes (so siblings share about half their blocks), plus unrelated
+    founders. Returns (X, family labels)."""
+    rng = np.random.default_rng(seed)
+    f = rng.uniform(0.1, 0.5, L)
+    X, fam = [], []
+    for i in range(n_fam):
+        par = (rng.random((2, L)) < f).astype(np.uint8)
+        for _ in range(sibs):
+            pick = np.repeat(rng.integers(0, 2, L // 20 + 1), 20)[:L]
+            X.append(par[pick, np.arange(L)])
+            fam.append(i)
+    founders = (rng.random((200, L)) < f).astype(np.uint8)
+    X = np.concatenate([np.array(X), founders])
+    fam = np.concatenate([fam, n_fam + np.arange(200)])
+    return X, fam
+
+
+def test_structure_report_flags_relatedness_on_sibling_data():
+    """§16.14: relatedness is identified as a cause on data without duplicate rows, from
+    identity-by-state (no labels) and from family labels."""
+    X, fam = _sibling_data()
+    ds = hgsse.Dataset.from_numpy(X)
+    assert cal._dup_fraction(ds) == 0.0                  # no duplicate rows
+    rep = cal.structure_report(ds, ks=(2, 3), n_candidates=2000, twins=False, scan=False)
+    rel = rep.relatedness
+    assert rel["source"] == "ibs" and rel["flag"] and rel["high_flag"]
+    assert rel["n_pairs_high"] > 100 * max(rel["n_pairs_expected_each"], 0.01)
+    assert "dedup" in rep.treatments
+    assert "one sample per family" in rep.recommendation
+    assert any("high-identity pairs" in x for x in rep.findings)
+    # with labels
+    rep2 = cal.structure_report(ds, ks=(2,), n_candidates=1000, twins=False, scan=False,
+                                groups=fam)
+    assert rep2.relatedness["source"] == "groups" and rep2.relatedness["flag"]
+    assert rep2.relatedness["n_related"] == 150 * 2 and "dedup" in rep2.treatments
+    # one per family removes the flag
+    keep = hgsse.samples.one_per_group(fam)
+    ds1 = hgsse.Dataset.from_numpy(X[keep])
+    r1 = cal.relatedness_check(ds1)
+    assert not r1["flag"], r1["finding"]
+    assert not cal.relatedness_check(ds1, groups=fam[keep])["flag"]
+    with pytest.raises(ValueError):
+        cal.relatedness_check(ds, groups=fam[:-1])
+    json.dumps(rep.to_dict())
+
+
+def test_relatedness_check_quiet_on_unrelated_and_structured_data():
+    X, _ = S.binary_iid(800, 300, seed=12)
+    assert not cal.relatedness_check(hgsse.Dataset.from_numpy(X))["flag"]
+    X, _ = S.binary_mixture(800, 300, K=2, fst=0.1, seed=13)
+    assert not cal.relatedness_check(hgsse.Dataset.from_numpy(X))["flag"]
+    # a cross: tetrad-like frequency pinning is flagged through the dispersion check
+    rng = np.random.default_rng(3)
+    L = 300
+    # 100 tetrads of 4 spores, 2:2 segregation at every locus
+    Xc = np.concatenate([np.array([rng.permutation([0, 0, 1, 1]) for _ in range(L)]).T
+                         for _ in range(100)]).astype(np.uint8)
+    rc = cal.relatedness_check(hgsse.Dataset.from_numpy(Xc), expected_freq=0.5)
+    assert rc["dispersion_flag"] and rc["flag"]
+
+
 def test_structure_report_duplicates_and_explicit_topologies():
     X, _ = S.binary_iid(400, 120, seed=10)
     X = np.concatenate([X, X[:100]])            # 20 % duplicates

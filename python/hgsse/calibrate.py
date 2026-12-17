@@ -42,7 +42,7 @@ __all__ = [
     "remove_unidentifiable",
     "StrataSpec", "LocalNull", "PermutationNull", "block_permute_null",
     "default_segment_length", "twin_background", "TwinResult", "TwinSelectionWarning",
-    "structure_report", "StructureReport", "sample_candidates",
+    "structure_report", "StructureReport", "sample_candidates", "relatedness_check",
 ]
 
 #: Median of the χ²₁ distribution (``scipy.stats.chi2.ppf(0.5, 1)``), the "0.4549" of
@@ -703,7 +703,7 @@ def block_permute_null(ds, topology, *, metric: str = "g2", n_permutations: int 
             ss_kw = dict(sample_strata=rep, strata_score=strata_score)
         res = scan_bits(bits, c, ds.col_valid, topo, metric=metric, top_k=top_k,
                         min_score=min_score, histogram=histogram, n_threads=n_threads,
-                        path=path, **ss_kw)
+                        path=path, device="cpu", **ss_kw)   # replicates run on the CPU
         n_eval = res.n_evaluated
         tails.append(np.asarray(res.hits.score, dtype=np.float64).copy())
         complete.append(min_score is None and len(res.hits) >= res.n_evaluated)
@@ -1286,17 +1286,21 @@ def _twin_scorer(ds, strata, min_stratum_size, strata_score, metric, nt, min_com
         if min_stratum_size is not None or strata_score != "common":
             raise ValueError("min_stratum_size / strata_score need strata=...")
         return (lambda c: _annotate_cols(ds, c, nt, min_complete)), None
-    from .complete_case import is_complete_case
-    if is_complete_case(ds):
-        raise NotImplementedError("twin_background with strata on a complete_case dataset "
-                                  "is not implemented yet")
+    from .complete_case import DEFAULT_MIN_COMPLETE, annotate_strata, is_complete_case
+    cc = is_complete_case(ds)
+    if cc and min_complete is not None and int(min_complete) != DEFAULT_MIN_COMPLETE:
+        # as in scan: with strata the per-stratum complete counts are compared with
+        # min_stratum_size
+        raise ValueError("with strata=, complete counts are compared with min_stratum_size; "
+                         "min_complete is for unstratified twins")
     if strata_score not in ("common", "sum"):
         raise ValueError("strata_score must be 'common' or 'sum'")
     ss = _resolve_sample_strata(ds, strata, min_stratum_size, n_threads=nt or None)
 
     def score(c):
         c = np.ascontiguousarray(c, dtype=np.int64)
-        sa = ss.annotate(c, exact=False, n_threads=nt or None)
+        # complete-case data: per-stratum complete-case tables (as the stratified scan)
+        sa = annotate_strata(ss, ds, c, exact=False, n_threads=nt or None)
         out = {}
         if strata_score == "common":
             out["g2"] = np.asarray(sa["g2_common"], dtype=np.float64)
@@ -1310,11 +1314,14 @@ def _twin_scorer(ds, strata, min_stratum_size, strata_score, metric, nt, min_com
             out["z"] = np.sign(np.asarray(sa["z"], dtype=np.float64)) * z
         out["unidentifiable"] = (np.asarray(sa["n_informative"]) == 0).astype(np.uint8)
         if metric in ("coinfo", "parity"):
-            pooled = core().annotate_columns(ds.bits, c, False, nt)
+            pooled = _annotate_cols(ds, c, nt) if cc else core().annotate_columns(
+                ds.bits, c, False, nt)
             out["coinfo"], out["parity"] = pooled["coinfo"], pooled["parity"]
         return out
 
     info = dict(ss.describe(), score=strata_score)
+    if cc:
+        info["complete_case"] = True
     return score, info
 
 
@@ -1721,13 +1728,15 @@ class StructureReport:
     findings: list
     params: dict
     seconds: float = 0.0
+    relatedness: dict | None = None
 
     def to_dict(self) -> dict:
         return _clean_json(dict(format="hgsse.structure_report/1", rows=self.rows,
                                 twins=self.twins, design=self.design,
                                 recommendation=self.recommendation,
                                 treatments=self.treatments, findings=self.findings,
-                                params=self.params, seconds=self.seconds))
+                                params=self.params, seconds=self.seconds,
+                                relatedness=self.relatedness))
 
     def table(self) -> str:
         def f(x, nd=2):
@@ -1778,7 +1787,10 @@ def structure_report(ds, topology=None, ks=(2, 3, 4), *, strata=None, twins: boo
                      bonferroni_top_k: int = 10000, exact: bool = False,
                      min_stratum_size: int | None = None, tol: float = 1.15,
                      twin_kwargs: dict | None = None, seed=0,
-                     n_threads: int | None = None) -> StructureReport:
+                     n_threads: int | None = None, device: str = "auto",
+                     groups=None, relatedness: bool = True,
+                     relatedness_samples: int = 600, relatedness_markers: int = 3000,
+                     expected_freq: float | None = None) -> StructureReport:
     """Inflation by order k, without and with sample strata, next to the twins contrast.
 
     For each order in ``ks`` and each labeling (``"none"`` plus every entry of ``strata``:
@@ -1807,10 +1819,22 @@ def structure_report(ds, topology=None, ks=(2, 3, 4), *, strata=None, twins: boo
     callable ``k -> Topology``.  Use a design that is a null for your data (sites beyond LD,
     e.g. different chromosomes); window designs inside LD carry real haplotype terms.
 
+    **Relatedness** (``relatedness=True``; :func:`relatedness_check`): with ``groups``
+    (family / pedigree / sibling-group labels, one per sample) the related samples are
+    counted from the labels; without them pairwise identity-by-state
+    (:func:`hgsse.samples.relatedness`) on up to ``relatedness_samples`` random samples
+    and ``relatedness_markers`` evenly spaced valid columns flags an excess of
+    high-identity pairs (close relatives, duplicates) or of low-identity pairs
+    (complementary siblings, e.g. tetrad spores) beyond a normal fit to the bulk, and,
+    with ``expected_freq`` (crosses: 0.5), an allele-frequency dispersion away from the
+    binomial one. A flag adds ``dedup`` ("one per family") to the recommendation.
+    ``device`` is passed to the design scans (λ from the histogram: GPU histograms agree
+    with the CPU's to the documented tolerance).
+
     The ``recommendation`` (a heuristic, stated with its numbers in ``findings``) is one or
     more of ``none`` (λ_q95 within ``tol`` at every order and 5 % rate ≤ 7 %), ``dedup``
-    (duplicate samples, or the relatedness signature: λ_gc inflated at even orders and
-    deflated at odd orders), ``strata`` (a labeling brings λ_q95 within ``tol`` at every
+    (duplicate samples, related samples (labels or identity-by-state), or the relatedness
+    signature: λ_gc inflated at even orders and deflated at odd orders), ``strata`` (a labeling brings λ_q95 within ``tol`` at every
     order; the one with fewest strata is named) and ``twins`` (regional inflation, or
     inflation that no labeling removes: twins rescale the bulk; consider finer or PC
     strata, or a two-stage rescoring with covariates, :mod:`hgsse.rescore`).
@@ -1876,7 +1900,7 @@ def structure_report(ds, topology=None, ks=(2, 3, 4), *, strata=None, twins: boo
                 kw = {} if ss is None else dict(strata=ss.codes, min_stratum_size=mss)
                 r = _scan(ds, topo, top_k=int(bonferroni_top_k), histogram=True,
                           max_log10_p_bonf=math.log10(0.05), exact_p=False,
-                          n_threads=nt, **kw)
+                          n_threads=nt, device=device, **kw)
                 row.update(n_evaluated=int(r.n_evaluated), n_testable=int(r.n_testable),
                            testable_fraction=r.n_testable / r.n_evaluated
                            if r.n_evaluated else None,
@@ -1910,7 +1934,10 @@ def structure_report(ds, topology=None, ks=(2, 3, 4), *, strata=None, twins: boo
                     target_lambda_q95=float(np.quantile(tg, 0.95) / stats.chi2.ppf(0.95, 1))
                     if tg.size else None,
                     z_paired=tr.aggregate.get("z_paired")))
-    rec, treat, findings = _recommend(rows, twin_rows, ks, list(labelings), tol, ds)
+    rel = (relatedness_check(ds, groups=groups, n_samples=relatedness_samples,
+                             n_markers=relatedness_markers, expected_freq=expected_freq,
+                             seed=seed) if relatedness else None)
+    rec, treat, findings = _recommend(rows, twin_rows, ks, list(labelings), tol, ds, rel)
     params = dict(ks=list(ks), n_candidates=int(n_candidates),
                   n_twin_targets=int(n_twin_targets), n_twins=int(n_twins), scan=bool(scan),
                   max_scan_candidates=float(max_scan_candidates), exact=bool(exact),
@@ -1918,7 +1945,113 @@ def structure_report(ds, topology=None, ks=(2, 3, 4), *, strata=None, twins: boo
                   labelings={n: built[n].describe() for n in built})
     return StructureReport(rows=rows, twins=twin_rows, design=design, recommendation=rec,
                            treatments=treat, findings=findings, params=params,
-                           seconds=time.perf_counter() - t0)
+                           seconds=time.perf_counter() - t0, relatedness=rel)
+
+
+def relatedness_check(ds, *, groups=None, n_samples: int = 600, n_markers: int = 3000,
+                      expected_freq: float | None = None, high_sd: float = 6.0,
+                      excess: float = 10.0, min_pairs: int = 3,
+                      min_related_fraction: float = 0.01, seed=0) -> dict:
+    """Relatedness check for :func:`structure_report` (spec §16.14).
+
+    ``groups`` (one label per sample: family, pedigree or sibling group; samples sharing a
+    label are related): ``n_related`` = samples beyond one per group; flagged when at least
+    ``min_related_fraction`` of the samples.
+
+    Otherwise, identity-by-state on a random subsample of ``n_samples`` samples and
+    ``n_markers`` evenly spaced valid columns (:func:`hgsse.samples.relatedness`; missing
+    entries of complete-case data ignored). The bulk of pairwise IBS is fitted by a normal
+    (median, IQR / 1.349); pairs above ``median + high_sd`` robust SDs (close relatives,
+    duplicates) or below ``median - high_sd`` SDs (complementary siblings) are counted
+    against the normal expectation, and flagged when at least ``min_pairs`` and more than
+    ``excess`` times the expectation. With ``expected_freq`` (crosses: 0.5) the SD of
+    allele frequencies across markers against the binomial SD is reported and flagged
+    outside [0.7, 1.5] (tetrads pin frequencies at 0.5: ratio well below 1). Unrelated
+    samples from a structured population widen the bulk but do not create a separate tail.
+    Returns a JSON-friendly dict with ``flag`` and ``finding``.
+    """
+    from math import erf, sqrt
+
+    from .samples import relatedness as _rel
+    from .strata import unpack_columns
+
+    M = int(ds.M)
+    if groups is not None:
+        g = np.asarray(groups).reshape(-1)
+        if g.shape[0] != M:
+            raise ValueError(f"groups has {g.shape[0]} labels, the dataset has M = {M}")
+        _, inv, cnt = np.unique(g, return_inverse=True, return_counts=True)
+        n_groups = int(cnt.size)
+        n_related = M - n_groups
+        multi = int(np.sum(cnt >= 2))
+        frac = n_related / max(M, 1)
+        flag = frac >= min_related_fraction
+        finding = (f"group labels: {n_related} of {M} samples ({100 * frac:.1f} %) share a "
+                   f"family / group with another sample ({multi} groups of size >= 2, "
+                   f"largest {int(cnt.max())}): keep one sample per family "
+                   "(hgsse.samples.one_per_group); strata do not address relatedness"
+                   if flag else f"group labels: {n_related} related samples "
+                   f"({100 * frac:.1f} %), below {100 * min_related_fraction:g} %")
+        return dict(source="groups", n_samples=M, n_groups=n_groups, n_related=n_related,
+                    related_fraction=frac, n_multi_groups=multi, flag=bool(flag),
+                    finding=finding)
+    rng = np.random.default_rng(seed)
+    rows = np.sort(rng.choice(M, size=min(int(n_samples), M), replace=False))
+    valid = np.flatnonzero(np.asarray(ds.col_valid) != 0)
+    if valid.size == 0 or rows.size < 3:
+        return dict(source="ibs", flag=False, finding="relatedness: too few samples or "
+                    "valid columns to check")
+    sel = valid[np.unique(np.linspace(0, valid.size - 1, min(int(n_markers), valid.size))
+                          .round().astype(np.int64))]
+    X = unpack_columns(ds, sel)[rows].astype(np.int16)
+    if getattr(ds, "presence", None) is not None:
+        P = unpack_columns(ds.presence, sel // ds.c)[rows]
+        X = np.where(P != 0, X, -1)
+    r0 = _rel(X, expected_freq=expected_freq, seed=seed)
+    med = r0.quantiles[0.5]
+    rsd = max((r0.quantiles[0.75] - r0.quantiles[0.25]) / 1.349, 1e-6)
+    hi_t = min(med + high_sd * rsd, 0.999999)
+    lo_t = max(med - high_sd * rsd, 1e-6)
+    r = _rel(X, low=lo_t, high=hi_t, expected_freq=expected_freq, seed=seed)
+
+    def tail(x):
+        return 0.5 * (1 - erf(x / sqrt(2)))
+
+    e_hi = r.n_pairs * tail(high_sd)
+    e_lo = r.n_pairs * tail(high_sd)
+    hi_flag = r.n_pairs_high >= min_pairs and r.n_pairs_high > excess * max(e_hi, 0.1)
+    lo_flag = r.n_pairs_low >= min_pairs and r.n_pairs_low > excess * max(e_lo, 0.1)
+    ratio = r.freq_sd_ratio if expected_freq is not None else None
+    disp_flag = ratio is not None and not (0.7 <= ratio <= 1.5)
+    flag = bool(hi_flag or lo_flag or disp_flag)
+    parts = [f"identity-by-state on {rows.size} samples x {sel.size} columns: median "
+             f"{med:.3f}, robust SD {rsd:.4f}; {r.n_pairs_high} pairs above {hi_t:.3f} and "
+             f"{r.n_pairs_low} below {lo_t:.3f} (normal bulk expects {e_hi:.2g} each)"]
+    if ratio is not None:
+        parts.append(f"allele-frequency SD {r.freq_sd_observed:.4f} vs binomial "
+                     f"{r.freq_sd_binomial:.4f} (ratio {ratio:.2f})")
+    if flag:
+        why = []
+        if hi_flag:
+            why.append("an excess of high-identity pairs (close relatives or duplicates)")
+        if lo_flag:
+            why.append("an excess of low-identity pairs (complementary siblings, e.g. "
+                       "tetrad spores)")
+        if disp_flag:
+            why.append("allele-frequency dispersion away from binomial (family structure "
+                       "in a cross)")
+        parts.append("relatedness: " + " and ".join(why) + ": de-duplicate and keep one "
+                     "sample per family (hgsse.samples.relatedness(..., group='both') -> "
+                     "hgsse.samples.one_per_group); strata do not address relatedness")
+    else:
+        parts.append("no relatedness tail")
+    return dict(source="ibs", n_samples=int(rows.size), n_markers=int(sel.size),
+                ibs_median=float(med), ibs_robust_sd=float(rsd), high=float(hi_t),
+                low=float(lo_t), n_pairs=int(r.n_pairs),
+                n_pairs_high=int(r.n_pairs_high), n_pairs_low=int(r.n_pairs_low),
+                n_pairs_expected_each=float(e_hi), freq_sd_ratio=ratio,
+                high_flag=bool(hi_flag), low_flag=bool(lo_flag),
+                dispersion_flag=bool(disp_flag), flag=flag, finding="; ".join(parts))
 
 
 def _dup_fraction(ds, n_cols: int = 2000) -> float:
@@ -1937,7 +2070,7 @@ def _dup_fraction(ds, n_cols: int = 2000) -> float:
     return float(1.0 - first.size / max(X.shape[0], 1))
 
 
-def _recommend(rows, twin_rows, ks, names, tol, ds):
+def _recommend(rows, twin_rows, ks, names, tol, ds, rel=None):
     def lam(r):
         v = r.get("lambda_q95")
         return float("nan") if v is None else float(v)
@@ -1951,6 +2084,10 @@ def _recommend(rows, twin_rows, ks, names, tol, ds):
                         "evenly spaced columns: collapse duplicates first "
                         "(hgsse.samples.collapse_duplicates)")
         treat.append("dedup")
+    if rel is not None:
+        findings.append(rel["finding"])
+        if rel.get("flag") and "dedup" not in treat:
+            treat.append("dedup")
     base = {k: by[(k, "none")] for k in ks}
     infl = [k for k in ks if lam(base[k]) > tol or (base[k].get("rej_05") or 0) > 0.07]
     findings.append("without strata λ_q95 = " + ", ".join(
@@ -2020,5 +2157,6 @@ def _recommend(rows, twin_rows, ks, names, tol, ds):
                 + ", ".join(str(k) for k in regional) + ": regional effects, which local "
                 "rescaling (Hits.twins) addresses.")
     if "dedup" in treat:
-        txt = "De-duplicate / one sample per related group first. " + txt
+        txt = ("De-duplicate / keep one sample per family (related group) first "
+               "(hgsse.samples.one_per_group). " + txt)
     return txt, treat, findings

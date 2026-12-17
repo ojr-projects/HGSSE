@@ -27,8 +27,12 @@ TOL = 1e-12
 # Naive reference: one site at a time, Python lists, no vectorisation.
 # ---------------------------------------------------------------------------
 def naive(rows, symbols, reduction, *, min_maf=0.05, missing="error", compact=True,
-          classes=None, max_missing=0.1):
+          classes=None, max_missing=0.1, dedup_complements=True):
     """``rows`` is an (M, N) nested list of symbols, None = missing.
+
+    ``dedup_complements`` (M7.4): of two valid channels of a locus whose bits are exact
+    complements of each other, the one with the higher frequency (tie: the later) is
+    invalid (checked bit by bit here).
 
     Returns dict(dense, orig_pos, col_valid, col_freq, c, labels, major) or raises ValueError.
     """
@@ -73,6 +77,15 @@ def naive(rows, symbols, reduction, *, min_maf=0.05, missing="error", compact=Tr
     for j, chan_bits, dropped, major in per_locus:
         f = [sum(b) / M for b in chan_bits]
         v = [int((min_maf - TOL <= x <= 1 - min_maf + TOL) and not dropped) for x in f]
+        if dedup_complements:
+            for a in range(len(chan_bits)):
+                for b in range(a + 1, len(chan_bits)):
+                    if v[a] and v[b] and all(x + y == 1 for x, y in
+                                             zip(chan_bits[a], chan_bits[b])):
+                        if sum(chan_bits[b]) >= sum(chan_bits[a]):
+                            v[b] = 0
+                        else:
+                            v[a] = 0
         if compact and not any(v):
             continue
         orig_pos.append(j)
