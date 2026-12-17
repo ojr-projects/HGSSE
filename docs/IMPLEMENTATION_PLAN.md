@@ -1692,3 +1692,14 @@ asserted `params["widen"] == []` at k = 2; it now asserts the k = 2 short-sequen
 `widen_scope`, and that the 4,000-locus k = 2 targets are never widened.
 
 Tests: `scripts/test.sh` 1246 passed, 1 skipped (was 1227; +19 new).
+
+### 20.3 Owner decisions (2026-12-17)
+
+- **k = 2 twins on short sequences:** loosen the frequency tolerance as a last resort,
+  restricted to short-sequence targets (the tail measured in the M7.6c log). Gated on the
+  HIVdb twins re-run.
+- **Per-row multiplicities (§19.2):** not now. First try averaging the contrast over
+  several resamples at the endpoint (validation only, no core change); revisit if that
+  does not stabilise borderline hits at k ≥ 3.
+- **CPU `g2` solver tolerance for extreme tables:** left unchanged; the behaviour stays
+  documented as a known limit.
