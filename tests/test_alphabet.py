@@ -265,3 +265,80 @@ def test_dedup_is_generic_and_keeps_counts_invariant():
     for d in (ds, d2, d3):
         r = hgsse.scan(d, topo, top_k=5, device="cpu")
         assert r.n_evaluated + r.n_skipped_invalid == topo.count(d.L, d.c)
+
+
+# ---------------------------------------------------------------------------
+# M7.4b: duplicate-row line of the pre-flight report
+# ---------------------------------------------------------------------------
+def _with_copies(rng, M_unique, L, n_copies, p=0.3):
+    X = (rng.random((M_unique, L)) < p).astype(np.uint8)
+    if n_copies:
+        X = np.concatenate([X, X[rng.integers(0, M_unique, n_copies)]])
+    return X[rng.permutation(X.shape[0])]
+
+
+@pytest.mark.parametrize("n_copies,level", [(0, "ok"), (10, "ok"), (40, "warn"),
+                                            (150, "strong")])
+def test_duplicate_report_matches_collapse_duplicates(n_copies, level):
+    from hgsse.samples import collapse_duplicates
+    rng = np.random.default_rng(n_copies)
+    X = _with_copies(rng, 400, 300, n_copies)
+    ds = hgsse.Dataset.from_numpy(X, min_maf=0.05)
+    rep = ds.duplicate_report()
+    d = collapse_duplicates(X)
+    assert rep.n_unique == d.n_unique and rep.n_samples == X.shape[0]
+    assert rep.duplicate_fraction == pytest.approx(d.duplicate_fraction)
+    assert rep.max_copies == int(d.counts.max())
+    assert rep.n_rows_with_copies == int(np.sum(d.counts > 1))
+    assert rep.level == level and rep.warn == (level != "ok")
+    js = rep.to_dict()
+    assert js["level"] == level and js["n_columns"] == ds.n_cols
+    s = rep.summary()
+    if level == "warn":
+        assert "WARNING" in s and "STRONG" not in s and "collapse_duplicates" in s
+    elif level == "strong":
+        assert "STRONG WARNING" in s and "collapse_duplicates" in s
+    else:
+        assert "WARNING" not in s and js["message"] is None
+
+
+def test_duplicate_report_many_columns_and_complete_case():
+    rng = np.random.default_rng(1)
+    # > 64 * chunk columns: rows that differ only in the last column are distinct
+    X = _with_copies(rng, 50, 3000, 0)
+    X = np.concatenate([X, X[:5]])
+    X[-5:, -1] ^= 1
+    X[-1, -1] ^= 1                                           # one exact copy is left
+    ds = hgsse.Dataset.from_numpy(X, compact=False)
+    from hgsse.dataset import packed_row_hashes
+    h_small = packed_row_hashes(ds.bits, chunk_bytes=64)     # many chunks: same hashes
+    np.testing.assert_array_equal(h_small, packed_row_hashes(ds.bits))
+    assert ds.duplicate_report().n_unique == 54
+    # complete-case data: missing entries are part of the row
+    codes = rng.integers(0, 2, (120, 40))
+    codes = np.concatenate([codes, codes[:20]])
+    codes[-10:, 3] = -1                                      # 10 copies now differ (missing)
+    cc = hgsse.Dataset.from_numpy(codes, missing="complete_case", min_maf=0.0)
+    rep = cc.duplicate_report()
+    assert rep.n_unique == 130 and rep.n_samples == 140
+
+
+def test_duplicate_line_in_tuner_report():
+    from hgsse.tuner import auto_tune
+    rng = np.random.default_rng(2)
+    X = _with_copies(rng, 300, 200, 200)                      # 40 % copies
+    ds = hgsse.Dataset.from_numpy(X, min_maf=0.05)
+    pf = auto_tune(ds, budget_minutes=0.05, ks=(2, 3), benchmark=False, device="cpu")
+    dr = pf.dataset_summary["duplicate_report"]
+    assert dr["level"] == "strong" and dr["duplicate_fraction"] == pytest.approx(0.4)
+    assert any(n.startswith("duplicates (STRONG WARNING)") and "collapse_duplicates" in n
+               for n in pf.notes)
+    assert "collapse_duplicates" in pf.summary()
+    pf2 = auto_tune(ds, budget_minutes=0.05, ks=(2,), benchmark=False, device="cpu",
+                    duplicates=False)
+    assert "duplicate_report" not in pf2.dataset_summary
+    assert not any(n.startswith("duplicates") for n in pf2.notes)
+    clean = hgsse.Dataset.from_numpy(_with_copies(rng, 300, 200, 0), min_maf=0.05)
+    pf3 = auto_tune(clean, budget_minutes=0.05, ks=(2,), benchmark=False, device="cpu")
+    assert pf3.dataset_summary["duplicate_report"]["level"] == "ok"
+    assert not any(n.startswith("duplicates") for n in pf3.notes)

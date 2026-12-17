@@ -37,7 +37,8 @@ import numpy as np
 from ._native import core
 
 __all__ = ["Alphabet", "Dataset", "REDUCTIONS", "MISSING_POLICIES", "resolve_alphabet",
-           "AlphabetReport", "AlphabetWarning"]
+           "AlphabetReport", "AlphabetWarning", "DuplicateReport",
+           "DUPLICATE_WARN_FRACTION", "DUPLICATE_STRONG_FRACTION"]
 
 REDUCTIONS = (
     "native",
@@ -74,6 +75,12 @@ _BINARY_COLLAPSES = ("major_minor", "R/Y", "S/W", "M/K", "physicochemical")
 #: Alphabet warning: a binary collapse with more than this share of polymorphic loci
 #: carrying three or more symbols above ``min_maf``.
 ALPHABET_WARN_FRACTION = 0.5
+
+
+#: Duplicate-row line of the pre-flight report: warn above this share of extra copies ...
+DUPLICATE_WARN_FRACTION = 0.05
+#: ... and use stronger wording above this one.
+DUPLICATE_STRONG_FRACTION = 0.20
 
 
 class AlphabetWarning(UserWarning):
@@ -151,6 +158,114 @@ class AlphabetReport:
         if self.warn:
             lines.append("  WARNING: " + self.message)
         return "\n".join(lines)
+
+
+@dataclass
+class DuplicateReport:
+    """Duplicate-row line of the pre-flight report (:meth:`Dataset.duplicate_report`,
+    spec §16.17 M7.4b): samples whose packed rows are identical on every column of the
+    dataset (and, for complete-case data, with the same missing entries).
+
+    n_samples, n_unique : rows and distinct rows
+    duplicate_fraction : ``1 - n_unique / n_samples`` (the share of extra copies, as
+        :attr:`hgsse.samples.Duplicates.duplicate_fraction`)
+    max_copies : copies of the most repeated row; n_rows_with_copies : distinct rows
+        present more than once
+    level : ``"ok"``, ``"warn"`` (above :data:`DUPLICATE_WARN_FRACTION`, 5 %) or
+        ``"strong"`` (above :data:`DUPLICATE_STRONG_FRACTION`, 20 %)
+
+    Rows are compared through two independent 64-bit hashes of the packed words (exact up
+    to a 2^-128 collision chance). Loci removed by ``compact=True`` (no valid column) are
+    not compared, so rows differing only there count as duplicates: they are duplicates
+    for every test the scan can run.
+    """
+
+    n_samples: int
+    n_unique: int
+    duplicate_fraction: float
+    max_copies: int
+    n_rows_with_copies: int
+    n_columns: int
+    level: str
+    seconds: float = 0.0
+
+    @property
+    def warn(self) -> bool:
+        return self.level != "ok"
+
+    @property
+    def message(self) -> str:
+        base = (f"{100 * self.duplicate_fraction:.1f} % of the {self.n_samples} samples are "
+                f"extra copies of another row ({self.n_unique} distinct rows; the most "
+                f"repeated row occurs {self.max_copies} times)")
+        if self.level == "strong":
+            return (base + ": duplicate rows (PCR jackpots, repeated reads) inflate every "
+                    "order of the k-way test and dominate the hit list (SELEX raw reads: up "
+                    "to 16,611 three-way Bonferroni hits that mostly vanished after "
+                    "de-duplication). Collapse them before scanning: "
+                    "hgsse.samples.collapse_duplicates(seq).unique")
+        if self.level == "warn":
+            return (base + ": duplicates inflate the k-way tests; consider scanning the "
+                    "distinct rows (hgsse.samples.collapse_duplicates)")
+        return base
+
+    def to_dict(self) -> dict:
+        return dict(n_samples=int(self.n_samples), n_unique=int(self.n_unique),
+                    duplicate_fraction=float(self.duplicate_fraction),
+                    max_copies=int(self.max_copies),
+                    n_rows_with_copies=int(self.n_rows_with_copies),
+                    n_columns=int(self.n_columns), level=self.level, warn=self.warn,
+                    message=self.message if self.warn else None,
+                    seconds=float(self.seconds))
+
+    def summary(self) -> str:
+        line = (f"duplicate rows: {100 * self.duplicate_fraction:.1f} % "
+                f"({self.n_samples - self.n_unique} of {self.n_samples} samples are extra "
+                f"copies; {self.n_rows_with_copies} rows repeated, max {self.max_copies})")
+        if self.level == "strong":
+            return line + "\n  STRONG WARNING: " + self.message
+        if self.level == "warn":
+            return line + "\n  WARNING: " + self.message
+        return line
+
+
+def _splitmix64(z: np.ndarray) -> np.ndarray:
+    with np.errstate(over="ignore"):
+        z = z + np.uint64(0x9E3779B97F4A7C15)
+        z = (z ^ (z >> np.uint64(30))) * np.uint64(0xBF58476D1CE4E5B9)
+        z = (z ^ (z >> np.uint64(27))) * np.uint64(0x94D049BB133111EB)
+        return z ^ (z >> np.uint64(31))
+
+
+def packed_row_hashes(bits, presence=None, *, chunk_bytes: int = 1 << 25) -> np.ndarray:
+    """(M, 2) uint64: two independent hashes of every sample's row of a packed
+    ``_core.BitMatrix`` (and of its presence matrix, if given). One pass over the matrix
+    in column chunks of at most ``chunk_bytes`` unpacked bytes: O(M * n_cols)."""
+    M = int(bits.M)
+    h = np.empty((M, 2), dtype=np.uint64)
+    h[:, 0] = np.uint64(0x243F6A8885A308D3)
+    h[:, 1] = np.uint64(0x13198A2E03707344)
+    step = max(64, (int(chunk_bytes) // max(M, 1)) // 64 * 64)
+    for src in (bits, presence):
+        if src is None:
+            continue
+        words = np.asarray(src.words)                                # (n_cols, W64)
+        n = words.shape[0]
+        for a in range(0, n, step):
+            w = np.ascontiguousarray(words[a:a + step])
+            b = np.unpackbits(w.view(np.uint8), axis=1, bitorder="little")[:, :M]
+            rows = np.packbits(b.T, axis=1, bitorder="little")       # (M, ceil(nc / 8))
+            pad = (-rows.shape[1]) % 8
+            if pad:
+                rows = np.concatenate([rows, np.zeros((M, pad), np.uint8)], axis=1)
+            v = np.ascontiguousarray(rows).view(np.uint64)           # (M, nw)
+            for j in range(v.shape[1]):
+                x = v[:, j]
+                h[:, 0] = _splitmix64(h[:, 0] ^ x)
+                h[:, 1] = _splitmix64((h[:, 1] + x) ^ np.uint64(0xA4093822299F31D0))
+        # separate the two matrices
+        h[:, 0] = _splitmix64(h[:, 0] ^ np.uint64(n))
+    return h
 
 
 # ---------------------------------------------------------------------------
@@ -752,6 +867,34 @@ class Dataset:
             median_third_freq=float(np.median(third[poly])) if npoly else 0.0,
             median_class1_share=float(np.median(s1)) if s1.size else float("nan"),
             warn=bool(binary and frac > ALPHABET_WARN_FRACTION))
+
+    def duplicate_report(self) -> DuplicateReport:
+        """Pre-flight duplicate-row line (spec §16.17 M7.4b): the exact share of samples
+        that are extra copies of another row (all columns; complete-case data: with the
+        same missing entries), with a warning above 5 % naming
+        :func:`hgsse.samples.collapse_duplicates` and stronger wording above 20 %. One pass
+        over the packed matrix (O(M * n_cols), about a second for 10^9 bits); opt-in here
+        and in :func:`hgsse.tuner.auto_tune` (``duplicates=False`` skips it). See
+        :class:`DuplicateReport`. A sibling of :meth:`alphabet_report`: both are
+        pre-flight checks, but the alphabet report reads symbol counts while this one
+        reads the packed rows."""
+        import time
+
+        t0 = time.perf_counter()
+        M = int(self.M)
+        if M == 0:
+            return DuplicateReport(0, 0, 0.0, 0, 0, int(self.n_cols), "ok", 0.0)
+        h = packed_row_hashes(self.bits, self.presence)
+        _, counts = np.unique(h, axis=0, return_counts=True)
+        nu = int(counts.size)
+        frac = 1.0 - nu / M
+        level = ("strong" if frac > DUPLICATE_STRONG_FRACTION else
+                 "warn" if frac > DUPLICATE_WARN_FRACTION else "ok")
+        return DuplicateReport(n_samples=M, n_unique=nu, duplicate_fraction=float(frac),
+                               max_copies=int(counts.max()),
+                               n_rows_with_copies=int(np.sum(counts > 1)),
+                               n_columns=int(self.n_cols), level=level,
+                               seconds=time.perf_counter() - t0)
 
     def unpack(self) -> np.ndarray:
         """Dense (M, n_cols) uint8 0/1 copy of the packed matrix (for tests / oracles)."""

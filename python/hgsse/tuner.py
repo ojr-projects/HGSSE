@@ -651,7 +651,8 @@ def auto_tune(ds, budget_minutes: float = 15.0, device: str = "auto",
               max_lag: int | None = None, n_threads: int | None = None,
               benchmark: bool = True, seed=0, gpu_budget_minutes: float | None = None,
               histogram: bool = True, require_power: bool = True,
-              split_shapes: Sequence[Sequence[int]] | None = None) -> Portfolio:
+              split_shapes: Sequence[Sequence[int]] | None = None,
+              duplicates: bool = True) -> Portfolio:
     """Pre-flight auto-tuner (spec §7).
 
     1. Dataset summary (M, L, c, valid columns, MAF distribution of valid columns, missing).
@@ -682,6 +683,12 @@ def auto_tune(ds, budget_minutes: float = 15.0, device: str = "auto",
     different interactions; restrict the shapes when you want a specific one.
 
     ``gpu_budget_minutes`` is accepted as an alias of ``budget_minutes``.
+
+    Pre-flight lines in ``dataset_summary`` (and ``notes`` when they warn): the alphabet
+    report (:meth:`hgsse.Dataset.alphabet_report`) and, with ``duplicates`` (default), the
+    exact duplicate-row fraction (:meth:`hgsse.Dataset.duplicate_report`; one pass over the
+    packed matrix), which warns above 5 % and more strongly above 20 % and names
+    :func:`hgsse.samples.collapse_duplicates`.
     """
     from .hits import dataset_summary
     from .topology import Topology
@@ -712,6 +719,12 @@ def auto_tune(ds, budget_minutes: float = 15.0, device: str = "auto",
         summ["alphabet_report"] = arep.to_dict()
         if arep.warn:
             notes.append("alphabet: " + arep.message)
+    if duplicates and hasattr(ds, "duplicate_report"):
+        drep = ds.duplicate_report()          # M7.4b pre-flight duplicate-row line
+        summ["duplicate_report"] = drep.to_dict()
+        if drep.warn:
+            notes.append(("duplicates (STRONG WARNING): " if drep.level == "strong"
+                          else "duplicates: ") + drep.message)
 
     ld = ld_decay(ds, max_lag=max_lag, seed=seed)
     summ["linkage_decay_length"] = ld["decay_length"]

@@ -250,8 +250,11 @@ you also get the genomic-control inflation factor `lambda_gc` and `log10_p_gc`. 
 `log10_p_local`), and with `null="block_permute"` on split topologies a permutation-based
 empirical FDR. `hgsse.calibrate.twin_background` (or `res.twins()`) draws a matched local
 background of shifted, frequency-matched "twin" tuples for each target. It provides an
-aggregate test for pre-specified target sets and a pooled-twin λ for hits
-([example](examples/twins_aggregate.py)). Read [STATISTICS.md](docs/STATISTICS.md) before relying on any of these for
+aggregate test (primary statistic `z_rank`) for pre-specified target sets and a pooled-twin
+λ for hits ([example](examples/twins_aggregate.py)). Twins calibrate regional site effects;
+they are not a null for hits found inside LD and do not fix pooled ancestry (use sample
+strata, with hierarchical labels such as `{"region": ..., "population": ...}` when there
+are many small groups). Read [STATISTICS.md](docs/STATISTICS.md) before relying on any of these for
 real data. In particular, χ²₁ is anti-conservative when cells are sparse, and population
 structure is not controlled.
 

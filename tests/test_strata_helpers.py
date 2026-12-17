@@ -60,10 +60,12 @@ def test_labels_parent_remainder_kept_when_large():
     # z (20) is large enough: only y falls back, and A|* (10) is small -> global "*"
     assert dict(zip(st.names, st.sizes)) == {"A|x": 30, "A|z": 20, "*": 10}
     sub = np.array(["x"] * 30 + ["y"] * 10 + ["w"] * 15 + ["v"] * 5)
-    st = hst.strata_from_labels({"s": sup, "t": sub}, min_size=20)
+    with pytest.warns(hst.StrataWarning, match="holds 50 %"):   # M7.2b: a large remainder
+        st = hst.strata_from_labels({"s": sup, "t": sub}, min_size=20)
     # y, w and v are small; their parent remainder A|* (30) is large enough to be counted
     assert dict(zip(st.names, st.sizes)) == {"A|x": 30, "A|*": 30}
-    assert st.n_counted == 2 and not st.warnings
+    assert st.n_counted == 2 and len(st.warnings) == 1
+    assert st.warnings[0].startswith("merged remainder 'A|*'")
 
 
 def test_labels_errors():
@@ -331,3 +333,104 @@ def test_structure_report_duplicates_and_explicit_topologies():
     assert "dedup" in rep.treatments
     with pytest.raises(ValueError):
         cal.structure_report(ds, {2: hgsse.Topology.window(3, 4)}, ks=(2,), twins=False)
+
+
+# ---------------------------------------------------------------------------
+# M7.2b: small-stratum merging warnings (flat vs hierarchical labels)
+# ---------------------------------------------------------------------------
+_HIER_SIZES = [[150, 150] + [12] * 10 for _ in range(4)]   # 4 regions, 2 big + 10 small pops
+
+
+@pytest.fixture(scope="module")
+def hierarchy():
+    X, bg = S.binary_hierarchy(2000, _HIER_SIZES, fst_region=0.15, fst_pop=0.01,
+                               maf=(0.1, 0.5), seed=0)
+    ds = hgsse.Dataset.from_numpy(X, min_maf=0.05, compact=False)
+    region = np.array([f"R{x}" for x in bg.extra["region"]])
+    pop = np.array([f"P{x}" for x in bg.extra["population"]])
+    return ds, region, pop
+
+
+def test_binary_hierarchy_truth():
+    X, bg = S.binary_hierarchy(300, [[40, 10], [30]], fst_region=0.2, fst_pop=0.02, seed=1)
+    assert X.shape == (80, 300) and X.dtype == np.uint8
+    assert np.array_equal(np.bincount(bg.extra["population"]), [40, 10, 30])
+    assert np.array_equal(np.bincount(bg.extra["region"]), [50, 30])
+    assert bg.extra["region_freq"].shape == (2, 300) and bg.extra["pop_freq"].shape == (3, 300)
+
+
+def test_flat_labels_warn_hierarchical_do_not(hierarchy):
+    ds, region, pop = hierarchy
+    with pytest.warns(hst.StrataWarning) as rec:
+        flat = hst.strata_from_labels(pop)
+    msg = " ".join(str(w.message) for w in rec)
+    assert "29 % of the samples" in msg and "largest stratum" in msg
+    assert "'region'" in msg and "'population'" in msg        # the hierarchical form
+    rem = flat.report["remainders"]
+    assert len(rem) == 1 and rem[0]["name"] == "*" and rem[0]["n_cells"] == 40
+    assert rem[0]["top_level"] and any("hierarchical" in w for w in flat.warnings)
+    assert flat.cells.shape == (ds.M,) and flat.cells.max() == 47
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", hst.StrataWarning)
+        hier = hst.strata_from_labels({"region": region, "population": pop})
+        chk_h = hst.remainder_heterogeneity(hier, ds)
+    assert sorted(r["name"] for r in hier.report["remainders"]) == \
+        ["R0|*", "R1|*", "R2|*", "R3|*"]
+    assert not chk_h["flag"] and all(r["ratio"] < 0.25 for r in chk_h["remainders"])
+    # genotype check: the flat remainder pools regions
+    with pytest.warns(hst.StrataWarning, match="most heterogeneous"):
+        chk_f = hst.remainder_heterogeneity(flat, ds)
+    r = chk_f["remainders"][0]
+    print(f"\nflat remainder Fst {r['fst']:.3f} vs between strata "
+          f"{chk_f['fst_between']:.3f}; hierarchical remainders "
+          f"{[round(x['fst'], 3) for x in chk_h['remainders']]} vs "
+          f"{chk_h['fst_between']:.3f}")
+    assert chk_f["flag"] and r["ratio"] > 0.5
+    json.dumps(chk_f), json.dumps(flat.summary())
+
+
+def test_flat_labels_inflate_scan_hierarchical_do_not(hierarchy):
+    ds, region, pop = hierarchy
+    topo = hgsse.Topology.window(2, 10)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", hst.StrataWarning)
+        flat = hst.strata_from_labels(pop)
+    with pytest.warns(hst.StrataWarning, match="most heterogeneous"):
+        rf = hgsse.scan(ds, topo, top_k=10, histogram=True, strata=flat, device="cpu")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", hst.StrataWarning)
+        hier = hst.strata_from_labels({"region": region, "population": pop})
+        rh = hgsse.scan(ds, topo, top_k=10, histogram=True, strata=hier, device="cpu")
+    r0 = hgsse.scan(ds, topo, top_k=10, histogram=True, device="cpu")
+    print(f"\nlambda_q95: none {r0.lambda_q95:.2f}, flat labels {rf.lambda_q95:.2f}, "
+          f"hierarchical {rh.lambda_q95:.2f}")
+    assert r0.lambda_q95 > 3
+    assert rf.lambda_q95 > 1.4                 # the pooled global remainder
+    assert 0.9 < rh.lambda_q95 < 1.15
+
+
+def test_remainder_warnings_thresholds_and_structure_report(hierarchy):
+    # a small remainder of a single-column labelling of few cells: still loud (flat)
+    lab = np.array(["a"] * 100 + ["b"] * 100 + ["c"] * 5 + ["d"] * 5)
+    with pytest.warns(hst.StrataWarning, match="hierarchical"):
+        hst.strata_from_labels(lab, min_size=20)
+    # hierarchical labels with a large remainder: warned for its size, no flat advice
+    reg = np.array(["X"] * 60 + ["Y"] * 150)
+    sub = np.array([f"s{i % 6}" for i in range(60)] + ["big"] * 150)
+    with pytest.warns(hst.StrataWarning, match="holds 29 %") as rec:
+        st = hst.strata_from_labels({"r": reg, "s": sub}, min_size=20)
+    assert "X|*" in st.names and not any("hierarchical" in str(w.message) for w in rec)
+    # a single small cell merged alone is not a pooled remainder: no warning
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", hst.StrataWarning)
+        hst.strata_from_labels(np.array(["a"] * 100 + ["b"] * 100 + ["c"] * 5), min_size=20)
+        hst.strata_from_labels(lab, min_size=20, small="keep")
+    # structure_report reports the heterogeneous remainder as a finding
+    ds, region, pop = hierarchy
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", hst.StrataWarning)
+        flat = hst.strata_from_labels(pop)
+        rep = cal.structure_report(ds, ks=(2,), strata={"flat": flat}, n_candidates=2000,
+                                   twins=False, scan=False, relatedness=False)
+    assert rep.params["remainder_checks"]["flat"]["flag"]
+    assert any("most heterogeneous" in f for f in rep.findings)

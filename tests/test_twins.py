@@ -49,8 +49,11 @@ def _maf(ds):
 # ---------------------------------------------------------------------------
 def test_joint_geometry_matching_and_validity(ld_ds, ld_targets):
     ds, T = ld_ds, ld_targets
-    tr = twin_background(ds, T, n_twins=8, units="loci", max_shift=150, maf_tol=0.1)
+    # 300 targets x 3 loci cover 22 % of the loci: exclude_targets="auto" would not exclude
+    tr = twin_background(ds, T, n_twins=8, units="loci", max_shift=150, maf_tol=0.1,
+                         exclude_targets=True, selected=False, widen=None)
     assert isinstance(tr, TwinResult) and len(tr) == len(T)
+    assert tr.params["exclude_targets"] is True
     assert tr.n_found.mean() > 7.0
     maf = _maf(ds)
     all_target_loci = set(T.ravel().tolist())
@@ -82,15 +85,16 @@ def test_min_shift_exclusion_and_maf_modes(ld_ds, ld_targets):
     ds, T = ld_ds, ld_targets[:100]
     maf = _maf(ds)
     tr = twin_background(ds, T, units="loci", min_shift=30, max_shift=120, exclusion=25,
-                         exclude_targets=False)
+                         exclude_targets=False, widen=None)
     for i in range(len(T)):
         for j in range(tr.n_found[i]):
             loci = tr.twin_columns[i, j] // ds.c
             assert 30 <= abs(tr.twin_shift[i, j, 0]) <= 120
             assert np.abs(loci[:, None] - T[i][None, :]).min() >= 25
-    rel = twin_background(ds, T, units="loci", maf_match="rel", maf_tol=0.2)
+    rel = twin_background(ds, T, units="loci", maf_match="rel", maf_tol=0.2, widen=None)
     edges = np.array([0.2, 0.3, 0.4])
-    binm = twin_background(ds, T, units="loci", maf_match="bin", maf_edges=edges)
+    binm = twin_background(ds, T, units="loci", maf_match="bin", maf_edges=edges,
+                           widen=None)
     for i in range(len(T)):
         for j in range(rel.n_found[i]):
             c = rel.twin_columns[i, j]
@@ -115,7 +119,8 @@ def test_determinism_nesting_and_order_independence(ld_ds, ld_targets):
     assert not np.array_equal(a.twin_columns, c.twin_columns)
     # Twin sets are nested in n_twins (first n of a larger set).
     small = twin_background(ds, T, n_twins=3, units="loci", seed=5)
-    full = small.n_found == 3
+    # (a target widened at n_twins=8 but complete at 3 draws from a wider range there)
+    full = (small.n_found == 3) & (a.widen_level == 0)
     np.testing.assert_array_equal(small.twin_columns[full], a.twin_columns[full, :3])
     # A target's twins do not depend on its position in the list.
     perm = np.random.default_rng(0).permutation(len(T))
@@ -125,7 +130,8 @@ def test_determinism_nesting_and_order_independence(ld_ds, ld_targets):
 
 def test_shortfall_policies_and_widening(ld_ds, ld_targets):
     ds, T = ld_ds, ld_targets[:150]
-    kw = dict(units="loci", max_shift=50, maf_tol=0.1, n_permutations=0)
+    # widen=None: the k >= 3 default widens (M7.6b), this test needs the unwidened draw
+    kw = dict(units="loci", max_shift=50, maf_tol=0.1, n_permutations=0, widen=None)
     keep = twin_background(ds, T, **kw)
     assert keep.shortfall.any() and np.all(keep.shortfall == (keep.n_found < 8))
     assert np.all(keep.used <= (keep.n_found > 0))
@@ -134,7 +140,7 @@ def test_shortfall_policies_and_widening(ld_ds, ld_targets):
     assert not np.any(drop.used & drop.shortfall)
     with pytest.raises(ValueError, match="fewer than 8"):
         twin_background(ds, T, shortfall="raise", **kw)
-    wid = twin_background(ds, T, widen=[(2, 1), (4, 3)], **kw)
+    wid = twin_background(ds, T, **dict(kw, widen=[(2, 1), (4, 3)]))
     assert wid.shortfall.sum() < keep.shortfall.sum()
     assert set(np.unique(wid.widen_level)) >= {0, 1, 2}
     assert np.all(wid.widen_level[~keep.shortfall] == 0)
@@ -145,7 +151,8 @@ def test_shortfall_policies_and_widening(ld_ds, ld_targets):
     assert d["params"]["widen"] == [[2.0, 1.0], [4.0, 3.0]]
     assert sum(d["widen_level_counts"]) == len(T)
     # No eligible twin at all: kept, flagged, not used.
-    none = twin_background(ds, T[:5], units="loci", max_shift=3, n_permutations=0)
+    none = twin_background(ds, T[:5], units="loci", max_shift=3, n_permutations=0,
+                           widen=None)
     assert np.all(none.n_found == 0) and not none.used.any()
     assert np.isnan(none.twin_mean).all() and none.aggregate["n_sets"] == 0
 
@@ -186,9 +193,11 @@ def test_multiblock_joint_and_independent():
     a = rng.choice(np.arange(100, 1500, 10), 80, replace=False)
     gap = rng.integers(500, 1200, a.size)
     T = np.stack([a, a + 2, a + gap, a + gap + 3], axis=1)
-    joint = twin_background(ds, T, units="loci", blocks=(2, 2), maf_tol=0.15)
+    # 80 targets x 4 loci cover 10.7 % of the loci: "auto" would not exclude them
+    joint = twin_background(ds, T, units="loci", blocks=(2, 2), maf_tol=0.15,
+                            exclude_targets=True)
     ind = twin_background(ds, T, units="loci", blocks=(2, 2), block_shift="independent",
-                          maf_tol=0.15)
+                          maf_tol=0.15, exclude_targets=True)
     assert joint.n_found.mean() > 6 and ind.n_found.mean() > 6
     for tr in (joint, ind):
         for i in range(len(T)):

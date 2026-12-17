@@ -41,8 +41,8 @@ from scipy import optimize
 
 __all__ = [
     "Background", "PlantTruth", "DecoyTruth", "BenchmarkTruth", "DnaTruth",
-    "draw_freqs", "binary_iid", "binary_ld", "binary_mixture", "binary_gradient",
-    "dna_background",
+    "draw_freqs", "binary_iid", "binary_ld", "binary_mixture", "binary_hierarchy",
+    "binary_gradient", "dna_background",
     "dna_codes_to_chars", "plant_xor", "plant_loglinear", "insert_decoy", "make_benchmark",
     "DNA_ALPHABET",
 ]
@@ -204,6 +204,50 @@ def binary_mixture(M: int, L: int, K: int = 2, fst: float = 0.1, weights=None,
             X[idx], _ = _chain(idx.size, pf[k], r, rng)
     return X, Background("mixture", p, None,
                          {"labels": labels, "pop_freq": pf, "weights": w, "fst": fst})
+
+
+def binary_hierarchy(L: int, sizes, fst_region: float = 0.15, fst_pop: float = 0.01,
+                     maf=(0.05, 0.5), rho=0.0, seed=None):
+    """Two-level population hierarchy: regions drift from the ancestral frequencies
+    (Balding–Nichols, ``fst_region``), populations drift from their region's frequencies
+    (``fst_pop``); within each population sites follow :func:`binary_ld` with ``rho``.
+
+    ``sizes``: one list of population sizes per region, e.g. ``[[150, 150, 10, 10], ...]``.
+    Returns ``(X, Background)``; truth ``extra``: ``region`` (M,) and ``population`` (M,)
+    integer labels (populations numbered globally), ``region_freq`` (R, L), ``pop_freq``
+    (P, L).  The test bed for flat versus hierarchical stratum labels with many small
+    populations (``hgsse.strata.strata_from_labels``)."""
+    rng = _rng(seed)
+    p = draw_freqs(L, maf, rng)
+
+    def drift(base, F, n):
+        if F <= 0:
+            return np.tile(base, (n, 1))
+        a = base * (1 - F) / F
+        b = (1 - base) * (1 - F) / F
+        return np.clip(rng.beta(a[None, :], b[None, :], size=(n, base.size)), 0.01, 0.99)
+
+    rf = drift(p, fst_region, len(sizes))
+    r = np.broadcast_to(np.asarray(rho, dtype=float), (max(L - 1, 0),)).copy()
+    blocks, region, pop, pfs = [], [], [], []
+    pid = 0
+    for ri, reg in enumerate(sizes):
+        pf = drift(rf[ri], fst_pop, len(reg))
+        for j, n in enumerate(reg):
+            n = int(n)
+            if np.any(r != 0):
+                Xp, _ = _chain(n, pf[j], r, rng)
+            else:
+                Xp = (rng.random((n, L)) < pf[j][None, :]).astype(np.uint8)
+            blocks.append(Xp)
+            region.append(np.full(n, ri))
+            pop.append(np.full(n, pid))
+            pfs.append(pf[j])
+            pid += 1
+    X = np.concatenate(blocks).astype(np.uint8)
+    return X, Background("hierarchy", p, None,
+                         {"region": np.concatenate(region), "population": np.concatenate(pop),
+                          "region_freq": rf, "pop_freq": np.array(pfs)})
 
 
 def binary_gradient(M: int, L: int, fst: float = 0.2, maf=(0.05, 0.5), ancestry=None,

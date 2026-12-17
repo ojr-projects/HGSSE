@@ -43,11 +43,22 @@ __all__ = ["SampleStrata", "encode_labels", "MAX_STRATA", "DEFAULT_MIN_STRATUM_S
            # M6b helpers: deriving labels (see "Deriving strata" below)
            "LabelStrata", "strata_from_labels", "PCA", "principal_components",
            "strata_from_pcs", "strata_from_clades", "unpack_columns", "PCStrata",
-           "CladeStrata"]
+           "CladeStrata", "StrataWarning", "remainder_heterogeneity"]
 
 MAX_STRATA = 1024
 DEFAULT_MIN_STRATUM_SIZE = 20
 STRATA_SCORES = ("common", "sum")
+#: A merged remainder holding more than this share of the samples is reported (M7.2b).
+REMAINDER_WARN_FRACTION = 0.10
+#: Heterogeneity check: warn when a remainder's member cells differ by at least this share
+#: of the differentiation between the strata themselves (and by an Fst above the floor).
+REMAINDER_HETEROGENEITY_RATIO = 0.5
+REMAINDER_HETEROGENEITY_FLOOR = 0.005
+
+
+class StrataWarning(UserWarning):
+    """A stratum labelling pools different groups into a merged remainder of small cells
+    (:func:`strata_from_labels`, :func:`remainder_heterogeneity`)."""
 
 
 def encode_labels(labels, M: int | None = None) -> tuple[np.ndarray, np.ndarray]:
@@ -215,7 +226,10 @@ class LabelStrata:
         cells is named after its parent with ``"*"``, e.g. ``"EUR|*"``, or ``"*"``)
     keep : (M,) bool samples kept (all True unless ``small="drop"``)
     sizes : (n_strata,) int64 samples per code
-    report : dict, JSON-friendly summary (``summary()``)
+    report : dict, JSON-friendly summary (``summary()``); ``remainders`` lists every merged
+        remainder (name, size, share of samples, number of member cells)
+    cells : (M,) int64 index of each sample's finest label cell (the crossed labels before
+        merging; -1 for dropped samples), used by :func:`remainder_heterogeneity`
     """
 
     labels: np.ndarray
@@ -226,6 +240,7 @@ class LabelStrata:
     small: str
     report: dict = field(default_factory=dict)
     warnings: list = field(default_factory=list)
+    cells: np.ndarray | None = field(default=None, repr=False)
 
     @property
     def n_strata(self) -> int:
@@ -290,7 +305,7 @@ def _label_columns(labels):
 
 
 def strata_from_labels(labels, *, min_size: int | None = None, small: str = "merge",
-                       sep: str = "|") -> LabelStrata:
+                       sep: str = "|", _origin: str = "labels") -> LabelStrata:
     """Sample strata from one or several label columns (batch, plate, population, ...).
 
     ``labels``: a 1-D array (one label per sample, original sample order), or several
@@ -306,7 +321,15 @@ def strata_from_labels(labels, *, min_size: int | None = None, small: str = "mer
       a remainder that is still small falls back one level further, and at the top level
       into one global remainder ``"*"``.  With one column this is the single-remainder rule
       of :func:`hgsse.samples.strata_from_groups`.  A remainder is a pooled set, not a
-      group: structure between the merged cells stays inside it.
+      group: structure between the merged cells stays inside it.  **Use hierarchical
+      labels** (``{"region": ..., "population": ...}``, coarse to fine) when there are many
+      small groups: small populations then pool within their region (``"EUR|*"``), not into
+      one global remainder of every continent (HGDP: flat population labels gave tail
+      inflation 3.66, region strata 1.13).  A :class:`StrataWarning` is emitted when a
+      remainder holds more than 10 % of the samples or is the largest stratum, and when
+      single-column labels produce a global remainder of several cells; with genotypes,
+      :func:`remainder_heterogeneity` (run by ``scan`` and ``structure_report``) checks
+      whether a remainder pools differentiated groups.
     * ``small="drop"``: samples of small cells get label -1 and ``keep`` False; scan the
       kept rows with ``labels[keep]``.
     * ``small="keep"``: cells are left as they are and the engine skips the small ones
@@ -368,6 +391,14 @@ def strata_from_labels(labels, *, min_size: int | None = None, small: str = "mer
         names, inv = np.unique(assigned.astype(str), return_inverse=True)
         codes = inv.reshape(-1).astype(np.int64)
     sizes = np.bincount(codes[codes >= 0], minlength=names.size).astype(np.int64)
+    cells = np.where(keep, cell_inv.reshape(-1), -1).astype(np.int64)
+    remainders = []
+    if small == "merge":
+        remainders = _remainder_summary(names, sizes, codes, cells, M, sep)
+        for msg in _remainder_warnings(remainders, sizes, M, m, _origin):
+            warns.append(msg)
+            import warnings as _w
+            _w.warn(msg, StrataWarning, stacklevel=2)
     n_small_samples = int(small_cell.sum())
     if M and n_small_samples > 0.5 * M:
         warns.append(f"{n_small_samples} of {M} samples are in cells smaller than "
@@ -381,9 +412,153 @@ def strata_from_labels(labels, *, min_size: int | None = None, small: str = "mer
         warns.append(f"{names.size} strata exceed the engine's limit of {MAX_STRATA}")
     report = dict(method="labels", columns=colnames, n_cells=n_cells,
                   n_small_cells=int(np.sum(cell_sz < ms)),
-                  n_samples_small_cells=n_small_samples)
+                  n_samples_small_cells=n_small_samples, remainders=remainders)
     return LabelStrata(labels=codes, names=np.asarray(names, dtype=object), keep=keep,
-                       sizes=sizes, min_size=ms, small=small, report=report, warnings=warns)
+                       sizes=sizes, min_size=ms, small=small, report=report, warnings=warns,
+                       cells=cells)
+
+
+def _is_remainder(name: str, sep: str) -> bool:
+    return name == "*" or name.endswith(sep + "*")
+
+
+def _remainder_summary(names, sizes, codes, cells, M, sep) -> list:
+    out = []
+    for i, nm in enumerate(names.tolist()):
+        nm = str(nm)
+        if not _is_remainder(nm, sep):
+            continue
+        member = np.unique(cells[codes == i])
+        out.append(dict(name=nm, code=int(i), size=int(sizes[i]),
+                        fraction=float(sizes[i] / max(M, 1)), n_cells=int(member.size),
+                        top_level=nm == "*"))
+    return out
+
+
+def _remainder_warnings(remainders, sizes, M, n_columns, origin) -> list:
+    msgs = []
+    largest = int(sizes.max()) if sizes.size else 0
+    for r in remainders:
+        if r["n_cells"] < 2:
+            continue
+        why = []
+        if r["fraction"] > REMAINDER_WARN_FRACTION:
+            why.append(f"holds {100 * r['fraction']:.0f} % of the samples")
+        if r["size"] >= largest and sizes.size > 1:
+            why.append("is the largest stratum")
+        flat = r["top_level"] and n_columns == 1 and origin == "labels"
+        if not why and not flat:
+            continue
+        msg = (f"merged remainder {r['name']!r} pools {r['n_cells']} small cells "
+               f"({r['size']} samples)" + (" and " + " and ".join(why) if why else "")
+               + ": structure between the pooled cells stays inside this stratum and "
+               "inflates the stratified test")
+        if flat:
+            msg += (". Single-column labels pool every small group into one global "
+                    "remainder; pass hierarchical labels, coarse to fine, e.g. "
+                    "strata_from_labels({'region': region, 'population': population}), so "
+                    "small groups pool within their parent ('EUR|*')")
+        elif origin == "labels" and r["top_level"]:
+            msg += ("; small top-level groups pool across parents: consider small='drop' "
+                    "or a smaller min_size")
+        elif origin == "labels":
+            msg += ("; consider finer parent labels, small='drop', or a smaller min_size")
+        else:
+            msg += ("; consider fewer, larger groups (coarser bins / clusters), small='drop' "
+                    "or a smaller min_size")
+        msgs.append(msg)
+    return msgs
+
+
+def remainder_heterogeneity(strata, data, *, n_columns: int = 2000, warn: bool = True,
+                            stacklevel: int = 2) -> dict:
+    """Cheap genotype check of merged remainders (M7.2b): does a remainder pool groups that
+    differ as much as the strata themselves?
+
+    For each merged remainder of ``strata`` (a :class:`LabelStrata` from
+    :func:`strata_from_labels`, ``small="merge"``) the 1-site allele-frequency variance
+    between its member cells (the label cells merged into it) is turned into an
+    Fst-like differentiation (``Σ n_c (p_c − p̄)² / N`` minus its sampling expectation
+    ``(C − 1) p̄(1 − p̄) / N``, over ``p̄(1 − p̄)``, ratio of sums over up to ``n_columns``
+    evenly spaced valid columns) and compared with the same quantity between the counted
+    strata (``fst_between``: the differentiation the stratification removes). A strata
+    made of single label cells has no internal heterogeneity by construction, so a
+    remainder is flagged as the most heterogeneous stratum when its Fst is at least
+    ``REMAINDER_HETEROGENEITY_RATIO`` (0.5) of ``fst_between`` and above
+    ``REMAINDER_HETEROGENEITY_FLOOR`` (0.005); a :class:`StrataWarning` is emitted
+    (``warn``). ``data``: a :class:`hgsse.Dataset`, ``_core.BitMatrix`` or (M, L) array.
+    Returns a JSON-friendly dict (``remainders`` with ``fst`` and ``flag``, ``fst_between``,
+    ``flag``, ``message``); ``flag`` False and no remainders when there is nothing to check.
+    """
+    out = dict(fst_between=None, remainders=[], flag=False, message=None)
+    rem = (getattr(strata, "report", None) or {}).get("remainders") or []
+    cells = getattr(strata, "cells", None)
+    rem = [r for r in rem if r["n_cells"] >= 2]
+    if cells is None or not rem:
+        return out
+    labels = np.asarray(strata.labels)
+    if isinstance(data, np.ndarray):
+        valid = np.arange(data.shape[1])
+    else:
+        cv = getattr(data, "col_valid", None)
+        n_all = int(getattr(getattr(data, "bits", data), "n_cols"))
+        valid = np.flatnonzero(np.asarray(cv) != 0) if cv is not None else np.arange(n_all)
+    if valid.size == 0:
+        return out
+    sel = valid[np.unique(np.linspace(0, valid.size - 1, min(int(n_columns), valid.size))
+                          .round().astype(np.int64))]
+    X = unpack_columns(data, sel).astype(np.float64)                 # (M, n)
+    ok = labels >= 0
+
+    def fst(groups, mask):
+        g = groups[mask]
+        Xg = X[mask]
+        _, inv = np.unique(g, return_inverse=True)
+        inv = inv.reshape(-1)
+        C = int(inv.max()) + 1 if inv.size else 0
+        if C < 2:
+            return None
+        n_c = np.bincount(inv, minlength=C).astype(np.float64)
+        sums = np.zeros((C, Xg.shape[1]))
+        np.add.at(sums, inv, Xg)
+        N = n_c.sum()
+        pbar = sums.sum(axis=0) / N
+        p_c = sums / n_c[:, None]
+        between = (n_c[:, None] * (p_c - pbar[None, :]) ** 2).sum(axis=0) / N
+        het = pbar * (1 - pbar)
+        num = float(np.sum(between - (C - 1) / N * het))
+        den = float(np.sum(het))
+        return num / den if den > 0 else None
+
+    sizes = np.asarray(strata.sizes)
+    counted = ok.copy()
+    counted[ok] = sizes[labels[ok]] >= int(strata.min_size)
+    fb = fst(labels, counted)
+    out["fst_between"] = fb
+    rows = []
+    for r in rem:
+        f = fst(cells, labels == r["code"])
+        flag = (f is not None and fb is not None and fb > 0
+                and f >= REMAINDER_HETEROGENEITY_RATIO * fb
+                and f > REMAINDER_HETEROGENEITY_FLOOR)
+        rows.append(dict(name=r["name"], size=r["size"], n_cells=r["n_cells"], fst=f,
+                         ratio=(f / fb) if (f is not None and fb) else None, flag=bool(flag)))
+    out["remainders"] = rows
+    bad = [r for r in rows if r["flag"]]
+    if bad:
+        worst = max(bad, key=lambda r: r["fst"])
+        out["flag"] = True
+        out["message"] = (
+            f"merged remainder {worst['name']!r} is the most heterogeneous stratum: its "
+            f"{worst['n_cells']} member cells differ by Fst {worst['fst']:.3f}, "
+            f"{worst['ratio']:.2f} x the differentiation between the strata "
+            f"({fb:.3f}); the stratified test sees that structure inside it. Use "
+            "hierarchical labels (e.g. {'region': ..., 'population': ...}) so small "
+            "groups pool within their parent, or drop them (small='drop')")
+        if warn:
+            import warnings as _w
+            _w.warn(out["message"], StrataWarning, stacklevel=int(stacklevel))
+    return out
 
 
 # ---------------------------------------------------------------------------------------
@@ -668,13 +843,13 @@ def strata_from_pcs(data, n_pcs: int = 2, method: str = "bins", *, n_bins=2,
         for j in range(n_pcs):
             q = np.quantile(Z[:, j], np.linspace(0, 1, int(nb[j]) + 1)[1:-1])
             cols[f"PC{j + 1}"] = np.searchsorted(q, Z[:, j], side="right")
-        st = strata_from_labels(cols, min_size=min_size, small=small)
+        st = strata_from_labels(cols, min_size=min_size, small=small, _origin="pcs")
         extra = dict(n_bins=[int(x) for x in nb])
     else:
         if n_clusters is None or int(n_clusters) < 1:
             raise ValueError("method='kmeans' needs n_clusters >= 1")
         lab, inertia = _kmeans(Z, int(n_clusters), seed, n_init=kmeans_n_init)
-        st = strata_from_labels(lab, min_size=min_size, small=small)
+        st = strata_from_labels(lab, min_size=min_size, small=small, _origin="pcs")
         extra = dict(n_clusters=int(n_clusters), inertia=float(inertia))
     captured = []
     ok = st.labels >= 0
@@ -694,7 +869,7 @@ def strata_from_pcs(data, n_pcs: int = 2, method: str = "bins", *, n_bins=2,
                   pc_variance_captured=captured, pca=pca.to_dict())
     return PCStrata(labels=st.labels, names=st.names, keep=st.keep, sizes=st.sizes,
                     min_size=st.min_size, small=st.small, report=report,
-                    warnings=st.warnings, pca=pca)
+                    warnings=st.warnings, cells=st.cells, pca=pca)
 
 
 # ---------------------------------------------------------------------------------------
@@ -731,11 +906,11 @@ def strata_from_clades(seq=None, threshold: float | None = None, *,
     remove a median 74 % of the excess and leave λ_q95 1.7–88).
     """
     if labels is not None:
-        st = strata_from_labels(labels, min_size=min_size, small=small)
+        st = strata_from_labels(labels, min_size=min_size, small=small, _origin="clades")
         rep = dict(st.report, method="clades_supplied")
         return CladeStrata(labels=st.labels, names=st.names, keep=st.keep, sizes=st.sizes,
                            min_size=st.min_size, small=st.small, report=rep,
-                           warnings=st.warnings, clusters=None)
+                           warnings=st.warnings, cells=st.cells, clusters=None)
     from .samples import identity_clusters
 
     if seq is None:
@@ -766,10 +941,10 @@ def strata_from_clades(seq=None, threshold: float | None = None, *,
         _, cl, thr = best
     else:
         raise ValueError("pass threshold=, n_clades= or labels=")
-    st = strata_from_labels(cl.labels, min_size=ms, small=small)
+    st = strata_from_labels(cl.labels, min_size=ms, small=small, _origin="clades")
     rep = dict(st.report, method="clades_identity", threshold=thr,
                n_clusters=cl.n_clusters, n_large_clusters=int(np.sum(cl.sizes >= ms)),
                search=tried)
     return CladeStrata(labels=st.labels, names=st.names, keep=st.keep, sizes=st.sizes,
                        min_size=st.min_size, small=st.small, report=rep,
-                       warnings=st.warnings, clusters=cl)
+                       warnings=st.warnings, cells=st.cells, clusters=cl)

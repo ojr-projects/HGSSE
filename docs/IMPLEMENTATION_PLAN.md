@@ -1137,3 +1137,53 @@ them). GB1 and SELEX handled multiplicity by resampling rows. Weights touch ever
 kernel (popcount of AND words no longer suffices), so this is revisited only if gate 4 of
 §18.4 shows that resampling noise is a problem.
 
+
+### M7.6b/M7.4b/M7.2b progress log
+
+Python only (no C++/CUDA change); synthetic gates in `tests/test_twins_defaults.py`,
+`tests/test_alphabet.py` (duplicates) and `tests/test_strata_helpers.py` (remainders).
+
+- **M7.6b twins** (`calibrate.py`). (1) `z_rank` is the primary aggregate (`aggregate["z"]`,
+  `["p"]`, `["log10_p"]`, `["primary"] = "rank"`; summary leads with it); `z_perm`,
+  `z_paired` and every existing key stay. (2) Replacement pool drawn in rounds
+  (`_twin_pool_rounds`: pool doubles until `n_twins` identifiable twins or the eligible
+  shifts run out; old candidates keep their scores, only new ones are scored); twins are
+  the first identifiable eligible shifts in key order, so nestedness in `n_twins` is exact
+  at a given widening level. The repro (`validation/repro/repro_twin_pool_shortfall.py`) now
+  finds 8.00 twins per target (was ~1). `widen="auto"` default: `True` levels at k ≥ 3, none
+  at k = 2. (3) `exclude_targets="auto"`: exclude when targets cover < 10 % of the valid
+  loci (`params["target_locus_cover"]`). (4) `max_shift=None` → `max(200, 2 × span)` per
+  target, capped at L − 1 (also after widening). (5) Docs: STATISTICS (scope paragraph,
+  z_rank primary with the twins.md numbers), API, README, docstrings. (6) Default
+  `min_shift` falls back per target when fewer than `2 × n_twins` shifts of span + 1 fit the
+  sequence geometrically: `min(span + 1, max(1, (L − extent) // 4))`, then 1; per-target
+  `n_eligible`, `min_shift_used`, `min_shift_level`, `max_shift_used` (and hit columns
+  `twin_n_eligible` …); `TwinShortfallWarning` when the median target has < `2 × n_twins`
+  eligible shifts. The fallback ignores a small user `max_shift`, so long sequences keep
+  level 0. Gate: L = 100 / 200 / 300 with triples spanning ≥ 60 % of L find 7.75 / 7.96 /
+  7.99 twins on defaults (pre-M7.6b defaults: 0). (7) Plain-array targets with
+  `selected=None` keep their p-values but emit `TwinTargetsWarning`
+  (`params["targets_prespecified"] = "assumed"`); Hits keep the selection guard.
+  Calibration (100 LD nulls, M = 600, 200 random targets): `p_rank` KS p 0.19 / 0.86 / 0.08
+  at k = 2 / 3 / 4, 4 / 5 / 7 % rejections; old settings 0.02 / 0.39 / 0.26. Power on sparse
+  planted targets: z_rank 13.52 / 15.14 new vs 13.52 / 15.15 old.
+  Not done: the HIVdb gate on real data (re-run `validation/hivdb.py` twins section on
+  defaults) — no real data in this task.
+- **M7.4b duplicates** (`dataset.py`, `tuner.py`). `Dataset.duplicate_report()` — a
+  sibling of `alphabet_report` (that one reads symbol counts, this one packed rows) — gives
+  the exact duplicate-row fraction from two 64-bit hashes of the packed rows
+  (`packed_row_hashes`, O(M · n_cols), 0.7 s at 2,000 × 200,000), warning above 5 %,
+  strong wording above 20 %, naming `collapse_duplicates`. `auto_tune(duplicates=True)` puts
+  it in `dataset_summary["duplicate_report"]` and a note; `structure_report`'s duplicate
+  finding now uses the exact fraction instead of 2,000 evenly spaced columns.
+- **M7.2b remainders** (`strata.py`, `scan.py`, `calibrate.structure_report`, `synth.py`).
+  `StrataWarning` from `strata_from_labels` when a merged remainder of ≥ 2 cells holds
+  > 10 % of samples or is the largest stratum, and for a single-column global `"*"` (names
+  the `{"region", "population"}` form); `report["remainders"]`, `LabelStrata.cells`.
+  `remainder_heterogeneity(strata, data)`: sampling-corrected Fst between a remainder's
+  member cells vs between the counted strata; warns at ratio ≥ 0.5 (and Fst > 0.005); run
+  by `scan(..., strata=LabelStrata)` and `structure_report` (finding +
+  `params["remainder_checks"]`). `"merge"` stays the default. Gate (`synth.binary_hierarchy`,
+  4 regions × (2 × 150 + 10 × 12), Fst 0.15 / 0.01, k = 2): flat labels warn (remainder
+  29 %, Fst 0.117 vs 0.090 between strata), λ_q95 1.82; hierarchical labels silent
+  (remainder Fst 0.007–0.009 vs 0.123), λ_q95 1.00; unstratified 8.8.

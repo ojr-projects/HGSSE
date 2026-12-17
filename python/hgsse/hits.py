@@ -141,6 +141,7 @@ class Hits(HitArrays):
         and add the per-hit twin columns to this table (``twin_n``, ``twin_mean``,
         ``twin_median``, ``twin_sd``, ``twin_contrast``, ``twin_ratio``, ``twin_rank``,
         ``twin_emp_p``, ``twin_lambda``, ``twin_shortfall``, ``twin_widen_level``,
+        ``twin_n_eligible``, ``twin_min_shift``, ``twin_min_shift_level``, ``twin_max_shift``,
         ``twin_score`` / ``twin_g2`` / ``twin_z`` / ``twin_columns`` / ``twin_shift`` as
         per-twin lists, ``log10_p_twin_f``; and, from the pooled twins, ``lambda_twin``,
         ``log10_p_twin`` and ``log10_p_twin_bonf``) and the summary to ``meta["twins"]``.

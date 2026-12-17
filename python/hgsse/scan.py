@@ -788,6 +788,10 @@ def scan(ds, topology=None, *, metric: str | None = None, top_k: int = 100,
         from .strata import DEFAULT_MIN_STRATUM_SIZE, SampleStrata
         mss = DEFAULT_MIN_STRATUM_SIZE if min_stratum_size is None else int(min_stratum_size)
         _check_sample_strata(None, metric, device, strata_score)
+        from .strata import LabelStrata, remainder_heterogeneity
+        if isinstance(sample_labels, LabelStrata) and sample_labels.small == "merge":
+            # M7.2b: does a merged remainder pool differentiated groups? (StrataWarning)
+            remainder_heterogeneity(sample_labels, ds, stacklevel=3)
         sample_ss = SampleStrata.from_labels(sample_labels, ds.bits, min_stratum_size=mss,
                                              n_threads=n_threads)
     elif min_stratum_size is not None or strata_score != "common":

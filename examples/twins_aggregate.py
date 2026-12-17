@@ -33,17 +33,21 @@ for t in targets:
 ds = hgsse.Dataset.from_numpy(X, alphabet="binary", min_maf=0.05, compact=False)
 
 # 2. Individually, no target is significant (Bonferroni over the 3000 targets alone).
-tr = twin_background(ds, targets, n_twins=8, units="loci", seed=1)
+#    selected=False declares the targets pre-specified (chosen without looking at this data).
+tr = twin_background(ds, targets, n_twins=8, units="loci", seed=1, selected=False)
 n_sig = int(np.sum(log10_p_chi2_1(tr.target_g2) < np.log10(0.05 / len(targets))))
 print(f"targets passing Bonferroni individually: {n_sig} of {len(targets)}")
 
-# 3. Aggregate: each target against the mean of its own twins, summed over the set.
+# 3. Aggregate: each target ranked among its own twins (z_rank, the primary test), summed
+#    over the set. The targets cover 30 % of the loci, so exclude_targets="auto" lets twins
+#    sit on other targets' loci.
 print(tr.summary())
 for n in (1, 8):
-    a = twin_background(ds, targets, n_twins=n, units="loci", seed=1,
+    a = twin_background(ds, targets, n_twins=n, units="loci", seed=1, selected=False,
                         n_permutations=0).aggregate
-    print(f"n_twins={n}: aggregate z = {a['z_paired']:.2f} (p = {a['p_paired']:.1e})")
-assert tr.aggregate["p_paired"] < 1e-8
+    print(f"n_twins={n}: aggregate z_rank = {a['z']:.2f} (p = {a['p']:.1e}); "
+          f"secondary z_paired = {a['z_paired']:.2f}")
+assert tr.aggregate["p"] < 1e-8
 print("aggregate test detects the weak targets")
 
 # 4. Scan hits are selected by their score: their aggregate contrast is not a test (a

@@ -66,6 +66,20 @@ class 0 / class 1 of each channel held by its commonest symbol, `multi_allelic` 
 `to_dict()` in its dataset summary. Check binary hits with
 [`hgsse.hits.verify`](#verifying-hits-against-the-original-symbols-hgssehitsverify).
 
+**Pre-flight duplicate-row line.** `ds.duplicate_report() -> DuplicateReport` (a sibling
+of `alphabet_report`: that one reads symbol counts, this one the packed rows) gives the
+exact share of samples that are extra copies of another row, identical on every column
+(complete-case data: with the same missing entries): `n_samples`, `n_unique`,
+`duplicate_fraction` (`1 − n_unique / n_samples`, as
+`hgsse.samples.collapse_duplicates(...).duplicate_fraction`), `max_copies`,
+`n_rows_with_copies`, `level` (`"ok"`; `"warn"` above 5 %; `"strong"` above 20 %), `warn`,
+`message` (names `hgsse.samples.collapse_duplicates`), `to_dict()`, `summary()`. One pass
+over the packed matrix through two 64-bit row hashes (`hgsse.dataset.packed_row_hashes`):
+O(M · n_cols), about 0.7 s for 2,000 × 200,000. Loci removed by `compact=True` are not
+compared. `auto_tune` adds it to the dataset summary and its warning to the notes
+(`duplicates=False` skips it). Duplicate rows inflate every order (SELEX raw reads: up to
+16,611 three-way Bonferroni hits that mostly vanished after de-duplication).
+
 `reduction="auto"` calls `hgsse.tuner.choose_reduction`:
 
 1. 2-symbol alphabets → `native`.
@@ -97,7 +111,7 @@ class 0 / class 1 of each channel held by its commonest symbol, `multi_allelic` 
 | `words` | read-only `uint64 (n_cols, W64)` view of `bits` |
 | `n_valid_cols` | number of valid columns |
 
-**Methods:** `alphabet_report()` (above). `unpack()` returns a dense `(M, n_cols)` uint8 copy. `column(locus, channel=0)`
+**Methods:** `alphabet_report()`, `duplicate_report()` (above). `unpack()` returns a dense `(M, n_cols)` uint8 copy. `column(locus, channel=0)`
 returns the column index. `column_label(col)` returns `"<orig_pos>:<label>"`.
 
 `hgsse.dataset.Alphabet(name, symbols, case_insensitive=False, aliases={})` defines a
@@ -550,14 +564,16 @@ directly; plain labels stay accepted everywhere.
 
 | function | returns |
 |---|---|
-| `strata_from_labels(labels, *, min_size=20, small="merge", sep="\|")` | `LabelStrata`. `labels`: one 1-D array, or several columns to cross (2-D `(M, m)` array, list of arrays, or dict `{"superpop": ..., "pop": ...}`, coarse to fine). `small="merge"`: a small cell falls back to its parent's remainder (`"EUR\|*"`), a small remainder one level further, finally to a global `"*"`; `"drop"`: label −1, `keep` False (scan `labels[keep]` on rows `keep`; passing such an object to `scan` raises); `"keep"`: left for the engine to skip (warned) |
+| `strata_from_labels(labels, *, min_size=20, small="merge", sep="\|")` | `LabelStrata`. `labels`: one 1-D array, or several columns to cross (2-D `(M, m)` array, list of arrays, or dict `{"superpop": ..., "pop": ...}`, coarse to fine). `small="merge"`: a small cell falls back to its parent's remainder (`"EUR\|*"`), a small remainder one level further, finally to a global `"*"`; `"drop"`: label −1, `keep` False (scan `labels[keep]` on rows `keep`; passing such an object to `scan` raises); `"keep"`: left for the engine to skip (warned). **Recommended with many small groups: hierarchical labels** (`{"region": ..., "population": ...}`), so small groups pool within their region rather than into one global remainder. A `StrataWarning` is emitted when a merged remainder of several cells holds more than 10 % of the samples or is the largest stratum, and when single-column labels produce a global remainder of several cells; `report["remainders"]` lists them |
+| `remainder_heterogeneity(strata, data, *, n_columns=2000, warn=True)` | dict: for each merged remainder the Fst-like 1-site frequency differentiation between its member cells (`fst`), against the differentiation between the counted strata (`fst_between`); `flag` and a `StrataWarning` when a remainder reaches half of `fst_between` (and Fst > 0.005): it is the most heterogeneous stratum. Run automatically by `scan(..., strata=LabelStrata)` and `structure_report` (`params["remainder_checks"]`, and a finding) |
 | `principal_components(data, n_pcs=10, *, n_columns=3000, select="even", r2_max=0.2, ld_window=50, min_maf=0.01, standardize=True, n_iter=4, oversample=10, seed=0, columns=None)` | `PCA`: `scores` (M, n_pcs), `eigenvalues`, `variance_explained`, `columns`, `params`, `seconds`; randomised SVD of the centred, `sqrt(p(1−p))`-scaled matrix on a column subset (`"even"`: evenly spaced; `"random"`; `"ld"`: greedy LD pruning, r² < `r2_max` within the last `ld_window` kept). `data`: `Dataset` (only the chosen columns are unpacked), `_core.BitMatrix` or NumPy (M, L). Deterministic; M = 6,400 × 3,000 columns in about a second |
 | `strata_from_pcs(data, n_pcs=2, method="bins", *, n_bins=2, n_clusters=None, min_size=20, small="merge", pca=None, seed=0, kmeans_n_init=4, **pca_kwargs)` | `PCStrata` (`.pca` holds the components). `"bins"`: quantile bins per PC (int or one per PC), crossed; `"kmeans"`: k-means++ on the first `n_pcs` scores. `report["pc_variance_captured"]`: share of each PC's variance between strata |
 | `strata_from_clades(seq=None, threshold=None, *, n_clades=None, labels=None, min_size=20, small="merge", max_search=12, **cluster_kwargs)` | `CladeStrata` (`.clusters`: the `IdentityClusters`). Greedy identity clusters at `threshold`, or the threshold bisected for about `n_clades` clusters of ≥ `min_size`, or an external tree cut (`labels=`) |
 | `unpack_columns(data, columns)` | (M, n) uint8 values of the given columns in the original sample order |
 
 `LabelStrata` fields: `labels` (M,) int codes 0..S−1 (−1 dropped), `names` (S,), `keep`,
-`sizes`, `min_size`, `small`, `report` (method, label columns, cell counts), `warnings`;
+`sizes`, `min_size`, `small`, `report` (method, label columns, cell counts, `remainders`),
+`warnings`, `cells` (M,) finest label cell of each sample;
 `n_strata`, `n_counted`, `named_labels()`, `summary()` / `to_dict()`.
 
 Cost and limits (docs/STATISTICS.md): finer strata split every table (power drops, worst at
@@ -619,13 +635,14 @@ hgsse.auto_tune(ds, budget_minutes=15.0, device="auto", ks=(2, 3, 4, 5, 6), *, m
                 alpha=0.05, min_cell=5.0, families=("window", "split", "dilated"),
                 max_lag=None, n_threads=None, benchmark=True, seed=0,
                 gpu_budget_minutes=None, histogram=True, require_power=True,
-                split_shapes=None) -> Portfolio
+                split_shapes=None, duplicates=True) -> Portfolio
 ```
 
 The tuner works in five steps:
 
-1. **Summarise the dataset** (with the pre-flight alphabet report; its warning becomes a
-   note).
+1. **Summarise the dataset** (with the pre-flight alphabet report and, unless
+   `duplicates=False`, the duplicate-row line `ds.duplicate_report()`; their warnings
+   become notes).
 2. **Measure LD decay** (`ld_decay`): mean r² by lag from sampled anchors, and the decay
    length, which is the first lag where the smoothed curve is within 2 standard errors of
    the 1/M background.
@@ -784,9 +801,9 @@ currently runs the permutation replicates on the CPU, even with `device="cuda"`.
 
 ```python
 twin_background(ds, targets, n_twins=8, *, metric="g2", blocks=None, block_shift="joint",
-                min_shift=None, max_shift=200, exclusion=1, maf_match="abs", maf_tol=0.1,
-                maf_edges=(0.1, 0.2, 0.3, 0.4), exclude_targets=True,
-                exclude_unidentifiable=True, prefer="random", widen=None, shortfall="keep",
+                min_shift=None, max_shift=None, exclusion=1, maf_match="abs", maf_tol=0.1,
+                maf_edges=(0.1, 0.2, 0.3, 0.4), exclude_targets="auto",
+                exclude_unidentifiable=True, prefer="random", widen="auto", shortfall="keep",
                 alternative="greater", n_permutations=999, seed=0, selected=None,
                 units="columns", channels=None, n_threads=None, stacklevel=2, strata=None,
                 min_stratum_size=None, strata_score="common") -> TwinResult
@@ -796,24 +813,26 @@ This function draws `n_twins` matched control tuples ("twins") per target, score
 the same statistic, and reports per-target and aggregate contrasts. Read
 [STATISTICS.md](STATISTICS.md#matched-local-background-twin_background-k-twins-target-side)
 before using it, in particular the difference between its two uses and the selection-bias
-caveat. Python only, on top of `annotate_columns`. It handles 50 000 targets × 8 twins at
-k = 4 in about 1 s on 24 threads.
+caveat. Twins calibrate regional site effects for **pre-specified** targets; they are not
+a null for hits found inside LD and do not fix pooled ancestry (sample strata do). Python
+only, on top of `annotate_columns`. It handles 50 000 targets × 8 twins at k = 4 in about
+1 s on 24 threads.
 
 | argument | meaning |
 |---|---|
 | `targets` | `(n, k)` int array of columns (`units="columns"`) or loci (`units="loci"`, with `channels` if `c > 1`), or `Hits` / `HitArrays` / `ScanResult` |
 | `metric` | `"g2"`, `"z"` (signed), `"abs_z"`, `"coinfo"`, `"parity"` (absolute values). The twins' g2 and z are always kept |
 | `blocks`, `block_shift` | block sizes (default one block); `"joint"` shifts all blocks together, `"independent"` gives each block its own shift |
-| `min_shift`, `max_shift` | `min_shift` ≤ \|shift\| ≤ `max_shift` loci; `min_shift=None` means block span + 1 |
+| `min_shift`, `max_shift` | `min_shift` ≤ \|shift\| ≤ `max_shift` loci. `min_shift=None`: block span + 1, falling back per target on short sequences (fewer than `2 * n_twins` such shifts fit) to `min(span + 1, max(1, (L − extent) // 4))` and then 1 (`min_shift_level` 0 / 1 / 2). `max_shift=None`: `max(200, 2 * span)` per target. Both capped at `L − 1`. A `TwinShortfallWarning` is emitted when the median target has fewer than `2 * n_twins` eligible shifts (`n_eligible`) |
 | `exclusion` | twin loci are at least this far from every locus of their own target |
 | `maf_match`, `maf_tol`, `maf_edges` | per-column MAF matching: `"abs"` (\|Δ\| ≤ tol), `"rel"` (\|Δ\| ≤ tol·MAF), `"bin"` (same bin) |
-| `exclude_targets` | twin loci avoid every target's loci |
-| `exclude_unidentifiable` | replace unidentifiable twins with the next eligible shift; leave unidentifiable targets out of the aggregate |
-| `prefer` | `"random"` (hashed order; deterministic and nested in `n_twins`) or `"nearest"` |
-| `widen` | `None`, `True` (`((2, 1), (2, 2), (4, 4))`) or a list of `(shift_factor, tol_factor)` levels for targets that are short of twins |
+| `exclude_targets` | `"auto"` (default): twin loci avoid every target's loci when the targets cover under 10 % of the valid loci (`params["target_locus_cover"]`), otherwise not; `True` / `False` force it. Resolved value in `params["exclude_targets"]` |
+| `exclude_unidentifiable` | replace unidentifiable twins with the next eligible shift (in rounds: the candidate pool doubles until `n_twins` identifiable twins are found or the eligible shifts run out); leave unidentifiable targets out of the aggregate |
+| `prefer` | `"random"` (hashed order; deterministic and nested in `n_twins` at the same widening level) or `"nearest"` |
+| `widen` | `"auto"` (default: `True` at k ≥ 3, none at k = 2), `None` / `False`, `True` (`((2, 1), (2, 2), (4, 4))`) or a list of `(shift_factor, tol_factor)` levels for targets that are short of twins |
 | `shortfall` | `"keep"` (flag it), `"drop"` (complete targets only in the aggregate) or `"raise"` |
 | `alternative`, `n_permutations` | aggregate p-value direction and Monte Carlo randomisation replicates |
-| `selected` | `True` if the targets were selected by the statistic on this data. It is detected for hit lists, triggers a `TwinSelectionWarning` and sets the aggregate p-values to None. Pass `False` only for independently chosen targets |
+| `selected` | `True` if the targets were selected by the statistic on this data. It is detected for hit lists, triggers a `TwinSelectionWarning` and sets the aggregate p-values to None. Pass `False` only for independently chosen targets. For a plain array with `selected=None` the provenance cannot be detected: the p-values are reported with a `TwinTargetsWarning` saying they assume pre-specified targets (`params["targets_prespecified"] = "assumed"`) |
 | `strata`, `min_stratum_size`, `strata_score` | sample strata (labels, `SampleStrata` or a helper result): targets and twins are scored with the stratified statistic, as a stratified scan annotates its hits. `g2` holds `g2_common` (`"common"`) or the χ²₁-equivalent of `g2_sum` (`"sum"`: the χ²₁ value with the same p-value), so the pooled λ stays on the χ²₁ scale; unidentifiable = no informative stratum; `coinfo` / `parity` stay pooled. `params["strata"]` records them. `ScanResult.twins()` and `Hits.twins()` pass the scan's strata automatically (`strata=False`: unstratified twins). On a `complete_case` dataset each stratum's table is its complete-case table (`hgsse.complete_case.annotate_strata`, as in the stratified scan); `min_complete` is then not accepted (per-stratum complete counts are compared with `min_stratum_size`) |
 
 **`TwinResult`** fields (arrays over the n targets):
@@ -822,12 +841,15 @@ k = 4 in about 1 s on 24 threads.
   `target_valid`, `target_unidentifiable`;
 - the twins: `twin_columns` (n, n_twins, k; −1 for missing), `twin_shift` (n, n_twins,
   n_blocks), `twin_score`, `twin_g2`, `twin_z` (n, n_twins; NaN for missing);
-- twin availability: `n_found`, `shortfall`, `widen_level`, `used`;
+- twin availability: `n_found`, `shortfall`, `widen_level`, `used`; geometry per target:
+  `n_eligible`, `min_shift_used`, `min_shift_level` (−1 when `min_shift` was given),
+  `max_shift_used`;
 - per-target statistics: `twin_mean`, `twin_median`, `twin_sd`, `contrast`, `ratio`,
   `rank`, `emp_p` (≥ 1/(n+1)), `twin_lambda` (mean twin g2) and `log10_p_f` (F(1, n));
-- `aggregate`, a dict: `n_sets`, `sum_contrast`, `mean_contrast`, `se`, `sd_contrast`,
-  `z_paired`, `z_perm`, `z_rank`, `mean_rank_frac`, the matching `p_*` and `log10_p_*`,
-  `p_perm_mc`, `valid` and `note`;
+- `aggregate`, a dict: the **primary** test `z_rank` (also as `z`, `p`, `log10_p`;
+  `primary="rank"`), the secondary `z_perm` and `z_paired`, `n_sets`, `sum_contrast`,
+  `mean_contrast`, `se`, `sd_contrast`, `mean_rank_frac`, the matching `p_*` and
+  `log10_p_*`, `p_perm_mc`, `valid` and `note`;
 - `pooled`, a dict: `n`, `mean`, `median`, `q95`, `lambda_median`, `lambda_q95` and
   `lambda_mean` of the pooled twin g2;
 - `params`, `selected`, `seconds`.

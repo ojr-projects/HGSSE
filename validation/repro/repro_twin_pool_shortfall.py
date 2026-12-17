@@ -1,3 +1,6 @@
+# FIXED in M7.6b (pool drawn in rounds, calibrate._twin_pool_rounds; tests/test_twins_defaults.py):
+# after the fix both draws below find 8.00 twins per target.
+#
 # Minimal reproduction: twin_background's replacement pool for unidentifiable twins is fixed at
 # n_twins + n_twins // 2 + 2 candidate shifts (14 for n_twins = 8). When most nearby tuples are
 # unidentifiable (k = 4 under strong LD: ~94 % of random EUR chr21 x chr22 2+2 tuples), targets

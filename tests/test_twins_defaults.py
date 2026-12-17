@@ -1,0 +1,324 @@
+"""M7.6b twins defaults (plan §16.15 / §16.17): z_rank primary, replacement pool drawn in
+rounds (exact nestedness), widen at k >= 3, exclude_targets="auto", max_shift = max(200,
+2 x span) capped at L - 1, a min_shift that degrades on short sequences (with the per-target
+eligible-shift count and fallback level), and the warning for plain-array targets.
+Synthetic data only."""
+
+import warnings
+
+import numpy as np
+import pytest
+from scipy import stats
+
+import hgsse
+from hgsse import synth
+
+pytestmark = pytest.mark.skipif(not hgsse.core_available(), reason="hgsse._core not built")
+
+if hgsse.core_available():
+    from hgsse.calibrate import (_DEFAULT_WIDEN, TwinSelectionWarning, TwinShortfallWarning,
+                                 TwinTargetsWarning, twin_background)
+
+QUIET = dict(selected=False, n_permutations=0)
+
+
+def _random_targets(rng, lo, hi, n, k, max_off=6, step=1):
+    a = rng.choice(np.arange(lo, hi, step), n, replace=False)
+    offs = np.sort(np.stack([rng.choice(np.arange(1, max_off + 1), k - 1, replace=False)
+                             for _ in range(n)]), axis=1)
+    return np.concatenate([a[:, None], a[:, None] + offs], axis=1)
+
+
+@pytest.fixture(scope="module")
+def ld_ds():
+    X, _ = synth.binary_ld(M=1000, L=4000, maf=(0.1, 0.5), rho=0.5, seed=3)
+    return hgsse.Dataset.from_numpy(X, min_maf=0.05, compact=False)
+
+
+def _short(L, n=200, seed=1, frac=0.6):
+    """A short sequence with triples spanning most of it (HIVdb-like Window(3, L-1))."""
+    X, _ = synth.binary_ld(M=800, L=L, maf=(0.1, 0.5), rho=0.2, seed=seed)
+    ds = hgsse.Dataset.from_numpy(X, min_maf=0.05, compact=False)
+    rng = np.random.default_rng(seed)
+    T = []
+    while len(T) < n:
+        t = np.sort(rng.choice(L, 3, replace=False))
+        if t[-1] - t[0] >= frac * L:
+            T.append(t)
+    return ds, np.array(T)
+
+
+# ---------------------------------------------------------------------------
+# 1. z_rank is the primary aggregate
+# ---------------------------------------------------------------------------
+def test_z_rank_is_primary(ld_ds):
+    T = _random_targets(np.random.default_rng(1), 50, 3900, 100, 3, step=11)
+    tr = twin_background(ld_ds, T, units="loci", selected=False, n_permutations=49)
+    a = tr.aggregate
+    assert a["primary"] == "rank"
+    assert a["z"] == a["z_rank"] and a["p"] == a["p_rank"]
+    assert a["log10_p"] == a["log10_p_rank"]
+    for key in ("z_paired", "z_perm", "p_paired", "p_perm", "p_perm_mc"):   # kept
+        assert key in a
+    s = tr.summary()
+    assert s.index("z_rank") < s.index("z_perm") < s.index("z_paired")
+    assert "p_rank" in s and "(primary)" in s
+    assert "z_rank" in repr(tr)
+    assert tr.to_dict()["aggregate"]["primary"] == "rank"
+    with pytest.warns(TwinSelectionWarning):
+        sel = twin_background(ld_ds, T, units="loci", selected=True, n_permutations=0)
+    assert sel.aggregate["p"] is None and sel.aggregate["log10_p"] is None
+    assert sel.aggregate["z"] == sel.aggregate["z_rank"]
+
+
+# ---------------------------------------------------------------------------
+# 2. Replacement pool in rounds; widen default at k >= 3
+# ---------------------------------------------------------------------------
+@pytest.fixture(scope="module")
+def unidentifiable_ds():
+    """LD blocks copied from 2 founders: most 2+2 tuples are unidentifiable
+    (validation/repro/repro_twin_pool_shortfall.py)."""
+    rng = np.random.default_rng(0)
+    M, Lc = 800, 600
+    X = np.zeros((M, 2 * Lc), np.uint8)
+    for b in range(0, 2 * Lc, 30):
+        f = rng.integers(0, 2, (2, 30), dtype=np.uint8)
+        X[:, b:b + 30] = f[rng.integers(0, 2, M)] ^ (rng.random((M, 30)) < 0.005)
+    ds = hgsse.Dataset.from_numpy(X, min_maf=0.05, compact=False)
+    n = 3000
+    s1, s2 = rng.integers(0, Lc - 6, n), rng.integers(Lc, 2 * Lc - 6, n)
+    T = np.stack([s1, s1 + rng.integers(1, 6, n), s2, s2 + rng.integers(1, 6, n)], 1)
+    T = T[np.asarray(ds.col_valid)[T].all(1)]
+    from hgsse._native import core
+    a = core().annotate_columns(ds.bits, np.ascontiguousarray(T), False, 0)
+    return ds, T[a["unidentifiable"] == 0][:150], float(a["unidentifiable"].mean())
+
+
+def test_pool_rounds_fill_unidentifiable_twins_and_stay_nested(unidentifiable_ds):
+    ds, T, frac_unid = unidentifiable_ds
+    assert frac_unid > 0.5
+    kw = dict(blocks=(2, 2), block_shift="independent", max_shift=200, widen=None, **QUIET)
+    tr8 = twin_background(ds, T, 8, **kw)
+    # before M7.6b the fixed pool of 14 candidates gave ~1-3 twins per target here
+    assert tr8.n_found.mean() > 7.9 and tr8.shortfall.mean() < 0.02
+    assert not tr8.target_unidentifiable.any()
+    from hgsse._native import core
+    found = tr8.twin_columns[tr8.twin_columns[:, :, 0] >= 0]
+    a = core().annotate_columns(ds.bits, np.ascontiguousarray(found), False, 0)
+    assert not a["unidentifiable"].any()                       # every kept twin is a test
+    # exact nestedness: the first m twins of n_twins=8 (or 32) are the n_twins=m twins
+    for m in (1, 3):
+        trm = twin_background(ds, T, m, **kw)
+        full = trm.n_found == m
+        assert full.mean() > 0.95
+        np.testing.assert_array_equal(trm.twin_columns[full], tr8.twin_columns[full, :m])
+    tr32 = twin_background(ds, T, 32, **kw)
+    full = tr8.n_found == 8
+    np.testing.assert_array_equal(tr32.twin_columns[full, :8], tr8.twin_columns[full])
+    # joint shifts too
+    kj = dict(kw, block_shift="joint")
+    j8, j3 = twin_background(ds, T, 8, **kj), twin_background(ds, T, 3, **kj)
+    full = j3.n_found == 3
+    np.testing.assert_array_equal(j3.twin_columns[full], j8.twin_columns[full, :3])
+
+
+def test_pool_rounds_stop_when_shifts_run_out(ld_ds):
+    T = _random_targets(np.random.default_rng(2), 100, 3800, 20, 3, step=37)
+    tr = twin_background(ld_ds, T, units="loci", max_shift=6, widen=None, **QUIET)
+    # few eligible shifts: every eligible, identifiable shift is used, none invented
+    assert np.all(tr.n_found <= tr.n_eligible)
+    assert np.all(np.abs(tr.twin_shift[tr.twin_columns[:, :, 0] >= 0]) <= 6)
+
+
+def test_widen_default_depends_on_k(ld_ds):
+    rng = np.random.default_rng(3)
+    T2 = _random_targets(rng, 50, 3900, 60, 2, step=13)
+    T3 = _random_targets(rng, 50, 3900, 60, 3, step=13)
+    t2 = twin_background(ld_ds, T2, units="loci", **QUIET)
+    t3 = twin_background(ld_ds, T3, units="loci", **QUIET)
+    assert t2.params["widen"] == [] and t2.params["widen_requested"] == "auto"
+    assert t3.params["widen"] == [list(x) for x in _DEFAULT_WIDEN]
+    assert twin_background(ld_ds, T3, units="loci", widen=None, **QUIET).params["widen"] == []
+    assert twin_background(ld_ds, T3, units="loci", widen=False, **QUIET).params["widen"] == []
+    assert twin_background(ld_ds, T2, units="loci", widen=True, **QUIET).params["widen"] == \
+        [list(x) for x in _DEFAULT_WIDEN]
+    with pytest.raises(ValueError, match="widen"):
+        twin_background(ld_ds, T2, units="loci", widen="always", **QUIET)
+
+
+# ---------------------------------------------------------------------------
+# 3. exclude_targets="auto"; 4. max_shift default
+# ---------------------------------------------------------------------------
+def test_exclude_targets_auto(ld_ds):
+    rng = np.random.default_rng(4)
+    sparse = _random_targets(rng, 50, 3900, 100, 3, step=31)    # 300 / 4000 = 7.5 %
+    dense = _random_targets(rng, 50, 3900, 400, 3, step=9)      # 1200 / 4000 = 30 %
+    ts = twin_background(ld_ds, sparse, units="loci", widen=None, **QUIET)
+    td = twin_background(ld_ds, dense, units="loci", widen=None, **QUIET)
+    assert ts.params["exclude_targets"] is True and ts.params["target_locus_cover"] < 0.1
+    assert td.params["exclude_targets"] is False and td.params["target_locus_cover"] > 0.1
+    assert ts.params["exclude_targets_requested"] == "auto"
+    tl = set(sparse.ravel().tolist())
+    used = ts.twin_columns[ts.twin_columns[:, :, 0] >= 0]
+    assert not set(used.ravel().tolist()) & tl
+    # dense targets: twins may sit on other targets' loci (more eligible shifts)
+    used = td.twin_columns[td.twin_columns[:, :, 0] >= 0]
+    assert set(used.ravel().tolist()) & set(dense.ravel().tolist())
+    forced = twin_background(ld_ds, dense, units="loci", widen=None, exclude_targets=True,
+                             **QUIET)
+    assert forced.params["exclude_targets"] is True
+    assert forced.n_eligible.mean() < td.n_eligible.mean()
+    assert twin_background(ld_ds, sparse, units="loci", exclude_targets=False,
+                           **QUIET).params["exclude_targets"] is False
+    with pytest.raises(ValueError, match="exclude_targets"):
+        twin_background(ld_ds, sparse, units="loci", exclude_targets="yes", **QUIET)
+
+
+def test_max_shift_default_scales_with_span_and_caps_at_L(ld_ds):
+    T = np.array([[100, 101, 103], [1000, 1060, 1150], [3000, 3100, 3300]])
+    tr = twin_background(ld_ds, T, units="loci", widen=None, **QUIET)
+    np.testing.assert_array_equal(tr.max_shift_used, [200, 300, 600])
+    assert tr.params["max_shift"] is None
+    ok = tr.twin_columns[:, :, 0] >= 0
+    lim = np.broadcast_to(tr.max_shift_used[:, None], ok.shape)
+    assert np.all(np.abs(tr.twin_shift[:, :, 0])[ok] <= lim[ok])
+    fixed = twin_background(ld_ds, T, units="loci", max_shift=150, widen=None, **QUIET)
+    np.testing.assert_array_equal(fixed.max_shift_used, [150, 150, 150])
+    assert fixed.params["max_shift"] == 150
+    ds, Ts = _short(100, n=20)
+    sh = twin_background(ds, Ts, units="loci", widen=None, **QUIET)
+    assert np.all(sh.max_shift_used == 99)                                   # L - 1
+    assert np.all(twin_background(ds, Ts, units="loci", max_shift=500, widen=None,
+                                  **QUIET).max_shift_used == 99)
+
+
+# ---------------------------------------------------------------------------
+# 6. Short sequences: min_shift fallback, eligible counts, warning
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("L", [100, 200, 300])
+def test_short_sequence_defaults_produce_twins(L):
+    ds, T = _short(L)
+    with warnings.catch_warnings(record=True) as rec:
+        warnings.simplefilter("always")
+        tr = twin_background(ds, T, units="loci", **QUIET)
+    print(f"\nL={L}: twins found {tr.n_found.mean():.2f}, short {tr.shortfall.mean():.1%}, "
+          f"median eligible {np.median(tr.n_eligible)}, fallback levels "
+          f"{np.unique(tr.min_shift_level, return_counts=True)}, widen levels "
+          f"{np.bincount(tr.widen_level)}, exclude_targets {tr.params['exclude_targets']}")
+    # without overrides (HIVdb needed min_shift, max_shift, exclude_targets and widen)
+    assert tr.n_found.mean() > 7 and tr.used.mean() > 0.9
+    assert np.all(tr.min_shift_level >= 1)              # span + 1 never fits here
+    assert tr.params["exclude_targets"] is False         # targets cover most loci
+    ok = tr.twin_columns[:, :, 0] >= 0
+    s = np.abs(tr.twin_shift[:, :, 0])
+    lim = np.broadcast_to(tr.min_shift_used[:, None], ok.shape)
+    assert np.all(s[ok] >= lim[ok])
+    for i in range(len(T)):                            # twins never share a target locus
+        for j in range(tr.n_found[i]):
+            assert not set((tr.twin_columns[i, j] // ds.c).tolist()) & set(T[i].tolist())
+    warned = any(issubclass(w.category, TwinShortfallWarning) for w in rec)
+    assert warned == (np.median(tr.n_eligible) < 16)
+    d = tr.to_dict()
+    assert "median_n_eligible" in d and "min_shift_level_counts" in d
+    t = tr.target_table()
+    for key in ("twin_n_eligible", "twin_min_shift", "twin_min_shift_level", "twin_max_shift"):
+        assert t[key].shape == (len(T),)
+    # the pre-M7.6b defaults find nothing here
+    old = twin_background(ds, T, units="loci", max_shift=200, exclude_targets=True,
+                          widen=None, **QUIET)
+    assert old.n_found.mean() < 1
+
+
+def test_long_sequence_geometry_unchanged(ld_ds):
+    T = _random_targets(np.random.default_rng(5), 50, 3900, 200, 3, step=17)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", TwinShortfallWarning)          # plenty of shifts
+        tr = twin_background(ld_ds, T, units="loci", **QUIET)
+    assert np.all(tr.min_shift_level == 0)
+    span = T.max(axis=1) - T.min(axis=1)
+    np.testing.assert_array_equal(tr.min_shift_used, span + 1)
+    assert np.all(tr.max_shift_used[tr.widen_level == 0] == 200)
+    # explicit min_shift: level -1, value as given
+    ex = twin_background(ld_ds, T, units="loci", min_shift=30, **QUIET)
+    assert np.all(ex.min_shift_level == -1) and np.all(ex.min_shift_used == 30)
+
+
+def test_small_user_max_shift_does_not_trigger_fallback(ld_ds):
+    T = _random_targets(np.random.default_rng(6), 50, 3900, 30, 3, step=97)
+    with pytest.warns(TwinShortfallWarning):
+        tr = twin_background(ld_ds, T, units="loci", max_shift=3, widen=None, **QUIET)
+    assert np.all(tr.min_shift_level == 0) and np.all(tr.n_found == 0)
+
+
+# ---------------------------------------------------------------------------
+# 7. Plain-array targets: the aggregate assumes pre-specified targets
+# ---------------------------------------------------------------------------
+def test_plain_array_targets_warn_unless_declared(ld_ds):
+    T = _random_targets(np.random.default_rng(7), 50, 3900, 50, 3, step=23)
+    with pytest.warns(TwinTargetsWarning, match="pre-specified"):
+        tr = twin_background(ld_ds, T, units="loci", n_permutations=0)
+    assert tr.aggregate["p_rank"] is not None and tr.aggregate["valid"]
+    assert tr.params["targets_prespecified"] == "assumed"
+    assert "assume they were pre-specified" in tr.summary()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", TwinTargetsWarning)
+        ok = twin_background(ld_ds, T, units="loci", selected=False, n_permutations=0)
+    assert ok.params["targets_prespecified"] == "declared"
+    with pytest.warns(TwinSelectionWarning):
+        s = twin_background(ld_ds, T, units="loci", selected=True, n_permutations=0)
+    assert s.aggregate["p_rank"] is None and s.params["targets_prespecified"] == "no"
+    # Hits objects keep the selection guard (and no pre-specified warning)
+    res = hgsse.scan(ld_ds, hgsse.Topology.window(3, 6), top_k=20)
+    with warnings.catch_warnings(record=True) as rec:
+        warnings.simplefilter("always")
+        h = twin_background(ld_ds, res.hits, n_permutations=0)
+    cats = {w.category for w in rec}
+    assert TwinSelectionWarning in cats and TwinTargetsWarning not in cats
+    assert h.aggregate["p_rank"] is None
+
+
+# ---------------------------------------------------------------------------
+# Calibration and power gates under the new defaults
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("k", [2, 4])
+def test_null_p_rank_uniform_new_defaults(k):
+    R = 20
+    p, z = [], []
+    for r in range(R):
+        X, _ = synth.binary_ld(M=600, L=3000, maf=(0.1, 0.5), rho=0.5, seed=500 + 10 * k + r)
+        ds = hgsse.Dataset.from_numpy(X, min_maf=0.05, compact=False)
+        T = _random_targets(np.random.default_rng(r), 50, 2900, 200, k, step=7)
+        tr = twin_background(ds, T, units="loci", seed=r, **QUIET)
+        p.append(tr.aggregate["p"])
+        z.append(tr.aggregate["z"])
+    ks = stats.kstest(p, "uniform").pvalue
+    print(f"\nk={k}: p_rank KS-uniform p {ks:.3f}; z_rank mean {np.mean(z):+.2f} "
+          f"sd {np.std(z, ddof=1):.2f}; 5 % rejections {np.mean(np.array(p) < 0.05):.2f}")
+    assert ks > 1e-3
+    assert abs(np.mean(z)) < 4 / np.sqrt(R) and 0.55 < np.std(z, ddof=1) < 1.5
+
+
+def test_power_not_worse_than_old_defaults():
+    """Sparse planted targets (coverage < 10 %): the new defaults (pool rounds, widening
+    at k = 3, auto exclusion, max(200, 2 span)) against the old explicit settings."""
+    rows = []
+    for rep in range(2):
+        M, n_t, spacing = 1500, 400, 40
+        L = n_t * spacing + 200
+        X, _ = synth.binary_ld(M=M, L=L, maf=(0.2, 0.5), rho=0.3, seed=40 + rep)
+        rng = np.random.default_rng(rep)
+        starts = np.arange(100, 100 + n_t * spacing, spacing)
+        T = np.stack([starts, starts + 1, starts + 3], axis=1)
+        for t in T:
+            synth.plant_xor(X, tuple(int(x) for x in t), 0.03, rng, eps_mode="added",
+                            parity="auto", inplace=True, on_infeasible="clip")
+        ds = hgsse.Dataset.from_numpy(X, min_maf=0.05, compact=False)
+        new = twin_background(ds, T, units="loci", **QUIET)
+        old = twin_background(ds, T, units="loci", max_shift=200, exclude_targets=True,
+                              widen=None, **QUIET)
+        assert new.params["exclude_targets"] is True
+        rows.append((new.aggregate["z_rank"], old.aggregate["z_rank"],
+                     new.n_found.mean(), old.n_found.mean()))
+    print("\npower (z_rank new, old, twins new, old):", np.round(rows, 2).tolist())
+    for zn, zo, fn, fo in rows:
+        assert zn > 3 and zn >= zo - 0.5 and fn >= fo - 1e-9
