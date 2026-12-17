@@ -39,8 +39,10 @@ Designs:
   Sample structure: the 2,110 segregants are not independent draws -- the pairwise identity
   -by-state distribution has a heavy low tail (sibling spores of one tetrad share ~1/3 of
   alleles) and allele frequencies are far closer to 0.5 than binomial sampling allows
-  (2:2 segregation within tetrads). The script measures this and repeats the
-  cross-chromosome null on one sample per inferred sibling group.
+  (2:2 segregation within tetrads). The script measures this with
+  hgsse.samples.relatedness, scores the IBS-inferred groups against the true tetrads
+  (family_id in dev_pheno.tsv), and repeats the cross-chromosome null on one sample per
+  true tetrad, one per inferred group, and with the tetrads as sample strata.
 """
 
 from __future__ import annotations
@@ -63,11 +65,14 @@ sys.path.insert(0, os.path.join(REPO, "python"))
 import hgsse  # noqa: E402
 from hgsse import calibrate as cal  # noqa: E402
 from hgsse._native import core  # noqa: E402
+from hgsse import samples as hs  # noqa: E402
+from hgsse.hits import clump as hgsse_clump  # noqa: E402
 
 DATA_DIR = "/home/oliver/code/Multicollis-maximalis/scratch/09_scalefree_me/dev"
 GENO = os.path.join(DATA_DIR, "dev_geno.bin")
 MARKERS = os.path.join(DATA_DIR, "dev_markers.tsv")
 PRUNED = os.path.join(DATA_DIR, "pruned_markers.tsv")
+PHENO = os.path.join(DATA_DIR, "dev_pheno.tsv")      # family_id = true tetrad (registry 2.2)
 SHAPE = (2110, 28220)
 CACHE = os.path.join(HERE, "cache", "yeast_slice.npz")
 RESULTS = os.path.join(HERE, "results")
@@ -197,6 +202,9 @@ def sample_rates(ds, res, loci, cols, how):
         out[f"rej_local_{key}"] = (float(np.mean(lp_l <= t))
                                    if lp_l is not None and keep.any() else None)
     out["sample_mean_g2"] = float(np.mean(a["g2"][keep])) if keep.any() else None
+    if keep.sum() >= 50:   # unsaturated lambdas from the random sample (identifiable only)
+        out["sample_lambda_gc"] = float(np.median(a["g2"][keep]) / float(stats.chi2.ppf(0.5, 1)))
+        out["sample_lambda_q95"] = float(np.quantile(a["g2"][keep], 0.95) / float(stats.chi2.ppf(0.95, 1)))
     # sparse-cell diagnostic: split identifiable candidates by their smallest observed cell
     if keep.any():
         g2 = a["g2"][keep]
@@ -217,19 +225,11 @@ def sample_rates(ds, res, loci, cols, how):
 
 
 def clump(loci, d=CLUMP_D):
-    """Greedy LD-echo clumping of hits already sorted by decreasing score: a hit is an echo
-    if every one of its sites (in locus order) is within d loci of the corresponding site
-    of an earlier index hit; otherwise it becomes a new index hit. Returns (n_index,
-    n_echo, index_positions)."""
-    loci = np.asarray(loci, dtype=np.int64)
-    idx = []
-    for i in range(loci.shape[0]):
-        if idx:
-            D = np.abs(loci[idx] - loci[i]).max(axis=1)
-            if (D <= d).any():
-                continue
-        idx.append(i)
-    return len(idx), int(loci.shape[0] - len(idx)), idx
+    """Greedy LD-echo clumping (hgsse.hits.clump) of hits already sorted by decreasing score:
+    a hit is an echo if every one of its sites is within d loci of the corresponding site of
+    a stronger index hit. Returns (n_index, n_echo, index_positions)."""
+    c = hgsse_clump(np.asarray(loci, dtype=np.int64), d)
+    return c.n_index, c.n_echo, c.index_positions.tolist()
 
 
 def hit_counts(res, top_k):
@@ -262,53 +262,109 @@ def hit_counts(res, top_k):
 # ---------------------------------------------------------------------------------------
 # Regime-specific layouts and designs
 # ---------------------------------------------------------------------------------------
-def sample_diagnostics(data, log):
-    """Relatedness / tetrad diagnostics and inferred sibling groups (union of pairs with
-    genome-wide IBS < SIB_IBS, IBS on every 10th marker)."""
-    from scipy.sparse import coo_matrix
-    from scipy.sparse.csgraph import connected_components
+def load_families():
+    """True tetrad IDs (registry §2.2): column family_id of dev_pheno.tsv, rows aligned 1:1
+    with dev_geno.bin. Returns an int64 label per segregant (0.. in order of appearance) and
+    the raw IDs."""
+    ids = []
+    with open(PHENO) as f:
+        head = f.readline().rstrip("\n").split("\t")
+        j = head.index("family_id")
+        for line in f:
+            ids.append(line.rstrip("\n").split("\t")[j])
+    if len(ids) != SHAPE[0]:
+        raise RuntimeError(f"{PHENO}: {len(ids)} rows, expected {SHAPE[0]}")
+    _, first, inv = np.unique(np.asarray(ids), return_index=True, return_inverse=True)
+    order = np.argsort(first, kind="stable")
+    rank = np.empty_like(order)
+    rank[order] = np.arange(order.size)
+    return rank[inv].astype(np.int64), ids
+
+
+def _pair_mask(groups, iu):
+    return groups[iu[0]] == groups[iu[1]]
+
+
+def sample_diagnostics(data, family, log):
+    """Relatedness / tetrad diagnostics through hgsse.samples.relatedness (IBS on every 10th
+    marker; allele-frequency dispersion on all markers), inferred sibling groups (connected
+    components of pairs with IBS < SIB_IBS) and their agreement with the true tetrads."""
     X = data["X"]
     M = X.shape[0]
+    rel = hs.relatedness(X, low=SIB_IBS, high=1 - SIB_IBS, ibs_markers=10, group="low",
+                         expected_freq=0.5)
+    lab = rel.groups
+    rd = rel.to_dict()
     P = X[:, ::10].astype(np.float32) * 2 - 1
     G = P @ P.T / P.shape[1]
     iu = np.triu_indices(M, 1)
     ibs = (G[iu] + 1) / 2
+    fam_pair = _pair_mask(family, iu)
     low = ibs < SIB_IBS
-    A = coo_matrix((np.ones(int(low.sum())), (iu[0][low], iu[1][low])), shape=(M, M))
-    n_comp, lab = connected_components(A, directed=False)
-    sizes = np.bincount(lab)
-    f = X.mean(0)
     chrom = data["chrom"]
     same = chrom[1:] == chrom[:-1]
     match = (X[:, 1:] == X[:, :-1]).mean(0)[same]
+    fsz = np.bincount(family)
     d = dict(M=int(M), n_markers=int(X.shape[1]),
-             freq_sd_observed=float(f.std()), freq_sd_binomial=float(np.sqrt(0.25 / M)),
-             freq_min=float(f.min()), freq_max=float(f.max()),
-             ibs_mean=float(ibs.mean()), ibs_sd=float(ibs.std()),
-             n_pairs_ibs_lt_030=int(low.sum()), n_pairs_ibs_gt_070=int((ibs > 1 - SIB_IBS).sum()),
-             sib_groups=int(n_comp), sib_group_size_counts={int(s): int(c) for s, c in
-                                                            enumerate(np.bincount(sizes)) if c},
+             freq_sd_observed=rd["freq_sd_observed"], freq_sd_binomial=rd["freq_sd_binomial"],
+             freq_min=float(X.mean(0).min()), freq_max=float(X.mean(0).max()),
+             ibs_mean=rd["ibs_mean"], ibs_sd=rd["ibs_sd"],
+             n_pairs_ibs_lt_030=rd["n_pairs_low"], n_pairs_ibs_gt_070=rd["n_pairs_high"],
+             n_pairs_ibs_lt_030_normal_expected=rd["n_pairs_low_expected"],
+             n_pairs_ibs_gt_070_normal_expected=rd["n_pairs_high_expected"],
+             expected_ibs_sd_independent=rd["expected_ibs_sd"],
+             sib_groups=int(rd["n_groups"]), sib_group_size_counts=rd["group_size_counts"],
+             relatedness_seconds=rd["seconds"],
              adjacent_marker_match_median=float(np.median(match)),
              adjacent_marker_match_q01=float(np.quantile(match, 0.01)),
              adjacent_marker_match_mean=float(match.mean()))
-    d["relatedness_decomposition"] = relatedness_decomposition(X, data["pruned"], chrom,
-                                                               G, SIB_IBS)
+    # ground truth: true tetrads (registry §2.2)
+    tq = np.quantile(ibs[fam_pair], [0.01, 0.05, 0.25, 0.5, 0.75, 0.95, 0.99])
+    d["truth"] = dict(
+        n_families=int(fsz.size),
+        family_size_counts={int(s): int(c) for s, c in enumerate(np.bincount(fsz)) if c and s},
+        n_true_sib_pairs=int(fam_pair.sum()),
+        true_sib_pair_ibs_quantiles=dict(zip(["q01", "q05", "q25", "q50", "q75", "q95", "q99"],
+                                             [float(x) for x in tq])),
+        true_sib_pair_ibs_mean=float(ibs[fam_pair].mean()),
+        nonsib_pair_ibs_mean=float(ibs[~fam_pair].mean()),
+        nonsib_pair_ibs_sd=float(ibs[~fam_pair].std()),
+        frac_true_sib_pairs_ibs_lt_030=float(np.mean(low[fam_pair])),
+        n_low_pairs_that_are_true_sibs=int(np.sum(low & fam_pair)),
+        n_low_pairs_not_sibs=int(np.sum(low & ~fam_pair)),
+        n_high_pairs_that_are_true_sibs=int(np.sum((ibs > 1 - SIB_IBS) & fam_pair)),
+        inferred_vs_true=hs.compare_groups(lab, family))
+    # best achievable pair threshold: sweep
+    sweep = {}
+    for t in (0.25, 0.30, 0.35, 0.40, 0.42, 0.45):
+        sel = ibs < t
+        sweep[f"{t:.2f}"] = dict(n_pairs=int(sel.sum()),
+                                 pair_precision=float(np.mean(fam_pair[sel])) if sel.any() else None,
+                                 pair_recall=float(np.mean(sel[fam_pair])))
+    d["truth"]["ibs_threshold_sweep"] = sweep
+    masks = {"ibs_low_pairs": low, "true_sib_pairs": fam_pair}
+    d["relatedness_decomposition"] = relatedness_decomposition(X, data["pruned"], chrom, iu, masks)
+    t = d["truth"]
+    iv = t["inferred_vs_true"]
     log(f"samples: freq sd {d['freq_sd_observed']:.4f} vs binomial {d['freq_sd_binomial']:.4f}; "
         f"IBS<{SIB_IBS}: {d['n_pairs_ibs_lt_030']} pairs (mirror >{1 - SIB_IBS}: "
-        f"{d['n_pairs_ibs_gt_070']}); {n_comp} groups; adjacent match {d['adjacent_marker_match_median']:.4f}")
+        f"{d['n_pairs_ibs_gt_070']}); {d['sib_groups']} inferred groups vs {t['n_families']} "
+        f"tetrads: pair precision {iv['pair_precision']:.3f} recall {iv['pair_recall']:.3f} "
+        f"ARI {iv['adjusted_rand']:.3f}; true sib IBS median {t['true_sib_pair_ibs_quantiles']['q50']:.3f}")
     return d, lab
 
 
-def relatedness_decomposition(X, pruned, chrom, G, sib_ibs, kmax=5):
+def relatedness_decomposition(X, pruned, chrom, iu, masks, kmax=5):
     """In-sample identity for the cross-chromosome design. With standardised markers e
     (pruned set), the mean over all tuples with one marker on each of k distinct
     chromosomes of the squared standardised k-way score (sum_i prod_j e_ij)^2 / M equals
     1 + (2/M) sum_{i<i'} c_k(i, i'), where c_k is the tuple-averaged product of the
     per-chromosome sample-pair cross-products (elementary symmetric polynomials over
-    chromosomes). It splits that excess into the part from inferred sibling pairs
-    (IBS < sib_ibs) and the rest. g2 is close to this squared score for frequencies near
-    0.5, so this predicts the mean g2 / lambda of the cross-chromosome scans from sample
-    relatedness alone (the 'rest' also contains any genuine between-chromosome association)."""
+    chromosomes). It splits that excess into the part from each pair set in `masks` (over
+    the upper-triangle pairs iu) and the rest. g2 is close to this squared score for
+    frequencies near 0.5, so this predicts the mean g2 / lambda of the cross-chromosome
+    scans from sample relatedness alone (the 'rest' also contains any genuine
+    between-chromosome association)."""
     M = X.shape[0]
     E = [np.ones((M, M))] + [np.zeros((M, M)) for _ in range(kmax)]
     en = [1.0] + [0.0] * kmax
@@ -321,14 +377,17 @@ def relatedness_decomposition(X, pruned, chrom, G, sib_ibs, kmax=5):
         for j in range(kmax, 0, -1):
             E[j] += E[j - 1] * S
             en[j] += en[j - 1] * idx.shape[0]
-    iu = np.triu_indices(M, 1)
-    sib = ((G[iu] + 1) / 2) < sib_ibs
     out = {}
     for k in range(2, kmax + 1):
         v = E[k][iu] / en[k]
-        out[str(k)] = dict(predicted_mean_score_sq=float(1 + 2 / M * v.sum()),
-                           sib_pair_part=float(2 / M * v[sib].sum()),
-                           other_pairs_part=float(2 / M * v[~sib].sum()))
+        d = dict(predicted_mean_score_sq=float(1 + 2 / M * v.sum()))
+        for name, m in masks.items():
+            d[f"{name}_part"] = float(2 / M * v[m].sum())
+            d[f"not_{name}_part"] = float(2 / M * v[~m].sum())
+        # backwards-compatible keys (IBS-inferred sibling pairs)
+        d["sib_pair_part"] = d.get("ibs_low_pairs_part")
+        d["other_pairs_part"] = d.get("not_ibs_low_pairs_part")
+        out[str(k)] = d
     return out
 
 
@@ -407,17 +466,62 @@ def describe_hit(h, i, data, mol, extra_cols=True):
 
 
 def halves_by_group(lab, rng):
-    """Split samples into two halves, keeping inferred sibling groups together."""
+    """Split samples into two halves, keeping groups (true tetrads) together."""
     groups = np.unique(lab)
     ga = rng.permutation(groups)[: groups.shape[0] // 2]
     return np.isin(lab, ga)
 
 
-def one_per_group(lab, rng):
+def one_per_group_mask(lab, seed):
+    """One random segregant per group (hgsse.samples.one_per_group) as a boolean mask."""
     keep = np.zeros(lab.shape[0], dtype=bool)
-    for g in np.unique(lab):
-        keep[rng.choice(np.flatnonzero(lab == g))] = True
+    keep[hs.one_per_group(lab, seed=seed)] = True
     return keep
+
+
+def strata_sample_record(Xl, family, k, tdesc, topo, args, rng, mss):
+    """True tetrads as sample strata (scan(..., strata=family) statistics) on a random sample
+    of cross-chromosome candidates. Full stratified scans with ~560 strata are too slow at
+    k >= 3, so lambda here comes from n_sample random candidates (median and 95th
+    percentile of g2_common over candidates with >= 1 informative stratum), next to the
+    unstratified g2 of the same candidates."""
+    from hgsse.strata import SampleStrata
+
+    ds = hgsse.Dataset.from_numpy(Xl, alphabet="binary", reduction="native", min_maf=MAF,
+                                  compact=False)
+    gs = hs.strata_from_groups(family, min_size=mss, small="keep")
+    rec = dict(regime="yeast_BYxRM", dataset="BYxRM_dev_2110x28220",
+               subset=f"family_strata_mss{mss}", M=int(ds.M), L=int(ds.L),
+               design="cross_chr", layout="pruned_interleaved", topology=tdesc, k=int(k),
+               device="cpu", analysis="strata_sampled", min_stratum_size=int(mss),
+               strata_summary=gs.summary())
+    t0 = time.time()
+    ss = SampleStrata.from_labels(gs.labels, ds.bits, min_stratum_size=mss)
+    rec["n_strata"] = int(ss.n_strata)
+    rec["n_strata_counted"] = int(ss.n_counted)
+    loci, cols, how = sample_candidates(topo, ds.L, ds.c, ds.col_valid, args.n_sample, rng)
+    g2c, ninf, lp = [], [], []
+    for s0 in range(0, cols.shape[0], 1000):
+        a = ss.annotate(cols[s0:s0 + 1000], exact=False)
+        g2c.append(a["g2_common"])
+        ninf.append(a["n_informative"])
+        lp.append(a["log10_p_common"])
+    g2c, ninf, lp = np.concatenate(g2c), np.concatenate(ninf), np.concatenate(lp)
+    pooled = core().annotate_columns(ds.bits, np.ascontiguousarray(cols), False, 0)
+    ok = ninf > 0
+    med = float(stats.chi2.ppf(0.5, 1))
+    q95 = float(stats.chi2.ppf(0.95, 1))
+    rec.update(n_sample=int(cols.shape[0]), sample_kind=how,
+               frac_no_informative_stratum=float(1 - ok.mean()),
+               mean_n_informative=float(ninf.mean()),
+               median_n_informative=float(np.median(ninf)),
+               sample_lambda_gc=float(np.median(g2c[ok]) / med) if ok.sum() >= 50 else None,
+               sample_lambda_q95=float(np.quantile(g2c[ok], 0.95) / q95) if ok.sum() >= 50 else None,
+               rej_common_05=float(np.mean(lp[ok] <= np.log10(0.05))) if ok.any() else None,
+               pooled_sample_lambda_gc=float(np.median(pooled["g2"]) / med),
+               pooled_sample_lambda_q95=float(np.quantile(pooled["g2"], 0.95) / q95))
+    rec["seconds"] = round(time.time() - t0, 3)
+    return rec
 
 
 def scan_record(Xl, mol, data, design, layout, k, tdesc, topo, args, rng, subset="all",
@@ -606,12 +710,17 @@ def main(argv=None):
 
     T0 = time.time()
     data = load(args.rebuild_cache, log)
-    diag, lab = sample_diagnostics(data, log)
+    family, _ = load_families()
+    diag, lab = sample_diagnostics(data, family, log)
     rng0 = np.random.default_rng([args.seed, 999])
-    halves = halves_by_group(lab, rng0)
-    one_per = one_per_group(lab, rng0)
+    halves = halves_by_group(family, rng0)
+    one_tet = one_per_group_mask(family, args.seed + 1)
+    one_inf = one_per_group_mask(lab, args.seed + 2)
     diag["half_A_size"] = int(halves.sum())
-    diag["one_per_group_size"] = int(one_per.sum())
+    diag["one_per_tetrad_size"] = int(one_tet.sum())
+    diag["one_per_group_size"] = int(one_inf.sum())
+    diag["one_per_inferred_group_tetrads_represented"] = int(np.unique(family[one_inf]).size)
+    diag["one_per_inferred_group_max_per_tetrad"] = int(np.bincount(family[one_inf]).max())
     records = []
 
     def show(r):
@@ -641,7 +750,7 @@ def main(argv=None):
     Xl, mol = layout_interleaved(data, data["pruned"])
     Lp = Xl.shape[1]
     subsets = [("all", np.ones(Xl.shape[0], dtype=bool)), ("half_A", halves), ("half_B", ~halves),
-               ("one_per_sib_group", one_per)]
+               ("one_per_tetrad", one_tet), ("one_per_inferred_group", one_inf)]
     for ci, (k, Wf) in enumerate(cross_plan(q)):
         Wf = Lp - 1 if Wf is None else Wf
         topo = cross_topology(k, Wf)
@@ -658,6 +767,17 @@ def main(argv=None):
                 r.update(_rep_from_record(Xl, m, r, reps, args, k, topo))
             records.append(r)
             show(r)
+        # true tetrads as sample strata: default min_stratum_size (20) and the smallest
+        # size that lets tetrads count at all (2)
+        for mss in (20, 2):
+            rng = np.random.default_rng([args.seed, 3, ci, mss])
+            r = strata_sample_record(Xl, family, k, tdesc, topo, args, rng, mss)
+            records.append(r)
+            log(f"[strata] {r['subset']:22s} k={k} counted strata {r['n_strata_counted']}/"
+                f"{r['n_strata']} no-informative {r['frac_no_informative_stratum']:.3f} "
+                f"mean n_inf {r['mean_n_informative']:.1f} lgc(sample)={r['sample_lambda_gc']} "
+                f"l95={r['sample_lambda_q95']} pooled lgc={r['pooled_sample_lambda_gc']:.3f} "
+                f"{r['seconds']:.1f}s")
 
     # block-permutation null on two-block cross-chromosome topologies
     for k in ((2,) if q else (2, 3, 4)):
@@ -731,7 +851,8 @@ def write_md(out, path):
     meta, recs = out["meta"], out["records"]
     diag = meta["sample_diagnostics"]
     within = [r for r in recs if r["design"] == "within_chr_window"]
-    cross = [r for r in recs if r["design"] == "cross_chr"]
+    cross = [r for r in recs if r["design"] == "cross_chr" and r.get("analysis") is None]
+    strat = [r for r in recs if r.get("analysis") == "strata_sampled"]
     bps = [r for r in recs if r.get("analysis") == "block_permute"]
     L = []
     w = L.append
@@ -777,12 +898,50 @@ def write_md(out, path):
       f"which pins each tetrad at 0.5. There are {diag['n_pairs_ibs_lt_030']:,} sample pairs "
       f"with genome-wide IBS < {meta['sib_ibs_threshold']}, against "
       f"{diag['n_pairs_ibs_gt_070']:,} at the mirror-image level > {1 - meta['sib_ibs_threshold']:.1f}. "
-      "Spores of one tetrad share about 1/3 of alleles. Treating the low-IBS pairs as "
-      f"sibling links gives {diag['sib_groups']:,} groups (group size: count "
-      f"{diag['sib_group_size_counts']}). `half_A` / `half_B` split the groups at random "
-      f"({diag['half_A_size']:,} / {diag['M'] - diag['half_A_size']:,} segregants), and "
-      f"`one_per_sib_group` keeps one segregant per group ({diag['one_per_group_size']:,}). "
-      "Siblings below the IBS threshold are missed, so this de-duplication is partial.\n")
+      "Spores of one tetrad share about 1/3 of alleles (at each marker a tetrad is 2:2, so "
+      "a sibling carries the same allele with probability 1/3), so siblings sit in the low "
+      "tail. The relatedness diagnostic (`hgsse.samples.relatedness`, IBS on every 10th "
+      "marker) puts "
+      f"{_f(diag.get('n_pairs_ibs_lt_030_normal_expected'), 0)} and "
+      f"{_f(diag.get('n_pairs_ibs_gt_070_normal_expected'), 0)} pairs in these tails under a "
+      "normal fit to the bulk.\n")
+    t = diag.get("truth")
+    if t:
+        iv = t["inferred_vs_true"]
+        q = t["true_sib_pair_ibs_quantiles"]
+        w("**True tetrads (registry §2.2, `dev_pheno.tsv` column `family_id`).** "
+          f"{t['n_families']:,} tetrads (size: count {t['family_size_counts']}), "
+          f"{t['n_true_sib_pairs']:,} true sibling pairs. Their IBS has median {q['q50']:.3f} "
+          f"(5–95 %: {q['q05']:.3f}–{q['q95']:.3f}; mean {t['true_sib_pair_ibs_mean']:.3f}), "
+          f"against {t['nonsib_pair_ibs_mean']:.3f} ± {t['nonsib_pair_ibs_sd']:.3f} for "
+          "other pairs. Only "
+          f"{_pct(t['frac_true_sib_pairs_ibs_lt_030'])} of true sibling pairs fall below "
+          f"IBS {meta['sib_ibs_threshold']}; of the {diag['n_pairs_ibs_lt_030']:,} low pairs, "
+          f"{t['n_low_pairs_that_are_true_sibs']:,} are true siblings and "
+          f"{t['n_low_pairs_not_sibs']:,} are not.\n")
+        w(f"**Inferred groups vs truth.** Connected components of the low-IBS pairs give "
+          f"{diag['sib_groups']:,} groups (size: count {diag['sib_group_size_counts']}) for "
+          f"{t['n_families']:,} tetrads: pair precision {_f(iv['pair_precision'])}, pair "
+          f"recall {_f(iv['pair_recall'])}, adjusted Rand {_f(iv['adjusted_rand'])}; "
+          f"{_pct(iv['frac_true_groups_exact'])} of tetrads are recovered exactly and "
+          f"{_pct(iv['frac_inferred_pure'])} of inferred groups lie inside one tetrad. The "
+          "inferred grouping is precise but finds only the complementary-looking pairs; a "
+          "threshold cannot separate siblings from unrelated spores, because the two IBS "
+          "distributions overlap:\n")
+        w("| IBS threshold | pairs below | pair precision | pair recall |")
+        w("|---|---|---|---|")
+        for thr, v in t["ibs_threshold_sweep"].items():
+            w(f"| < {thr} | {v['n_pairs']:,} | {_f(v['pair_precision'])} | {_f(v['pair_recall'])} |")
+        w("")
+    w(f"Subsets of the cross-chromosome design: `half_A` / `half_B` split the true tetrads "
+      f"at random ({diag['half_A_size']:,} / {diag['M'] - diag['half_A_size']:,} segregants); "
+      f"`one_per_tetrad` keeps one random segregant per true tetrad "
+      f"({diag.get('one_per_tetrad_size', 0):,}); `one_per_inferred_group` keeps one per "
+      f"IBS-inferred group ({diag['one_per_group_size']:,}; it still holds up to "
+      f"{diag.get('one_per_inferred_group_max_per_tetrad', 'n/a')} spores of one tetrad). "
+      "`family_strata_mss20` / `_mss2` use the true tetrads as sample strata "
+      "(`strata=family_id`) with the default and with the smallest useful "
+      "`min_stratum_size`.\n")
     w("## Designs\n")
     w("- **(a) within-chromosome windows** on four layouts (dense, every 10th, every 50th "
       "marker, LD-pruned). Constant padding columns between chromosomes keep every window on "
@@ -846,25 +1005,71 @@ def write_md(out, path):
     w("")
 
     w("## (b) Cross-chromosome null (pruned markers, all sites on different chromosomes)\n")
-    w("| subset | M | " + hdr[2:] + " sample mean g2 | predicted mean score² (sibling / other pairs) |")
+    w("| subset | M | " + hdr[2:] + " sample mean g2 | predicted mean score² (true sibling / other pairs) |")
     w("|" + "---|" * 17)
     rd = diag.get("relatedness_decomposition", {})
     for r in cross:
         pr = rd.get(str(r["k"]))
         pred = ("–" if (pr is None or r["subset"] != "all") else
-                f"{pr['predicted_mean_score_sq']:.3f} ({pr['sib_pair_part']:+.3f} / {pr['other_pairs_part']:+.3f})")
+                f"{pr['predicted_mean_score_sq']:.3f} ({pr.get('true_sib_pairs_part', pr['sib_pair_part']):+.3f} / "
+                f"{pr.get('not_true_sib_pairs_part', pr['other_pairs_part']):+.3f})")
         w(f"| {r['subset']} | {r['M']:,} |" + row(r)[1:] + f" {_f(r.get('sample_mean_g2'), 3)} | {pred} |")
     w("")
     w("`predicted mean score²` applies an exact in-sample identity to the full sample. Over "
       "all one-marker-per-chromosome tuples, the mean squared standardised k-way score is "
       "1 plus (2/M) × the sum over sample pairs of their tuple-averaged genotype "
-      "cross-products. The table splits that excess into sibling pairs (IBS < "
-      f"{meta['sib_ibs_threshold']}) and all other pairs. The 'other' part also contains any "
-      "genuine between-chromosome association.\n")
+      "cross-products. The table splits that excess into true sibling pairs (same tetrad) "
+      "and all other pairs. The 'other' part also contains any genuine between-chromosome "
+      "association. For the IBS-inferred sibling pairs the split is "
+      + "; ".join(f"k={k}: {v['ibs_low_pairs_part']:+.3f} / {v['not_ibs_low_pairs_part']:+.3f}"
+                  for k, v in rd.items() if 'ibs_low_pairs_part' in v) + ".\n")
+    # ---- relatedness treatments by order
+    ks_t = sorted({r["k"] for r in cross})
+    subs = [("all", "all samples"), ("one_per_tetrad", "one per true tetrad"),
+            ("one_per_inferred_group", "one per IBS-inferred group")]
+    if ks_t:
+        w("### Relatedness treatments by order (cross-chromosome null)\n")
+        w("λ_gc and λ_q95 from the scan histogram (all candidates); `sample λ` from "
+          f"{meta['n_sample']:,} random candidates (median / 95th percentile of g2). "
+          "Family strata cannot be scanned exhaustively at k ≥ 3 with ~560 strata in "
+          "reasonable time, so their λ comes from the same kind of random sample "
+          "(g2_common over candidates with at least one informative stratum).\n")
+        w("| treatment | M | " + " | ".join(f"k={k} λ_gc / λ_q95 (sample λ_gc) · Bonf" for k in ks_t) + " |")
+        w("|---|---|" + "---|" * len(ks_t))
+        for sub, nm in subs:
+            cells = []
+            for k in ks_t:
+                r = C(sub, k)
+                cells.append("–" if r is None else
+                             f"{_lam(r, 'lambda_gc')} / {_lam(r, 'lambda_q95')} "
+                             f"({_f(r.get('sample_lambda_gc'), 3)}) · {_cnt(r, 'n_bonferroni_asym')}")
+            r0 = C(sub, ks_t[0])
+            w(f"| {nm} (`{sub}`) | {r0['M'] if r0 else 0:,} | " + " | ".join(cells) + " |")
+        for mss in (20, 2):
+            rs = {r["k"]: r for r in strat if r.get("min_stratum_size") == mss}
+            if not rs:
+                continue
+            cells = []
+            for k in ks_t:
+                r = rs.get(k)
+                if r is None:
+                    cells.append("–")
+                elif r.get("sample_lambda_gc") is None:
+                    cells.append(f"no informative stratum ({_pct(r['frac_no_informative_stratum'], 0)} "
+                                 "of candidates)")
+                else:
+                    cells.append(f"sample λ_gc {_f(r['sample_lambda_gc'], 3)} / λ_q95 "
+                                 f"{_f(r['sample_lambda_q95'], 3)} (pooled {_f(r['pooled_sample_lambda_gc'], 3)}); "
+                                 f"mean informative strata {_f(r['mean_n_informative'], 1)}")
+            r0 = next(iter(rs.values()))
+            w(f"| true tetrads as strata, min_stratum_size = {mss} (`family_strata_mss{mss}`; "
+              f"{r0['n_strata_counted']} of {r0['n_strata']} strata counted) | {r0['M']:,} | "
+              + " | ".join(cells) + " |")
+        w("")
     hits_rows = [(r, h) for r in cross if r["subset"] == "all" for h in r.get("bonferroni_hits", [])]
     if hits_rows:
         w("**Bonferroni-significant cross-chromosome tuples (full sample; up to 10 per k)** "
-          "and their re-test in the two sibling-group-disjoint halves. The halves are not "
+          "and their re-test in the two tetrad-disjoint halves. The halves are not "
           "independent of the selection, so this is a consistency check. The proper "
           "replication is half A → half B below.\n")
         w("| k | sites | g2 | δ | log10 p (Bonf) | log10 p exact | table | log10 p half A / half B |")
@@ -910,30 +1115,53 @@ def write_md(out, path):
     w("## Answers\n")
     ks_c = sorted({r["k"] for r in cross})
     allc = {k: C("all", k) for k in ks_c}
-    opg = {k: C("one_per_sib_group", k) for k in ks_c}
+    opt = {k: C("one_per_tetrad", k) for k in ks_c}
+    opg = {k: C("one_per_inferred_group", k) for k in ks_c}
+    s20 = {r["k"]: r for r in strat if r.get("min_stratum_size") == 20}
+    s2 = {r["k"]: r for r in strat if r.get("min_stratum_size") == 2}
     w("**Cross-chromosome calibration.** The bulk of g2 is miscalibrated by sample "
       "relatedness, with a sign that alternates with the order. On the full sample, λ_gc is "
       + ", ".join(f"{_lam(allc[k], 'lambda_gc')} (k={k})" for k in ks_c if allc[k]) +
-      ". With one segregant per inferred sibling group it is "
+      ". With one segregant per true tetrad it is "
+      + ", ".join(f"{_lam(opt[k], 'lambda_gc')} (k={k})" for k in ks_c if opt[k]) +
+      ", and with one segregant per IBS-inferred group "
       + ", ".join(f"{_lam(opg[k], 'lambda_gc')} (k={k})" for k in ks_c if opg[k]) +
       ". The in-sample identity in the table predicts this pattern from the sample-pair "
-      "cross-products, and the sibling pairs supply most of the excess. A complementary pair of "
-      "spores, one with the other's alleles at most loci, contributes the same product of "
-      "allele indicators to an even-order score and opposite products to an odd-order one. "
-      "Even orders are therefore inflated and odd orders deflated. Relatedness of this kind is "
-      "invisible to the per-site and per-region checks the engine makes. The local null "
-      "rescales the inflated (even) orders in the bulk. It leaves the deflated odd orders "
-      "alone, because stratum λ is clamped at ≥ 1. Local 5 % rates on the full sample are "
+      "cross-products, and the true sibling pairs supply essentially all of the excess. "
+      "Two spores of one tetrad are 2:2 at every locus, so they disagree more often than "
+      "unrelated spores and contribute the same sign to an even-order score and opposite "
+      "signs to an odd-order one. Even orders are therefore inflated and odd orders deflated. "
+      "Relatedness of this kind is invisible to the per-site and per-region checks the "
+      "engine makes. The local null rescales the inflated (even) orders in the bulk. It "
+      "leaves the deflated odd orders alone, because stratum λ is clamped at ≥ 1. Local 5 % "
+      "rates on the full sample are "
       + ", ".join(f"{_pct(allc[k]['rej_local_05'], 1)} (k={k})" for k in ks_c if allc[k]) +
       ". FWER: the full sample has "
       + ", ".join(f"{allc[k]['n_bonferroni_asym']} (k={k})" for k in ks_c if allc[k]) +
       " asymptotic Bonferroni hits and "
       + ", ".join(f"{_cnt(allc[k], 'n_bh_hits')}" for k in ks_c if allc[k]) +
-      " BH hits. With one segregant per group these fall to "
-      + ", ".join(f"{opg[k]['n_bonferroni_asym']}" for k in ks_c if opg[k]) +
+      " BH hits. With one segregant per true tetrad these fall to "
+      + ", ".join(f"{opt[k]['n_bonferroni_asym']}" for k in ks_c if opt[k]) +
       " and "
-      + ", ".join(f"{_cnt(opg[k], 'n_bh_hits')}" for k in ks_c if opg[k]) +
+      + ", ".join(f"{_cnt(opt[k], 'n_bh_hits')}" for k in ks_c if opt[k]) +
       ". There is a single realisation per sample set, so this is not an estimate of FWER.\n")
+    if s20 or s2:
+        w("**Can sample strata express tetrads? No.** Tetrads have at most 4 spores, far "
+          "below any sensible `min_stratum_size`. With the default (20) "
+          + (f"{next(iter(s20.values()))['n_strata_counted']} of {next(iter(s20.values()))['n_strata']} "
+             "strata are counted, " if s20 else "") +
+          "so every candidate has no informative stratum and the stratified scan tests nothing. "
+          "Lowering `min_stratum_size` to 2 lets tetrads count, and it is worse than doing "
+          "nothing: sample λ_gc "
+          + ", ".join((f"{_f(s2[k]['sample_lambda_gc'], 2)} (k={k}; pooled "
+                       f"{_f(s2[k]['pooled_sample_lambda_gc'], 2)})")
+                      if s2[k].get('sample_lambda_gc') is not None else
+                      f"no informative stratum at k={k}" for k in sorted(s2)) +
+          ". Four samples cannot identify a 2^k table for k ≥ 4, and at k = 2–3 the "
+          "common-effect MLE over hundreds of 2–4-sample strata is the Neyman–Scott case the "
+          "default minimum exists to prevent. Merging all small strata into one "
+          "(`strata_from_groups(..., small=\"merge\")`) is just the pooled analysis. "
+          "Relatedness needs de-duplication (one sample per family), not strata.\n")
     k2 = allc.get(2)
     if k2 and k2.get("bonferroni_hits"):
         def pairs_of(r):
@@ -947,19 +1175,19 @@ def write_md(out, path):
         for h in k2["bonferroni_hits"]:
             key = tuple(sorted(x.split(":")[0] for x in h["sites"]))
             p_all.setdefault(key, []).append(h)
-        others = {nm: pairs_of(C(nm, 2)) for nm in ("half_A", "half_B", "one_per_sib_group")}
+        others = {nm: pairs_of(C(nm, 2)) for nm in ("half_A", "half_B", "one_per_tetrad")}
         w("**Possible genuine signals (k = 2).** Full-sample Bonferroni hits (up to 10 "
           "listed) grouped by chromosome pair, and whether the same chromosome pair also has "
-          "a Bonferroni hit when each half and the one-per-sibling-group subset are scanned "
+          "a Bonferroni hit when each half and the one-per-tetrad subset are scanned "
           "on their own:\n")
-        w("| chromosome pair | hits | strongest: sites, g2, δ, table, alt freq | half A | half B | one per sib group |")
+        w("| chromosome pair | hits | strongest: sites, g2, δ, table, alt freq | half A | half B | one per tetrad |")
         w("|---|---|---|---|---|---|")
-        for key, hs in p_all.items():
-            h0 = max(hs, key=lambda h: h["g2"])
-            w(f"| {'–'.join(key)} | {len(hs)} | {', '.join(h0['sites'])}; {h0['g2']:.1f}; {h0['delta']:+.1f}; "
+        for key, hl in p_all.items():
+            h0 = max(hl, key=lambda h: h["g2"])
+            w(f"| {'–'.join(key)} | {len(hl)} | {', '.join(h0['sites'])}; {h0['g2']:.1f}; {h0['delta']:+.1f}; "
               f"{h0['table']}; {h0.get('freq_all_samples')} | "
               + " | ".join(("yes (g2 " + f"{others[nm][key]['g2']:.1f})") if key in others[nm] else "no"
-                           for nm in ("half_A", "half_B", "one_per_sib_group")) + " |")
+                           for nm in ("half_A", "half_B", "one_per_tetrad")) + " |")
         w("")
         chrs = list(p_all)
         w("The k = 2 Bonferroni hits on the full sample "
@@ -968,11 +1196,11 @@ def write_md(out, path):
           "viability or growth selection during spore germination would produce, so these are "
           "candidates for genuine segregation distortion, not engine errors. Evidence for "
           "them: the half-A → half-B replication above, whether they survive in "
-          f"`one_per_sib_group` ({opg[2]['n_bonferroni_asym'] if opg.get(2) else 'n/a'} "
-          "Bonferroni hits there), and whether the hits cluster in a few loci rather than "
-          "scattering. Against them: the k = 2 λ_gc in `one_per_sib_group` is still "
-          f"{_lam(opg[2], 'lambda_gc') if opg.get(2) else 'n/a'}, and residual undetected "
-          "siblings inflate exactly this order. These scans cannot tell the two apart.\n")
+          f"`one_per_tetrad` ({opt[2]['n_bonferroni_asym'] if opt.get(2) else 'n/a'} "
+          "Bonferroni hits there, with no siblings left and λ_gc "
+          f"{_lam(opt[2], 'lambda_gc') if opt.get(2) else 'n/a'}), and whether the hits cluster "
+          "in a few loci rather than scattering. One segregant per tetrad keeps only "
+          f"{opt[2]['M'] if opt.get(2) else 'n/a'} samples, so power is lower there.\n")
     dense = {k: Wr("dense", k) for k in (2, 3, 4, 5)}
     w("**Within-chromosome windows: degeneracy.** On dense markers the tables are almost "
       "entirely degenerate. The unidentifiable fraction is "
@@ -1031,8 +1259,9 @@ def write_md(out, path):
     w("- **Relatedness is a first-order effect on a nominally structure-free sample, and its "
       "sign alternates with k.** The docs say only that samples are assumed independent. "
       "They should state that sibling or complementary samples inflate even orders and "
-      "deflate odd ones. Within-family designs should de-duplicate first, or use a "
-      "sample-side null.")
+      "deflate odd ones. Within-family designs should de-duplicate first (one sample per "
+      "family, `hgsse.samples.one_per_group`); family strata cannot express groups this "
+      "small.")
     w("- Dense recombination LD makes nearly every k ≥ 3 table unidentifiable. That is "
       "correct behaviour: g2 = 0 and the candidate is not a test. But the candidates still "
       "count in `n_evaluated`, which makes Bonferroni very conservative. Recommend thinning "
@@ -1044,8 +1273,9 @@ def write_md(out, path):
     w("- block_permute eFDR treats sample relatedness as signal.\n")
     w("## What could not be determined\n")
     w("- Whether the k = 2 cross-chromosome Bonferroni hits are genuine incompatibilities. "
-      "That needs pedigree-aware analysis with known tetrad or family IDs. Sibling groups "
-      "here are inferred from IBS with an arbitrary threshold.")
+      "The true tetrads remove the relatedness confound (see `one_per_tetrad`), but one "
+      "segregant per tetrad halves the sample; a within-tetrad (pedigree-aware) test would "
+      "use all of them.")
     w("- Whether the k = 4 window inflation is crossover interference. That needs a model "
       "of interference-driven 4-way terms.")
     w("- FWER, which would need many independent null samples. There is one cross.\n")

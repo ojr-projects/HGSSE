@@ -32,6 +32,7 @@ sys.path.insert(0, os.path.join(REPO, "python"))
 import hgsse  # noqa: E402
 from hgsse import calibrate as cal  # noqa: E402
 from hgsse._native import core  # noqa: E402
+from hgsse import samples as hs  # noqa: E402
 
 RESULTS_DIR = os.path.join(REPO, "validation", "results")
 CACHE_DIR = os.path.join(REPO, "validation", "cache")
@@ -284,9 +285,12 @@ def seq_stats(seqs):
     n = len(allc)
     comp = {b: allc.count(b) / n for b in "ACGT"}
     lens = sorted(set(len(s) for s in seqs))
+    dup = hs.collapse_duplicates(seqs).summary()      # hgsse.samples (M7.2)
     return dict(n_reads=len(seqs), lengths=lens, non_acgt_rate=1.0 - sum(comp.values()),
-                composition=comp, duplicate_fraction=1.0 - len(set(seqs)) / len(seqs),
-                n_unique=len(set(seqs)))
+                composition=comp, duplicate_fraction=dup["duplicate_fraction"],
+                n_unique=dup["n_unique"], max_copies=dup["max_count"],
+                n_reads_with_copies=dup["n_rows_with_copies"],
+                frac_reads_in_top1pct_sequences=dup["frac_samples_in_top1pct_rows"])
 
 
 def positional_composition(seqs):
@@ -445,8 +449,12 @@ def main():
         subsets[f"bg_full"] = bg
         # foreground and a matched-M background when the background is smaller than fg
         subsets["fg"] = fg
+        # PCR duplicates: scan each distinct read once (hgsse.samples.collapse_duplicates;
+        # first-occurrence order -- no statistic depends on the sample order)
+        dd = hs.collapse_duplicates(fg)
+        subsets["fg_dedup"] = dd.unique
+        ex["fg_dedup"] = dd.summary()
         if not quick:
-            subsets["fg_dedup"] = sorted(set(fg))
             if len(bg) < len(fg):
                 idx = np.sort(rng.choice(len(fg), len(bg), replace=False))
                 subsets[f"fg_M{len(bg)}"] = [fg[i] for i in idx]
@@ -714,8 +722,19 @@ def render_md(out):
 
     # ---- foreground
     s.append("\n## 2. Selected reads: real multi-site dependence\n")
-    s.append("`fg_dedup` = unique reads only; `fg_M<n>` = fg subsampled to the background "
-             "size. Cells: λgc (asymptotic Bonferroni hits).\n")
+    s.append("`fg_dedup` = unique reads only (`hgsse.samples.collapse_duplicates`); "
+             "`fg_M<n>` = fg subsampled to the background size. Cells: λgc (asymptotic "
+             "Bonferroni hits).\n")
+    rows = [[tf.split("_")[0], D[tf]["fg"]["n_reads"], D[tf]["fg"]["n_unique"],
+             D[tf]["fg"].get("max_copies"), D[tf]["fg"].get("frac_reads_in_top1pct_sequences")]
+            for tf in tfs if "n_unique" in D[tf]["fg"]]
+    if rows:
+        s.append("Duplicate structure of the selected reads: reads, distinct reads, copies of "
+                 "the most frequent read, and the share of reads held by the 1 % most "
+                 "frequent distinct reads.\n")
+        s.append(_table(["TF", "fg reads", "distinct", "max copies", "reads in top 1 % sequences"],
+                        rows))
+        s.append("")
     rows = []
     for tf in tfs:
         for sub in sorted({r["subset"] for r in R if r["dataset"] == tf and r["subset"].startswith("fg")

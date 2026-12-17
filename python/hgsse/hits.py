@@ -81,7 +81,8 @@ import numpy as np
 from ._native import core
 from .scan import HitArrays
 
-__all__ = ["Hits", "annotate", "describe_topology", "read_parquet", "META_KEY"]
+__all__ = ["Hits", "annotate", "describe_topology", "read_parquet", "META_KEY", "clump",
+           "Clumps"]
 
 META_KEY = b"hgsse"
 # Columns that hold one value per site (n, k) or per cell (n, 2^k): exported as lists.
@@ -144,6 +145,44 @@ class Hits(HitArrays):
         self.data.update(tr.hit_columns(n_evaluated=self.meta.get("n_evaluated")))
         self.meta["twins"] = _clean(tr.to_dict())
         return tr
+
+    # -- clumping (M7.4) -----------------------------------------------------------
+    def clump(self, distance: int, mask=None) -> "Clumps":
+        """Greedy index-distance clumping of these hits (:func:`clump`): adds the columns
+        ``clump_index`` (bool, index hit), ``clump_id`` (0.. in order of strength, -1 for
+        hits outside ``mask``), ``clump_index_row`` (row of the hit's index hit in this
+        table, -1 outside ``mask``), ``clump_index_rank`` (its candidate rank) and
+        ``clump_size`` (members of the hit's clump, 0 outside ``mask``), and the summary to
+        ``meta["clump"]``.  ``mask`` (bool, length n) restricts clumping to a subset, e.g.
+        the Bonferroni-significant hits.  Returns the :class:`Clumps` over the whole table
+        (rows outside ``mask``: not index, ``clump_id`` = ``index_of`` = -1, size 0)."""
+        n = len(self)
+        sel = np.ones(n, bool) if mask is None else np.asarray(mask, dtype=bool).reshape(-1)
+        if sel.shape[0] != n:
+            raise ValueError("mask must have one entry per hit")
+        rows = np.flatnonzero(sel)
+        k = self.k
+        c = clump(np.asarray(self.loci).reshape(n, k)[rows], distance,
+                  score=np.asarray(self.score)[rows], rank=np.asarray(self.rank)[rows])
+        is_idx = np.zeros(n, bool)
+        cid = np.full(n, -1, np.int64)
+        irow = np.full(n, -1, np.int64)
+        size = np.zeros(n, np.int64)
+        is_idx[rows] = c.is_index
+        cid[rows] = c.clump_id
+        irow[rows] = rows[c.index_of]
+        size[rows] = c.clump_size
+        self.data["clump_index"] = is_idx
+        self.data["clump_id"] = cid
+        self.data["clump_index_row"] = irow
+        ranks = np.asarray(self.rank, dtype=np.int64)
+        self.data["clump_index_rank"] = (np.where(irow >= 0, ranks[np.maximum(irow, 0)], -1)
+                                         if n else np.zeros(0, np.int64))
+        self.data["clump_size"] = size
+        self.meta["clump"] = _clean(dict(c.summary(), n_hits_clumped=int(rows.size),
+                                         masked=mask is not None))
+        return Clumps(is_index=is_idx, index_of=irow, clump_id=cid, clump_size=size,
+                      distance=c.distance)
 
     # -- export ----------------------------------------------------------------
     def to_arrow(self):
@@ -415,3 +454,113 @@ def annotate(res, ds=None, *, exact: bool = True, local_null=None, permutation_n
     meta = _clean(meta)
     return Hits(rank=h.rank, loci=h.loci, columns=h.columns, score=h.score, data=data,
                 meta=meta)
+
+
+# ---------------------------------------------------------------------------
+# Clumping (M7.4): LD / overlap echoes of stronger hits
+# ---------------------------------------------------------------------------
+@dataclass
+class Clumps:
+    """Result of :func:`clump`, aligned with the input hits.
+
+    is_index : (n,) bool  the hit starts a clump
+    index_of : (n,) int64 position (in the input arrays) of the hit's index hit (itself
+               for index hits; -1 for hits excluded by a mask)
+    clump_id : (n,) int64 clump number, 0.. in order of index-hit strength (-1 if excluded)
+    clump_size : (n,) int64 number of hits in the hit's clump (0 if excluded)
+    """
+
+    is_index: np.ndarray
+    index_of: np.ndarray
+    clump_id: np.ndarray
+    clump_size: np.ndarray
+    distance: int
+
+    @property
+    def n_index(self) -> int:
+        return int(self.is_index.sum())
+
+    @property
+    def n_echo(self) -> int:
+        return int(np.sum((self.clump_id >= 0) & ~self.is_index))
+
+    @property
+    def index_positions(self) -> np.ndarray:
+        """Positions of the index hits, strongest first."""
+        pos = np.flatnonzero(self.is_index)
+        return pos[np.argsort(self.clump_id[pos], kind="stable")]
+
+    def summary(self) -> dict:
+        sz = self.clump_size[self.is_index]
+        return dict(distance=int(self.distance), n_index=self.n_index, n_echo=self.n_echo,
+                    max_clump_size=int(sz.max()) if sz.size else 0,
+                    rule="greedy by (score desc, rank asc); echo iff every site is within "
+                         "`distance` loci of the corresponding site of a stronger index hit")
+
+
+def clump(loci, distance: int, *, score=None, rank=None) -> Clumps:
+    """Greedy index-distance clumping of hits (plain arrays or :class:`Hits` columns).
+
+    Hits are visited by (``score`` descending, ``rank`` ascending); without ``score`` the
+    input order is the strength order (scan output is already sorted that way).  A hit is
+    an **echo** when each of its k sites is within ``distance`` loci of the corresponding
+    site (same position in the sorted site tuple) of a stronger **index** hit; it joins the
+    strongest such index hit's clump.  Otherwise it becomes a new index hit.  Echoes never
+    start or extend clumps (no chaining).
+
+    Distances are in loci (the scan's locus indices, ``hits.loci``), not columns, so all
+    channels of a one-hot locus are distance 0 apart and multi-block tuples are compared
+    site by site.  Ties in score are broken by rank, matching the scan's hit order.
+    ``loci``: (n, k) integer array.  Cost: about n x (index hits near the first site).
+    """
+    L = np.asarray(loci, dtype=np.int64)
+    if L.ndim == 1:
+        L = L.reshape(-1, 1)
+    n = L.shape[0]
+    d = int(distance)
+    if d < 0:
+        raise ValueError("distance must be >= 0")
+    if score is not None:
+        sc = np.asarray(score, dtype=np.float64).reshape(-1)
+        rk = (np.arange(n, dtype=np.int64) if rank is None
+              else np.asarray(rank, dtype=np.int64).reshape(-1))
+        if sc.shape[0] != n or rk.shape[0] != n:
+            raise ValueError("score and rank must have one entry per hit")
+        order = np.lexsort((rk, -sc))
+    else:
+        order = np.arange(n)
+    is_index = np.zeros(n, bool)
+    index_of = np.full(n, -1, np.int64)
+    clump_id = np.full(n, -1, np.int64)
+    # index hits bucketed by first site // (d + 1): candidates lie in buckets b-1, b, b+1
+    width = d + 1
+    buckets: dict[int, list[int]] = {}
+    n_clumps = 0
+    for i in order:
+        row = L[i]
+        b = int(row[0]) // width if row.size else 0
+        cand = []
+        for bb in (b - 1, b, b + 1):
+            lst = buckets.get(bb)
+            if lst:
+                cand.extend(lst)
+        best = -1
+        if cand:
+            ca = np.asarray(cand, dtype=np.int64)
+            ok = (np.abs(L[ca] - row).max(axis=1) <= d) if row.size else np.ones(ca.size, bool)
+            if ok.any():
+                hit = ca[ok]
+                best = int(hit[np.argmin(clump_id[hit])])   # strongest index hit
+        if best >= 0:
+            index_of[i] = best
+            clump_id[i] = clump_id[best]
+        else:
+            is_index[i] = True
+            index_of[i] = i
+            clump_id[i] = n_clumps
+            n_clumps += 1
+            buckets.setdefault(b, []).append(int(i))
+    sizes = np.bincount(clump_id[clump_id >= 0], minlength=n_clumps)
+    clump_size = np.where(clump_id >= 0, sizes[np.maximum(clump_id, 0)] if n else 0, 0)
+    return Clumps(is_index=is_index, index_of=index_of, clump_id=clump_id,
+                  clump_size=np.asarray(clump_size, dtype=np.int64), distance=d)

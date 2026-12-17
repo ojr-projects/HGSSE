@@ -8,7 +8,9 @@ treated as missing like a gap.
 Checks: missing-data policies (major / symbol / drop_site at several max_missing), alphabet
 reductions (major_minor, physicochemical hydrophobic-vs-polar, onehot), the gap pattern
 alone, two shuffled nulls (residues permuted among non-gap rows; whole columns permuted),
-and a sequence-redundancy ablation (greedy identity filters vs random subsets of matched M).
+a sequence-redundancy ablation (greedy identity filters vs random subsets of matched M), and
+clade strata (identity clusters as scan(..., strata=...), the spec 15.4 MSA gate; CPU only).
+Cleaning, identity clustering and strata labels come from hgsse.samples.
 
 Usage:  .venv/bin/python validation/msa.py [--device cpu|cuda] [--quick]
 Writes validation/results/msa.json and msa.md (--quick: msa.quick.json / msa.quick.md).
@@ -32,6 +34,7 @@ sys.path.insert(0, os.path.join(REPO, "python"))
 import hgsse  # noqa: E402
 from hgsse import calibrate as cal  # noqa: E402
 from hgsse._native import core  # noqa: E402
+from hgsse import samples as hs  # noqa: E402
 
 RESULTS_DIR = os.path.join(REPO, "validation", "results")
 CACHE_DIR = os.path.join(REPO, "validation", "cache")
@@ -101,7 +104,9 @@ def sample_window_candidates(ds, topo, n, rng, max_tries=400):
 def describe_hit(hits, i, ds, extra=None):
     d = dict(orig_pos=[int(x) for x in hits.orig_pos[i]],
              label=[str(x) for x in hits.label[i]],
-             g2=float(hits.g2[i]), z=float(hits.z[i]), delta=float(hits.delta[i]),
+             g2=float(hits.g2[i]), z=float(hits.z[i]),
+             delta=(float(hits.delta[i]) if "delta" in hits.column_names
+                    else float(hits.theta[i])),     # stratified: theta (k-way log contrast)
              log10_p=float(hits.log10_p[i]), log10_p_exact=float(hits.log10_p_exact[i]),
              log10_p_bonf=float(hits.log10_p_bonf[i]),
              table=[int(x) for x in hits.table[i]])
@@ -114,7 +119,8 @@ def describe_hit(hits, i, ds, extra=None):
 
 
 def run_config(ds, topo, *, device="cpu", n_sample=20000, seed=0, retain_factor=100.0,
-               top_k_cap=20000, n_top=10, base=None, hit_extra=None):
+               top_k_cap=20000, n_top=10, base=None, hit_extra=None, strata=None,
+               min_stratum_size=None):
     """Scan ``ds`` with ``topo`` (g2, histogram, local null) and measure calibration.
 
     * lambda_gc (median) and lambda_q95 from the scan histogram (identifiable candidates);
@@ -125,15 +131,24 @@ def run_config(ds, topo, *, device="cpu", n_sample=20000, seed=0, retain_factor=
       asymptotic p <= retain_factor * 0.05 / n_candidates (up to ``top_k_cap``) so that
       hits with an exact or local p smaller than their asymptotic p are not missed.
     Returns (record dict, Hits, ScanResult, sample dict with loci / columns / g2).
+
+    msa.py only: ``strata`` (sample labels) runs the stratified scan; the sampled
+    statistics are then the stratified ones (g2_common, common-effect p), a candidate is
+    identifiable when it has an informative stratum, and the record carries the power-cost
+    indicators (strata sizes, n_informative).
     """
     t0 = time.time()
     k = topo.k
     n_cand = int(topo.count(ds.L, ds.c))
     p_ret = min(1.0, retain_factor * 0.05 / max(n_cand, 1))
     min_score = float(stats.chi2.isf(p_ret, 1))
+    skw = {}
+    if strata is not None:
+        skw = dict(strata=strata, min_stratum_size=min_stratum_size)
     res = hgsse.scan(ds, topo, metric="g2", top_k=top_k_cap, min_score=min_score,
-                     local_null=True, device=device, exact_p=True)
+                     local_null=True, device=device, exact_p=True, **skw)
     hits = res.hits
+    sstr = res.extra.get("sample_strata")
     n_eval = int(res.n_evaluated)
     n_unid = int(res.extra.get("n_unidentifiable", 0))
     rec = dict(base or {})
@@ -143,6 +158,13 @@ def run_config(ds, topo, *, device="cpu", n_sample=20000, seed=0, retain_factor=
                n_evaluated=n_eval, n_skipped_invalid=int(res.n_skipped_invalid),
                n_unidentifiable=n_unid,
                frac_unidentifiable=(n_unid / n_eval) if n_eval else float("nan"))
+    if sstr is not None:
+        sz = sstr.sizes
+        cnt = sz >= sstr.min_stratum_size
+        rec.update(strata_n=int(sstr.n_strata), strata_n_counted=int(sstr.n_counted),
+                   strata_min_size=int(sstr.min_stratum_size),
+                   strata_sizes_counted=sorted([int(x) for x in sz[cnt]], reverse=True),
+                   strata_frac_samples_counted=float(sz[cnt].sum() / max(sz.sum(), 1)))
     if n_eval == 0:
         rec.update(seconds=time.time() - t0, note="no valid candidates")
         return rec, hits, res, None
@@ -171,6 +193,18 @@ def run_config(ds, topo, *, device="cpu", n_sample=20000, seed=0, retain_factor=
     if loci.shape[0]:
         an = core().annotate_columns(ds.bits, np.ascontiguousarray(cols), True, 0)
         ident = ~an["unidentifiable"].astype(bool)
+        if sstr is not None:   # stratified statistics for the sampled candidates
+            sa = {key: [] for key in ("g2_common", "log10_p_common", "log10_p_exact", "n_informative")}
+            for s0 in range(0, cols.shape[0], 2000):
+                a_ = sstr.annotate(np.ascontiguousarray(cols[s0:s0 + 2000]), exact=True)
+                for key in sa:
+                    sa[key].append(np.asarray(a_[key]))
+            sa = {key: np.concatenate(v) for key, v in sa.items()}
+            an = dict(an, g2=sa["g2_common"], log10_p=sa["log10_p_common"],
+                      log10_p_exact=sa["log10_p_exact"])
+            ident = sa["n_informative"] > 0
+            rec["sample_mean_n_informative"] = float(sa["n_informative"].mean())
+            rec["sample_frac_no_informative"] = float(1 - ident.mean())
         asg = res.local_null.assign(loci, cols)
         lp_loc = res.local_null.adjust_log10_p(an["g2"], asg["lam"])
         ni = int(ident.sum())
@@ -200,6 +234,10 @@ def run_config(ds, topo, *, device="cpu", n_sample=20000, seed=0, retain_factor=
         rec["n_bonferroni_exact"] = int(np.sum(hits.log10_p_exact_bonf < LOG10_005))
         rec["n_bonferroni_local"] = int(np.sum(hits.log10_p_local_bonf < LOG10_005))
         rec["n_bh_asym"] = int(np.sum(hits.log10_q_bh <= LOG10_005))
+        if sstr is not None:
+            bsel = hits.log10_p_bonf < LOG10_005
+            rec["bonf_hits_mean_n_informative"] = (float(np.mean(hits.n_informative[bsel]))
+                                                   if bsel.any() else None)
         top = []
         for i in range(min(n_top, n_ret)):
             ex = hit_extra(hits, i) if hit_extra else None
@@ -260,6 +298,11 @@ AA = "ACDEFGHIKLMNPQRSTVWY"
 # placed with the polar class (they are small / helix-breaking and mostly surface-exposed
 # in loops); this is a documented convention, not a unique choice.
 HYDROPHOBIC = set("ACFILMVWY")
+CLEAN_COL_LADDER = (0.1, 0.2, 0.3, 0.5, 0.7, 0.9)   # column gap thresholds tried in order
+CLEAN_MIN_COLS = 60                                  # ... until this many columns are kept
+CLEAN_MAX_ROW_GAP = 0.1                              # rows: <= 10 % gaps over kept columns
+CLADE_THRESHOLDS = (0.4, 0.5)    # identity thresholds for clade strata (clean alignments)
+MIN_STRATUM = 20                 # engine default min_stratum_size
 WINDOWS = {2: 30, 3: 30, 4: 12}           # binary reductions: Topology.window(k, W)
 WINDOWS_ONEHOT = {2: 30, 3: 8, 4: 4}      # onehot (c = 20 or 21): candidates grow as c^k
 
@@ -328,32 +371,6 @@ def identity_to(Xa, Ga, Xb, Gb):
     match = Xa @ Xb.T
     over = Ga @ Gb.T
     return np.where(over > 0, match / np.maximum(over, 1.0), 0.0)
-
-
-def greedy_filter(codes, thr, block=1024):
-    """Greedy redundancy filter in input order (the query, row 0, is always kept): a
-    sequence is kept if its identity to every previously kept sequence is < thr."""
-    kept = []
-    KX = np.zeros((0, codes.shape[1] * 20), np.float32)
-    KG = np.zeros((0, codes.shape[1]), np.float32)
-    for s in range(0, codes.shape[0], block):
-        X, G = _onehot_block(codes[s:s + block])
-        if KX.shape[0]:
-            ok = identity_to(X, G, KX, KG).max(axis=1) < thr
-        else:
-            ok = np.ones(X.shape[0], bool)
-        idx = np.flatnonzero(ok)
-        if idx.size:
-            S = identity_to(X[idx], G[idx], X[idx], G[idx])
-            sel = []
-            for a in range(idx.size):
-                if all(S[a, b] < thr for b in sel):
-                    sel.append(a)
-            sel = idx[np.array(sel, dtype=np.int64)]
-            kept.extend((s + sel).tolist())
-            KX = np.concatenate([KX, X[sel]])
-            KG = np.concatenate([KG, G[sel]])
-    return np.array(kept, dtype=np.int64)
 
 
 def meff(codes, thr=0.8, block=1024):
@@ -497,15 +514,18 @@ def main():
         base0 = dict(regime="msa", dataset=name)
 
         def run(Adat, reduction, missing, mm, k, subset, windows=WINDOWS, extra_fields=None,
-                gapdiag=True, seed_off=0):
+                gapdiag=True, seed_off=0, strata=None, min_stratum_size=None):
             ds = make_ds(Adat, reduction, missing, mm if mm is not None else 0.1)
             topo = hgsse.Topology.window(k, windows[k])
             base = dict(base0, subset=subset, reduction=reduction,
                         missing=policy_name(missing, mm))
             if extra_fields:
                 base.update(extra_fields)
+            if strata is not None and args.device != "cpu":
+                raise SystemExit("clade strata need --device cpu (CUDA strata not ported)")
             rec, hits, res, sample = run_config(ds, topo, device=args.device, n_sample=n_sample,
-                                                seed=args.seed + 7919 * k + seed_off, base=base)
+                                                seed=args.seed + 7919 * k + seed_off, base=base,
+                                                strata=strata, min_stratum_size=min_stratum_size)
             if gapdiag and n_eval_ok(rec):
                 gfa = (aa_codes(Adat) < 0).mean(axis=0)
                 rec["gap"] = gap_diagnostics(ds, hits, sample, gfa)
@@ -561,20 +581,21 @@ def main():
                 for k in ks:
                     run(An, "onehot", "symbol", None, k, sub, windows=WINDOWS_ONEHOT)
 
-        # F. a "clean" alignment: core columns (gap fraction <= q_core) and the rows that
-        # are nearly complete over them (<= 10 % gaps); residual gaps imputed (major).
-        q_core = next((q for q in (0.1, 0.2, 0.3, 0.5, 0.7) if np.sum(gap_frac_all <= q) >= 60),
-                      0.9)
-        core_cols = np.flatnonzero(gap_frac_all <= q_core)
-        row_gap = gap[:, core_cols].mean(axis=1)
-        core_rows = np.flatnonzero(row_gap <= 0.1)
+        # F. a "clean" alignment (hgsse.samples.clean_alignment): core columns (the lowest
+        # column gap threshold in the ladder that keeps >= 60 columns) and the rows that are
+        # nearly complete over them (<= 10 % gaps); residual gaps imputed (major).
+        cl = hs.clean_alignment(codes, max_col_gap=CLEAN_COL_LADDER, min_cols=CLEAN_MIN_COLS,
+                                max_row_gap=CLEAN_MAX_ROW_GAP)
+        q_core = cl.col_gap_threshold
+        core_rows, core_cols = cl.rows, cl.cols
         C = A[np.ix_(core_rows, core_cols)]
-        ccodes = codes[np.ix_(core_rows, core_cols)]
+        ccodes = cl.matrix
         clean_info = dict(core_gap_threshold=q_core, n_core_columns=int(core_cols.size),
                           n_rows=int(core_rows.size),
-                          residual_gap_rate=float((ccodes < 0).mean()))
+                          residual_gap_rate=float((ccodes < 0).mean()),
+                          report=cl.report)
         extras[name]["clean"] = clean_info
-        print(name, "clean", clean_info, flush=True)
+        print(name, "clean", {x: clean_info[x] for x in clean_info if x != "report"}, flush=True)
         cf = dict(core_gap_threshold=q_core)
         rng = np.random.default_rng(args.seed + 1)
         Cn = {"clean": C, "clean_null_residue_shuffle": residue_shuffle(C, rng),
@@ -583,8 +604,9 @@ def main():
             for k in ks:
                 run(Cd, "major_minor", "major", None, k, sub, extra_fields=cf)
 
-        # E. redundancy ablation on the clean alignment: greedy identity filters vs random
-        # subsets of the same size (the matched-M control: g2 of a real effect grows with M)
+        # E. redundancy ablation on the clean alignment: greedy identity filters
+        # (hgsse.samples.identity_clusters representatives) vs random subsets of the same
+        # size (the matched-M control: g2 of a real effect grows with M)
         thr_list = (0.8,) if quick else (0.9, 0.8, 0.62)
         n_rand = 1 if quick else 2
         abl = {}
@@ -593,9 +615,9 @@ def main():
             abl["meff_0.8_clean"] = meff(ccodes, 0.8)
             abl["meff_seconds"] = time.time() - t
         for thr in thr_list:
-            t = time.time()
-            keep = greedy_filter(ccodes, thr)
-            abl[f"filter_{thr}"] = dict(M=int(keep.size), seconds=time.time() - t)
+            ic = hs.identity_clusters(ccodes, thr)
+            keep = ic.representatives
+            abl[f"filter_{thr}"] = dict(M=int(keep.size), seconds=ic.seconds)
             for k in ks:
                 run(C[keep], "major_minor", "major", None, k, f"clean_filter_id{thr}",
                     extra_fields=dict(cf, identity_threshold=thr))
@@ -604,6 +626,27 @@ def main():
                     rnd = np.sort(rng_s.choice(C.shape[0], size=keep.size, replace=False))
                     run(C[rnd], "major_minor", "major", None, k, f"clean_random_matched_id{thr}",
                         extra_fields=dict(cf, identity_threshold=thr, random_rep=r))
+
+        # G. clade strata (spec 15.4 MSA gate): identity clusters of the clean alignment as
+        # sample strata; clusters below min_stratum_size are merged into one remainder
+        # stratum. Control: the same stratum sizes with labels assigned at random.
+        cs = {}
+        for thr in CLADE_THRESHOLDS:
+            ic = hs.identity_clusters(ccodes, thr)
+            gs = hs.strata_from_groups(ic.labels, min_size=MIN_STRATUM, small="merge")
+            cs[f"id{thr}"] = dict(clusters=ic.summary(), strata=gs.summary())
+            print(name, f"clade strata id{thr}", gs.summary(), flush=True)
+            labs = {f"clean_clade_strata_id{thr}": gs.labels}
+            if thr == CLADE_THRESHOLDS[0]:
+                rng_p = np.random.default_rng(args.seed + 77)
+                labs[f"clean_random_strata_id{thr}"] = rng_p.permutation(gs.labels)
+            for sub, lab in labs.items():
+                for k in ks:
+                    run(C, "major_minor", "major", None, k, sub,
+                        extra_fields=dict(cf, identity_threshold=thr, strata_min_size=MIN_STRATUM,
+                                          n_clusters=ic.n_clusters),
+                        strata=lab, min_stratum_size=MIN_STRATUM)
+        extras[name]["clade_strata"] = cs
         extras[name]["redundancy"] = abl
 
     out = dict(regime="msa", quick=quick, device=args.device, seed=args.seed,
@@ -832,7 +875,8 @@ def render_md(out):
 
     # ---- 3. redundancy
     s.append("\n## 3. Sequence-redundancy ablation (clean alignment)\n")
-    s.append("Greedy identity filter in alignment order (identity = identical residues / "
+    s.append("Greedy identity filter in alignment order (`hgsse.samples.identity_clusters`, "
+             "one representative per cluster; identity = identical residues / "
              "columns where both sequences have a residue) at 0.9, 0.8, 0.62, versus random "
              "subsets of the same size (mean of the random replicates). G² of a real effect "
              "grows roughly linearly with M, so only the matched-M comparison is "
@@ -858,6 +902,10 @@ def render_md(out):
     s.append(_table(["MSA", "identity thr.", "k", "M kept", "λgc filtered",
                      "λgc random matched", "ratio", "Bonf filtered", "Bonf random",
                      "Bonf(local) filtered", "Bonf(local) random"], rows))
+
+    # ---- 3b. clade strata
+    if any(r["subset"].startswith("clean_clade_strata") for r in R):
+        s.append(CLADE_SECTION(out))
 
     # ---- 4. reductions
     s.append("\n## 4. Alphabet reductions (full alignment)\n")
@@ -898,6 +946,179 @@ def render_md(out):
                      "rej5 asym (hist)", "rej5 asym", "rej5 exact", "rej5 local",
                      "rej0.1 local", "Bonf asym", "Bonf exact", "Bonf local", "BH", "s"], rows))
     return "\n".join(s) + "\n"
+
+
+def _clade_rows(out):
+    """(MSA, k, treatment, record) for the clean alignment without strata, with clade
+    strata at each threshold, with size-matched random strata, and the residue-shuffle
+    null."""
+    R = out["records"]
+    rows = []
+    for n in out["datasets"]:
+        for k in sorted({r["k"] for r in R}):
+            for sub, lab in ([("clean", "none"), ("clean_null_residue_shuffle", "none (residue-shuffle null)")]
+                             + [(f"clean_clade_strata_id{t}", f"clade strata id {t}") for t in CLADE_THRESHOLDS]
+                             + [(f"clean_random_strata_id{t}", f"random strata (sizes of id {t})")
+                                for t in CLADE_THRESHOLDS]):
+                r = _one(R, dataset=n, subset=sub, k=k)
+                if r:
+                    rows.append((n, k, lab, sub, r))
+    return rows
+
+
+def CLADE_SECTION(out):
+    D = out["datasets"]
+    s = ["\n## 3b. Clade strata (spec §15.4 MSA gate; clean alignments, CPU)\n"]
+    s.append("Identity clusters of the clean alignment (`hgsse.samples.identity_clusters`, "
+             f"thresholds {', '.join(str(t) for t in CLADE_THRESHOLDS)}) used as sample strata "
+             f"(`scan(..., strata=labels)`, `min_stratum_size` = {MIN_STRATUM}). Clusters "
+             f"smaller than {MIN_STRATUM} are merged into one remainder stratum "
+             "(`strata_from_groups(..., small=\"merge\")`), so every sample is counted. "
+             "`random strata` permute the clade labels (same stratum sizes, no clade "
+             "information): the cost of splitting the tables, without the structure. "
+             "λ from the scan histogram (λ_gc median, λ_q95 95th percentile); λgc sample "
+             "from the random candidates; Bonferroni counts among retained hits at 0.05. "
+             "Power-cost indicators: counted strata, the share of samples in counted strata, "
+             "mean informative strata per sampled candidate and per Bonferroni hit.\n")
+    rows = []
+    for n in D:
+        cs = D[n].get("clade_strata", {})
+        for key, v in cs.items():
+            c, g = v["clusters"], v["strata"]
+            rows.append([n.replace("fs_fam_", ""), key, c["n_samples"], c["n_clusters"],
+                         g["n_large_groups"], g["n_samples_small"], g["n_strata"],
+                         g["sizes_max"], c["seconds"]])
+    s.append(_table(["MSA", "threshold", "M (clean)", "clusters", "clusters ≥ 20",
+                     "samples in merged remainder", "strata", "largest stratum", "clustering s"],
+                    rows))
+    rows = []
+    for n, k, lab, sub, r in _clade_rows(out):
+        rows.append([n.replace("fs_fam_", ""), k, lab, r.get("M"), _lsat(r, "lambda_gc"),
+                     _lsat(r, "lambda_q95"), r.get("lambda_gc_sample"), r.get("lambda_q95_sample"),
+                     _bonf(r, "n_bonferroni_asym"), _bonf(r, "n_bonferroni_exact"),
+                     _bonf(r, "n_bonferroni_local"),
+                     r.get("strata_n_counted"), r.get("strata_frac_samples_counted"),
+                     r.get("sample_mean_n_informative"), r.get("bonf_hits_mean_n_informative")])
+    s.append(_table(["MSA", "k", "strata", "M", "λgc (hist)", "λq95 (hist)", "λgc sample",
+                     "λq95 sample", "Bonf asym", "Bonf exact", "Bonf local", "strata counted",
+                     "frac samples counted", "mean n_inf (sample)", "mean n_inf (Bonf hits)"],
+                    rows))
+    s.append("\n`≥` marks a histogram λ censored by the |z| ≥ 12 overflow bin; the summary "
+             "below therefore uses the unsaturated λ_q95 of the random candidates.\n")
+    summ = _clade_summary(out)
+    s.append("Per treatment and k: median (min–max over MSAs) ratio of λ_q95 with strata to "
+             "λ_q95 without; the share of the excess over the residue-shuffle null that the "
+             "strata remove, `(λ_none − λ_strata) / (λ_none − λ_shuffle)` on λ_q95; and "
+             "Bonferroni counts summed over the MSAs:\n")
+    rows = []
+    for sub, v in summ.items():
+        for k in sorted({x["k"] for x in v}):
+            vk = [x for x in v if x["k"] == k]
+            rat = [x["q95_ratio"] for x in vk]
+            rem = [x["excess_removed"] for x in vk if x["excess_removed"] is not None]
+            rows.append([sub.replace("clean_", ""), k,
+                         f"{np.median(rat):.2f} ({min(rat):.2f}–{max(rat):.2f})",
+                         (f"{100 * np.median(rem):.0f} % ({100 * min(rem):.0f}–{100 * max(rem):.0f} %)"
+                          if rem else "n/a"),
+                         sum(x["bonf"] or 0 for x in vk), sum(x["bonf_base"] or 0 for x in vk),
+                         sum(x["bonf_shuffle"] or 0 for x in vk)])
+    s.append(_table(["treatment", "k", "λq95 ratio", "excess removed", "Bonf with strata",
+                     "Bonf without", "Bonf shuffle null"], rows))
+    s.append(CLADE_VERDICT(summ))
+    return "\n".join(s) + "\n"
+
+
+def _lsat(r, key):
+    v = r.get(key)
+    if v is None:
+        return None
+    return ("≥" if r.get(key + "_saturated") else "") + _f(v)
+
+
+def _clade_summary(out):
+    """Per (treatment, MSA, k): lambda_q95 (random-candidate, unsaturated) relative to the
+    unstratified clean alignment and to its residue-shuffle null."""
+    R = out["records"]
+    summ = {}
+    for n, k, lab, sub, r in _clade_rows(out):
+        if sub in ("clean", "clean_null_residue_shuffle"):
+            continue
+        base = _one(R, dataset=n, subset="clean", k=k)
+        shuf = _one(R, dataset=n, subset="clean_null_residue_shuffle", k=k)
+        lq, lb = r.get("lambda_q95_sample"), base.get("lambda_q95_sample") if base else None
+        if not lq or not lb:
+            continue
+        ls = shuf.get("lambda_q95_sample") if shuf else None
+        rem = (lb - lq) / (lb - ls) if (ls is not None and lb - ls > 0.05) else None
+        summ.setdefault(sub, []).append(dict(
+            msa=n, k=k, q95_ratio=lq / lb, excess_removed=rem,
+            bonf=r.get("n_bonferroni_asym"), bonf_base=base.get("n_bonferroni_asym"),
+            bonf_shuffle=shuf.get("n_bonferroni_asym") if shuf else None))
+    return summ
+
+
+def CLADE_VERDICT(summ):
+    """Plain conclusion, computed from the numbers above."""
+    t0 = CLADE_THRESHOLDS[0]
+    best = None
+    txt = "\n**Verdict (clade strata, §15.4 MSA gate).** "
+    parts = []
+    for t in CLADE_THRESHOLDS:
+        v = summ.get(f"clean_clade_strata_id{t}", [])
+        if not v:
+            continue
+        rat = float(np.median([x["q95_ratio"] for x in v]))
+        rem = [x["excess_removed"] for x in v if x["excess_removed"] is not None]
+        mrem = float(np.median(rem)) if rem else None
+        b, b0 = sum(x["bonf"] or 0 for x in v), sum(x["bonf_base"] or 0 for x in v)
+        parts.append(f"at identity {t}, λ_q95 falls to a median {rat:.2f} of its unstratified "
+                     "value" + (f" and {100 * mrem:.0f} % of the excess over the shuffle null "
+                                "is removed" if mrem is not None else "") +
+                     f"; Bonferroni hits {b0:,} → {b:,} (summed over MSAs and orders)")
+        if best is None or rat < best[1]:
+            best = (t, rat, mrem)
+    txt += "Clade strata " + "; ".join(parts) + ". "
+    rnd = summ.get(f"clean_random_strata_id{t0}", [])
+    if rnd:
+        rr = float(np.median([x["q95_ratio"] for x in rnd]))
+        txt += (f"Random strata with the same sizes leave λ_q95 at {rr:.2f} of its value, so "
+                "the reduction comes from the clade information, not from splitting the "
+                "tables. ")
+    if best is not None:
+        t, rat, mrem = best
+        if rat < 0.9:
+            txt += ("**Clade strata reduce the inflation on cleaned alignments, but do not "
+                    "remove it**" if (mrem is None or mrem < 0.9) else
+                    "**Clade strata remove most of the inflation on cleaned alignments**")
+            txt += (f" (best threshold here: {t}). The remaining excess is within-clade "
+                    "shared ancestry and genuine co-evolution, which strata cannot separate "
+                    "(§15.5): clade-stratified hits are still not evidence of co-evolution "
+                    "without a phylogeny-aware null. ")
+            meds = {}
+            for t_ in CLADE_THRESHOLDS:
+                rem = [x["excess_removed"] for x in summ.get(f"clean_clade_strata_id{t_}", [])
+                       if x["excess_removed"] is not None]
+                if rem:
+                    meds[t_] = float(np.median(rem))
+            if len(meds) > 1:
+                lo, hi = min(meds.values()), max(meds.values())
+                if hi - lo < 0.05:
+                    txt += ("The two thresholds remove a similar share of the excess (median "
+                            + ", ".join(f"{100 * v:.0f} % at {t_}" for t_, v in meds.items())
+                            + "). Neither dominates: compare the Bonferroni counts with "
+                            "the samples left in the merged remainder and the informative "
+                            "strata per candidate at high k (`mean n_inf`, the power cost) in "
+                            "the tables above.\n")
+                else:
+                    txt += ("Median share of the excess removed: "
+                            + ", ".join(f"{100 * v:.0f} % at {t_}" for t_, v in meds.items())
+                            + ". Finer clusters leave more samples in the merged remainder and "
+                            "fewer informative strata per candidate at high k (`mean n_inf`).\n")
+            else:
+                txt += "\n"
+        else:
+            txt += "**Clade strata do not reduce the inflation materially.**\n"
+    return txt
 
 
 def _rng(vals, nd=3):
@@ -1008,7 +1229,8 @@ def MSA_FINDINGS(out):
              "`major`, `symbol` and `drop_site` (0.1–0.5) all let the shared gap pattern create "
              "thousands of Bonferroni hits on data with no residue dependence. Remove fragment "
              "rows (e.g. <= 10 % gaps over the core columns) and very gappy columns first; the "
-             "remaining sparse gaps can then be imputed with `major` safely (clean-null λ ≈ 1).\n"
+             "remaining sparse gaps can then be imputed with `major` safely (clean-null λ ≈ 1). "
+             "`hgsse.samples.clean_alignment` does this (and reports what it discards).\n"
              "- If gaps must be kept, report hits that involve gap channels or gappy "
              "columns as indel co-occurrence, not residue interaction, and run the "
              "residue-shuffle null (cheap: one permutation per column) to see how much of the "
@@ -1017,11 +1239,13 @@ def MSA_FINDINGS(out):
              "lambdas saturate at 316.6 / 37.5 because the histogram stops at |z| = 12 (all "
              "silently); expose a flag or widen the range. (b) A per-candidate complete-case "
              "option (drop samples missing at any of the k sites) would remove the gap "
-             "artefact without discarding rows globally. (c) Sequence weighting (e.g. 1/cluster "
-             "size at 80 % identity, Meff in the data table) would be the natural sample-side "
-             "control for MSAs; it is not implemented.\n"
+             "artefact without discarding rows globally. (c) Sample-side control for phylogeny: "
+             "identity clusters as clade strata (`hgsse.samples.identity_clusters` + "
+             "`strata_from_groups`, section 3b) or as a redundancy filter (section 3); "
+             "sequence weights are not implemented.\n"
              "- Treat MSA hits at every k as unconfirmed co-variation: compare with a "
-             "redundancy-filtered rerun at matched M and with external contact maps.\n")
+             "clade-stratified rerun (section 3b), a redundancy-filtered rerun at matched M "
+             "and with external contact maps.\n")
     s.append("\n## Limitations of this validation\n")
     s.append("- Windows are local (W = 30 for k = 2–3, 12 for k = 4; smaller for onehot), so "
              "long-range contacts are not scanned.\n"

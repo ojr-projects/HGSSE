@@ -439,8 +439,9 @@ bounds skip most candidates.
   without strata. Coarse principal-component bins capture only part of a continuous gradient.
 - Clade strata (alignments clustered by identity) only partly address phylogeny: shared
   ancestry inside each clade still makes sites co-vary.
-- Duplicates and close relatives need deduplication or down-weighting, not strata: a
-  stratum of near-identical samples still contributes their shared combinations.
+- Duplicates and close relatives need deduplication, not strata: a stratum of
+  near-identical samples still contributes their shared combinations, and families are far
+  smaller than `min_stratum_size` (see [Related samples](#related-samples-and-phylogeny)).
 - Selection on a phenotype (case-only or extreme sampling) is not a confounder in this
   sense; strata do not undo it.
 - Structure inflation in these synthetic mixtures is mainly a k = 2 (and to a lesser extent
@@ -489,11 +490,47 @@ and k = 3 hits from structured samples as unconfirmed, and check `lambda_gc` by 
 
 ### Related samples and phylogeny
 
-All tests assume independent samples. Relatedness, family structure, clonal reproduction or
-a shared phylogeny (typical of bacterial, viral or protein-family alignments) make sites
-co-vary through shared ancestry. This acts like population structure, possibly at every
-order. There is no correction for it (no kinship matrix, no phylogenetic weighting). Lineage
-markers will show up as interactions.
+All tests assume independent samples. Duplicates, relatedness, family structure, clonal
+reproduction or a shared phylogeny (typical of bacterial, viral or protein-family
+alignments) make sites co-vary through shared ancestry. The engine has no kinship matrix
+and no phylogenetic weighting; lineage markers show up as interactions. What the
+validation runs show (`validation/results/{selex,yeast,msa}.md`), and the tool for each
+case (`hgsse.samples`, Python, outside the engine; no sample weights):
+
+- **Exact duplicates → collapse them** (`collapse_duplicates`, scan `unique`). A row
+  present c times adds its combination c times, at every order. PCR duplicates in HT-SELEX
+  reads (ATF7, R/Y, k = 3): λ_gc ≥ 316 on all 20,000 reads (histogram-censored; 942 from
+  random candidates) → 2.93 on the 11,912 distinct reads.
+- **Relatedness → one sample per related group** (`one_per_group`), **not strata.**
+  Related samples inflate *even* orders and deflate *odd* ones when the relatives are
+  complementary (yeast tetrads are 2:2 at every locus): on the BY×RM cross-chromosome null
+  λ_gc is 1.26 / 0.88 / 1.06 / 0.98 at k = 2..5 on all 2,110 segregants and 1.04 / 1.00 /
+  1.02 / 1.03 with one segregant per true tetrad. Families as strata do not work: tetrads
+  (≤ 4 spores) are all below the default `min_stratum_size` = 20, so nothing is tested;
+  lowering it to 2 makes things worse (λ_gc 1.38 at k = 2, 3.96 at k = 3: the Neyman–Scott
+  bias of a common effect over hundreds of tiny strata), and 4 samples cannot identify a
+  2^k table at k ≥ 4. Inferring the groups from identity-by-state (`relatedness(...,
+  group="low")`) is precise but incomplete when relatives' IBS overlaps the unrelated
+  distribution (yeast: pair precision 0.89, recall 0.45 against the true tetrads; λ_gc at
+  k = 2 1.14 with one per inferred group). Check the allele-frequency dispersion and the
+  IBS tails (`relatedness`) before scanning a cross or a family sample.
+- **Redundancy and clades in alignments → identity clusters**, as a filter (one
+  representative per cluster, `identity_clusters(...).representatives`) or as strata
+  (`strata_from_groups(clusters.labels)`, small clusters merged into one remainder). On
+  cleaned protein alignments (four fold-switch families, k = 2–4) both reduce the
+  inflation without removing it. A 62 % identity filter lowers λ_gc at k = 3 to 0.29–0.68
+  of a random subset of the same size. Clade strata (identity clusters at 0.4 or 0.5,
+  clusters < 20 merged) lower λ_q95 to a median 0.33 / 0.30 of its unstratified value,
+  about 74 % of its excess over the residue-shuffle null, and Bonferroni hits from 27,477
+  to 7,402 / 4,375 (summed over alignments and orders); size-matched random strata leave
+  λ_q95 at 0.99. Stratified λ_q95 is still 1.7–88 (`validation/results/msa.md`, 3b).
+  Strata keep every sample but cost power (cells split); shared ancestry *inside* each
+  clade remains, so clade-stratified hits are not evidence of co-evolution without a
+  phylogeny-aware null.
+- **Gappy alignments → clean first** (`clean_alignment`: drop gappy columns, then
+  fragment rows). The shared gap pattern alone fabricates thousands of Bonferroni hits
+  under every missing-data policy; cleaning restores λ ≈ 1 on the residue-shuffle null but
+  can discard most columns.
 
 ### LD echoes of a true hit
 
@@ -502,8 +539,11 @@ last one with an LD neighbour carry a weaker copy of the signal. In the quick-st
 example, the planted triple (120, 123, 127) has G² = 190. The next four hits are
 (120, 124, 127), (119, 123, 127), (121, 123, 127) and (120, 122, 127), with G² 20–28. The
 first of these passes Bonferroni (adjusted p ≈ 10⁻²·⁸). Hits are not independent
-discoveries. **Clumping overlapping or LD-linked hits into loci is left to downstream
-tools.**
+discoveries. `hits.clump(distance)` marks them: greedily by score, a hit whose every site
+is within `distance` loci of the corresponding site of a stronger index hit is an echo of
+it. This is index distance only; choose `distance` from the LD decay of the data, and
+count index hits (not all hits) when comparing lists or estimating an FDR. Mapping clumps
+to genes or loci is left to downstream tools.
 
 ### What a k-way term means
 
