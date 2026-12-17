@@ -18,6 +18,7 @@
 
 #include <omp.h>
 
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -384,7 +385,9 @@ void bind_scan(nb::module_& m) {
   m.def("scan_cpu",
         [](const BitMatrix& bm, std::int64_t c, std::optional<U8Vec> col_valid, const Topology& topo,
            const std::string& metric, std::int64_t top_k, std::optional<double> min_score,
-           bool histogram, int n_threads, const std::string& path, bool g2_bound_skip) {
+           bool histogram, int n_threads, const std::string& path, bool g2_bound_skip,
+           std::int64_t strat_region_size, std::optional<U8Vec> strat_col_maf_bin,
+           int strat_n_maf_bins, std::vector<std::int64_t> strat_span_edges) {
           hgsse::ScanSpec spec;
           spec.metric = hgsse::parse_metric(metric);
           spec.top_k = top_k;
@@ -396,6 +399,15 @@ void bind_scan(nb::module_& m) {
           else if (path == "simple") spec.path = hgsse::ScanPath::simple;
           else throw std::invalid_argument("path must be 'fast' or 'simple'");
           spec.g2_bound_skip = g2_bound_skip;
+          if (strat_region_size > 0) {  // M4: opt-in stratified histogram
+            if (!strat_col_maf_bin || strat_col_maf_bin->shape(0) != bm.n_cols())
+              throw std::invalid_argument("strat_col_maf_bin must have length n_cols");
+            spec.stratified_histogram = true;
+            spec.strat_region_size = strat_region_size;
+            spec.strat_col_maf_bin = strat_col_maf_bin->data();
+            spec.strat_n_maf_bins = strat_n_maf_bins;
+            spec.strat_span_edges = std::move(strat_span_edges);
+          }
           const std::uint8_t* vp = valid_ptr(bm, col_valid);
           hgsse::ScanResult res;
           {
@@ -408,12 +420,28 @@ void bind_scan(nb::module_& m) {
           d["n_evaluated"] = res.n_evaluated;
           d["n_skipped_invalid"] = res.n_skipped_invalid;
           d["n_bound_skipped"] = res.n_bound_skipped;
+          d["n_unidentifiable"] = res.n_unidentifiable;  // M4 (g2 with a histogram only)
           if (histogram) {
             auto* h = new std::int64_t[hgsse::kHistBins];
             std::copy(res.histogram.begin(), res.histogram.end(), h);
             d["histogram"] = owned_array<std::int64_t>(h, {static_cast<std::size_t>(hgsse::kHistBins)});
           } else {
             d["histogram"] = nb::none();
+          }
+          if (spec.stratified_histogram) {
+            auto* h = new std::int64_t[res.strat_histogram.size() + 1];
+            std::copy(res.strat_histogram.begin(), res.strat_histogram.end(), h);
+            d["strat_histogram"] = owned_array<std::int64_t>(
+                h, {static_cast<std::size_t>(res.strat_n_regions),
+                    static_cast<std::size_t>(res.strat_n_maf_bins),
+                    static_cast<std::size_t>(res.strat_n_span_bins),
+                    static_cast<std::size_t>(hgsse::kHistBins)});
+            auto* u = new std::int64_t[res.strat_unidentifiable.size() + 1];
+            std::copy(res.strat_unidentifiable.begin(), res.strat_unidentifiable.end(), u);
+            d["strat_unidentifiable"] = owned_array<std::int64_t>(
+                u, {static_cast<std::size_t>(res.strat_n_regions),
+                    static_cast<std::size_t>(res.strat_n_maf_bins),
+                    static_cast<std::size_t>(res.strat_n_span_bins)});
           }
           d["seconds"] = res.seconds;
           d["n_threads"] = res.n_threads;
@@ -423,8 +451,12 @@ void bind_scan(nb::module_& m) {
         },
         "bits"_a, "c"_a, "col_valid"_a.none(), "topology"_a, "metric"_a = "g2", "top_k"_a = 100,
         "min_score"_a = nb::none(), "histogram"_a = false, "n_threads"_a = 0, "path"_a = "fast",
-        "g2_bound_skip"_a = true,
-        "Exhaustive CPU scan (spec 6). Returns a dict of hit arrays and counters.");
+        "g2_bound_skip"_a = true, "strat_region_size"_a = 0,
+        "strat_col_maf_bin"_a.none() = nb::none(), "strat_n_maf_bins"_a = 1,
+        "strat_span_edges"_a = std::vector<std::int64_t>{},
+        "Exhaustive CPU scan (spec 6). Returns a dict of hit arrays and counters.\n"
+        "strat_region_size > 0 enables the stratified histogram (key 'strat_histogram',\n"
+        "shape (n_regions, n_maf_bins, n_span_bins, 482)); see ScanSpec in scan_cpu.hpp.");
   m.def("rescore_rank",
         [](const BitMatrix& bm, std::int64_t c, std::optional<U8Vec> col_valid, const Topology& topo,
            const std::string& metric, std::uint64_t rank) -> nb::object {
@@ -453,6 +485,66 @@ void bind_scan(nb::module_& m) {
 }
 
 // ---------------------------------------------------------------------------
+// Calibration helpers (M4): batch hit annotation
+// ---------------------------------------------------------------------------
+void bind_calibration(nb::module_& m) {
+  m.def("annotate_columns",
+        [](const BitMatrix& bm, I64Mat cols, bool exact, int n_threads) {
+          const std::size_t n = cols.shape(0), kk = cols.shape(1);
+          if (kk < 1 || kk > static_cast<std::size_t>(hgsse::kMaxK))
+            throw std::invalid_argument("columns must have 1..6 columns per row");
+          const std::int64_t* cp = cols.data();
+          for (std::size_t i = 0; i < n * kk; ++i)
+            if (cp[i] < 0 || static_cast<std::size_t>(cp[i]) >= bm.n_cols())
+              throw std::out_of_range("column index out of range");
+          const int k = static_cast<int>(kk);
+          const std::size_t nc = std::size_t{1} << k;
+          auto* tab = new std::int64_t[n * nc + 1];
+          auto* g2v = new double[n + 1];
+          auto* dv = new double[n + 1];
+          auto* zv = new double[n + 1];
+          auto* un = new std::uint8_t[n + 1];
+          auto* ci = new double[n + 1];
+          auto* pa = new double[n + 1];
+          auto* la = new double[n + 1];
+          auto* le = new double[n + 1];
+          {
+            nb::gil_scoped_release release;
+            const int nt = n_threads > 0 ? n_threads : omp_get_max_threads();
+#pragma omp parallel for schedule(dynamic, 16) num_threads(nt)
+            for (std::int64_t i = 0; i < static_cast<std::int64_t>(n); ++i) {
+              std::int64_t* t = tab + static_cast<std::size_t>(i) * nc;
+              hgsse::cell_table(bm, cp + static_cast<std::size_t>(i) * kk, k, t);
+              const hgsse::G2Result r = hgsse::g2(t, k);
+              g2v[i] = r.g2;
+              dv[i] = r.delta;
+              zv[i] = r.z;
+              un[i] = r.unidentifiable ? 1 : 0;
+              ci[i] = hgsse::coinfo(t, k);
+              pa[i] = hgsse::parity(t, k);
+              la[i] = hgsse::asymptotic_log10_p(r.g2);
+              le[i] = exact ? hgsse::exact_log10_p(t, k) : std::nan("");
+            }
+          }
+          nb::dict d;
+          d["table"] = owned_array<std::int64_t>(tab, {n, nc});
+          d["g2"] = owned_array<double>(g2v, {n});
+          d["delta"] = owned_array<double>(dv, {n});
+          d["z"] = owned_array<double>(zv, {n});
+          d["unidentifiable"] = owned_array<std::uint8_t>(un, {n});
+          d["coinfo"] = owned_array<double>(ci, {n});
+          d["parity"] = owned_array<double>(pa, {n});
+          d["log10_p"] = owned_array<double>(la, {n});
+          d["log10_p_exact"] = owned_array<double>(le, {n});
+          return d;
+        },
+        "bits"_a, "columns"_a, "exact"_a = true, "n_threads"_a = 0,
+        "Batch annotation of candidates given as an (n, k) int64 column array: cell tables\n"
+        "(n, 2^k) and g2, delta, z, unidentifiable, coinfo, parity, asymptotic and exact\n"
+        "log10 p (NaN when exact=False). OpenMP-parallel, GIL released.");
+}
+
+// ---------------------------------------------------------------------------
 // Build / runtime information
 // ---------------------------------------------------------------------------
 void bind_info(nb::module_& m) {
@@ -471,4 +563,5 @@ NB_MODULE(_core, m) {
   bind_topology(m);
   bind_stats(m);
   bind_scan(m);        // M1 (CPU); M2 adds CUDA
+  bind_calibration(m); // M4
 }

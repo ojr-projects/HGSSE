@@ -35,6 +35,22 @@ struct ScanSpec {
   // cheap upper bound cannot reach the current per-thread K-th best (only when no
   // histogram is requested).
   bool g2_bound_skip = true;
+
+  // Opt-in stratified histogram (M4 local empirical null, spec §8). Off by default; when
+  // off nothing below is read and results are bit-identical to a scan without these
+  // fields. When on, every evaluated candidate is also counted in the 482-bin histogram
+  // (same value and binning as `histogram`) of its stratum
+  //   (region, maf_bin, span_bin):
+  //   region   = loci[0] / strat_region_size   (first-block anchor locus)
+  //   maf_bin  = min_j strat_col_maf_bin[cols[j]]   (bins must be ordered by ascending MAF,
+  //              so this is the bin of the candidate's minimum-MAF column)
+  //   span_bin = number of strat_span_edges <= loci[k-1] - loci[0]
+  // Implies no g2 bound skipping. Integer counts, so identical across paths / threads.
+  bool stratified_histogram = false;
+  std::int64_t strat_region_size = 0;               // >= 1 when enabled
+  const std::uint8_t* strat_col_maf_bin = nullptr;  // n_cols bytes, values < strat_n_maf_bins
+  int strat_n_maf_bins = 1;                         // 1..255
+  std::vector<std::int64_t> strat_span_edges;       // strictly ascending
 };
 
 struct Hit {
@@ -61,6 +77,17 @@ struct ScanResult {
   std::string device = "cpu";
   std::string path = "fast";
   std::uint64_t n_bound_skipped = 0;     // diagnostics: g2 solves avoided via the bound
+  // g2 only, counted only when a histogram (global or stratified) is requested:
+  // evaluated candidates whose table is unidentifiable (g2 = z = 0 by convention; they sit
+  // in the [0, 0.05) histogram bin). Calibration excludes them from lambda estimates.
+  std::uint64_t n_unidentifiable = 0;
+  // Stratified histogram (only when spec.stratified_histogram): row-major
+  // [strat_n_regions][strat_n_maf_bins][strat_n_span_bins][kHistBins].
+  std::vector<std::int64_t> strat_histogram;
+  std::vector<std::int64_t> strat_unidentifiable;  // [n_regions][n_maf][n_span]
+  std::int64_t strat_n_regions = 0;
+  int strat_n_maf_bins = 0;
+  int strat_n_span_bins = 0;
 };
 
 // Bounded top-K accumulator (a heap whose top is the current worst kept hit).

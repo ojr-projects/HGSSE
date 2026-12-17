@@ -290,3 +290,22 @@ docstrings are authoritative where this section is terse.
 - **`reduction="auto"` hook:** `hgsse.tuner.choose_reduction(*, alphabet, counts, n_missing, M, k) -> str`.
 - **Planted XORs** modify one target site; LD neighbours of that site can carry a weaker echo of
   the signal, so "rank 1" gates must not also demand a clean null elsewhere.
+
+## 13. Findings and decisions from M4
+
+- **Sparse cells:** the χ²₁ p-value is anti-conservative when cells are sparse (k=4, M=500,
+  MAF .05–.5: 7.1% rejections at nominal 5%; k=5: 12.1%). The exact conditional p-value
+  controls it (conservatively); the local null with 95th-percentile lambda lands near nominal.
+- **Local-null default** rescales g2 by the stratum's 95th-percentile lambda, not the median:
+  sparse tables inflate the median more than the tail, so median rescaling over-corrects.
+  `lambda_gc` itself remains the median.
+- **Unidentifiable tables** (g2 = 0 by convention) are excluded from `lambda_gc` and the local null.
+- **Population structure:** under a 2-population mixture inflation is overwhelmingly a k=2
+  effect (lambda 16 at Fst 0.2), mild at k=3–4 (1.1–1.3) and mixed with sparsity at k=5–6.
+  The site-side local null restores the bulk rate but **not** the Bonferroni tail (false
+  positives in 87–100% of structured datasets at k=2–3, high Fst). Only sample-side
+  stratification can address that; it is parked at the real-data pause.
+- **BH on the retained tail** is exact only for g2 scans with asymptotic p; otherwise it is an
+  upper bound and flagged `bh_exact = False`.
+- **`reduction="auto"`:** strictly biallelic data always gets `major_minor` (lossless there).
+- **Tuner** takes the Pareto front within each topology family.

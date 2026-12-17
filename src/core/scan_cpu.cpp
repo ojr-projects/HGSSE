@@ -3,6 +3,7 @@
 #include <omp.h>
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <stdexcept>
@@ -19,9 +20,22 @@ struct ThreadState {
   std::uint64_t n_eval = 0;
   std::uint64_t n_skip = 0;
   std::uint64_t n_bound = 0;
+  // Stratified histogram of the current anchor: [maf_bin][span_bin][kHistBins] (all
+  // candidates of one first anchor share a region); flushed after every anchor.
+  std::vector<std::int64_t> shist;
+  std::vector<std::int64_t> sunid;      // [maf_bin][span_bin] unidentifiable counts
+  bool shist_dirty = false;
+  std::uint64_t n_unident = 0;
   ThreadState(const ScanSpec& spec)
       : top(spec.top_k, spec.has_min_score, spec.min_score),
-        hist(spec.histogram ? kHistBins : 0, 0) {}
+        hist(spec.histogram ? kHistBins : 0, 0) {
+    if (spec.stratified_histogram) {
+      const std::size_t ns = static_cast<std::size_t>(spec.strat_n_maf_bins) *
+                             (spec.strat_span_edges.size() + 1);
+      shist.assign(ns * kHistBins, 0);
+      sunid.assign(ns, 0);
+    }
+  }
 };
 
 struct ScanContext {
@@ -35,12 +49,72 @@ struct ScanContext {
   std::int64_t M;
   const std::uint8_t* valid;            // n_cols bytes, never null
   const std::int64_t* colpop;           // n_cols popcounts
+  std::int64_t* strat_global = nullptr;  // stratified histogram (shared, atomic adds)
+  std::int64_t* strat_unid = nullptr;    // stratified unidentifiable counts (shared)
+  std::size_t strat_per_region = 0;      // n_maf * n_span * kHistBins
 };
 
+// Stratum (maf_bin, span_bin) offset into ThreadState::shist.
+inline std::size_t strat_offset(const ScanContext& cx, const std::int64_t* loci,
+                                const std::int64_t* cols) {
+  const ScanSpec& sp = cx.spec;
+  std::uint8_t mb = sp.strat_col_maf_bin[cols[0]];
+  for (int j = 1; j < cx.k; ++j) mb = std::min(mb, sp.strat_col_maf_bin[cols[j]]);
+  const std::int64_t span = loci[cx.k - 1] - loci[0];
+  std::size_t sb = 0;
+  while (sb < sp.strat_span_edges.size() && sp.strat_span_edges[sb] <= span) ++sb;
+  return (static_cast<std::size_t>(mb) * (sp.strat_span_edges.size() + 1) + sb) *
+         static_cast<std::size_t>(kHistBins);
+}
+
+// Add the current anchor's stratified counts into the shared array (region of a1) and
+// clear them. Integer atomic adds: the total is independent of thread interleaving.
+inline void flush_strat(const ScanContext& cx, ThreadState& st, std::int64_t a1) {
+  if (!cx.spec.stratified_histogram || !st.shist_dirty) return;
+  const std::size_t region = static_cast<std::size_t>(a1 / cx.spec.strat_region_size);
+  std::int64_t* g = cx.strat_global + region * cx.strat_per_region;
+  for (std::size_t i = 0; i < st.shist.size(); ++i) {
+    if (st.shist[i] != 0) {
+      std::atomic_ref<std::int64_t>(g[i]).fetch_add(st.shist[i], std::memory_order_relaxed);
+      st.shist[i] = 0;
+    }
+  }
+  std::int64_t* u = cx.strat_unid + region * st.sunid.size();
+  for (std::size_t i = 0; i < st.sunid.size(); ++i) {
+    if (st.sunid[i] != 0) {
+      std::atomic_ref<std::int64_t>(u[i]).fetch_add(st.sunid[i], std::memory_order_relaxed);
+      st.sunid[i] = 0;
+    }
+  }
+  st.shist_dirty = false;
+}
+
+// Both a +cell and a -cell empty (the g2 convention for an empty feasible interval).
+inline bool unidentifiable_table(const std::int64_t* cells, int k) noexcept {
+  bool zp = false, zm = false;
+  for (int x = 0; x < (1 << k); ++x)
+    if (cells[x] == 0) {
+      if (((k - __builtin_popcount(static_cast<unsigned>(x))) & 1) == 0) zp = true;
+      else zm = true;
+    }
+  return zp && zm;
+}
+
 inline void record(ThreadState& st, const ScanContext& cx, double score, double hv,
-                   std::uint64_t rank, const std::int64_t* loci, const std::int64_t* cols) {
+                   std::uint64_t rank, const std::int64_t* loci, const std::int64_t* cols,
+                   const std::int64_t* cells = nullptr) {
   ++st.n_eval;
   if (cx.spec.histogram) ++st.hist[static_cast<std::size_t>(hist_bin(hv))];
+  const bool unid = cells && score == 0.0 && cx.spec.metric == Metric::g2 &&
+                    (cx.spec.histogram || cx.spec.stratified_histogram) &&
+                    unidentifiable_table(cells, cx.k);
+  if (unid) ++st.n_unident;
+  if (cx.spec.stratified_histogram) {
+    const std::size_t off = strat_offset(cx, loci, cols);
+    ++st.shist[off + static_cast<std::size_t>(hist_bin(hv))];
+    if (unid) ++st.sunid[off / static_cast<std::size_t>(kHistBins)];
+    st.shist_dirty = true;
+  }
   if (st.top.accepts(score, rank)) {
     Hit h;
     h.rank = rank;
@@ -79,7 +153,7 @@ void simple_anchor(const ScanContext& cx, ThreadState& st, std::int64_t a1) {
         continue;
       }
       const Score s = score_columns(cx.bits, cols, k, cx.spec.metric, cells);
-      record(st, cx, s.score, s.hist_value, base + q, loci, cols);
+      record(st, cx, s.score, s.hist_value, base + q, loci, cols, cells);
     }
   }
 }
@@ -96,7 +170,8 @@ class FastScanner {
       : cx_(cx), st_(st), kern_(cx.nw, cx.M), xk_(cx.nw) {
     nqp_ = 1;
     for (int j = 0; j < K - 1; ++j) nqp_ *= static_cast<std::uint64_t>(cx.c);
-    bound_ = cx.spec.metric == Metric::g2 && cx.spec.g2_bound_skip && !cx.spec.histogram;
+    bound_ = cx.spec.metric == Metric::g2 && cx.spec.g2_bound_skip && !cx.spec.histogram &&
+             !cx.spec.stratified_histogram;
     // Absolute rounding of the computed g2 is ~ M * eps; keep a generous margin.
     margin_ = 1e-11 * static_cast<double>(cx.M);
   }
@@ -185,7 +260,7 @@ class FastScanner {
             }
           }
           const Score s = metric_score(metric, cells, K);
-          record(st_, cx_, s.score, s.hist_value, rank, loci, pcols);
+          record(st_, cx_, s.score, s.hist_value, rank, loci, pcols, cells);
         }
       }
     }
@@ -210,7 +285,10 @@ void run_fast(const ScanContext& cx, std::vector<ThreadState>& states, int nt) {
     ThreadState& st = states[static_cast<std::size_t>(omp_get_thread_num())];
     FastScanner<K> sc(cx, st);
 #pragma omp for schedule(dynamic, 1)
-    for (std::int64_t a1 = 0; a1 < L; ++a1) sc.anchor(a1);
+    for (std::int64_t a1 = 0; a1 < L; ++a1) {
+      sc.anchor(a1);
+      flush_strat(cx, st, a1);
+    }
   }
 }
 
@@ -220,7 +298,10 @@ void run_simple(const ScanContext& cx, std::vector<ThreadState>& states, int nt)
   {
     ThreadState& st = states[static_cast<std::size_t>(omp_get_thread_num())];
 #pragma omp for schedule(dynamic, 1)
-    for (std::int64_t a1 = 0; a1 < L; ++a1) simple_anchor(cx, st, a1);
+    for (std::int64_t a1 = 0; a1 < L; ++a1) {
+      simple_anchor(cx, st, a1);
+      flush_strat(cx, st, a1);
+    }
   }
 }
 
@@ -279,6 +360,32 @@ ScanResult scan_cpu(const BitMatrix& bits, std::int64_t c, const std::uint8_t* c
   ScanContext cx{bits, topo, spec, topo.layout(L, c), c, k, bits.used_words(),
                  static_cast<std::int64_t>(bits.M()), valid, colpop.data()};
 
+  std::vector<std::int64_t> strat, strat_unid;
+  std::int64_t n_regions = 0;
+  if (spec.stratified_histogram) {
+    if (spec.strat_region_size < 1) throw std::invalid_argument("strat_region_size must be >= 1");
+    if (spec.strat_n_maf_bins < 1 || spec.strat_n_maf_bins > 255)
+      throw std::invalid_argument("strat_n_maf_bins must be in [1, 255]");
+    if (!spec.strat_col_maf_bin) throw std::invalid_argument("strat_col_maf_bin is required");
+    for (std::size_t j = 0; j < bits.n_cols(); ++j)
+      if (spec.strat_col_maf_bin[j] >= spec.strat_n_maf_bins)
+        throw std::invalid_argument("strat_col_maf_bin value out of range");
+    for (std::size_t i = 1; i < spec.strat_span_edges.size(); ++i)
+      if (spec.strat_span_edges[i] <= spec.strat_span_edges[i - 1])
+        throw std::invalid_argument("strat_span_edges must be strictly ascending");
+    n_regions = L == 0 ? 0 : (L + spec.strat_region_size - 1) / spec.strat_region_size;
+    cx.strat_per_region = static_cast<std::size_t>(spec.strat_n_maf_bins) *
+                          (spec.strat_span_edges.size() + 1) * kHistBins;
+    const double total = static_cast<double>(n_regions) * static_cast<double>(cx.strat_per_region);
+    if (total > static_cast<double>(std::int64_t{1} << 26))
+      throw std::invalid_argument("stratified histogram too large (> 2^26 bins); use larger "
+                                  "regions or fewer MAF / span bins");
+    strat.assign(static_cast<std::size_t>(n_regions) * cx.strat_per_region, 0);
+    cx.strat_global = strat.data();
+    strat_unid.assign(static_cast<std::size_t>(n_regions) * (cx.strat_per_region / kHistBins), 0);
+    cx.strat_unid = strat_unid.data();
+  }
+
   std::vector<ThreadState> states;
   states.reserve(static_cast<std::size_t>(nt));
   for (int i = 0; i < nt; ++i) states.emplace_back(spec);
@@ -310,10 +417,18 @@ ScanResult scan_cpu(const BitMatrix& bits, std::int64_t c, const std::uint8_t* c
     res.n_evaluated += st.n_eval;
     res.n_skipped_invalid += st.n_skip;
     res.n_bound_skipped += st.n_bound;
+    res.n_unidentifiable += st.n_unident;
     if (spec.histogram)
       for (int i = 0; i < kHistBins; ++i) res.histogram[static_cast<std::size_t>(i)] += st.hist[static_cast<std::size_t>(i)];
   }
   res.hits = merged.sorted();
+  if (spec.stratified_histogram) {
+    res.strat_histogram = std::move(strat);
+    res.strat_unidentifiable = std::move(strat_unid);
+    res.strat_n_regions = n_regions;
+    res.strat_n_maf_bins = spec.strat_n_maf_bins;
+    res.strat_n_span_bins = static_cast<int>(spec.strat_span_edges.size() + 1);
+  }
   res.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
   return res;
 }

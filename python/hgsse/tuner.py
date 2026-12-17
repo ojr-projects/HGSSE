@@ -1,0 +1,641 @@
+"""Pre-flight auto-tuner (spec §7): dataset summary, LD decay, power, throughput, portfolio.
+
+>>> portfolio = hgsse.tuner.auto_tune(ds, budget_minutes=15)
+>>> portfolio.print_summary()
+>>> res = hgsse.scan(ds, profile=portfolio[portfolio.names[0]])
+
+Pieces
+------
+* :func:`choose_reduction` — the ``reduction="auto"`` rule (hook used by
+  ``Dataset.from_numpy``).
+* :func:`ld_decay` — mean r² by lag from popcounts on the packed matrix, and the decay
+  length (first lag whose smoothed mean r² is within 2 SE of the 1/M background).
+* :func:`power` — Bonferroni z threshold, detectable parity strength ε ≈ z_C/√M, expected
+  minimum cell ``M·Π min(f, 1−f)`` at the median and 10th-percentile MAF.
+* :func:`throughput` — cached micro-benchmark of the actual device per (k, metric, M).
+* :func:`auto_tune` → :class:`Portfolio` of named :class:`Profile` s (Pareto front over
+  order k, span reach and detectable ε, within the time budget and passing the power check).
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import time
+import warnings
+from dataclasses import asdict, dataclass, field
+from typing import Sequence
+
+import numpy as np
+from scipy import stats
+
+__all__ = [
+    "choose_reduction", "expected_min_cell", "ld_decay", "power", "throughput",
+    "Profile", "Portfolio", "auto_tune", "PowerWarning", "DEFAULT_MIN_CELL",
+]
+
+DEFAULT_MIN_CELL = 5.0
+#: A symbol counts as "present" at a site for the native-table power test when its
+#: frequency is at least this (avoids single error calls making every site sparse).
+PRESENT_FRAC = 0.01
+#: "Effectively biallelic": second allele >= this share of non-major observations ...
+BIALLELIC_SHARE = 0.9
+#: ... at more than this fraction of polymorphic sites.
+BIALLELIC_SITE_FRAC = 0.5
+#: major_minor is lossless when at least this fraction of polymorphic sites has <= 2
+#: present symbols.
+LOSSLESS_SITE_FRAC = 0.99
+
+
+class PowerWarning(UserWarning):
+    """The chosen encoding is expected to be underpowered at the requested order."""
+
+
+# ---------------------------------------------------------------------------
+# Power helpers
+# ---------------------------------------------------------------------------
+def expected_min_cell(M: int, maf, k: int) -> np.ndarray:
+    """Expected smallest cell of a k-way table of independent sites with minor-allele
+    frequency ``maf``: ``M · maf^k`` (the all-minor cell)."""
+    return float(M) * np.asarray(maf, dtype=np.float64) ** int(k)
+
+
+def z_threshold(n_tests: int, alpha: float = 0.05) -> float:
+    """Two-sided Bonferroni z threshold ``z_C`` with ``2 Φ(−z_C) = alpha / C``."""
+    n = max(int(n_tests), 1)
+    return float(stats.norm.isf(alpha / (2.0 * n)))
+
+
+def power(M: int, maf_values, k: int, n_tests: int, *, alpha: float = 0.05,
+          min_cell: float = DEFAULT_MIN_CELL) -> dict:
+    """Power summary of a profile (spec §7)."""
+    maf = np.asarray(maf_values, dtype=np.float64)
+    med = float(np.median(maf)) if maf.size else float("nan")
+    p10 = float(np.percentile(maf, 10)) if maf.size else float("nan")
+    z = z_threshold(n_tests, alpha)
+    mc_med = float(expected_min_cell(M, med, k))
+    mc_p10 = float(expected_min_cell(M, p10, k))
+    return dict(z_threshold=z, eps_detectable=z / math.sqrt(M), maf_median=med, maf_p10=p10,
+                min_cell_median=mc_med, min_cell_p10=mc_p10,
+                underpowered=bool(not mc_med >= min_cell),
+                underpowered_p10=bool(not mc_p10 >= min_cell))
+
+
+# ---------------------------------------------------------------------------
+# reduction="auto"
+# ---------------------------------------------------------------------------
+def choose_reduction(*, alphabet, counts, n_missing, M: int, k: int | None,
+                     min_cell: float = DEFAULT_MIN_CELL) -> str:
+    """Spec §7 alphabet rule for ``reduction="auto"`` (hook of ``Dataset.from_numpy``).
+
+    ``counts``: (N, |Σ|) per-site symbol counts (missing excluded); ``k``: the requested
+    order (``auto_k``; the rule uses 3 when None, and then issues no PowerWarning).
+
+    * 2-symbol alphabets: ``"native"`` (a binary site is already its own collapse; a
+      :class:`PowerWarning` is issued when the power test fails).
+    * Strictly biallelic data (at least ``LOSSLESS_SITE_FRAC`` of polymorphic sites have at
+      most two present symbols): ``"major_minor"``, which is lossless there — one-hot would
+      only add complement channels (duplicate tests). *Refinement of spec §7*, which would
+      keep one-hot for such data when M is ample.
+    * Otherwise the native (one-hot) encoding is kept when its expected minimum cell passes
+      at order k: at the median polymorphic site, ``M · f_min^k >= min_cell`` where
+      ``f_min`` is the frequency of the site's rarest *present* symbol (frequency
+      >= ``PRESENT_FRAC``) — the smallest margin of the native |Σ_site|^k table.
+    * If it fails: ``"major_minor"`` if sites are effectively biallelic (second allele
+      >= 90 % of non-major observations at more than half of the polymorphic sites), else
+      ``"onehot"`` with a :class:`PowerWarning`.
+    """
+    del n_missing
+    kk = 3 if k is None else int(k)
+    counts = np.asarray(counts, dtype=np.int64)
+    S = counts.shape[1] if counts.ndim == 2 else 0
+    if S == 2:
+        if counts.size:
+            maf = np.minimum(counts[:, 0], counts[:, 1]) / max(M, 1)
+            poly = maf > 0
+            if (k is not None and poly.any()
+                    and float(expected_min_cell(M, np.median(maf[poly]), kk)) < min_cell):
+                warnings.warn(f"binary data: expected minimum cell at the median MAF is "
+                              f"below {min_cell} at k={kk}", PowerWarning, stacklevel=3)
+        return "native"
+    if counts.size == 0:
+        return "major_minor"
+    freq = counts / max(M, 1)
+    present = freq >= PRESENT_FRAC
+    n_present = present.sum(axis=1)
+    poly = n_present >= 2
+    if not poly.any():
+        return "major_minor"
+    if np.mean(n_present[poly] <= 2) >= LOSSLESS_SITE_FRAC:
+        return "major_minor"
+    fmin = np.where(present, freq, np.inf).min(axis=1)[poly]
+    native_cell = float(expected_min_cell(M, np.median(fmin), kk))
+    if native_cell >= min_cell:
+        return "onehot"
+    srt = np.sort(counts, axis=1)[:, ::-1]
+    non_major = srt[:, 1:].sum(axis=1)
+    pm = non_major > 0
+    share = srt[pm, 1] / non_major[pm]
+    if np.mean(share >= BIALLELIC_SHARE) > BIALLELIC_SITE_FRAC:
+        return "major_minor"
+    if k is not None:
+        warnings.warn(f"multi-allelic data with expected native minimum cell "
+                      f"{native_cell:.3g} < {min_cell} at k={kk}: keeping 'onehot' "
+                      f"(underpowered)", PowerWarning, stacklevel=3)
+    return "onehot"
+
+
+# ---------------------------------------------------------------------------
+# LD decay
+# ---------------------------------------------------------------------------
+def _locus_columns(ds) -> tuple[np.ndarray, np.ndarray]:
+    """One representative column per locus (the valid channel with the largest MAF) and a
+    mask of loci that have one."""
+    c = ds.c
+    maf = np.minimum(ds.col_freq, 1.0 - ds.col_freq).reshape(ds.L, c)
+    valid = ds.col_valid.reshape(ds.L, c).astype(bool)
+    score = np.where(valid, maf, -1.0)
+    ch = np.argmax(score, axis=1)
+    ok = valid.any(axis=1)
+    return np.arange(ds.L) * c + ch, ok
+
+
+def _lag_grid(max_lag: int, n_dense: int = 20, n_log: int = 40) -> np.ndarray:
+    if max_lag < 1:
+        return np.zeros(0, dtype=np.int64)
+    dense = np.arange(1, min(n_dense, max_lag) + 1)
+    if max_lag > n_dense:
+        lg = np.unique(np.round(np.geomspace(n_dense + 1, max_lag, n_log)).astype(np.int64))
+        dense = np.concatenate([dense, lg])
+    return np.unique(dense).astype(np.int64)
+
+
+def ld_decay(ds, *, max_lag: int | None = None, n_anchors: int = 400, seed=0) -> dict:
+    """Mean r² by lag on the packed matrix (popcounts of ANDed words).
+
+    Anchors are ``n_anchors`` random loci with a valid column; lags on a grid (every lag up
+    to 20, then ~40 log-spaced lags) up to ``min(2000, L − 1)``. The background is the
+    independence expectation ``1/M``. ``decay_length`` is the first lag at which the
+    3-point moving average of mean r² is within 2 standard errors of the background (or
+    ``max_lag`` with ``reached=False``).
+    """
+    L, M = int(ds.L), int(ds.M)
+    max_lag = min(2000, L - 1) if max_lag is None else min(int(max_lag), L - 1)
+    lags = _lag_grid(max_lag)
+    bg = 1.0 / M
+    if lags.size == 0:
+        return dict(lags=[], r2=[], se=[], n_pairs=[], background=bg, decay_length=0,
+                    reached=False)
+    col, ok = _locus_columns(ds)
+    words = np.asarray(ds.words)[:, : (M + 63) // 64]
+    p = np.asarray(ds.col_freq, dtype=np.float64)
+    rng = np.random.default_rng(seed)
+    cand = np.flatnonzero(ok)
+    anchors = np.sort(rng.choice(cand, size=min(n_anchors, cand.size), replace=False))
+    r2m, se, npair = [], [], []
+    for d in lags:
+        a = anchors[anchors + d < L]
+        a = a[ok[a + d]]
+        if a.size == 0:
+            r2m.append(np.nan), se.append(np.nan), npair.append(0)
+            continue
+        ca, cb = col[a], col[a + d]
+        n11 = np.bitwise_count(words[ca] & words[cb]).sum(axis=1).astype(np.float64)
+        pa, pb = p[ca], p[cb]
+        den = pa * (1 - pa) * pb * (1 - pb)
+        D = n11 / M - pa * pb
+        r2 = np.where(den > 0, D * D / np.where(den > 0, den, 1.0), 0.0)
+        r2m.append(float(r2.mean()))
+        se.append(float(r2.std(ddof=1) / math.sqrt(r2.size)) if r2.size > 1 else np.nan)
+        npair.append(int(r2.size))
+    r2m = np.asarray(r2m)
+    se = np.asarray(se)
+    sm = np.convolve(np.nan_to_num(r2m, nan=bg), np.ones(3) / 3, mode="same")
+    sm[0] = np.nan_to_num(r2m[0], nan=bg) if r2m.size else bg
+    if r2m.size > 1:
+        sm[-1] = np.nanmean(r2m[-2:])
+    thr = bg + 2.0 * np.nan_to_num(se, nan=0.0)
+    within = np.flatnonzero(sm <= thr)
+    reached = within.size > 0
+    decay = int(lags[within[0]]) if reached else int(max_lag)
+    return dict(lags=lags.tolist(), r2=r2m.tolist(), se=se.tolist(), n_pairs=npair,
+                background=bg, decay_length=decay, reached=bool(reached))
+
+
+# ---------------------------------------------------------------------------
+# Throughput micro-benchmark
+# ---------------------------------------------------------------------------
+_THROUGHPUT_CACHE: dict = {}
+
+
+def throughput(k: int, *, M: int, metric: str = "g2", device: str = "cpu",
+               n_threads: int | None = None, histogram: bool = True,
+               min_seconds: float = 0.05) -> float:
+    """Candidate evaluations per second for order ``k`` at sample size ``M`` on ``device``,
+    measured with a window scan on random data (cached per (device, k, metric, M, threads,
+    histogram)). Multiply by M for sample-tuples/s."""
+    from ._native import core
+    from .scan import scan_bits
+    from .topology import Topology
+
+    key = (device, int(k), metric, int(M), n_threads, bool(histogram))
+    if key in _THROUGHPUT_CACHE:
+        return _THROUGHPUT_CACHE[key]
+    rng = np.random.default_rng(12345)
+    W = {2: 40, 3: 16, 4: 12, 5: 10, 6: 10}[int(k)]
+    topo = Topology.window(int(k), W)
+    per_anchor = max(1, topo.count(W + 1, 1))
+    L = max(64, W + 2)
+    rate = None
+    for _ in range(12):
+        X = (rng.random((int(M), L)) < 0.3).astype(np.uint8)
+        bits = core().BitMatrix(X)
+        t0 = time.perf_counter()
+        r = scan_bits(bits, 1, None, topo, metric=metric, top_k=10, histogram=histogram,
+                      device=device, n_threads=n_threads)
+        dt = time.perf_counter() - t0
+        rate = r.n_evaluated / max(dt, 1e-9)
+        if dt >= min_seconds or L * per_anchor > 5e7:
+            break
+        L = int(L * min(8.0, max(2.0, 1.5 * min_seconds / max(dt, 1e-4))))
+    _THROUGHPUT_CACHE[key] = float(rate)
+    return float(rate)
+
+
+# ---------------------------------------------------------------------------
+# Profiles and portfolio
+# ---------------------------------------------------------------------------
+_PROFILE_FIELDS = ("name", "family", "k", "params", "metric", "histogram", "reduction",
+                   "candidates", "rank_space", "span_reach", "z_threshold", "eps_detectable",
+                   "maf_median", "maf_p10", "min_cell_median", "min_cell_p10", "underpowered",
+                   "underpowered_p10", "est_seconds", "alpha", "L", "c", "M")
+
+
+@dataclass
+class Profile:
+    """One scan configuration. ``params`` are the keyword arguments of the
+    ``Topology.<family>`` builder. ``candidates`` is ``Topology.count(L, c)`` — exactly
+    ``scan().n_evaluated + scan().n_skipped_invalid`` (in-bounds candidates; holes of the
+    rank space excluded, ``rank_space`` includes them). The Bonferroni threshold uses
+    ``candidates`` (an upper bound on ``n_evaluated``, so it is conservative)."""
+
+    name: str
+    family: str
+    k: int
+    params: dict
+    metric: str = "g2"
+    histogram: bool = True
+    reduction: str | None = None
+    candidates: int = 0
+    rank_space: int = 0
+    span_reach: int = 0
+    z_threshold: float = float("nan")
+    eps_detectable: float = float("nan")
+    maf_median: float = float("nan")
+    maf_p10: float = float("nan")
+    min_cell_median: float = float("nan")
+    min_cell_p10: float = float("nan")
+    underpowered: bool = False
+    underpowered_p10: bool = False
+    est_seconds: float = float("nan")
+    alpha: float = 0.05
+    L: int = 0
+    c: int = 1
+    M: int = 0
+
+    def topology(self):
+        from .topology import Topology
+        builder = {"window": Topology.window, "split": Topology.split,
+                   "dilated": Topology.dilated}[self.family]
+        kw = dict(self.params)
+        if "blocks" in kw:
+            kw["blocks"] = tuple(kw["blocks"])
+        return builder(**kw)
+
+    def to_dict(self) -> dict:
+        d = asdict(self)
+        d["params"] = {k: (list(v) if isinstance(v, tuple) else v) for k, v in self.params.items()}
+        return {k: (None if isinstance(v, float) and not math.isfinite(v) else v)
+                for k, v in d.items()}
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "Profile":
+        kw = {k: d[k] for k in _PROFILE_FIELDS if k in d}
+        for f in ("z_threshold", "eps_detectable", "maf_median", "maf_p10", "min_cell_median",
+                  "min_cell_p10", "est_seconds"):
+            if f in kw and kw[f] is None:
+                kw[f] = float("nan")
+        return cls(**kw)
+
+    @classmethod
+    def coerce(cls, obj) -> "Profile":
+        if isinstance(obj, cls):
+            return obj
+        if isinstance(obj, dict):
+            return cls.from_dict(obj)
+        if isinstance(obj, str):
+            return cls.from_dict(json.loads(obj))
+        raise TypeError("profile must be a Profile, its dict or JSON form")
+
+
+@dataclass
+class Portfolio:
+    """Output of :func:`auto_tune`: ``dataset_summary``, ``ld`` (decay curve),
+    ``throughput`` (evaluations/s per k), and named ``profiles``. ``portfolio[name]``
+    returns a :class:`Profile`, accepted by ``hgsse.scan(ds, profile=...)``."""
+
+    dataset_summary: dict
+    ld: dict
+    profiles: list
+    budget_seconds: float
+    device: str
+    metric: str
+    throughput: dict
+    n_considered: int = 0
+    notes: list = field(default_factory=list)
+    tune_seconds: float = 0.0
+
+    @property
+    def names(self) -> list[str]:
+        return [p.name for p in self.profiles]
+
+    def __getitem__(self, name: str) -> Profile:
+        for p in self.profiles:
+            if p.name == name:
+                return p
+        raise KeyError(f"no profile {name!r}; available: {self.names}")
+
+    def __contains__(self, name) -> bool:
+        return name in self.names
+
+    def __iter__(self):
+        return iter(self.profiles)
+
+    def __len__(self) -> int:
+        return len(self.profiles)
+
+    def to_dict(self) -> dict:
+        return dict(dataset_summary=self.dataset_summary, ld=self.ld,
+                    recommended_profiles=[p.to_dict() for p in self.profiles],
+                    budget_seconds=self.budget_seconds, device=self.device,
+                    metric=self.metric,
+                    throughput={str(k): v for k, v in self.throughput.items()},
+                    n_considered=self.n_considered, notes=list(self.notes),
+                    tune_seconds=self.tune_seconds)
+
+    def to_json(self, **kwargs) -> str:
+        kwargs.setdefault("indent", 2)
+        return json.dumps(_finite(self.to_dict()), **kwargs)
+
+    @classmethod
+    def from_json(cls, s: str) -> "Portfolio":
+        d = json.loads(s)
+        return cls(dataset_summary=d["dataset_summary"], ld=d["ld"],
+                   profiles=[Profile.from_dict(p) for p in d["recommended_profiles"]],
+                   budget_seconds=d["budget_seconds"], device=d["device"], metric=d["metric"],
+                   throughput={int(k): v for k, v in d["throughput"].items()},
+                   n_considered=d.get("n_considered", 0), notes=d.get("notes", []),
+                   tune_seconds=d.get("tune_seconds", 0.0))
+
+    def summary(self) -> str:
+        ds = self.dataset_summary
+        lines = [
+            f"HGSSE portfolio ({self.device}, metric={self.metric}, budget "
+            f"{self.budget_seconds / 60:.3g} min, tuned in {self.tune_seconds:.2f} s)",
+            f"  dataset: M={ds['M']} L={ds['L']} c={ds['c']} valid cols={ds['n_valid_cols']} "
+            f"alphabet={ds['alphabet']} reduction={ds['reduction']} "
+            f"MAF median={ds['maf_median']:.3f} p10={ds['maf_p10']:.3f} "
+            f"missing={ds['missing_rate']:.3g}",
+            f"  LD decay length: {self.ld['decay_length']}"
+            f"{'' if self.ld.get('reached') else ' (background not reached)'}",
+            f"  throughput (evals/s): " + ", ".join(
+                f"k={k}: {v:.3g}" for k, v in sorted(self.throughput.items())),
+            f"  {len(self.profiles)} profiles (Pareto front of {self.n_considered} "
+            f"configurations considered):",
+            f"    {'name':34s} {'k':>2s} {'candidates':>14s} {'reach':>6s} {'z_C':>6s} "
+            f"{'eps':>6s} {'mincell':>8s} {'p10cell':>8s} {'est s':>8s}",
+        ]
+        for p in self.profiles:
+            lines.append(
+                f"    {p.name:34s} {p.k:2d} {p.candidates:14,d} {p.span_reach:6d} "
+                f"{p.z_threshold:6.2f} {p.eps_detectable:6.3f} {p.min_cell_median:8.1f} "
+                f"{p.min_cell_p10:8.1f}{'*' if p.underpowered_p10 else ' '}"
+                f"{p.est_seconds:8.3g}")
+        if any(p.underpowered_p10 for p in self.profiles):
+            lines.append("    * expected minimum cell < min_cell at the 10th-percentile MAF")
+        for n in self.notes:
+            lines.append(f"  note: {n}")
+        return "\n".join(lines)
+
+    def print_summary(self) -> None:
+        print(self.summary())
+
+
+def _finite(x):
+    if isinstance(x, dict):
+        return {k: _finite(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [_finite(v) for v in x]
+    if isinstance(x, float) and not math.isfinite(x):
+        return None
+    if isinstance(x, np.generic):
+        return _finite(x.item())
+    return x
+
+
+# ---------------------------------------------------------------------------
+# auto_tune
+# ---------------------------------------------------------------------------
+_W_GRID = (2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30, 40, 50, 75, 100, 150, 200, 300, 500,
+           750, 1000, 1500, 2000)
+_SPLIT_SHAPES = {2: [(1, 1)], 3: [(2, 1), (1, 2)], 4: [(2, 2), (3, 1), (1, 3)],
+                 5: [(3, 2), (2, 3)], 6: [(3, 3)]}
+_INNER_W = (3, 5, 10, 15, 20, 30, 40)
+
+
+def _candidate_configs(L: int, ks, decay: int, families) -> list[tuple[str, int, dict, int]]:
+    """(family, k, params, span_reach) on the grid, filtered by the pattern-row limit."""
+    from .topology import DEFAULT_MAX_PATTERN_ROWS as LIM
+    out = []
+    Lm = max(L - 1, 1)
+    for k in ks:
+        if "window" in families:
+            for W in _W_GRID:
+                if W < k - 1 or W > Lm:
+                    continue
+                if math.comb(W, k - 1) > LIM:
+                    continue
+                out.append(("window", k, dict(k=k, W=W, g_max=None), W))
+        if "split" in families:
+            gmin = max(1, int(decay) + 1)
+            if gmin < Lm:
+                for shape in _SPLIT_SHAPES.get(k, []):
+                    for w in _INNER_W:
+                        if w < max(shape) - 1 or w > Lm:
+                            continue
+                        if max(math.comb(w, b - 1) for b in shape) > LIM:
+                            continue
+                        out.append(("split", k, dict(blocks=tuple(shape), inner_w=w,
+                                                     inner_g_max=None, gap_min=gmin,
+                                                     gap_max=None), Lm))
+        if "dilated" in families and k >= 3:
+            for wl in (5, 10):
+                for stride in sorted({max(wl + 1, int(decay) + 1), 50, 100}):
+                    for wf in (500, 1000, 2000):
+                        if wf > Lm or stride >= wf or stride <= wl:
+                            continue
+                        n_off = wl + len([m for m in range(stride, wf + 1, stride) if m > wl])
+                        if math.comb(n_off, k - 1) > LIM:
+                            continue
+                        out.append(("dilated", k, dict(k=k, W_local=wl, stride=stride,
+                                                       W_far=wf), wf))
+    return out
+
+
+def _profile_name(family: str, k: int, params: dict) -> str:
+    if family == "window":
+        return f"window_k{k}_W{params['W']}"
+    if family == "split":
+        b = "plus".join(str(x) for x in params["blocks"])
+        return f"split_{b}_w{params['inner_w']}_gap{params['gap_min']}"
+    return f"dilated_k{k}_W{params['W_local']}_s{params['stride']}_far{params['W_far']}"
+
+
+def _pareto(profiles: list) -> list:
+    """Non-dominated set: maximise k and span_reach, minimise eps_detectable."""
+    keep = []
+    for p in profiles:
+        dominated = False
+        for q in profiles:
+            if q is p:
+                continue
+            ge = (q.k >= p.k and q.span_reach >= p.span_reach and
+                  q.eps_detectable <= p.eps_detectable)
+            gt = (q.k > p.k or q.span_reach > p.span_reach or
+                  q.eps_detectable < p.eps_detectable)
+            if ge and gt:
+                dominated = True
+                break
+        if not dominated:
+            keep.append(p)
+    return keep
+
+
+def auto_tune(ds, budget_minutes: float = 15.0, device: str = "cpu",
+              ks: Sequence[int] = (2, 3, 4, 5, 6), *, metric: str = "g2",
+              alpha: float = 0.05, min_cell: float = DEFAULT_MIN_CELL,
+              families: Sequence[str] = ("window", "split", "dilated"),
+              max_lag: int | None = None, n_threads: int | None = None,
+              benchmark: bool = True, seed=0, gpu_budget_minutes: float | None = None,
+              histogram: bool = True, require_power: bool = True) -> Portfolio:
+    """Pre-flight auto-tuner (spec §7).
+
+    1. Dataset summary (M, L, c, valid columns, MAF distribution of valid columns, missing).
+    2. LD decay (:func:`ld_decay`).
+    3. Throughput per k on ``device`` (:func:`throughput`, cached; ``benchmark=False`` uses
+       a fixed nominal 2·10⁷ evaluations/s scaled by 1024/M).
+    4. Grid of configurations (window W; split shapes with inner_w and ``gap_min`` beyond
+       the LD decay length; dilated) for every ``k`` in ``ks``; exact candidate counts via
+       ``Topology.count``; power per :func:`power`; estimated seconds = candidates / rate.
+    5. Keep configurations within ``budget_minutes`` (per profile) that pass the power
+       check (median-MAF expected minimum cell >= ``min_cell``; ``require_power=False``
+       keeps them anyway, flagged); per (family, k, block shape) keep the one with the
+       largest reach, then the most candidates (coverage); return, per family, the Pareto
+       front over (k ↑, span reach ↑, detectable ε ↓). (Per family because a sparse
+       dilated profile would otherwise dominate every dense window of smaller reach.)
+
+    ``gpu_budget_minutes`` is accepted as an alias of ``budget_minutes`` (blueprint name).
+    """
+    from .hits import dataset_summary
+    from .topology import Topology
+
+    t_start = time.perf_counter()
+    if gpu_budget_minutes is not None:
+        budget_minutes = gpu_budget_minutes
+    budget = float(budget_minutes) * 60.0
+    ks = [int(k) for k in ks]
+    if any(k < 2 or k > 6 for k in ks):
+        raise ValueError("ks must be in [2, 6]")
+    M, L, c = int(ds.M), int(ds.L), int(ds.c)
+    summ = dataset_summary(ds)
+    valid = ds.col_valid.astype(bool)
+    maf = np.minimum(ds.col_freq, 1.0 - ds.col_freq)[valid]
+    summ["maf_p10"] = float(np.percentile(maf, 10)) if maf.size else float("nan")
+    summ["maf_quartiles"] = ([float(x) for x in np.percentile(maf, [25, 50, 75])]
+                             if maf.size else [])
+    notes = []
+
+    ld = ld_decay(ds, max_lag=max_lag, seed=seed)
+    summ["linkage_decay_length"] = ld["decay_length"]
+    decay = int(ld["decay_length"])
+
+    rates = {}
+    for k in ks:
+        if benchmark:
+            rates[k] = throughput(k, M=M, metric=metric, device=device, n_threads=n_threads,
+                                  histogram=histogram)
+        else:
+            rates[k] = 2e7 * 1024.0 / max(M, 1)
+
+    configs = _candidate_configs(L, ks, decay, set(families))
+    feasible = []
+    n_considered = 0
+    for family, k, params, reach in configs:
+        try:
+            topo = {"window": Topology.window, "split": Topology.split,
+                    "dilated": Topology.dilated}[family](**params)
+        except ValueError:
+            continue
+        C = topo.count(L, c)
+        if C == 0:
+            continue
+        try:
+            rs = topo.rank_space_size(L, c)
+        except OverflowError:
+            continue
+        n_considered += 1
+        pw = power(M, maf, k, C, alpha=alpha, min_cell=min_cell)
+        est = C / rates[k]
+        if est > budget:
+            continue
+        if require_power and pw["underpowered"]:
+            continue
+        params = dict(params)
+        if "blocks" in params:
+            params["blocks"] = list(params["blocks"])
+        feasible.append(Profile(
+            name=_profile_name(family, k, params), family=family, k=k, params=params,
+            metric=metric, histogram=histogram, reduction=ds.reduction, candidates=int(C),
+            rank_space=int(rs), span_reach=int(reach), z_threshold=pw["z_threshold"],
+            eps_detectable=pw["eps_detectable"], maf_median=pw["maf_median"],
+            maf_p10=pw["maf_p10"], min_cell_median=pw["min_cell_median"],
+            min_cell_p10=pw["min_cell_p10"], underpowered=pw["underpowered"],
+            underpowered_p10=pw["underpowered_p10"], est_seconds=float(est), alpha=alpha,
+            L=L, c=c, M=M))
+
+    # Deepest affordable configuration per (family, k, block shape).
+    best: dict = {}
+    for p in feasible:
+        key = (p.family, p.k, tuple(p.params.get("blocks", ())))
+        cur = best.get(key)
+        if cur is None or (p.span_reach, p.candidates) > (cur.span_reach, cur.candidates):
+            best[key] = p
+    front = []
+    for fam in families:
+        front += _pareto([p for p in best.values() if p.family == fam])
+    front.sort(key=lambda p: (-p.k, p.family, -p.span_reach, p.name))
+
+    if not front:
+        notes.append("no configuration passes the power check within the budget; "
+                     "consider a smaller k, a larger budget or require_power=False")
+    under_k = [k for k in ks if expected_min_cell(M, summ["maf_median"] or 0.0, k) < min_cell]
+    if under_k:
+        notes.append(f"orders {under_k} are underpowered at the median MAF "
+                     f"(expected minimum cell < {min_cell})")
+    if c > 1 and ds.alphabet.size > 2:
+        notes.append("multi-channel (onehot) encoding: complement channels of biallelic "
+                     "sites duplicate tests; reduction='major_minor' is lossless there")
+    return Portfolio(dataset_summary=summ, ld=ld, profiles=front, budget_seconds=budget,
+                     device=device, metric=metric, throughput=rates,
+                     n_considered=n_considered, notes=notes,
+                     tune_seconds=time.perf_counter() - t_start)
