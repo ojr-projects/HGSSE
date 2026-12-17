@@ -348,3 +348,64 @@ docstrings are authoritative where this section is terse.
 - The tuner's GPU rate is measured on a wide window; narrow windows (few patterns per
   anchor) run slower than estimated on the GPU.
 - Real-data validation (LD, structure, alignments with gaps): pending; not started.
+
+## 15. M6 — Sample-side deconfounder (owner decision, supersedes the "parked" status)
+
+Opt-in `scan(..., strata=<int label per sample>)`. Site-side twins remain; the two are
+complementary (twins: regional site effects; strata: sample structure). One statistical
+primitive in the engine; how strata are derived lives outside it.
+
+### 15.1 Statistic
+For stratum h with table `c^h`, every table sharing its (k−1)-way margins is `c^h − δ_h·s`.
+Let `f_h(δ) = Σ_x s_x ln(c^h_x − δ s_x)` (strictly decreasing on the feasible interval).
+- **Per-stratum null fit:** `δ_h(0)` = root of `f_h = 0`; `G²_h` as in §4.2.
+- **`g2_sum` = Σ_h G²_h**, df = number of informative strata.
+- **Common effect (`g2_common`, default ranking score, 1 df):** all lower-order terms free per
+  stratum, one shared top-order contrast θ. For given θ each stratum's fit is the root
+  `δ_h(θ)` of `f_h(δ) = θ`; the MLE `θ̂` is the unique root of `Σ_h δ_h(θ) = 0`
+  (`dδ_h/dθ = 1/f_h'(δ_h) = −1/Σ_x 1/m^h_x`).
+  `g2_het = Σ_h dev(c^h ‖ m^h(θ̂))`, `g2_common = g2_sum − g2_het ≥ 0`, signed z by sign of θ̂.
+- **Heterogeneity:** `g2_het`, df = informative strata − 1.
+- A stratum is **uninformative** if unidentifiable (a +cell and a −cell both zero) or below
+  `min_stratum_size`; it contributes nothing. Report `n_informative` per hit; candidates with
+  none score 0 and are counted (`n_unidentifiable`).
+- **Exact conditional p (hits):** conditional on every stratum's (k−1)-margins, the statistic
+  `T = Σ_h u_h` (integer shift along s per stratum) has the convolution of the per-stratum
+  1-D distributions of §4.5; two-sided p sums `P(t) ≤ P(t_obs)(1+1e-7)`.
+- Ranking by `g2_sum` is by p-value (candidate-dependent df).
+
+### 15.2 Implementation
+- Equivalent to ANDing stratum masks but cheaper: samples are **reordered so each stratum is
+  a contiguous, word-aligned range** of the packed matrix (zero padding between strata), so
+  per-stratum AND-monomial counts are popcounts over word ranges; no extra popcounts.
+  The engine receives word offsets and sizes per stratum.
+- Screening bound: `g2_common ≤ g2_sum ≤ Σ_h bound_h`.
+- With `strata` unset: results bit-identical to before and zero cost (GPU throughput checked
+  before/after).
+- Order: oracle (`reference.py`) → CPU → CUDA, same identity gates. Histogram, `lambda_gc`,
+  local null, twins, annotated Hits/Parquet work with strata; `block_permute` permutes within strata.
+
+### 15.3 Around the engine (Python)
+- Strata helpers: from labels; from principal components of the packed matrix (binned or
+  clustered, tunable); from clade cuts for alignments (identity clustering). Direct labels accepted.
+- Two-stage hook: fast scan, then an optional user-supplied model-based correction on survivors
+  (continuous ancestry, phylogeny, relatedness, weights). Clean extension point, documented;
+  built only if cheap.
+- Diagnostics: inflation by order k with and without strata, next to the twins contrast.
+
+### 15.4 Gates
+- Synthetic 2-population mixture (where the site-side local null left 87–100% of datasets with
+  a Bonferroni false positive at k=2–3): true labels as strata → family-wise rate ≈ 5%.
+- Power cost on planted signals with/without strata, k=2..5, both combine rules, signal in
+  all strata vs one.
+- Real data (read-only, provided sets): 1000 Genomes pooled with super-population strata vs
+  single-ancestry subsets on identical SNPs; PC strata vs label strata; clade strata on one or
+  two protein alignments. Added to the validation suite and write-up.
+- State where stratification does not fix the problem. Settle from data whether structure
+  inflation is mainly a k=2–3 problem and recommend accordingly.
+
+### 15.5 Documentation caveats
+Stratification costs power (cells split; severe at k=5–6) and is pure loss in unstructured
+data; never stratify on something downstream of the interaction; clade strata only partly
+address phylogeny; duplicates/relatedness need deduplication; selection on a phenotype is not
+a confounder in this sense.
