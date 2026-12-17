@@ -42,6 +42,7 @@ __all__ = [
     "remove_unidentifiable",
     "StrataSpec", "LocalNull", "PermutationNull", "block_permute_null",
     "default_segment_length", "twin_background", "TwinResult", "TwinSelectionWarning",
+    "structure_report", "StructureReport", "sample_candidates",
 ]
 
 #: Median of the χ²₁ distribution (``scipy.stats.chi2.ppf(0.5, 1)``), the "0.4549" of
@@ -1246,6 +1247,64 @@ def _twin_aggregate(t, tw, used, *, alternative, n_permutations, seed, selected)
     return out
 
 
+def _resolve_sample_strata(ds, strata, min_stratum_size, n_threads=None):
+    """A built :class:`hgsse.strata.SampleStrata` for ``ds`` from labels / helper results /
+    a SampleStrata (reused when it is built and its sizes match)."""
+    from .strata import DEFAULT_MIN_STRATUM_SIZE, SampleStrata
+
+    if isinstance(strata, SampleStrata):
+        if strata.codes.shape[0] != ds.M:
+            raise ValueError(f"strata have {strata.codes.shape[0]} samples, the dataset "
+                             f"has M = {ds.M}")
+        if min_stratum_size is not None and int(min_stratum_size) != strata.min_stratum_size:
+            strata = SampleStrata.from_labels(strata.codes, ds.bits,
+                                              min_stratum_size=int(min_stratum_size),
+                                              n_threads=n_threads)
+        elif strata.native is None:
+            strata.build(ds.bits, n_threads=n_threads)
+        return strata
+    mss = DEFAULT_MIN_STRATUM_SIZE if min_stratum_size is None else int(min_stratum_size)
+    return SampleStrata.from_labels(strata, ds.bits, min_stratum_size=mss, n_threads=n_threads)
+
+
+def _twin_scorer(ds, strata, min_stratum_size, strata_score, metric, nt):
+    """``(score(cols) -> dict with g2, z, unidentifiable, coinfo, parity; strata summary)``.
+    Without strata the plain batched annotation; with strata the stratified statistic (the
+    integration rule of ``hits.annotate``: g2 holds g2_common)."""
+    from ._native import core
+
+    if strata is None:
+        if min_stratum_size is not None or strata_score != "common":
+            raise ValueError("min_stratum_size / strata_score need strata=...")
+        return (lambda c: core().annotate_columns(ds.bits, c, False, nt)), None
+    if strata_score not in ("common", "sum"):
+        raise ValueError("strata_score must be 'common' or 'sum'")
+    ss = _resolve_sample_strata(ds, strata, min_stratum_size, n_threads=nt or None)
+
+    def score(c):
+        c = np.ascontiguousarray(c, dtype=np.int64)
+        sa = ss.annotate(c, exact=False, n_threads=nt or None)
+        out = {}
+        if strata_score == "common":
+            out["g2"] = np.asarray(sa["g2_common"], dtype=np.float64)
+            out["z"] = np.asarray(sa["z"], dtype=np.float64)
+        else:   # chi2_1-equivalent of g2_sum ~ chi2_{n_informative}
+            lp = np.asarray(sa["log10_p_sum"], dtype=np.float64)
+            with np.errstate(invalid="ignore", divide="ignore"):
+                z = -special.ndtri_exp(np.minimum(lp, 0.0) * _LN10 - math.log(2.0))
+            z = np.where(np.isfinite(z) & (z > 0), z, 0.0)
+            out["g2"] = z * z
+            out["z"] = np.sign(np.asarray(sa["z"], dtype=np.float64)) * z
+        out["unidentifiable"] = (np.asarray(sa["n_informative"]) == 0).astype(np.uint8)
+        if metric in ("coinfo", "parity"):
+            pooled = core().annotate_columns(ds.bits, c, False, nt)
+            out["coinfo"], out["parity"] = pooled["coinfo"], pooled["parity"]
+        return out
+
+    info = dict(ss.describe(), score=strata_score)
+    return score, info
+
+
 def twin_background(ds, targets, n_twins: int = 8, *, metric: str = "g2", blocks=None,
                     block_shift: str = "joint", min_shift: int | None = None,
                     max_shift: int = 200, exclusion: int = 1, maf_match: str = "abs",
@@ -1254,7 +1313,9 @@ def twin_background(ds, targets, n_twins: int = 8, *, metric: str = "g2", blocks
                     prefer: str = "random", widen=None, shortfall: str = "keep",
                     alternative: str = "greater", n_permutations: int = 999, seed=0,
                     selected: bool | None = None, units: str = "columns", channels=None,
-                    n_threads: int | None = None, stacklevel: int = 2) -> TwinResult:
+                    n_threads: int | None = None, stacklevel: int = 2, strata=None,
+                    min_stratum_size: int | None = None,
+                    strata_score: str = "common") -> TwinResult:
     """Matched local background ("k-twins"): ``n_twins`` control tuples per target.
 
     For every target tuple (scan hits, or any list of locus/column tuples, e.g. a
@@ -1338,6 +1399,20 @@ def twin_background(ds, targets, n_twins: int = 8, *, metric: str = "g2", blocks
         ``channels`` when ``ds.c > 1``).
     n_threads : threads for the batched scoring; stacklevel : of the selection warning.
 
+    Sample strata (M6b)
+    -------------------
+    strata : None (default), per-sample labels (as for ``scan(..., strata=)``), a
+        :class:`hgsse.strata.SampleStrata` or a helper result
+        (:func:`hgsse.strata.strata_from_labels`, ``strata_from_pcs``, ...). Targets and
+        twins are then scored with the **stratified** statistic, exactly as a stratified
+        scan annotates its hits: ``g2`` holds ``g2_common`` (``strata_score="common"``,
+        default) and ``z`` its signed root; with ``strata_score="sum"`` ``g2`` holds the
+        χ²₁-equivalent of ``g2_sum`` (the χ²₁ value with the same p-value as
+        ``g2_sum ~ χ²_{n_informative}``), so the pooled lambda and the rescaled p-values stay
+        on the χ²₁ scale. "Unidentifiable" means no informative stratum. ``coinfo`` and
+        ``parity`` stay pooled. ``min_stratum_size`` as in ``scan`` (default 20).
+        ``ScanResult.twins()`` / ``Hits.twins()`` pass the scan's strata automatically.
+
     Aggregate statistics (``TwinResult.aggregate``): ``z_paired`` = mean contrast /
     standard error (contrast = target − mean of its twins); ``z_perm`` = randomisation
     test valid under exchangeability of target and twins within each set (the target label
@@ -1375,6 +1450,9 @@ def twin_background(ds, targets, n_twins: int = 8, *, metric: str = "g2", blocks
     _maf_matcher(maf_match, float(maf_tol))  # validate mode
 
     cols, is_hits = _coerce_targets(ds, targets, units, channels)
+    nt = 0 if n_threads is None else int(n_threads)
+    score_cols, strata_info = _twin_scorer(ds, strata, min_stratum_size, strata_score, metric,
+                                           nt)
     if selected is None:
         selected = is_hits
     selected = bool(selected)
@@ -1406,7 +1484,6 @@ def twin_background(ds, targets, n_twins: int = 8, *, metric: str = "g2", blocks
     h = np.full(n, _splitmix(_seed64(seed)), dtype=np.uint64)
     for j in range(k):
         h = _splitmix(h ^ cols[:, j].astype(np.uint64))
-    nt = 0 if n_threads is None else int(n_threads)
     n_pool = n_twins + (n_twins // 2 + 2 if exclude_unidentifiable else 0)
     nb = len(blocks)
 
@@ -1431,7 +1508,7 @@ def twin_background(ds, targets, n_twins: int = 8, *, metric: str = "g2", blocks
         sc = {key: np.full((m, n_pool), np.nan) for key in ("score", "g2", "z")}
         unid = np.zeros((m, n_pool), dtype=bool)
         if flat.shape[0]:
-            a = core().annotate_columns(ds.bits, flat, False, nt)
+            a = score_cols(flat)
             sc["score"][ok] = _metric_values(a, metric)
             sc["g2"][ok] = a["g2"]
             sc["z"][ok] = a["z"]
@@ -1460,7 +1537,7 @@ def twin_background(ds, targets, n_twins: int = 8, *, metric: str = "g2", blocks
 
     # Score the targets.
     if n:
-        a = core().annotate_columns(ds.bits, cols, False, nt)
+        a = score_cols(cols)
         t_score = _metric_values(a, metric)
         t_g2, t_z = np.asarray(a["g2"], float), np.asarray(a["z"], float)
         t_unid = a["unidentifiable"].astype(bool)
@@ -1512,6 +1589,8 @@ def twin_background(ds, targets, n_twins: int = 8, *, metric: str = "g2", blocks
                   widen=[list(x) for x in levels[1:]], shortfall=shortfall,
                   alternative=alternative, n_permutations=int(n_permutations),
                   seed=_jseed(seed), units=units)
+    if strata_info is not None:
+        params["strata"] = strata_info
     return TwinResult(
         n_twins=n_twins, metric=metric, params=params, selected=selected,
         target_columns=cols, target_loci=loci, target_score=t_score, target_g2=t_g2,
@@ -1521,3 +1600,407 @@ def twin_background(ds, targets, n_twins: int = 8, *, metric: str = "g2", blocks
         twin_mean=t_mean, twin_median=t_med, twin_sd=t_sd, contrast=contrast, ratio=ratio,
         rank=rank, emp_p=emp_p, twin_lambda=lam_i, log10_p_f=lpf, aggregate=agg,
         pooled=pooled, seconds=time.perf_counter() - t0)
+
+
+# =======================================================================================
+# M6b: inflation by order with and without sample strata, next to the twins contrast
+# =======================================================================================
+_SR_ALPHAS = (0.05, 0.01, 0.001)
+_SR_KEYS = ("05", "01", "001")
+
+
+def sample_candidates(topology, L: int, c: int, col_valid, n: int, seed=0):
+    """Uniform random sample of ``n`` valid candidates of ``topology`` (with replacement,
+    by rejection sampling of ranks; holes and candidates with an invalid column are
+    rejected). If the topology has at most ``n`` candidates all valid ones are returned.
+    Returns ``(loci (n, k), columns (n, k), kind)`` with kind ``"all"`` or
+    ``"random_with_replacement"``."""
+    rng = np.random.default_rng(seed)
+    total = topology.count(L, c)
+    cv = np.ones(L * c, bool) if col_valid is None else np.asarray(col_valid) != 0
+    if total <= n:
+        _, loci, cols = topology.enumerate(L, c)
+        ok = cv[cols].all(axis=1)
+        return np.ascontiguousarray(loci[ok]), np.ascontiguousarray(cols[ok]), "all"
+    size = topology.rank_space_size(L, c)
+    loci, cols = [], []
+    guard = 0
+    while len(loci) < n:
+        guard += 1
+        if guard > 200:
+            raise RuntimeError("could not sample valid candidates (too sparse rank space)")
+        for r in rng.integers(0, size, size=4 * n):
+            d = topology.decode(int(r), L, c)
+            if d is None or not cv[list(d[1])].all():
+                continue
+            loci.append(d[0])
+            cols.append(d[1])
+            if len(loci) >= n:
+                break
+    return (np.asarray(loci, dtype=np.int64), np.asarray(cols, dtype=np.int64),
+            "random_with_replacement")
+
+
+def _default_design(ds, k: int, target: float = 2e6, seed=0):
+    """Unlinked tuples: consecutive sites at least the LD decay length ``g`` apart and at
+    most ``g + w``, ``w`` chosen for about ``target`` candidates (up to 3 blocks, as the
+    engine allows; sites inside a block are spaced like the blocks)."""
+    from .topology import Topology
+    from .tuner import ld_decay
+
+    L = int(ds.L)
+    dec = int(ld_decay(ds, seed=seed).get("decay_length", 1) or 1)
+    g = max(1, min(dec + 1, (L - 1) // max(k, 2)))
+    w = max(1, int(round((target / max(L, 1)) ** (1.0 / max(k - 1, 1)))))
+    if k == 1:
+        return Topology.window(1, 1)
+    from itertools import product
+    nb = min(k, 3)                       # the engine supports at most 3 blocks
+    sizes = [k // nb + (1 if i < k % nb else 0) for i in range(nb)]
+    diffs = range(g, g + w + 1)
+    pats = []
+    for b in sizes:                      # within a block: consecutive sites g..g+w apart
+        if b == 1:
+            pats.append([()])
+        else:
+            pats.append([tuple(np.cumsum(d).tolist()) for d in product(diffs, repeat=b - 1)])
+    return Topology.from_patterns(pats, gaps=[(g, g + w)] * (nb - 1))
+
+
+def _norm_labelings(strata) -> dict:
+    if strata is None:
+        return {}
+    if isinstance(strata, dict):
+        return {str(k): v for k, v in strata.items()}
+    return {"strata": strata}
+
+
+def _sample_stats(g2, lp, lpe, unid) -> dict:
+    keep = ~unid
+    n = int(g2.size)
+    out = dict(n_sample=n, sample_testable_fraction=float(keep.mean()) if n else None)
+    if keep.any():
+        g = g2[keep]
+        out["sample_lambda_gc"] = float(np.median(g) / CHI2_1_MEDIAN)
+        out["sample_lambda_q95"] = float(np.quantile(g, 0.95) / stats.chi2.ppf(0.95, 1))
+        for al, key in zip(_SR_ALPHAS, _SR_KEYS):
+            t = math.log10(al)
+            out[f"rej_{key}"] = float(np.mean(lp[keep] <= t))
+            if lpe is not None:
+                out[f"rej_exact_{key}"] = float(np.mean(lpe[keep] <= t))
+    return out
+
+
+@dataclass
+class StructureReport:
+    """Result of :func:`structure_report` (``to_dict()`` is JSON-friendly; ``print()``)."""
+
+    rows: list
+    twins: list
+    design: dict
+    recommendation: str
+    treatments: list
+    findings: list
+    params: dict
+    seconds: float = 0.0
+
+    def to_dict(self) -> dict:
+        return _clean_json(dict(format="hgsse.structure_report/1", rows=self.rows,
+                                twins=self.twins, design=self.design,
+                                recommendation=self.recommendation,
+                                treatments=self.treatments, findings=self.findings,
+                                params=self.params, seconds=self.seconds))
+
+    def table(self) -> str:
+        def f(x, nd=2):
+            if x is None or (isinstance(x, float) and not math.isfinite(x)):
+                return "n/a"
+            return format(x, f".{nd}f")
+
+        def pct(x):
+            return "n/a" if x is None else f"{100 * x:.2f}%"
+
+        lines = ["k  labeling          strata  λ_gc     λ_q95    testable  rej5%   rej1%   "
+                 "rej0.1%  Bonf    twin λ_q95"]
+        tw = {(t["k"], t["labeling"]): t for t in self.twins}
+        for r in self.rows:
+            lg = ("≥" if r.get("lambda_gc_censored") else "") + f(r.get("lambda_gc"))
+            lq = ("≥" if r.get("lambda_q95_censored") else "") + f(r.get("lambda_q95"))
+            t = tw.get((r["k"], r["labeling"]))
+            nb = r.get("n_bonferroni")
+            nbs = "n/a" if nb is None else (("≥" if r.get("bonferroni_truncated") else "")
+                                             + str(nb))
+            lines.append(
+                f"{r['k']:<2d} {r['labeling'][:17]:<17s} {r.get('n_counted_strata', 1):>6} "
+                f"{lg:>8s} {lq:>8s} {pct(r.get('testable_fraction')):>9s} "
+                f"{pct(r.get('rej_05')):>7s} {pct(r.get('rej_01')):>7s} "
+                f"{pct(r.get('rej_001')):>8s} {nbs:>5s}   "
+                f"{f(t['lambda_q95']) if t else '-':>8s}")
+        return "\n".join(lines)
+
+    def summary(self) -> str:
+        out = [f"structure report: {len(self.rows)} rows, design "
+               + "; ".join(f"k={k}: {v}" for k, v in self.design.items()),
+               self.table(), "", "Findings:"]
+        out += [f"  - {x}" for x in self.findings]
+        out += ["", f"Recommendation ({', '.join(self.treatments)}): {self.recommendation}"]
+        return "\n".join(out)
+
+    def print(self, file=None) -> None:
+        import sys
+        print(self.summary(), file=file or sys.stdout)
+
+    def __repr__(self) -> str:
+        return f"StructureReport(rows={len(self.rows)}, treatments={self.treatments})"
+
+
+def structure_report(ds, topology=None, ks=(2, 3, 4), *, strata=None, twins: bool = True,
+                     n_candidates: int = 20000, n_twin_targets: int = 2000, n_twins: int = 8,
+                     scan: bool = True, max_scan_candidates: float = 5e7,
+                     bonferroni_top_k: int = 10000, exact: bool = False,
+                     min_stratum_size: int | None = None, tol: float = 1.15,
+                     twin_kwargs: dict | None = None, seed=0,
+                     n_threads: int | None = None) -> StructureReport:
+    """Inflation by order k, without and with sample strata, next to the twins contrast.
+
+    For each order in ``ks`` and each labeling (``"none"`` plus every entry of ``strata``:
+    labels, a helper result such as :func:`hgsse.strata.strata_from_pcs`, or a dict of
+    named labelings) it reports
+
+    * from a scan of the design (when ``scan`` and the design has at most
+      ``max_scan_candidates`` candidates): ``lambda_gc`` and ``lambda_q95`` with their
+      censoring flags (``ScanResult``), the testable fraction (``n_testable /
+      n_evaluated``) and the Bonferroni count at 0.05 (``n_bonferroni``, retained up to
+      ``bonferroni_top_k``; ``bonferroni_truncated`` marks a lower bound);
+    * from ``n_candidates`` random candidates of the design (always): the sample λ's, the
+      testable fraction and the asymptotic 5 % / 1 % / 0.1 % rejection rates (``exact``:
+      also exact-p rates) of the stratified statistic (``g2_common``);
+    * with ``twins``: twins (:func:`twin_background`, ``selected=False``, random targets
+      from the sample, ``n_twin_targets`` of them) scored with the same statistic; the
+      pooled-twin λ_q95 next to the targets' own λ_q95 says whether the inflation is
+      regional (twins differ from the global value: local rescaling helps) or uniform
+      along the sequence (sample-side structure: needs strata or another sample-side
+      control).  Twins are drawn with ``block_shift="independent"`` and
+      ``exclude_targets=False`` (random targets cover most loci); override with
+      ``twin_kwargs``.
+
+    ``topology``: None (a default "unlinked" design per k: consecutive sites at least the
+    LD decay length apart, about 2·10⁶ candidates), a dict ``{k: Topology}`` or a
+    callable ``k -> Topology``.  Use a design that is a null for your data (sites beyond LD,
+    e.g. different chromosomes); window designs inside LD carry real haplotype terms.
+
+    The ``recommendation`` (a heuristic, stated with its numbers in ``findings``) is one or
+    more of ``none`` (λ_q95 within ``tol`` at every order and 5 % rate ≤ 7 %), ``dedup``
+    (duplicate samples, or the relatedness signature: λ_gc inflated at even orders and
+    deflated at odd orders), ``strata`` (a labeling brings λ_q95 within ``tol`` at every
+    order; the one with fewest strata is named) and ``twins`` (regional inflation, or
+    inflation that no labeling removes: twins rescale the bulk; consider finer or PC
+    strata, or a two-stage rescoring with covariates, :mod:`hgsse.rescore`).
+    """
+    import time
+
+    from ._native import core
+    from .scan import scan as _scan
+    from .strata import SampleStrata
+
+    t0 = time.perf_counter()
+    ks = tuple(int(k) for k in ks)
+    labelings = _norm_labelings(strata)
+    nt = None if n_threads is None else int(n_threads)
+    built = {}
+    from .strata import DEFAULT_MIN_STRATUM_SIZE
+    mss = DEFAULT_MIN_STRATUM_SIZE if min_stratum_size is None else int(min_stratum_size)
+    for name, lab in labelings.items():
+        built[name] = (lab if isinstance(lab, SampleStrata) and lab.native is not None
+                       else SampleStrata.from_labels(lab, ds.bits, min_stratum_size=mss,
+                                                     n_threads=nt))
+    rows, twin_rows, design = [], [], {}
+    for ki, k in enumerate(ks):
+        if topology is None:
+            topo = _default_design(ds, k, seed=seed)
+        elif isinstance(topology, dict):
+            topo = topology[k]
+        elif callable(topology) and not hasattr(topology, "count"):
+            topo = topology(k)
+        else:
+            topo = topology
+        if topo.k != k:
+            raise ValueError(f"topology for k={k} has k={topo.k}")
+        design[k] = repr(topo)
+        n_total = topo.count(ds.L, ds.c)
+        loci, cols, kind = sample_candidates(topo, ds.L, ds.c, ds.col_valid, n_candidates,
+                                             seed=[int(seed) & 0xFFFFFFFF, ki])
+        tsel = np.random.default_rng([int(seed) & 0xFFFFFFFF, ki, 1]).choice(
+            cols.shape[0], size=min(n_twin_targets, cols.shape[0]), replace=False)
+        do_scan = bool(scan) and n_total <= max_scan_candidates
+        for name in ["none"] + list(labelings):
+            ss = built.get(name)
+            row = dict(k=k, labeling=name, n_candidates_design=int(n_total),
+                       sample_kind=kind,
+                       n_counted_strata=1 if ss is None else int(ss.n_counted),
+                       n_strata=1 if ss is None else int(ss.n_strata))
+            if ss is None:
+                a = core().annotate_columns(ds.bits, np.ascontiguousarray(cols), bool(exact),
+                                            0 if nt is None else nt)
+                g2, lp = np.asarray(a["g2"], float), np.asarray(a["log10_p"], float)
+                lpe = np.asarray(a["log10_p_exact"], float) if exact else None
+                unid = np.asarray(a["unidentifiable"]).astype(bool)
+            else:
+                a = ss.annotate(cols, exact=bool(exact), n_threads=nt)
+                g2 = np.asarray(a["g2_common"], float)
+                lp = np.asarray(a["log10_p_common"], float)
+                lpe = np.asarray(a["log10_p_exact"], float) if exact else None
+                unid = np.asarray(a["n_informative"]) == 0
+                ninf = np.asarray(a["n_informative"])
+                row["sample_mean_n_informative"] = float(ninf.mean()) if ninf.size else None
+            row.update(_sample_stats(g2, lp, lpe, unid))
+            if do_scan:
+                kw = {} if ss is None else dict(strata=ss.codes, min_stratum_size=mss)
+                r = _scan(ds, topo, top_k=int(bonferroni_top_k), histogram=True,
+                          max_log10_p_bonf=math.log10(0.05), exact_p=False,
+                          n_threads=nt, **kw)
+                row.update(n_evaluated=int(r.n_evaluated), n_testable=int(r.n_testable),
+                           testable_fraction=r.n_testable / r.n_evaluated
+                           if r.n_evaluated else None,
+                           lambda_gc=r.lambda_gc, lambda_gc_censored=r.lambda_gc_censored,
+                           lambda_q95=r.lambda_q95,
+                           lambda_q95_censored=r.lambda_q95_censored,
+                           n_bonferroni=int(np.sum(np.asarray(r.hits["log10_p_bonf"])
+                                                   <= math.log10(0.05))),
+                           bonferroni_truncated=bool(r.truncated), scan_seconds=r.seconds)
+            else:
+                row.update(testable_fraction=row.get("sample_testable_fraction"),
+                           lambda_gc=row.get("sample_lambda_gc"), lambda_gc_censored=False,
+                           lambda_q95=row.get("sample_lambda_q95"),
+                           lambda_q95_censored=False, lambda_source="sample")
+            rows.append(row)
+            if twins and tsel.size:
+                tk = dict(n_permutations=0, seed=seed, selected=False,
+                          block_shift="independent", exclude_targets=False)
+                tk.update(twin_kwargs or {})
+                tk.setdefault("blocks", topo.block_sizes)
+                import warnings
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore", TwinSelectionWarning)
+                    tr = twin_background(ds, cols[tsel], n_twins, n_threads=nt,
+                                         **({} if ss is None else dict(strata=ss)), **tk)
+                tg = tr.target_g2[tr.used]
+                twin_rows.append(dict(
+                    k=k, labeling=name, n_targets=int(tsel.size), n_used=int(tr.used.sum()),
+                    lambda_q95=tr.pooled.get("lambda_q95"),
+                    lambda_median=tr.pooled.get("lambda_median"),
+                    target_lambda_q95=float(np.quantile(tg, 0.95) / stats.chi2.ppf(0.95, 1))
+                    if tg.size else None,
+                    z_paired=tr.aggregate.get("z_paired")))
+    rec, treat, findings = _recommend(rows, twin_rows, ks, list(labelings), tol, ds)
+    params = dict(ks=list(ks), n_candidates=int(n_candidates),
+                  n_twin_targets=int(n_twin_targets), n_twins=int(n_twins), scan=bool(scan),
+                  max_scan_candidates=float(max_scan_candidates), exact=bool(exact),
+                  min_stratum_size=mss, tol=float(tol), seed=_jseed(seed),
+                  labelings={n: built[n].describe() for n in built})
+    return StructureReport(rows=rows, twins=twin_rows, design=design, recommendation=rec,
+                           treatments=treat, findings=findings, params=params,
+                           seconds=time.perf_counter() - t0)
+
+
+def _dup_fraction(ds, n_cols: int = 2000) -> float:
+    """Share of samples that duplicate an earlier sample on an evenly spaced column subset
+    (identical on all of them; an upper bound on exact duplicates)."""
+    from .strata import unpack_columns
+
+    valid = np.flatnonzero(np.asarray(ds.col_valid) != 0)
+    if valid.size == 0:
+        return 0.0
+    sel = valid[np.unique(np.linspace(0, valid.size - 1, min(n_cols, valid.size)).round()
+                          .astype(np.int64))]
+    X = unpack_columns(ds, sel)
+    packed = np.packbits(X, axis=1)
+    _, first = np.unique(packed, axis=0, return_index=True)
+    return float(1.0 - first.size / max(X.shape[0], 1))
+
+
+def _recommend(rows, twin_rows, ks, names, tol, ds):
+    def lam(r):
+        v = r.get("lambda_q95")
+        return float("nan") if v is None else float(v)
+
+    by = {(r["k"], r["labeling"]): r for r in rows}
+    tw = {(t["k"], t["labeling"]): t for t in twin_rows}
+    findings, treat = [], []
+    dup = _dup_fraction(ds)
+    if dup >= 0.01:
+        findings.append(f"{100 * dup:.1f} % of samples duplicate an earlier sample on 2,000 "
+                        "evenly spaced columns: collapse duplicates first "
+                        "(hgsse.samples.collapse_duplicates)")
+        treat.append("dedup")
+    base = {k: by[(k, "none")] for k in ks}
+    infl = [k for k in ks if lam(base[k]) > tol or (base[k].get("rej_05") or 0) > 0.07]
+    findings.append("without strata λ_q95 = " + ", ".join(
+        f"{lam(base[k]):.2f} (k={k})" for k in ks) + "; 5 % rejection = " + ", ".join(
+        f"{100 * (base[k].get('rej_05') or 0):.1f} %" for k in ks))
+    ev = [k for k in ks if k % 2 == 0]
+    od = [k for k in ks if k % 2 == 1]
+    lg = {k: base[k].get("lambda_gc") for k in ks}
+    if ev and od and all(lg[k] is not None for k in ks):
+        if min(lg[k] for k in ev) > tol and min(lg[k] for k in od) < 0.95:
+            findings.append("relatedness signature: λ_gc inflated at even orders ("
+                            + ", ".join(f"{lg[k]:.2f}" for k in ev) + ") and deflated at odd "
+                            "orders (" + ", ".join(f"{lg[k]:.2f}" for k in od) + "): keep one "
+                            "sample per related group (hgsse.samples.one_per_group); strata "
+                            "do not address relatedness")
+            if "dedup" not in treat:
+                treat.append("dedup")
+    if not infl:
+        findings.append(f"no order exceeds λ_q95 {tol} or a 7 % rejection rate: no "
+                        "sample-side treatment needed")
+        if not treat:
+            treat.append("none")
+        return ("No structure inflation at these orders." if treat == ["none"] else
+                "Treat the samples as indicated; no inflation otherwise."), treat, findings
+    passing = []
+    for n in names:
+        lv = [lam(by[(k, n)]) for k in ks]
+        findings.append(f"strata {n!r} ({by[(ks[0], n)]['n_counted_strata']} counted): λ_q95 = "
+                        + ", ".join(f"{v:.2f}" for v in lv) + "; testable "
+                        + ", ".join(f"{100 * (by[(k, n)].get('testable_fraction') or 0):.0f} %"
+                                    for k in ks))
+        if all(v <= tol for v in lv):
+            passing.append((by[(ks[0], n)]["n_counted_strata"], max(lv), n))
+    regional = []
+    for k in ks:
+        t = tw.get((k, "none"))
+        if t and t.get("lambda_q95") and t.get("target_lambda_q95"):
+            ratio = t["target_lambda_q95"] / t["lambda_q95"]
+            findings.append(f"k={k}: pooled-twin λ_q95 {t['lambda_q95']:.2f} vs targets' "
+                            f"{t['target_lambda_q95']:.2f} (ratio {ratio:.2f})")
+            if abs(math.log(ratio)) > math.log(1.25):
+                regional.append(k)
+    if passing:
+        passing.sort()
+        best = passing[0][2]
+        treat.append("strata")
+        txt = (f"Stratify at every order with {best!r} (λ_q95 ≤ {tol} at k = "
+               + ", ".join(str(k) for k in ks) + "); the inflation is sample structure.")
+    elif names:
+        treat.append("strata")
+        treat.append("twins")
+        best = min(names, key=lambda n: max(lam(by[(k, n)]) for k in ks))
+        txt = (f"Strata reduce but do not remove the inflation (best {best!r}: max λ_q95 "
+               f"{max(lam(by[(k, best)]) for k in ks):.2f}): structure remains within strata "
+               "(admixture, gradients, relatedness). Try finer labels or PC strata "
+               "(hgsse.strata.strata_from_pcs), a two-stage rescoring with covariates "
+               "(hgsse.rescore.logistic_kway), and use twins / λ_q95 rescaling for the bulk "
+               "only.")
+    else:
+        treat.append("twins")
+        txt = ("Inflated without strata and no labeling supplied: derive strata "
+               "(hgsse.strata.strata_from_pcs / strata_from_labels) and rerun; meanwhile "
+               "twins rescale the bulk, not the Bonferroni tail.")
+    if regional and "twins" not in treat:
+        treat.append("twins")
+        txt += (" Twins differ from the global background at k = "
+                + ", ".join(str(k) for k in regional) + ": regional effects, which local "
+                "rescaling (Hits.twins) addresses.")
+    if "dedup" in treat:
+        txt = "De-duplicate / one sample per related group first. " + txt
+    return txt, treat, findings

@@ -13,8 +13,8 @@ hgsse.__version__
 ```
 
 Submodules: `hgsse.dataset`, `hgsse.topology`, `hgsse.scan`, `hgsse.scan_cuda`,
-`hgsse.hits`, `hgsse.strata`, `hgsse.samples`, `hgsse.calibrate`, `hgsse.tuner`, `hgsse.synth`
-and `hgsse.reference` (a slow
+`hgsse.hits`, `hgsse.strata`, `hgsse.samples`, `hgsse.calibrate`, `hgsse.rescore`,
+`hgsse.tuner`, `hgsse.synth` and `hgsse.reference` (a slow
 pure-NumPy oracle used by the tests). `import hgsse` never requires the compiled extension.
 Functions that need it raise `ImportError` with build instructions.
 
@@ -230,7 +230,9 @@ must fit in device memory, and L and M must be below 2³⁰.
 annotated hits. `twins(n_twins=8, *, ds=None, **kw)` draws the matched local background
 of the hits (see [`twin_background`](#matched-local-background-twin_background)), adds the
 twin columns to the hits and returns the `TwinResult`. It always warns that the hits are
-selected (see below).
+selected (see below). After a scan with sample strata the twins are scored with the scan's
+stratified statistic (`strata=False` for unstratified twins). `rescore(fn, *, ds=None,
+**kw)` is the two-stage hook ([`hgsse.rescore`](#two-stage-hook-hgsserescore)).
 
 ### `hgsse.scan.scan_bits` and `hgsse.scan_cuda`
 
@@ -311,7 +313,8 @@ attributes (`hits.g2`) and items (`hits["g2"]`). `hits.column_names` lists them 
 - `hgsse.hits.read_parquet(path)` returns `(table, meta)`.
 
 `hits.twins(ds, n_twins=8, **kw)` is the same as `ScanResult.twins`, with `blocks` taken
-from the topology in `meta`.
+from the topology in `meta` and the scan's sample strata inherited.
+`hits.rescore(ds, fn, **kw)` adds rescored columns (two-stage hook, `hgsse.rescore`).
 
 ### Clumping LD echoes (`Hits.clump`, `hgsse.hits.clump`)
 
@@ -375,6 +378,33 @@ stratum a contiguous word-aligned range of every column, padding bits zero). Pro
 stratified statistics; `describe()` the metadata. `permute_within(codes, rng)` is the
 within-stratum permutation used by `null="block_permute"` with strata. The definitions are
 in `hgsse.reference.g2_stratified` and docs/STATISTICS.md.
+
+### Deriving strata
+
+Helpers that turn labels, principal components or clade cuts into `strata=` labels and
+decide what happens to cells below `min_size` (default 20, the engine's default
+`min_stratum_size`, which skips smaller strata). They return a `LabelStrata` (`PCStrata`,
+`CladeStrata`), which `scan(..., strata=obj)` and `twin_background(..., strata=obj)` accept
+directly; plain labels stay accepted everywhere.
+
+| function | returns |
+|---|---|
+| `strata_from_labels(labels, *, min_size=20, small="merge", sep="\|")` | `LabelStrata`. `labels`: one 1-D array, or several columns to cross (2-D `(M, m)` array, list of arrays, or dict `{"superpop": ..., "pop": ...}`, coarse to fine). `small="merge"`: a small cell falls back to its parent's remainder (`"EUR\|*"`), a small remainder one level further, finally to a global `"*"`; `"drop"`: label −1, `keep` False (scan `labels[keep]` on rows `keep`; passing such an object to `scan` raises); `"keep"`: left for the engine to skip (warned) |
+| `principal_components(data, n_pcs=10, *, n_columns=3000, select="even", r2_max=0.2, ld_window=50, min_maf=0.01, standardize=True, n_iter=4, oversample=10, seed=0, columns=None)` | `PCA`: `scores` (M, n_pcs), `eigenvalues`, `variance_explained`, `columns`, `params`, `seconds`; randomised SVD of the centred, `sqrt(p(1−p))`-scaled matrix on a column subset (`"even"`: evenly spaced; `"random"`; `"ld"`: greedy LD pruning, r² < `r2_max` within the last `ld_window` kept). `data`: `Dataset` (only the chosen columns are unpacked), `_core.BitMatrix` or NumPy (M, L). Deterministic; M = 6,400 × 3,000 columns in about a second |
+| `strata_from_pcs(data, n_pcs=2, method="bins", *, n_bins=2, n_clusters=None, min_size=20, small="merge", pca=None, seed=0, kmeans_n_init=4, **pca_kwargs)` | `PCStrata` (`.pca` holds the components). `"bins"`: quantile bins per PC (int or one per PC), crossed; `"kmeans"`: k-means++ on the first `n_pcs` scores. `report["pc_variance_captured"]`: share of each PC's variance between strata |
+| `strata_from_clades(seq=None, threshold=None, *, n_clades=None, labels=None, min_size=20, small="merge", max_search=12, **cluster_kwargs)` | `CladeStrata` (`.clusters`: the `IdentityClusters`). Greedy identity clusters at `threshold`, or the threshold bisected for about `n_clades` clusters of ≥ `min_size`, or an external tree cut (`labels=`) |
+| `unpack_columns(data, columns)` | (M, n) uint8 values of the given columns in the original sample order |
+
+`LabelStrata` fields: `labels` (M,) int codes 0..S−1 (−1 dropped), `names` (S,), `keep`,
+`sizes`, `min_size`, `small`, `report` (method, label columns, cell counts), `warnings`;
+`n_strata`, `n_counted`, `named_labels()`, `summary()` / `to_dict()`.
+
+Cost and limits (docs/STATISTICS.md): finer strata split every table (power drops, worst at
+k ≥ 4; the unidentifiable fraction rises) and slow the stratified scan roughly in
+proportion to the number of counted strata; quantile bins of a continuous gradient keep
+the within-bin part (`pc_variance_captured`: about 75 % of a uniform gradient's variance
+with 2 bins, 89 % with 3); PCs of dense haplotype data need `select="ld"`, or they describe
+haplotype blocks rather than ancestry.
 
 ---
 
@@ -586,7 +616,8 @@ twin_background(ds, targets, n_twins=8, *, metric="g2", blocks=None, block_shift
                 maf_edges=(0.1, 0.2, 0.3, 0.4), exclude_targets=True,
                 exclude_unidentifiable=True, prefer="random", widen=None, shortfall="keep",
                 alternative="greater", n_permutations=999, seed=0, selected=None,
-                units="columns", channels=None, n_threads=None, stacklevel=2) -> TwinResult
+                units="columns", channels=None, n_threads=None, stacklevel=2, strata=None,
+                min_stratum_size=None, strata_score="common") -> TwinResult
 ```
 
 This function draws `n_twins` matched control tuples ("twins") per target, scores them with
@@ -611,6 +642,7 @@ k = 4 in about 1 s on 24 threads.
 | `shortfall` | `"keep"` (flag it), `"drop"` (complete targets only in the aggregate) or `"raise"` |
 | `alternative`, `n_permutations` | aggregate p-value direction and Monte Carlo randomisation replicates |
 | `selected` | `True` if the targets were selected by the statistic on this data. It is detected for hit lists, triggers a `TwinSelectionWarning` and sets the aggregate p-values to None. Pass `False` only for independently chosen targets |
+| `strata`, `min_stratum_size`, `strata_score` | sample strata (labels, `SampleStrata` or a helper result): targets and twins are scored with the stratified statistic, as a stratified scan annotates its hits. `g2` holds `g2_common` (`"common"`) or the χ²₁-equivalent of `g2_sum` (`"sum"`: the χ²₁ value with the same p-value), so the pooled λ stays on the χ²₁ scale; unidentifiable = no informative stratum; `coinfo` / `parity` stay pooled. `params["strata"]` records them. `ScanResult.twins()` and `Hits.twins()` pass the scan's strata automatically (`strata=False`: unstratified twins) |
 
 **`TwinResult`** fields (arrays over the n targets):
 
@@ -640,6 +672,83 @@ k = 4 in about 1 s on 24 threads.
 | `pooled_empirical_log10_p(g2=None)` | empirical tail against the pooled twins |
 | `hit_columns(n_evaluated=None)` | the columns that `Hits.twins` adds |
 
+### Inflation by order: `structure_report`
+
+```python
+structure_report(ds, topology=None, ks=(2, 3, 4), *, strata=None, twins=True,
+                 n_candidates=20000, n_twin_targets=2000, n_twins=8, scan=True,
+                 max_scan_candidates=5e7, bonferroni_top_k=10000, exact=False,
+                 min_stratum_size=None, tol=1.15, twin_kwargs=None, seed=0,
+                 n_threads=None) -> StructureReport
+```
+
+For each order k and each labeling (`"none"` plus every entry of `strata`: labels, a helper
+result, or a dict of named labelings): from a histogram scan of the design (if `scan` and
+at most `max_scan_candidates` candidates) `lambda_gc`, `lambda_q95` and their `*_censored`
+flags, the testable fraction and the Bonferroni count at 0.05 (`bonferroni_truncated` marks
+a lower bound); from `n_candidates` random candidates the sample λ's, testable fraction,
+`sample_mean_n_informative` and 5 % / 1 % / 0.1 % asymptotic rejection rates (`exact`:
+also exact-p rates) of the stratified statistic; with `twins`, the pooled-twin λ_q95 of
+`n_twin_targets` random targets scored with the same statistic (twins drawn with
+`block_shift="independent"`, `exclude_targets=False`; `twin_kwargs` overrides), next to
+the targets' own λ_q95. `topology`: None (default "unlinked" design: consecutive sites at
+least the LD decay length apart, ~2·10⁶ candidates per k), a dict `{k: Topology}` or a
+callable `k -> Topology`. Use a null design (sites beyond LD).
+
+`StructureReport` fields: `rows`, `twins` (lists of dicts), `design`, `recommendation`
+(text), `treatments` (subset of `none`, `dedup`, `strata`, `twins`), `findings` (the
+numbers behind it), `params`, `seconds`; `to_dict()` (JSON-friendly), `table()`,
+`summary()`, `print()`. The recommendation is a stated heuristic: `none` if λ_q95 ≤ `tol`
+and the 5 % rate ≤ 7 % at every order; `dedup` for duplicate samples (≥ 1 % on 2,000
+columns) or the relatedness signature (λ_gc inflated at even, deflated at odd orders);
+`strata` naming the labeling with the fewest strata that brings λ_q95 ≤ `tol` at every
+order; `twins` when strata do not remove the inflation (or none were given) or the twins
+differ from the targets by more than 25 % (regional effects).
+
+`sample_candidates(topology, L, c, col_valid, n, seed=0)` → `(loci, columns, kind)`:
+uniform random valid candidates (all of them if there are at most `n`).
+
+---
+
+## Two-stage hook (`hgsse.rescore`)
+
+Fast scan first, then a model-based correction on the survivors (continuous ancestry,
+weights, relatedness, phylogeny): the engine counts samples and cannot fit such models.
+
+```python
+res = hgsse.scan(ds, topo, top_k=100000, max_log10_p_bonf=0.0)   # generous survivors
+pcs = hgsse.strata.principal_components(ds, 4, select="ld").scores
+res.rescore(hgsse.rescore.logistic_kway(pcs), name="pc")          # or res.hits.rescore(ds, fn)
+res.hits["pc_log10_p_bonf"]   # also pc_log10_p, pc_g2, pc_theta, pc_se, pc_converged
+```
+
+`rescore(hits, ds, fn, *, name="rescore", data=None, rows=None, n_tests=None,
+batch_size=4096)` calls `fn(batch)` with a `RescoreBatch` per batch of survivors and adds
+`{name}_log10_p`, `{name}_log10_p_bonf` (Bonferroni over `n_tests`, default the scan's
+`n_evaluated`) and `{name}_<key>` for every other array `fn` returns (NaN / False / −1 for
+rows not rescored); `rows` (mask or indices) restricts the rescored rows;
+`meta["rescore"][name]` records the run. `Hits.rescore(ds, fn, **kw)` and
+`ScanResult.rescore(fn, ds=None, **kw)` delegate to it.
+
+`RescoreBatch`: `columns`, `loci` (n, k), `rows`, `table` (n, 2^k pooled cells), `values`
+(M, U) uint8 sample values of the U distinct survivor columns in the original sample order
+with `index` (n, k) into it (`sample_values(i)` → (M, k)), `strata` (the scan's stratum
+codes or None), `data` (what you passed), `hits`; `k`, `M`. `fn` returns a dict with
+`"log10_p"` (n,) and any other (n,) arrays.
+
+`logistic_kway(covariates=None, *, interactions=True, degree=1, response=-1, max_iter=30,
+tol=1e-9, ridge=1e-7, chunk=64, use_strata=False)` is the worked example: the k-way term
+tested with continuous covariates by logistic regression of one site on the others (every
+lower-order term a linear function of the covariates, one constant k-way term θ; the exact
+conditional likelihood of that log-linear model). Returns `log10_p`, `g2` (LRT), `theta`,
+`se`, `converged`, `n_params`. Without covariates it reproduces the scan's `g2`; with the
+scan's strata as indicators (`use_strata=True`) at k = 2 it reproduces `g2_common`. Cost
+about 2 ms per survivor at M = 6,400, k = 3, 4 covariates (batched NumPy Newton steps).
+
+Bonferroni over all scanned candidates is valid for the two-stage procedure: only
+survivors can be declared, so the declared set is a subset of `{rescored p ≤ α / n}`. A
+true interaction that stage 1 misses is lost, so keep the survivor list generous.
+
 ---
 
 ## Synthetic data (`hgsse.synth`)
@@ -654,6 +763,7 @@ Binary data are `uint8 (M, L)`.
 | `binary_iid(M, L, maf=(0.05, 0.5), seed=None)` | independent sites |
 | `binary_ld(M, L, maf=(0.05, 0.5), rho=0.5, seed=None, decay_length=None)` | first-order Markov chain along sites with exact marginal frequencies; lag-h correlation `rho**h`. No tuple of ≥ 3 sites has a k-way term, so g2 is null for all of them |
 | `binary_mixture(M, L, K=2, fst=0.1, weights=None, maf=(0.05, 0.5), rho=0.0, seed=None)` | K populations with Balding–Nichols frequencies (inflation tests); `truth.extra` has `labels` and `pop_freq` |
+| `binary_gradient(M, L, fst=0.2, maf=(0.05, 0.5), ancestry=None, seed=None)` | continuous ancestry cline: sample i has ancestry `a_i` (Uniform(0, 1) or given) and independent sites with frequency `(1−a_i) p0 + a_i p1` (Balding–Nichols end points); `truth.extra` has `ancestry` and `end_freq`. Coarse strata leave part of it |
 | `dna_background(M, L, maf=(0.05, 0.5), rho=0.0, third_allele_rate=0.0, missing_rate=0.0, output="codes", ...)` | DNA alignment from a binary skeleton (`output="chars"` for characters) |
 
 `draw_freqs` draws per-site frequencies, and `dna_codes_to_chars` converts DNA codes to

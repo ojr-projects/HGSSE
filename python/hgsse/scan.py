@@ -166,7 +166,8 @@ class ScanResult:
         the :class:`hgsse.calibrate.TwinResult`. The hits were selected by their score, so
         the aggregate p-values are withheld (with a ``TwinSelectionWarning``); use the
         pooled-twin lambda (``log10_p_twin``) for calibration. ``ds`` defaults to the
-        dataset the scan ran on."""
+        dataset the scan ran on. With sample strata the twins are scored with the scan's
+        stratified statistic (``strata=False`` for unstratified twins)."""
         ds = self.dataset if ds is None else ds
         if ds is None:
             raise ValueError("twins() needs the dataset: pass ds=")
@@ -176,9 +177,23 @@ class ScanResult:
             kwargs.setdefault("stacklevel", 4)
             return self.hits.twins(ds, n_twins, **kwargs)
         from .calibrate import twin_background
+        if "strata" not in kwargs and self.extra.get("sample_strata") is not None:
+            kwargs["strata"] = self.extra["sample_strata"]           # M6b: scan's strata
+            kwargs.setdefault("strata_score", self.extra.get("strata_score", "common"))
+        elif kwargs.get("strata") is False:
+            kwargs["strata"] = None
         kwargs.setdefault("selected", True)
         kwargs.setdefault("stacklevel", 3)
         return twin_background(ds, self.hits, n_twins, **kwargs)
+
+    def rescore(self, fn, *, ds=None, **kwargs) -> dict:
+        """Two-stage hook: rescore the annotated hits with ``fn`` (see
+        :func:`hgsse.rescore.rescore`); ``ds`` defaults to the scanned dataset."""
+        from .rescore import rescore as _rescore
+        ds = self.dataset if ds is None else ds
+        if ds is None:
+            raise ValueError("rescore() needs the dataset: pass ds=")
+        return _rescore(self._annotated(), ds, fn, **kwargs)
 
     def to_arrow(self):
         return self._annotated().to_arrow()

@@ -23,7 +23,7 @@ __all__ = ["Alphabet", "Dataset", "Topology", "scan", "auto_tune", "Hits", "core
 # `import hgsse`.
 _LAZY_SUBMODULES = frozenset(
     {"dataset", "reference", "synth", "topology", "scan", "calibrate", "tuner", "hits", "strata",
-     "samples"}
+     "samples", "rescore"}
 )
 
 

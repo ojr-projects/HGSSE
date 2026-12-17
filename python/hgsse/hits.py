@@ -138,9 +138,14 @@ class Hits(HitArrays):
         construction: a :class:`hgsse.calibrate.TwinSelectionWarning` is emitted and the
         aggregate p-values are withheld. Use the pooled lambda (``log10_p_twin``) for
         calibration. ``blocks`` defaults to the scan topology's block sizes. Returns the
-        :class:`hgsse.calibrate.TwinResult`."""
+        :class:`hgsse.calibrate.TwinResult`.
+
+        Hits of a scan with sample strata score targets and twins with the scan's stratified
+        statistic (same strata, ``min_stratum_size`` and ``strata_score``) unless ``strata``
+        is passed explicitly (``strata=False``: unstratified twins)."""
         from .calibrate import twin_background
 
+        _inherit_strata(self, kwargs)
         if kwargs.get("blocks") is None:
             bs = (self.meta.get("topology") or {}).get("block_sizes")
             kwargs["blocks"] = tuple(bs) if bs else None
@@ -150,6 +155,16 @@ class Hits(HitArrays):
         self.data.update(tr.hit_columns(n_evaluated=self.meta.get("n_evaluated")))
         self.meta["twins"] = _clean(tr.to_dict())
         return tr
+
+    # -- two-stage hook (M6b) -----------------------------------------------------
+    def rescore(self, ds, fn, **kwargs) -> dict:
+        """Rescore (a subset of) these hits with a user function: the two-stage hook
+        (:func:`hgsse.rescore.rescore`; e.g. ``fn = hgsse.rescore.logistic_kway(pcs)``).
+        Adds ``{name}_log10_p``, ``{name}_log10_p_bonf`` (Bonferroni over the scan's
+        ``n_evaluated``) and the function's other outputs as columns."""
+        from .rescore import rescore as _rescore
+
+        return _rescore(self, ds, fn, **kwargs)
 
     # -- clumping (M7.4) -----------------------------------------------------------
     def clump(self, distance: int, mask=None) -> "Clumps":
@@ -466,8 +481,24 @@ def annotate(res, ds=None, *, exact: bool = True, local_null=None, permutation_n
             n_unidentifiable=int(extra.get("n_unidentifiable", 0)),
             multiple_testing="Bonferroni / BH on the common-effect p-values")
     meta = _clean(meta)
-    return Hits(rank=h.rank, loci=h.loci, columns=h.columns, score=h.score, data=data,
-                meta=meta)
+    out = Hits(rank=h.rank, loci=h.loci, columns=h.columns, score=h.score, data=data,
+               meta=meta)
+    if sample_ss is not None:   # M6b: twins() / rescore() reuse the scan's strata
+        out._sample_strata = sample_ss
+        out._strata_score = extra.get("strata_score", "common")
+    return out
+
+
+def _inherit_strata(hits, kwargs: dict) -> None:
+    """Default ``strata`` / ``strata_score`` of a twins call from the scan (M6b)."""
+    if "strata" in kwargs:
+        if kwargs["strata"] is False:
+            kwargs["strata"] = None
+        return
+    ss = getattr(hits, "_sample_strata", None)
+    if ss is not None:
+        kwargs["strata"] = ss
+        kwargs.setdefault("strata_score", getattr(hits, "_strata_score", "common"))
 
 
 # ---------------------------------------------------------------------------
