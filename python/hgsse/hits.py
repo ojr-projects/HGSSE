@@ -24,6 +24,9 @@ local null columns     ``stratum_region``, ``stratum_maf_bin``, ``stratum_span_b
                        ``log10_p_local``, ``log10_p_local_bonf`` (with ``local_null``)
 permutation columns    ``efdr``, ``efdr_censored``, ``efdr_null_mean`` (mean null count
                        ``>= score``) with ``null="block_permute"``
+twin columns           ``twin_*``, ``lambda_twin``, ``log10_p_twin``, ``log10_p_twin_bonf``,
+                       ``log10_p_twin_f`` after :meth:`Hits.twins` (matched local
+                       background; see :func:`hgsse.calibrate.twin_background`)
 =====================  ===============================================================
 
 Sample strata (M6, ``scan(..., strata=labels)``)
@@ -115,6 +118,33 @@ class Hits(HitArrays):
     def k(self) -> int:
         return int(self.loci.shape[1]) if self.loci.ndim == 2 else 0
 
+    # -- matched local background ------------------------------------------------
+    def twins(self, ds, n_twins: int = 8, **kwargs):
+        """Draw ``n_twins`` matched twins per hit (:func:`hgsse.calibrate.twin_background`)
+        and add the per-hit twin columns to this table (``twin_n``, ``twin_mean``,
+        ``twin_median``, ``twin_sd``, ``twin_contrast``, ``twin_ratio``, ``twin_rank``,
+        ``twin_emp_p``, ``twin_lambda``, ``twin_shortfall``, ``twin_widen_level``,
+        ``twin_score`` / ``twin_g2`` / ``twin_z`` / ``twin_columns`` / ``twin_shift`` as
+        per-twin lists, ``log10_p_twin_f``; and, from the pooled twins, ``lambda_twin``,
+        ``log10_p_twin`` and ``log10_p_twin_bonf``) and the summary to ``meta["twins"]``.
+
+        Hits were selected by their score on this data, so they beat their twins by
+        construction: a :class:`hgsse.calibrate.TwinSelectionWarning` is emitted and the
+        aggregate p-values are withheld. Use the pooled lambda (``log10_p_twin``) for
+        calibration. ``blocks`` defaults to the scan topology's block sizes. Returns the
+        :class:`hgsse.calibrate.TwinResult`."""
+        from .calibrate import twin_background
+
+        if kwargs.get("blocks") is None:
+            bs = (self.meta.get("topology") or {}).get("block_sizes")
+            kwargs["blocks"] = tuple(bs) if bs else None
+        kwargs.setdefault("selected", True)
+        kwargs.setdefault("stacklevel", 3)
+        tr = twin_background(ds, self, n_twins, **kwargs)
+        self.data.update(tr.hit_columns(n_evaluated=self.meta.get("n_evaluated")))
+        self.meta["twins"] = _clean(tr.to_dict())
+        return tr
+
     # -- export ----------------------------------------------------------------
     def to_arrow(self):
         """``pyarrow.Table``; per-site / per-cell columns as list columns; ``meta`` stored
@@ -124,7 +154,7 @@ class Hits(HitArrays):
         arrays, names = [], []
         for name in self.column_names:
             v = self[name]
-            arrays.append(_to_arrow_array(pa, v, name in _LIST_COLS))
+            arrays.append(_to_arrow_array(pa, v, name in _LIST_COLS or np.ndim(v) == 2))
             names.append(name)
         tbl = pa.table(arrays, names=names)
         md = {META_KEY: json.dumps(self.meta, default=_json_default).encode()}

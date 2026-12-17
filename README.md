@@ -222,7 +222,10 @@ stored as `log10 p` so that values below 10⁻³⁰⁸ stay representable. With 
 you also get the genomic-control inflation factor `lambda_gc` and `log10_p_gc`. With
 `local_null=True` you get a stratified local empirical null (`lambda_local`,
 `log10_p_local`), and with `null="block_permute"` on split topologies a permutation-based
-empirical FDR. Read [STATISTICS.md](docs/STATISTICS.md) before relying on any of these for
+empirical FDR. `hgsse.calibrate.twin_background` (or `res.twins()`) draws a matched local
+background of shifted, frequency-matched "twin" tuples for each target. It provides an
+aggregate test for pre-specified target sets and a pooled-twin λ for hits
+([example](examples/twins_aggregate.py)). Read [STATISTICS.md](docs/STATISTICS.md) before relying on any of these for
 real data. In particular, χ²₁ is anti-conservative when cells are sparse, and population
 structure is not controlled.
 

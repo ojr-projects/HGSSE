@@ -221,6 +221,140 @@ the top hit gets eFDR 0 with probability about 1/(R+1). Single-block topologies 
 rejected, because no sample permutation preserves a block's pairwise structure while
 breaking only its k-way structure.
 
+### Matched local background (`twin_background`, "k-twins", target-side)
+
+The stratified local null above pools every candidate of a stratum. The matched local
+background works per target instead. For each **target** tuple (scan hits, or any list of
+tuples, such as a downstream tool's tuples anchored at known events),
+`hgsse.calibrate.twin_background(ds, targets, n_twins=8, ...)` draws up to `n_twins`
+**twins** and scores them with the same statistic. Each twin is a control tuple built as
+follows:
+
+- **Same geometry.** The twin has the target's exact offset pattern, shifted along the
+  locus axis. For multi-block tuples all blocks move by one shift by default;
+  `block_shift="independent"` gives each block its own nearby shift.
+- **Nearby, not overlapping.** The shift satisfies `min_shift <= |s| <= max_shift`.
+  `min_shift` defaults to the block span + 1, so each shifted block is disjoint from the
+  original. Every twin locus is at least `exclusion` (default 1) loci from every locus of
+  its own target. With `exclude_targets=True` (the default) no twin locus is a locus of
+  any target.
+- **Frequency-matched.** Each twin column's MAF is within `maf_tol` of the corresponding
+  target column's (absolute, relative, or the same MAF bin). The channel is preserved, and
+  invalid columns are never used.
+- **Distinct and identifiable.** Twins are distinct tuples. Unidentifiable twins (g2 = 0
+  by convention) are replaced by the next eligible shift, and unidentifiable targets are
+  left out of the aggregate.
+- **Deterministic and nested.** Shifts are taken in a pseudo-random order hashed from the
+  seed and the target's columns. The result does not depend on the target's position in the
+  list, and the first n twins are the same for every larger `n_twins`.
+
+Some targets have fewer than `n_twins` eligible twins. They keep what exists and are
+flagged as `shortfall`. Optionally (`widen=`), the shift range and tolerance are widened
+step by step, and the level used is recorded as `widen_level`. `shortfall="drop"` keeps
+incomplete targets out of the aggregate, and `shortfall="raise"` raises an error instead.
+
+**Per target** the result reports:
+
+- the twin scores and their mean, median and sd;
+- the **contrast** (score − twin mean) and the **ratio** (score / twin mean);
+- the **empirical rank** among the twins;
+- `log10_p_f`, the target g2 divided by the twin-mean g2, tested against F(1, n). This is
+  a local lambda smoothed over n twins. It is exact when target and twins are i.i.d.
+  scaled χ²₁.
+
+With n twins the smallest attainable empirical p-value is `1/(n+1)` (1/9 for n = 8), and
+F(1, n) has a heavy tail. **Twins can never certify a single extreme hit.**
+
+**Two uses. Keep them apart.**
+
+1. **Aggregate test of a pre-specified target set.** Each target is compared with the mean
+   of its own twins (a paired design), and the contrasts are summed over the set. A single
+   1-vs-n comparison is noisy. The power comes from summing many of them. The variance of
+   one contrast is `Var(target) + Var(twin)/n`, so going from 1 to 8 twins removes most of
+   the background noise, with diminishing returns after that. `aggregate` reports three
+   tests:
+   - `z_paired`: the mean contrast divided by its standard error.
+   - `z_perm`: a randomisation test. Under exchangeability of target and twins within each
+     set, the target label is uniform among the n+1 members. The z uses that label's exact
+     conditional mean (0) and variance, and `p_perm_mc` is its Monte Carlo version.
+   - `z_rank`: the sum of the targets' ranks among their twins, a generalised sign test.
+
+   **This is valid only if the target set was chosen independently of the statistic on
+   this data**, for example events defined by another tool or hits from a different
+   cohort.
+2. **Local calibration of individual scan hits.** The twins of all hits, pooled, form a
+   matched empirical null: same geometry, same neighbourhoods, same per-column MAF.
+   `pooled` gives its `lambda_median` and `lambda_q95`, and `rescaled_log10_p` rescales
+   hit p-values by them, like the stratified local null. The two complement each other.
+   The stratum null is estimated from millions of candidates but matched only coarsely,
+   while the twins are matched to each hit but are few.
+
+**Selection bias.** Scan hits were selected because they scored high in this data, so
+they beat their twins by construction. On pure-null LD data the top 200 hits of a k = 3
+scan give `z_paired` ≈ 70 against their twins, while the pooled twins stay near χ²₁
+(λ_median within 0.7–1.4, `test_scan_hits_selection_bias_warned_and_exported`). When the
+targets are a hit list (`Hits`, `HitArrays`, `ScanResult`, or `res.twins()` /
+`hits.twins(ds)`), the function emits a `TwinSelectionWarning`, sets every aggregate
+p-value to None and marks the aggregate as not valid. Use the twins of hits only for
+lambda-style rescaling. The hits convenience adds the columns `lambda_twin`,
+`log10_p_twin` (χ²₁ at g2/λ_q95 of the pooled twins) and `log10_p_twin_bonf`.
+
+**Measured** (`tests/test_twins.py`):
+
+- **Null calibration.** On LD-only data (k = 3, M = 1000, 400 random targets, 8 twins)
+  over 100 replicates (the test suite runs 30), `z_paired`, `z_perm` and `z_rank` have
+  mean 0.02–0.17 and sd
+  1.02–1.06, and they reject at one-sided 5 % in 5–7 % of replicates. With sparse cells
+  (k = 4, M = 500, MAF 0.05–0.5) they have mean about −0.1, sd 0.92–0.99 and 2–5 %
+  rejections. Target ranks among 8 twins are uniform on 0..8 (χ² p = 0.77 over 7 842
+  targets).
+- **Power from weak targets.** 5000 pre-specified triples each carry a planted 3-way term
+  of about 3 samples per cell (M = 2000). None passes Bonferroni even over the 5000
+  targets alone. The aggregate z by `n_twins`, mean of 2 replicates:
+
+  | n_twins | 1 | 2 | 4 | 8 | 16 |
+  |---|---|---|---|---|---|
+  | aggregate z | 8.33 | 9.78 | 10.17 | 10.66 | 10.77 |
+  | sd of the contrast | 2.24 | 1.99 | 1.87 | 1.81 | 1.78 |
+
+  The gain is larger when the background variance dominates the target's (weaker
+  signals, noisier regions). The upper limit, for a pure-noise target, is
+  √(2 / (1 + 1/8)) ≈ 1.33× from 1 to 8 twins.
+- **Regional inflation.** One half of the loci is LD-only and the other half a
+  2-population mixture (Fst 0.2). For random k = 3 targets, the global `lambda_gc` (1.2)
+  gives 3–3.5 % rejections at nominal 5 % in the clean half and 10–12 % in the mixture
+  half. The per-target twin F-test gives 4.7–6.7 % and 6.2–7.4 %. Inflation within a
+  mixture region differs from tuple to tuple, so the F reference is approximate there,
+  but the twins' empirical rank stays calibrated.
+
+**Tuning.**
+
+- `n_twins`. The default 8 removes all but 1/8 of the background variance. Beyond 8 the
+  gain is small, unless the background variance is large compared with the target's.
+- `max_shift`. This is the "regional" radius: the distance over which you believe
+  background effects (LD, frequency spectrum, data quality, local structure) are shared.
+  The default is 200 loci. Larger values give more eligible twins and less locality.
+- `min_shift` and `exclusion`. The defaults only prevent overlap. Twins within the LD
+  range of their target are correlated with it. The correlation shrinks the variance of
+  the contrast, but the target is then compared against a partial copy of itself. For
+  approximately independent twins, set `min_shift` or `exclusion` beyond the LD decay
+  length (`hgsse.tuner.ld_decay(ds)["decay_length"]`).
+- `maf_tol` and `maf_match`. All k columns must match at once, so the eligible fraction of
+  shifts is roughly p^k, where p is the per-column match probability. The default absolute
+  tolerance of 0.1 finds 7–8 twins for k = 3 and about 6.8 for k = 4 on a uniform MAF
+  spectrum. Use `maf_match="rel"` for spectra dominated by rare variants, and
+  `widen=True` to fill shortfalls. Inspect `shortfall` and `widen_level`.
+- `exclude_targets`. This is restrictive for dense target sets: 50 000 targets × 4 loci in
+  200 000 loci leave few eligible shifts. Turn it off when targets cover a large fraction
+  of the loci, or widen.
+
+**Limits.** Twins match geometry, neighbourhood and marginal frequencies, not the LD
+pattern inside the tuple. A target in an unusual haplotype block can still differ from
+its twins for reasons unrelated to an interaction. Exchangeability of target and twins is
+an assumption, approximately met for targets placed independently of the data. The
+aggregate tests treat target sets as independent. Overlapping targets, or targets sharing
+twins, make them anti-conservative.
+
 ## Sample strata (`strata=`)
 
 `hgsse.scan(ds, topology, strata=labels)` (opt-in, metric `g2`, CPU for now) tests each

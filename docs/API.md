@@ -202,6 +202,7 @@ must fit in device memory, and L and M must be below 2³⁰.
 | `wall_seconds` | including the Python call, without annotation |
 | `local_null` | `calibrate.LocalNull` or `None` |
 | `permutation_null` | `calibrate.PermutationNull` or `None` |
+| `dataset` | the scanned `Dataset` (set by `scan`; used by `twins()`) |
 | `extra` | dict, see below |
 
 `extra` keys:
@@ -216,7 +217,10 @@ must fit in device memory, and L and M must be below 2³⁰.
   device name), `histogram_exact` and `histogram_fraction`.
 
 **Methods:** `to_arrow()`, `to_parquet(path, **kw)` and `to_pandas()` delegate to the
-annotated hits.
+annotated hits. `twins(n_twins=8, *, ds=None, **kw)` draws the matched local background
+of the hits (see [`twin_background`](#matched-local-background-twin_background)), adds the
+twin columns to the hits and returns the `TwinResult`. It always warns that the hits are
+selected (see below).
 
 ### `hgsse.scan.scan_bits` and `hgsse.scan_cuda`
 
@@ -266,6 +270,10 @@ attributes (`hits.g2`) and items (`hits["g2"]`). `hits.column_names` lists them 
 | `log10_p_gc` | (n,) | genomic-control adjusted p (with a g2 histogram) |
 | `stratum_region`, `stratum_maf_bin`, `stratum_span_bin`, `stratum_level`, `stratum_n`, `lambda_local`, `log10_p_local`, `log10_p_local_bonf` | (n,) | local null; `stratum_level` 0–3 = region×MAF×span, MAF×span, MAF, global |
 | `efdr`, `efdr_censored`, `efdr_null_mean` | (n,) | permutation null |
+| `twin_n`, `twin_shortfall`, `twin_widen_level`, `twin_used`, `twin_mean`, `twin_median`, `twin_sd`, `twin_contrast`, `twin_ratio`, `twin_rank`, `twin_emp_p`, `twin_lambda`, `log10_p_twin_f` | (n,) | per-hit matched twins (after `twins()`) |
+| `twin_score`, `twin_g2`, `twin_z`, `twin_shift` | (n, n_twins) or (n, n_twins·blocks) | per-twin values (NaN or 0 where there is no twin) |
+| `twin_columns` | (n, n_twins·k) | twin columns, −1 where there is no twin |
+| `lambda_twin`, `log10_p_twin`, `log10_p_twin_bonf` | (n,) | pooled-twin λ (q = 0.95), χ²₁ p at g2/λ, and its Bonferroni |
 
 **`hits.meta`** is a JSON-safe dict with these keys:
 
@@ -276,7 +284,8 @@ attributes (`hits.g2`) and items (`hits["g2"]`). `hits.column_names` lists them 
 - `lambda_gc` and `histogram` (482 counts, or null);
 - `dataset` (M, L, c, alphabet, reduction, missing policy, MAF median, missing rate, ...);
 - `versions`, `multiple_testing`, `scan_args`;
-- `local_null` and `permutation_null` when used.
+- `local_null` and `permutation_null` when used;
+- `twins` (the `TwinResult.to_dict()` summary) after `twins()`.
 
 **Export:**
 
@@ -285,6 +294,9 @@ attributes (`hits.g2`) and items (`hits["g2"]`). `hits.column_names` lists them 
 - `to_parquet(path, **kw)` writes the same table to Parquet.
 - `to_pandas()` needs pandas; `df.attrs["hgsse"]` holds `meta`.
 - `hgsse.hits.read_parquet(path)` returns `(table, meta)`.
+
+`hits.twins(ds, n_twins=8, **kw)` is the same as `ScanResult.twins`, with `blocks` taken
+from the topology in `meta`.
 
 `hgsse.hits.annotate(res, ds=None, *, exact=True, local_null=None, permutation_null=None,
 gc_clamp=True, n_threads=None, scan_args=None, bits=None, strata_tables=False)` annotates a
@@ -478,6 +490,68 @@ within strata and every replicate is a stratified scan):
 
 `default_segment_length(topology)` returns the default `segment_length`. The scan
 currently runs the permutation replicates on the CPU, even with `device="cuda"`.
+
+### Matched local background (`twin_background`)
+
+```python
+twin_background(ds, targets, n_twins=8, *, metric="g2", blocks=None, block_shift="joint",
+                min_shift=None, max_shift=200, exclusion=1, maf_match="abs", maf_tol=0.1,
+                maf_edges=(0.1, 0.2, 0.3, 0.4), exclude_targets=True,
+                exclude_unidentifiable=True, prefer="random", widen=None, shortfall="keep",
+                alternative="greater", n_permutations=999, seed=0, selected=None,
+                units="columns", channels=None, n_threads=None, stacklevel=2) -> TwinResult
+```
+
+This function draws `n_twins` matched control tuples ("twins") per target, scores them with
+the same statistic, and reports per-target and aggregate contrasts. Read
+[STATISTICS.md](STATISTICS.md#matched-local-background-twin_background-k-twins-target-side)
+before using it, in particular the difference between its two uses and the selection-bias
+caveat. Python only, on top of `annotate_columns`. It handles 50 000 targets × 8 twins at
+k = 4 in about 1 s on 24 threads.
+
+| argument | meaning |
+|---|---|
+| `targets` | `(n, k)` int array of columns (`units="columns"`) or loci (`units="loci"`, with `channels` if `c > 1`), or `Hits` / `HitArrays` / `ScanResult` |
+| `metric` | `"g2"`, `"z"` (signed), `"abs_z"`, `"coinfo"`, `"parity"` (absolute values). The twins' g2 and z are always kept |
+| `blocks`, `block_shift` | block sizes (default one block); `"joint"` shifts all blocks together, `"independent"` gives each block its own shift |
+| `min_shift`, `max_shift` | `min_shift` ≤ \|shift\| ≤ `max_shift` loci; `min_shift=None` means block span + 1 |
+| `exclusion` | twin loci are at least this far from every locus of their own target |
+| `maf_match`, `maf_tol`, `maf_edges` | per-column MAF matching: `"abs"` (\|Δ\| ≤ tol), `"rel"` (\|Δ\| ≤ tol·MAF), `"bin"` (same bin) |
+| `exclude_targets` | twin loci avoid every target's loci |
+| `exclude_unidentifiable` | replace unidentifiable twins with the next eligible shift; leave unidentifiable targets out of the aggregate |
+| `prefer` | `"random"` (hashed order; deterministic and nested in `n_twins`) or `"nearest"` |
+| `widen` | `None`, `True` (`((2, 1), (2, 2), (4, 4))`) or a list of `(shift_factor, tol_factor)` levels for targets that are short of twins |
+| `shortfall` | `"keep"` (flag it), `"drop"` (complete targets only in the aggregate) or `"raise"` |
+| `alternative`, `n_permutations` | aggregate p-value direction and Monte Carlo randomisation replicates |
+| `selected` | `True` if the targets were selected by the statistic on this data. It is detected for hit lists, triggers a `TwinSelectionWarning` and sets the aggregate p-values to None. Pass `False` only for independently chosen targets |
+
+**`TwinResult`** fields (arrays over the n targets):
+
+- the targets: `target_columns`, `target_loci`, `target_score`, `target_g2`, `target_z`,
+  `target_valid`, `target_unidentifiable`;
+- the twins: `twin_columns` (n, n_twins, k; −1 for missing), `twin_shift` (n, n_twins,
+  n_blocks), `twin_score`, `twin_g2`, `twin_z` (n, n_twins; NaN for missing);
+- twin availability: `n_found`, `shortfall`, `widen_level`, `used`;
+- per-target statistics: `twin_mean`, `twin_median`, `twin_sd`, `contrast`, `ratio`,
+  `rank`, `emp_p` (≥ 1/(n+1)), `twin_lambda` (mean twin g2) and `log10_p_f` (F(1, n));
+- `aggregate`, a dict: `n_sets`, `sum_contrast`, `mean_contrast`, `se`, `sd_contrast`,
+  `z_paired`, `z_perm`, `z_rank`, `mean_rank_frac`, the matching `p_*` and `log10_p_*`,
+  `p_perm_mc`, `valid` and `note`;
+- `pooled`, a dict: `n`, `mean`, `median`, `q95`, `lambda_median`, `lambda_q95` and
+  `lambda_mean` of the pooled twin g2;
+- `params`, `selected`, `seconds`.
+
+| method | returns |
+|---|---|
+| `summary()` | text summary |
+| `to_dict()` | JSON-safe summary: parameters, counts, aggregate, pooled |
+| `target_table()` | dict of per-target arrays |
+| `to_arrow()`, `to_parquet(path)` | one row per target, with `to_dict()` as JSON metadata under `b"hgsse"` |
+| `pooled_twin_g2()` | the pooled matched null |
+| `pooled_lambda(quantile=0.95)` | `Q_q(pooled g2) / Q_q(χ²₁)` |
+| `rescaled_log10_p(g2=None, quantile=0.95, clamp=True)` | χ²₁ tail at `g2 / pooled_lambda` |
+| `pooled_empirical_log10_p(g2=None)` | empirical tail against the pooled twins |
+| `hit_columns(n_evaluated=None)` | the columns that `Hits.twins` adds |
 
 ---
 

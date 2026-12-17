@@ -63,6 +63,8 @@ class ScanResult:
     local_null : hgsse.calibrate.LocalNull | None        (scan(..., local_null=...))
     permutation_null : hgsse.calibrate.PermutationNull | None  (scan(..., null=...))
     lambda_gc : float | None    (property) median(g2)/0.4549 from the histogram (g2 only)
+    dataset : hgsse.Dataset | None  the scanned dataset (set by :func:`scan`; used by
+                                :meth:`twins`)
 
     :func:`scan` returns annotated hits (:class:`hgsse.hits.Hits`); ``to_arrow``,
     ``to_parquet`` and ``to_pandas`` delegate to them.
@@ -83,6 +85,7 @@ class ScanResult:
     extra: dict = field(default_factory=dict)
     local_null: object = None
     permutation_null: object = None
+    dataset: object = field(default=None, repr=False, compare=False)
 
     @property
     def n_candidates(self) -> int:
@@ -99,6 +102,27 @@ class ScanResult:
         from .calibrate import lambda_from_histogram, remove_unidentifiable
         h = remove_unidentifiable(self.histogram, self.extra.get("n_unidentifiable", 0))
         return float(lambda_from_histogram(h))
+
+    def twins(self, n_twins: int = 8, *, ds=None, **kwargs):
+        """Matched local background for the hits ("k-twins", target-side): see
+        :meth:`hgsse.hits.Hits.twins` and :func:`hgsse.calibrate.twin_background`. Adds the
+        twin columns to annotated hits (and so to the Arrow / Parquet export) and returns
+        the :class:`hgsse.calibrate.TwinResult`. The hits were selected by their score, so
+        the aggregate p-values are withheld (with a ``TwinSelectionWarning``); use the
+        pooled-twin lambda (``log10_p_twin``) for calibration. ``ds`` defaults to the
+        dataset the scan ran on."""
+        ds = self.dataset if ds is None else ds
+        if ds is None:
+            raise ValueError("twins() needs the dataset: pass ds=")
+        if kwargs.get("blocks") is None:
+            kwargs["blocks"] = self.topology.block_sizes
+        if hasattr(self.hits, "twins"):
+            kwargs.setdefault("stacklevel", 4)
+            return self.hits.twins(ds, n_twins, **kwargs)
+        from .calibrate import twin_background
+        kwargs.setdefault("selected", True)
+        kwargs.setdefault("stacklevel", 3)
+        return twin_background(ds, self.hits, n_twins, **kwargs)
 
     def to_arrow(self):
         return self._annotated().to_arrow()
@@ -342,6 +366,7 @@ def scan(ds, topology=None, *, metric: str | None = None, top_k: int = 100,
                     n_threads=n_threads, path=path, **({"strata": strata} if strata else {}),
                     **({"sample_strata": sample_ss, "strata_score": strata_score}
                        if sample_ss is not None else {}))
+    res.dataset = ds
     if strata:
         from .calibrate import LocalNull
         res.local_null = LocalNull(res.extra["strat_histogram"], strata["region_size"],
