@@ -19,6 +19,7 @@
 #pragma once
 
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 #include "core/bitmatrix.hpp"
@@ -34,12 +35,20 @@ struct SampleStrata {
   std::vector<std::int64_t> n_words;   // words of stratum h (= ceil(size[h] / 64))
   std::vector<std::int64_t> size;      // samples in stratum h
   std::int64_t min_stratum_size = kDefaultMinStratumSize;
+  // M9 group contrast (plan §18; opt-in). Empty: no contrast. Otherwise one entry per
+  // stratum: the stratum is a (group x sample-stratum) cell of group group[h] in
+  // [0, n_groups), or -1 for a cell left out of the contrast (its sample stratum lacks one
+  // of the groups); such cells are never counted.
+  std::vector<std::int32_t> group;
+  int n_groups = 0;
 
   int n_strata() const noexcept { return static_cast<int>(size.size()); }
-  // Strata the scan counts at all (size >= max(1, min_stratum_size)); the others are
-  // uninformative by definition and are skipped.
+  bool has_groups() const noexcept { return !group.empty(); }
+  // Strata the scan counts at all (size >= max(1, min_stratum_size), and not a left-out
+  // contrast cell); the others are uninformative by definition and are skipped.
   bool active(int h) const noexcept {
     const std::int64_t n = size[static_cast<std::size_t>(h)];
+    if (!group.empty() && group[static_cast<std::size_t>(h)] < 0) return false;
     return n > 0 && n >= min_stratum_size;
   }
 };
@@ -133,8 +142,9 @@ double exact_log10_p_stratified(const std::int64_t* cells, int n_strata, int k,
 // log10 of the chi^2_df survival function (df = 1: asymptotic_log10_p exactly; df <= 0: 0).
 double chi2_log10_sf(double x, int df);
 
-// Scan score rules: common -> g2_common; sum_p -> -log10 p of chi^2_{n_inf}(g2_sum).
-enum class StrataScore : int { common = 0, sum_p = 1 };
+// Scan score rules: common -> g2_common; sum_p -> -log10 p of chi^2_{n_inf}(g2_sum);
+// contrast -> g2_contrast (M9; needs SampleStrata::group).
+enum class StrataScore : int { common = 0, sum_p = 1, contrast = 2 };
 
 struct StratScore {
   double score = 0.0;
@@ -149,5 +159,86 @@ StratScore strata_score(const StratG2Result& r, StrataScore rule) noexcept;
 StratScore score_columns_strata(const BitMatrix& bits, const SampleStrata& st,
                                 const std::int64_t* cols, int k, StrataScore rule,
                                 std::int64_t* cells, StratSolver& solver);
+
+// ---------------------------------------------------------------------------
+// M9 group contrast (plan §18). Executable definition: hgsse.reference.g2_contrast.
+//
+// The strata of the layout are (group x sample-stratum) cells; SampleStrata::group[h] is the
+// group of cell h (-1: left out). A cell is informative under the M6 rule (size >=
+// min_stratum_size and identifiable table). A group is informative if at least one of its
+// cells is. Null: one k-way term theta shared by every informative cell, all lower-order
+// terms free per cell; alternative: one theta_g per group (shared by the group's cells).
+//   g2_contrast = sum_g g2_common(cells of g) - g2_common(all cells)
+//               = g2_het(all cells) - sum_g g2_het(cells of g)      (computed this way),
+// df = n_groups_informative - 1. A candidate with fewer than two informative groups is
+// untestable for the contrast: every statistic 0, counted as unidentifiable by scans.
+// Without sample strata (one cell per group) g2_contrast is g2_het with the groups as strata.
+// theta_g = the group's g2_common MLE (one cell: its observed log contrast; +-inf under
+// separation in the same direction in every informative cell of the group; NaN when the
+// group is not informative). For two groups (reference = group 0):
+//   theta_diff = theta_1 - theta_0, z = sign(theta_diff) sqrt(g2_contrast) (0 if NaN).
+// For more groups z = sqrt(g2_contrast) (unsigned; histograms are not supported).
+// ---------------------------------------------------------------------------
+struct ContrastResult {
+  double g2_contrast = 0.0;
+  double z = 0.0;
+  double theta_diff = std::numeric_limits<double>::quiet_NaN();
+  int n_groups_informative = 0;
+  int df = 0;
+  int n_cells_informative = 0;
+  double g2_sum = 0.0;        // sum of the informative cells' G2
+  double g2_common = 0.0;     // null-model fit over all informative cells (1 df vs theta = 0)
+  double theta_common = 0.0;  // its theta_hat
+};
+
+// Optional per-group outputs (n_groups entries each; any pointer may be null).
+struct ContrastDetail {
+  double* theta = nullptr;              // theta_g (NaN if the group is not informative)
+  double* g2 = nullptr;                 // g2_common within the group (1-df test of theta_g = 0)
+  std::int32_t* n_informative = nullptr;  // informative cells of the group
+  std::int64_t* table = nullptr;        // (n_groups, 2^k) group table: sum of its counted cells
+};
+
+class ContrastSolver {
+ public:
+  // cells: (n_strata, 2^k) rows in layout order (rows of left-out cells are ignored). With
+  // need_thetas = false the per-group fits that the score does not need are skipped (groups
+  // with one informative cell), and z is unsigned; the score is identical.
+  ContrastResult solve(const std::int64_t* cells, const SampleStrata& st, int k,
+                       ContrastDetail* detail = nullptr, bool need_thetas = true);
+  // Informative groups (cheap: no logs).
+  static int n_groups_informative(const std::int64_t* cells, const SampleStrata& st, int k) noexcept;
+  // Two-phase use (scan skipping): prepare() gathers the cells and runs the per-cell null
+  // fits; returns the number of informative groups; g2_sum() >= g2_contrast; finish() then
+  // completes exactly what solve() returns.
+  int prepare(const std::int64_t* cells, const SampleStrata& st, int k);
+  double g2_sum() const noexcept { return all_.g2_sum(); }
+  ContrastResult finish(ContrastDetail* detail = nullptr, bool need_thetas = true);
+
+ private:
+  StratSolver all_, grp_;
+  const SampleStrata* st_ = nullptr;
+  int k_ = 0, ng_inf_ = 0;
+  std::vector<std::int64_t> buf_;
+  std::vector<int> off_, cnt_, ninf_;
+};
+
+// Scan score of a contrast result: score g2_contrast, hist_value z, n_informative = number of
+// informative groups (the candidate is untestable when < 2).
+StratScore contrast_score(const ContrastResult& r) noexcept;
+
+// Recount and score one candidate by the contrast (the function both CPU paths and the GPU
+// host's rescoring are identical to). cells: n_strata * 2^k entries.
+StratScore score_columns_contrast(const BitMatrix& bits, const SampleStrata& st,
+                                  const std::int64_t* cols, int k, std::int64_t* cells,
+                                  ContrastSolver& solver, bool need_z);
+
+// Exact conditional two-sided log10 p of homogeneity for two groups of one cell each
+// (Zelen-type): conditional on each table's (k-1)-way margins and on u_0 + u_1 = 0 (u_g the
+// shift of table g along s), P(u) ∝ w_0(u) w_1(-u), w_g(u) = prod_x 1 / (c^g_x - u s_x)!;
+// p = sum of P(u) over P(u) <= P(0) (1 + 1e-7) (the §4.5 / §15.1 convention). 0 (p = 1) if
+// either table is not informative under min_size.
+double exact_log10_p_contrast2(const std::int64_t* c0, const std::int64_t* c1, int k,
+                               std::int64_t min_size);
 
 }  // namespace hgsse

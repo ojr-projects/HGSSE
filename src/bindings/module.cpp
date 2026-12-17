@@ -429,7 +429,8 @@ void set_sample_strata(hgsse::ScanSpec& spec, const BitMatrix& bm,
   spec.sample_strata = &ss->layout;
   if (score == "common") spec.strata_score = hgsse::StrataScore::common;
   else if (score == "sum") spec.strata_score = hgsse::StrataScore::sum_p;
-  else throw std::invalid_argument("strata_score must be 'common' or 'sum'");
+  else if (score == "contrast") spec.strata_score = hgsse::StrataScore::contrast;  // M9
+  else throw std::invalid_argument("strata_score must be 'common', 'sum' or 'contrast'");
 }
 
 void bind_scan(nb::module_& m) {
@@ -635,6 +636,21 @@ void bind_strata(nb::module_& m) {
                    })
       .def("validate", [](const hgsse::StratifiedBits& s) { hgsse::validate_strata(s.bits, s.layout); },
            "Check the layout and the padding-zero invariant (raises ValueError).")
+      .def("set_contrast_groups",
+           [](hgsse::StratifiedBits& s, std::vector<std::int32_t> group, int n_groups) {
+             hgsse::SampleStrata st = s.layout;
+             st.group = std::move(group);
+             st.n_groups = n_groups;
+             hgsse::validate_strata(s.bits, st);
+             s.layout = std::move(st);
+           },
+           "group"_a, "n_groups"_a,
+           "M9: mark the strata as (group x sample-stratum) cells: group[h] in [0, n_groups)\n"
+           "or -1 (cell left out of the contrast, never counted).")
+      .def_prop_ro("contrast_group",
+                   [](const hgsse::StratifiedBits& s) { return vec_array(s.layout.group); },
+                   nb::rv_policy::move)
+      .def_prop_ro("n_groups", [](const hgsse::StratifiedBits& s) { return s.layout.n_groups; })
       .def("__repr__", [](const hgsse::StratifiedBits& s) {
         return "StratifiedBits(n_strata=" + std::to_string(s.layout.n_strata()) +
                ", n_cols=" + std::to_string(s.bits.n_cols()) +
@@ -1012,6 +1028,194 @@ void bind_complete_case(nb::module_& m) {
 }
 
 // ---------------------------------------------------------------------------
+// M9: group contrast (plan 18)
+// ---------------------------------------------------------------------------
+using I32Arr = nb::ndarray<const std::int32_t, nb::ndim<1>, nb::device::cpu, nb::c_contig>;
+
+hgsse::SampleStrata contrast_layout_for_tables(std::size_t S, const I32Arr& group, int n_groups,
+                                               std::int64_t min_size) {
+  if (group.shape(0) != S) throw std::invalid_argument("group must have one entry per table");
+  hgsse::SampleStrata st;
+  st.size.assign(S, 0);  // only n_strata(), group, n_groups and min_stratum_size are used
+  st.word_off.assign(S, 0);
+  st.n_words.assign(S, 0);
+  st.group.assign(group.data(), group.data() + S);
+  st.n_groups = n_groups;
+  st.min_stratum_size = min_size;
+  if (n_groups < 2 || n_groups > hgsse::kMaxSampleStrata)
+    throw std::invalid_argument("a contrast needs 2..1024 groups");
+  for (const std::int32_t g : st.group)
+    if (g < -1 || g >= n_groups) throw std::invalid_argument("contrast group out of range");
+  return st;
+}
+
+// Two-group exact p applies iff n_groups == 2 and each group has exactly one cell.
+bool contrast_exact_cells(const hgsse::SampleStrata& st, int& h0, int& h1) {
+  if (st.n_groups != 2) return false;
+  int n0 = 0, n1 = 0;
+  for (int h = 0; h < st.n_strata(); ++h) {
+    const int g = st.group[static_cast<std::size_t>(h)];
+    if (g == 0) {
+      ++n0;
+      h0 = h;
+    } else if (g == 1) {
+      ++n1;
+      h1 = h;
+    }
+  }
+  return n0 == 1 && n1 == 1;
+}
+
+void bind_contrast(nb::module_& m) {
+  m.def("g2_contrast",
+        [](I64Mat t, I32Arr group, int n_groups, std::int64_t min_size) {
+          const auto [S, k] = strata_tables_shape(t);
+          const hgsse::SampleStrata st = contrast_layout_for_tables(static_cast<std::size_t>(S),
+                                                                    group, n_groups, min_size);
+          const std::size_t G = static_cast<std::size_t>(n_groups);
+          auto* th = new double[G + 1];
+          auto* g2 = new double[G + 1];
+          auto* ni = new std::int32_t[G + 1];
+          auto* tab = new std::int64_t[(G << k) + 1];
+          hgsse::ContrastDetail det{th, g2, ni, tab};
+          hgsse::ContrastSolver solver;
+          const hgsse::ContrastResult r = solver.solve(t.data(), st, k, &det, true);
+          nb::dict d;
+          d["g2_contrast"] = r.g2_contrast;
+          d["z"] = r.z;
+          d["theta_diff"] = r.theta_diff;
+          d["df"] = r.df;
+          d["n_groups_informative"] = r.n_groups_informative;
+          d["n_cells_informative"] = r.n_cells_informative;
+          d["g2_sum"] = r.g2_sum;
+          d["g2_common"] = r.g2_common;
+          d["theta_common"] = r.theta_common;
+          d["theta"] = owned_array<double>(th, {G});
+          d["g2"] = owned_array<double>(g2, {G});
+          d["n_informative"] = owned_array<std::int32_t>(ni, {G});
+          d["group_table"] = owned_array<std::int64_t>(tab, {G, std::size_t{1} << k});
+          int h0 = -1, h1 = -1;
+          d["log10_p_exact"] = contrast_exact_cells(st, h0, h1)
+              ? hgsse::exact_log10_p_contrast2(t.data() + (static_cast<std::size_t>(h0) << k),
+                                               t.data() + (static_cast<std::size_t>(h1) << k), k,
+                                               min_size)
+              : std::nan("");
+          return d;
+        },
+        "tables"_a, "group"_a, "n_groups"_a, "min_size"_a = hgsse::kDefaultMinStratumSize,
+        "Group contrast of (S, 2^k) cell tables, group[h] in [0, n_groups) or -1 (see\n"
+        "hgsse.reference.g2_contrast). log10_p_exact: two groups of one cell each, else NaN.");
+  m.def("exact_log10_p_contrast2",
+        [](I64Vec t0, I64Vec t1, std::int64_t min_size) {
+          const std::size_t n = t0.shape(0);
+          int k = 0;
+          while ((std::size_t{1} << k) < n) ++k;
+          if (n < 2 || (std::size_t{1} << k) != n || k > hgsse::kMaxK || t1.shape(0) != n)
+            throw std::invalid_argument("tables must both have 2**k entries, 1 <= k <= 6");
+          return hgsse::exact_log10_p_contrast2(t0.data(), t1.data(), k, min_size);
+        },
+        "table0"_a, "table1"_a, "min_size"_a = hgsse::kDefaultMinStratumSize);
+  m.def("annotate_contrast",
+        [](const hgsse::StratifiedBits& sb, I64Mat cols, bool exact, int n_threads,
+           const hgsse::StratifiedBits* sp, std::int64_t c) {
+          if (!sb.layout.has_groups()) throw std::invalid_argument("the strata carry no contrast groups");
+          if (sp) {
+            check_cc_rows(sb.bits, sp->bits, c, cols, 2);
+          } else {
+            const std::size_t kk0 = cols.shape(1);
+            if (kk0 < 2 || kk0 > static_cast<std::size_t>(hgsse::kMaxK))
+              throw std::invalid_argument("columns must have 2..6 columns per row");
+            for (std::size_t i = 0; i < cols.shape(0) * kk0; ++i)
+              if (cols.data()[i] < 0 || static_cast<std::size_t>(cols.data()[i]) >= sb.bits.n_cols())
+                throw std::out_of_range("column index out of range");
+          }
+          const std::size_t n = cols.shape(0), kk = cols.shape(1);
+          const std::int64_t* cp = cols.data();
+          const int k = static_cast<int>(kk);
+          const hgsse::SampleStrata& st = sb.layout;
+          const std::size_t S = static_cast<std::size_t>(st.n_strata());
+          const std::size_t G = static_cast<std::size_t>(st.n_groups);
+          const std::size_t nc = std::size_t{1} << k;
+          int h0 = -1, h1 = -1;
+          const bool two = contrast_exact_cells(st, h0, h1);
+          auto* tab = new std::int64_t[n * S * nc + 1];
+          auto* gtab = new std::int64_t[n * G * nc + 1];
+          auto* gc = new double[n + 1];
+          auto* zz = new double[n + 1];
+          auto* td = new double[n + 1];
+          auto* df = new std::int64_t[n + 1];
+          auto* ngi = new std::int64_t[n + 1];
+          auto* nci = new std::int64_t[n + 1];
+          auto* gs = new double[n + 1];
+          auto* gcom = new double[n + 1];
+          auto* thc = new double[n + 1];
+          auto* lp = new double[n + 1];
+          auto* le = new double[n + 1];
+          auto* thg = new double[n * G + 1];
+          auto* g2g = new double[n * G + 1];
+          auto* nig = new std::int32_t[n * G + 1];
+          {
+            nb::gil_scoped_release release;
+            const int nt = n_threads > 0 ? n_threads : omp_get_max_threads();
+#pragma omp parallel num_threads(nt)
+            {
+              hgsse::ContrastSolver solver;
+#pragma omp for schedule(dynamic, 4)
+              for (std::int64_t i = 0; i < static_cast<std::int64_t>(n); ++i) {
+                const std::size_t ii = static_cast<std::size_t>(i);
+                std::int64_t* t = tab + ii * S * nc;
+                if (sp)
+                  hgsse::cell_tables_stratified_cc(sb.bits, sp->bits, c, st, cp + ii * kk, k, t, false);
+                else
+                  hgsse::cell_tables_stratified(sb.bits, st, cp + ii * kk, k, t, false);
+                hgsse::ContrastDetail det{thg + ii * G, g2g + ii * G, nig + ii * G,
+                                          gtab + ii * G * nc};
+                const hgsse::ContrastResult r = solver.solve(t, st, k, &det, true);
+                gc[i] = r.g2_contrast;
+                zz[i] = r.z;
+                td[i] = r.theta_diff;
+                df[i] = r.df;
+                ngi[i] = r.n_groups_informative;
+                nci[i] = r.n_cells_informative;
+                gs[i] = r.g2_sum;
+                gcom[i] = r.g2_common;
+                thc[i] = r.theta_common;
+                lp[i] = hgsse::chi2_log10_sf(r.g2_contrast, r.df);
+                le[i] = !(exact && two) ? std::nan("")
+                        : hgsse::exact_log10_p_contrast2(t + (static_cast<std::size_t>(h0) << k),
+                                                         t + (static_cast<std::size_t>(h1) << k), k,
+                                                         st.min_stratum_size);
+              }
+            }
+          }
+          nb::dict d;
+          d["g2_contrast"] = owned_array<double>(gc, {n});
+          d["z_contrast"] = owned_array<double>(zz, {n});
+          d["theta_diff"] = owned_array<double>(td, {n});
+          d["df"] = owned_array<std::int64_t>(df, {n});
+          d["n_informative_groups"] = owned_array<std::int64_t>(ngi, {n});
+          d["n_informative_cells"] = owned_array<std::int64_t>(nci, {n});
+          d["g2_sum"] = owned_array<double>(gs, {n});
+          d["g2_common"] = owned_array<double>(gcom, {n});
+          d["theta_common"] = owned_array<double>(thc, {n});
+          d["log10_p_contrast"] = owned_array<double>(lp, {n});
+          d["log10_p_exact"] = owned_array<double>(le, {n});
+          d["theta_group"] = owned_array<double>(thg, {n, G});
+          d["g2_group"] = owned_array<double>(g2g, {n, G});
+          d["n_informative_cells_group"] = owned_array<std::int32_t>(nig, {n, G});
+          d["group_table"] = owned_array<std::int64_t>(gtab, {n, G, nc});
+          d["cell_table"] = owned_array<std::int64_t>(tab, {n, S, nc});
+          return d;
+        },
+        "strata"_a, "columns"_a, "exact"_a = true, "n_threads"_a = 0,
+        "presence_strata"_a.none() = nb::none(), "c"_a = 1,
+        "M9 contrast annotation of (n, k) candidates on contrast-cell strata (complete-case\n"
+        "tables when presence_strata is given): g2_contrast, z_contrast, theta_diff, df,\n"
+        "n_informative_groups, per-group theta / g2 / tables, chi^2_df log10 p and the\n"
+        "two-group exact log10 p (NaN unless two groups of one cell each and exact=True).");
+}
+
+// ---------------------------------------------------------------------------
 // Build / runtime information
 // ---------------------------------------------------------------------------
 void bind_info(nb::module_& m) {
@@ -1142,5 +1346,6 @@ NB_MODULE(_core, m) {
   bind_calibration(m); // M4
   bind_strata(m);      // M6 (sample-side strata)
   bind_complete_case(m);  // M7.3 (complete-case counting, CPU)
+  bind_contrast(m);       // M9 (group contrast)
   bind_cuda(m);        // M2/M3 (GPU)
 }

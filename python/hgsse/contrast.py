@@ -1,0 +1,226 @@
+"""Group contrast (plan §18, M9): does a k-way term differ between groups of samples?
+
+``hgsse.scan(ds, topology, k, contrast=labels)`` scores every candidate by ``g2_contrast``,
+the likelihood-ratio test of
+
+* **null**: one k-way log-linear term theta shared by all groups, against
+* **alternative**: one theta_g per group,
+
+with every lower-order term (all site subsets of size < k) free in every group (with
+``strata=``: free in every group x stratum cell, theta_g shared across the strata of a
+group). df = (informative groups) - 1, so 1 df for two groups. Without strata the statistic
+is the strata heterogeneity statistic ``g2_het`` with the groups as strata. With strata
+
+    g2_contrast = sum_g g2_common(group g over its strata) - g2_common(all cells),
+
+and a stratum takes part only if every group has at least ``min_stratum_size`` samples in
+it (the others are left out and reported in ``describe()``). The executable definition is
+:func:`hgsse.reference.g2_contrast`; docs/STATISTICS.md ("Group contrast") has the limits.
+
+This module only builds the engine's layout: the cells are sample strata of a
+:class:`hgsse.strata.SampleStrata` (``ContrastStrata`` subclasses it), marked with their
+group, so the stratum-sorted packed matrix, both CPU scan paths, the complete-case counting
+and the CUDA strata kernels are reused.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from ._native import core
+from .strata import DEFAULT_MIN_STRATUM_SIZE, MAX_STRATA, SampleStrata, _jsonable, _labels_of, \
+    encode_labels
+
+__all__ = ["ContrastStrata", "DEFAULT_MIN_GROUP_SIZE", "build_contrast"]
+
+#: Default ``min_group_size``: the stratum minimum (20 samples).
+DEFAULT_MIN_GROUP_SIZE = DEFAULT_MIN_STRATUM_SIZE
+
+
+@dataclass
+class ContrastStrata(SampleStrata):
+    """Engine layout of a group contrast: one engine stratum per (group, sample stratum)
+    cell, code ``g * n_sample_strata + h`` (``h = 0`` without strata), group order =
+    ``group_names`` (the reference group first).
+
+    group_names : (G,) group labels, reference first, the others in sorted order
+    reference : the reference group's label
+    strata_names : (S,) sample-stratum labels, or None without strata
+    cell_group : (G * S,) group of each cell, -1 for cells of left-out strata
+    group_sizes : (G,) samples per group; min_group_size : the minimum (ValueError below)
+    stratum_used : (S,) bool, the stratum contains every group (with >= min_stratum_size)
+    """
+
+    group_names: np.ndarray = None
+    reference: object = None
+    strata_names: np.ndarray | None = None
+    cell_group: np.ndarray = None
+    group_sizes: np.ndarray = None
+    min_group_size: int = DEFAULT_MIN_GROUP_SIZE
+    stratum_used: np.ndarray | None = None
+    warnings: list = field(default_factory=list)
+
+    @property
+    def n_groups(self) -> int:
+        return int(self.group_names.shape[0])
+
+    @property
+    def stratified(self) -> bool:
+        return self.strata_names is not None
+
+    @property
+    def n_counted(self) -> int:
+        """Cells the engine counts (size >= min_stratum_size, not left out)."""
+        s = self.sizes
+        return int(np.sum((s > 0) & (s >= self.min_stratum_size) & (self.cell_group >= 0)))
+
+    @property
+    def exact_available(self) -> bool:
+        """The two-group exact conditional p-value applies (two groups, no strata)."""
+        return self.n_groups == 2 and not self.stratified
+
+    def build(self, bits, n_threads: int | None = None):
+        super().build(bits, n_threads=n_threads)
+        self.native.set_contrast_groups(
+            np.ascontiguousarray(self.cell_group, dtype=np.int32).tolist(), self.n_groups)
+        return self.native
+
+    def annotate(self, columns, *, exact: bool = True, n_threads: int | None = None,
+                 presence_strata=None, c: int = 1) -> dict:
+        """Per-candidate contrast statistics (``_core.annotate_contrast``)."""
+        if self.native is None:
+            raise RuntimeError("ContrastStrata.build(bits) has not been called")
+        cols = np.ascontiguousarray(np.asarray(columns, dtype=np.int64))
+        return core().annotate_contrast(self.native, cols, bool(exact) and self.exact_available,
+                                        0 if n_threads is None else int(n_threads),
+                                        presence_strata, int(c))
+
+    def describe(self) -> dict:
+        S = 1 if self.strata_names is None else int(self.strata_names.shape[0])
+        sizes = self.sizes.reshape(self.n_groups, S)
+        d = dict(groups=[_jsonable(x) for x in self.group_names.tolist()],
+                 reference=_jsonable(self.reference),
+                 group_sizes=[int(x) for x in self.group_sizes],
+                 min_group_size=int(self.min_group_size),
+                 min_stratum_size=int(self.min_stratum_size),
+                 n_cells_counted=self.n_counted,
+                 exact_p="two-group conditional (Zelen-type)" if self.exact_available
+                 else "none (asymptotic only: more than two groups or strata)")
+        if self.stratified:
+            used = np.asarray(self.stratum_used, dtype=bool)
+            d.update(strata=[_jsonable(x) for x in self.strata_names.tolist()],
+                     n_strata=S, n_strata_used=int(used.sum()),
+                     strata_skipped=[_jsonable(x) for x in self.strata_names[~used].tolist()],
+                     n_samples_skipped=int(sizes[:, ~used].sum()),
+                     cell_sizes=sizes.tolist())
+        if self.warnings:
+            d["warnings"] = list(self.warnings)
+        return d
+
+
+def _encode_groups(labels, M: int, reference):
+    codes, names = encode_labels(labels, M)
+    if names.shape[0] < 2:
+        raise ValueError(f"contrast needs at least two groups; the labels have "
+                         f"{names.shape[0]} distinct value(s)")
+    if reference is not None:
+        ref = np.asarray([reference]).astype(names.dtype) if names.dtype.kind in "US" \
+            else np.asarray([reference])
+        hit = np.flatnonzero(names == ref[0])
+        if hit.size == 0:
+            raise ValueError(f"reference {reference!r} is not one of the group labels "
+                             f"{[_jsonable(x) for x in names.tolist()]}")
+        r = int(hit[0])
+        order = np.concatenate([[r], [i for i in range(names.shape[0]) if i != r]]).astype(np.int64)
+    else:
+        order = np.arange(names.shape[0], dtype=np.int64)
+    remap = np.empty_like(order)
+    remap[order] = np.arange(order.shape[0])
+    return remap[codes].astype(np.int64), names[order]
+
+
+def build_contrast(labels, bits=None, *, M: int | None = None, strata=None,
+                   min_group_size: int | None = None,
+                   min_stratum_size: int | None = None, reference=None,
+                   n_threads: int | None = None, stacklevel: int = 3) -> ContrastStrata:
+    """Build the :class:`ContrastStrata` of ``labels`` (one group label per sample, original
+    order; any integer / string / boolean array) and optional sample ``strata``.
+
+    * Groups are ordered reference first (``reference=``, default the first label in sorted
+      order), then the others in sorted order; for two groups theta_diff and z_contrast are
+      ``theta_other - theta_reference``.
+    * A group with fewer than ``min_group_size`` samples (default 20) raises ValueError; groups
+      are never merged.
+    * With ``strata``, a stratum takes part only if every group has at least
+      ``min_stratum_size`` (default 20) samples in it; the others are left out (a warning
+      names them) and a group left with no stratum raises ValueError.
+    """
+    if bits is not None and M is None:
+        M = int(bits.M)
+    if M is None:
+        raise ValueError("pass bits or M")
+    if isinstance(labels, SampleStrata):
+        raise TypeError("contrast= takes group labels, not a SampleStrata")
+    mg = DEFAULT_MIN_GROUP_SIZE if min_group_size is None else int(min_group_size)
+    if mg < 1:
+        raise ValueError("min_group_size must be >= 1")
+    gcode, gnames = _encode_groups(_labels_of(labels), M, reference)
+    G = int(gnames.shape[0])
+    gsize = np.bincount(gcode, minlength=G).astype(np.int64)
+    small = np.flatnonzero(gsize < mg)
+    if small.size:
+        desc = ", ".join(f"{_jsonable(gnames[i])!r} ({int(gsize[i])})" for i in small)
+        raise ValueError(f"contrast groups below min_group_size={mg}: {desc}; groups are not "
+                         "merged (pool or drop them explicitly, or lower min_group_size)")
+    warns: list[str] = []
+    if strata is None:
+        if min_stratum_size is not None:
+            raise ValueError("min_stratum_size applies to strata=; without strata use "
+                             "min_group_size")
+        S = 1
+        snames = None
+        scode = np.zeros(M, np.int64)
+        mss = mg                       # each group is one cell
+        used = None
+    else:
+        mss = DEFAULT_MIN_STRATUM_SIZE if min_stratum_size is None else int(min_stratum_size)
+        if mss < 0:
+            raise ValueError("min_stratum_size must be >= 0")
+        sc, snames = encode_labels(_labels_of(strata), M)
+        scode = sc.astype(np.int64)
+        S = int(snames.shape[0])
+    if G * S > MAX_STRATA:
+        raise ValueError(f"{G} groups x {S} strata = {G * S} cells; at most {MAX_STRATA} are "
+                         "supported")
+    cell = gcode * S + scode
+    csize = np.bincount(cell, minlength=G * S).reshape(G, S)
+    if strata is not None:
+        used = np.all(csize >= max(1, mss), axis=0)
+        if not used.any():
+            raise ValueError(f"no stratum contains every group with >= {mss} samples: the "
+                             "contrast cannot be formed within strata")
+        if not used.all():
+            skipped = [_jsonable(x) for x in snames[~used].tolist()]
+            nsk = int(csize[:, ~used].sum())
+            warns.append(f"{int((~used).sum())} of {S} strata lack a group (fewer than "
+                         f"min_stratum_size={mss} samples of some group) and are left out of "
+                         f"the contrast ({nsk} samples): {skipped[:10]}"
+                         + (" ..." if len(skipped) > 10 else ""))
+        cell_group = np.array([g if used[h] else -1 for g in range(G) for h in range(S)],
+                              dtype=np.int64)
+    else:
+        cell_group = np.arange(G, dtype=np.int64)
+    out = ContrastStrata(codes=np.ascontiguousarray(cell, dtype=np.int32),
+                         names=np.arange(G * S), min_stratum_size=mss,
+                         group_names=gnames, reference=_jsonable(gnames[0]),
+                         strata_names=snames, cell_group=cell_group, group_sizes=gsize,
+                         min_group_size=mg, stratum_used=used, warnings=warns)
+    if warns:
+        from .scan import _warn_user
+        for w in warns:
+            _warn_user("contrast: " + w, UserWarning, stacklevel)
+    if bits is not None:
+        out.build(bits, n_threads=n_threads)
+    return out

@@ -322,8 +322,56 @@ inline void record_strat(ThreadState& st, const ScanContext& cx, double score, d
   }
 }
 
+// M9 group contrast: score one candidate whose per-cell tables are in `cells` (layout order,
+// inactive rows zero), with bound skipping when `bound` (no histogram). Shared by the fast
+// scanners (plain and complete-case); the simple paths call ContrastSolver::solve directly.
+// Untestable candidates (fewer than two informative groups) score 0 and count as
+// unidentifiable before any bound is tried, so the counters do not depend on skipping.
+inline bool contrast_need_z(const ScanSpec& sp) { return sp.histogram || sp.stratified_histogram; }
+
+void contrast_candidate(const ScanContext& cx, ThreadState& st, const std::int64_t* cells,
+                        int K, ContrastSolver& solver, bool bound, double margin,
+                        std::uint64_t rank, const std::int64_t* loci, const std::int64_t* cols) {
+  const SampleStrata& ss = *cx.ss;
+  if (ContrastSolver::n_groups_informative(cells, ss, K) < 2) {
+    record_strat(st, cx, 0.0, 0.0, true, rank, loci, cols);
+    return;
+  }
+  const bool need_z = contrast_need_z(cx.spec);
+  const bool full = st.top.full();
+  const bool use_min = cx.spec.has_min_score;
+  if (bound && (full || use_min)) {
+    // g2_contrast <= g2_het(all cells) <= g2_sum <= sum of the per-cell bounds.
+    const double cut = full ? (use_min ? std::max(st.top.worst_score(), cx.spec.min_score)
+                                       : st.top.worst_score())
+                            : cx.spec.min_score;
+    double U = g2_stratified_upper_bound(cells, ss.n_strata(), K, ss.min_stratum_size, false) *
+                   (1.0 + 1e-6) + 1e-9 + margin;
+    if (!(U < cut))
+      U = g2_stratified_upper_bound(cells, ss.n_strata(), K, ss.min_stratum_size, true) *
+              (1.0 + 1e-6) + 1e-9 + margin;
+    if (U < cut) {
+      ++st.n_eval;
+      ++st.n_bound;
+      return;
+    }
+    solver.prepare(cells, ss, K);
+    if (solver.g2_sum() * (1.0 + 1e-6) + 1e-9 + margin < cut) {
+      ++st.n_eval;
+      ++st.n_bound;
+      return;
+    }
+    const StratScore s = contrast_score(solver.finish(nullptr, need_z));
+    record_strat(st, cx, s.score, s.hist_value, false, rank, loci, cols);
+    return;
+  }
+  const StratScore s = contrast_score(solver.solve(cells, ss, K, nullptr, need_z));
+  record_strat(st, cx, s.score, s.hist_value, false, rank, loci, cols);
+}
+
 void simple_anchor_strata(const ScanContext& cx, ThreadState& st, std::int64_t a1,
-                          std::vector<std::int64_t>& cells, StratSolver& solver) {
+                          std::vector<std::int64_t>& cells, StratSolver& solver,
+                          ContrastSolver& csolver) {
   const std::uint64_t nq = cx.lay.nq;
   const std::uint64_t lo = static_cast<std::uint64_t>(a1) * cx.lay.per_anchor;
   const std::uint64_t hi = lo + cx.lay.per_anchor;
@@ -342,6 +390,12 @@ void simple_anchor_strata(const ScanContext& cx, ThreadState& st, std::int64_t a
       }
       if (!ok) {
         ++st.n_skip;
+        continue;
+      }
+      if (cx.spec.strata_score == StrataScore::contrast) {
+        const StratScore s = score_columns_contrast(cx.bits, *cx.ss, cols, k, cells.data(),
+                                                    csolver, contrast_need_z(cx.spec));
+        record_strat(st, cx, s.score, s.hist_value, s.n_informative < 2, base + q, loci, cols);
         continue;
       }
       const StratScore s = score_columns_strata(cx.bits, *cx.ss, cols, k, cx.spec.strata_score,
@@ -561,6 +615,11 @@ class StratFastScanner {
           pcols[K - 1] = col;
           const std::uint64_t rank = rank_base + static_cast<std::uint64_t>(ch);
           kern_.cells(cx_.bits.col(static_cast<std::size_t>(col)), cells_.data());
+          if (cx_.spec.strata_score == StrataScore::contrast) {  // M9
+            contrast_candidate(cx_, st_, cells_.data(), K, csolver_, bound_, margin_, rank, loci,
+                               pcols);
+            continue;
+          }
           const int n_inf = StratSolver::n_informative(cells_.data(), S, K, ss.min_stratum_size);
           if (n_inf == 0) {
             record_strat(st_, cx_, 0.0, 0.0, true, rank, loci, pcols);
@@ -617,6 +676,7 @@ class StratFastScanner {
   StratPrefixKernel<K> kern_;
   std::vector<std::int64_t> cells_;  // [n_strata][2^K]; inactive rows stay zero
   StratSolver solver_;
+  ContrastSolver csolver_;  // M9
   std::uint64_t nqp_ = 1;
   bool bound_ = false;
   double margin_ = 0.0;
@@ -646,9 +706,10 @@ void run_simple_strata(const ScanContext& cx, std::vector<ThreadState>& states, 
     ThreadState& st = states[static_cast<std::size_t>(omp_get_thread_num())];
     std::vector<std::int64_t> cells(static_cast<std::size_t>(cx.ss->n_strata()) << cx.k, 0);
     StratSolver solver;
+    ContrastSolver csolver;
 #pragma omp for schedule(dynamic, 1)
     for (std::int64_t a1 = 0; a1 < L; ++a1) {
-      simple_anchor_strata(cx, st, a1, cells, solver);
+      simple_anchor_strata(cx, st, a1, cells, solver, csolver);
       flush_strat(cx, st, a1);
     }
   }
@@ -907,6 +968,10 @@ class CCFastScanner {
   // With sample strata: identical logic to StratFastScanner (per-stratum tables are the
   // complete-case ones; informative uses the complete counts).
   void score_strata(std::uint64_t rank, const std::int64_t* loci, const std::int64_t* pcols) {
+    if (cx_.spec.strata_score == StrataScore::contrast) {  // M9
+      contrast_candidate(cx_, st_, cells_.data(), K, csolver_, bound_, margin_, rank, loci, pcols);
+      return;
+    }
     const int S = lay_.n_strata();
     const std::int64_t mins = lay_.min_stratum_size;
     const int n_inf = StratSolver::n_informative(cells_.data(), S, K, mins);
@@ -1008,6 +1073,7 @@ class CCFastScanner {
   std::vector<std::int64_t> cells_;  // [n_strata][2^K]; inactive rows stay zero
   std::vector<std::int64_t> np_;     // [n_strata][2^(K-1)] presence half of the last locus
   StratSolver solver_;
+  ContrastSolver csolver_;  // M9
   std::uint64_t nqp_ = 1;
   bool bound_ = false;
   double margin_ = 0.0;
@@ -1016,7 +1082,8 @@ class CCFastScanner {
 };
 
 void simple_anchor_cc(const ScanContext& cx, ThreadState& st, std::int64_t a1,
-                      std::vector<std::int64_t>& cells, StratSolver& solver) {
+                      std::vector<std::int64_t>& cells, StratSolver& solver,
+                      ContrastSolver& csolver) {
   const std::uint64_t nq = cx.lay.nq;
   const std::uint64_t lo = static_cast<std::uint64_t>(a1) * cx.lay.per_anchor;
   const std::uint64_t hi = lo + cx.lay.per_anchor;
@@ -1039,7 +1106,11 @@ void simple_anchor_cc(const ScanContext& cx, ThreadState& st, std::int64_t a1,
         continue;
       }
       cell_tables_stratified_cc(cx.bits, *cx.pres, cx.c, lay, cols, k, cells.data(), false);
-      if (cx.ss) {
+      if (cx.ss && cx.spec.strata_score == StrataScore::contrast) {  // M9
+        const StratScore s =
+            contrast_score(csolver.solve(cells.data(), lay, k, nullptr, contrast_need_z(cx.spec)));
+        record_strat(st, cx, s.score, s.hist_value, s.n_informative < 2, base + q, loci, cols);
+      } else if (cx.ss) {
         const StratScore s = strata_score(
             solver.solve(cells.data(), lay.n_strata(), k, lay.min_stratum_size),
             cx.spec.strata_score);
@@ -1076,9 +1147,10 @@ void run_simple_cc(const ScanContext& cx, std::vector<ThreadState>& states, int 
     ThreadState& st = states[static_cast<std::size_t>(omp_get_thread_num())];
     std::vector<std::int64_t> cells(static_cast<std::size_t>(S) << cx.k, 0);
     StratSolver solver;
+    ContrastSolver csolver;
 #pragma omp for schedule(dynamic, 1)
     for (std::int64_t a1 = 0; a1 < L; ++a1) {
-      simple_anchor_cc(cx, st, a1, cells, solver);
+      simple_anchor_cc(cx, st, a1, cells, solver, csolver);
       flush_strat(cx, st, a1);
     }
   }
@@ -1143,6 +1215,9 @@ ScanResult scan_cpu(const BitMatrix& bits, std::int64_t c, const std::uint8_t* c
     if (spec.metric != Metric::g2)
       throw std::invalid_argument("sample strata need metric g2");
     validate_strata(bits, *spec.sample_strata);
+    if ((spec.strata_score == StrataScore::contrast) != spec.sample_strata->has_groups())
+      throw std::invalid_argument("strata_score 'contrast' needs (and needs only) contrast groups "
+                                  "in the sample strata");
     cx.ss = spec.sample_strata;
     std::int64_t Mtot = 0;
     for (int h = 0; h < cx.ss->n_strata(); ++h) {

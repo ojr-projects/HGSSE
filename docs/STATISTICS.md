@@ -572,6 +572,109 @@ keep one sample per family" (`hgsse.samples.one_per_group`). It is a screen: IBS
 relatives whose identity overlaps the unrelated distribution (see
 [Related samples](#related-samples-and-phylogeny)).
 
+## Group contrast (`contrast=`)
+
+`hgsse.scan(ds, topology, contrast=labels)` (opt-in, metric `g2`, CPU and GPU) asks whether
+a k-way term **differs between groups of samples**: selected against reference library,
+cases against controls, condition A against B. The scan space is unchanged (the same
+candidates); only the score changes. The executable definitions, including every edge
+case, are in `hgsse.reference.g2_contrast` and `hgsse.reference.exact_log10_p_contrast`;
+`hgsse.reference.g2_contrast_loglinear` re-derives the statistic by IRLS on the full
+log-linear model (agreement ≈ 10⁻⁹).
+
+**Statistic.** Each group g (and, with `strata=`, each group × stratum *cell*) has its own
+2^k table. Every lower-order term (all site subsets of size < k) is free in every cell.
+
+- null: one k-way term θ shared by all groups (and strata);
+- alternative: one θ_g per group, shared across the strata of that group.
+
+`g2_contrast` is the likelihood-ratio statistic, χ² with df = (informative groups − 1); 1 df
+for two groups. In terms of the stratified statistics of the previous section, computed
+with the cells as strata,
+
+    g2_contrast = Σ_g g2_common(cells of group g) − g2_common(all cells)
+                = g2_het(all cells) − Σ_g g2_het(cells of group g),
+
+and without strata (one cell per group) it is exactly `g2_het` with the groups as strata.
+The engine evaluates the second form, which avoids the cancellation of the first. A group
+is *informative* if at least one of its cells is (as in the previous section: at least
+`min_stratum_size` samples and an identifiable table); a candidate with fewer than two
+informative groups is untestable (g2 = 0, counted in `n_unidentifiable`). Separation
+follows the stratified conventions: θ_g = ±∞ when every informative cell of a group is
+separated in the same direction; the statistic stays finite.
+
+For two groups the signed quantities use a reference group (the first label in sorted
+order, or `reference=`): `theta_diff = θ̂_other − θ̂_reference` and
+`z_contrast = sign(theta_diff) · √g2_contrast`. Per group, `theta_<g>` and `g2_<g>` are the
+within-group 1-df common-effect fit and test, so a hit can be read as "present in selected
+(`g2_sel` large), absent in reference (`g2_ref` ≈ 0)".
+
+**Exact p (two groups, no strata).** Condition on each group's (k−1)-margins and on the sum
+of the two k-way deviations. With the §4.5 parametrisation of group g's tables
+`c^g − u_g s`, the conditioning fixes `u_0 + u_1 = 0`, so the conditional distribution is
+one-dimensional in `u = u_0`:
+
+    P(u) ∝ w_0(u) · w_1(−u),    w_g(u) = Π_x 1 / (c^g_x − u s_x)!
+
+over the u for which both tables are non-negative (Zelen's test of a common odds ratio,
+generalised to k-way terms). This is free of every nuisance parameter under the null of
+equal θ. Two-sided p = Σ P(u) over P(u) ≤ P(0)·(1 + 10⁻⁷) (the same ordering and
+tolerance as §4.5 and the stratified exact p). If either group's table is not informative,
+`log10_p_exact` = 0. G > 2 and the stratified contrast have no exact p yet
+(`log10_p_exact` = NaN; the asymptotic χ²_df p is always reported).
+
+**Multiple testing.** `log10_p_bonf` / `log10_p_exact_bonf` use `n_evaluated`;
+`log10_p_exact_testable_bonf` uses `n_testable`, the candidates informative in at least
+two groups. Two groups rank by a 1-df statistic, so BH over the retained prefix is exact as
+for the plain scan. With more than two groups df vary between candidates (an untestable
+group lowers df), ranking is by `g2_contrast` and the BH values are upper bounds;
+`max_log10_p_bonf` converts with χ²₁, which is conservative for G > 2.
+
+**Groups and strata.** Groups smaller than `min_group_size` (default 20) are an error, not
+a merge: pool or drop them explicitly. With `strata=`, a stratum takes part only if every
+group has at least `min_stratum_size` samples in it; strata that lack a group cannot inform
+the contrast, are left out (a `UserWarning` names them) and are reported in
+`Hits.meta["contrast"]["strata_skipped"]` (with `n_samples_skipped`). Without strata each group is one cell, whose
+minimum size is `min_group_size`.
+
+**Limits.**
+
+- Power is bounded by the sparser group, usually the reference: the contrast pays for the
+  sampling noise of both θ̂_g, so it is less powerful than the within-group test of the
+  selected group alone when the reference truly has θ = 0.
+- A tuple is untestable when a group's table is unidentifiable (a zero cell on both sides
+  of the sign split, in every cell of the group). With two groups that removes the tuple;
+  with more it lowers df.
+- θ is on the log-linear scale. A difference in θ is a difference in the k-way term;
+  equal θ with very different margins (allele frequencies, pairwise LD) is "no contrast"
+  by construction. At k = 2 the k-way term is the pairwise term, so different LD between
+  groups *is* a k = 2 contrast.
+- With strata the model assumes θ_g is shared across the strata of a group (the common
+  effect within the group); differences in θ between strata of one group are not modelled.
+- `complete_case`: each cell's table is over its own samples present at all k loci
+  (CPU only). Missingness that differs between groups changes each group's sample; this is
+  valid for the contrast unless missingness within a group depends jointly on all k
+  residues.
+- Sparse cells: as for the plain g2 (§ Sparse cells), the χ²₁ reference is mildly
+  anti-conservative when a group's tables are sparse at k ≥ 4; the exact p is not.
+
+**Validation (synthetic; `tests/test_contrast.py`, `bench/bench_contrast.py`).**
+
+- Calibration with a shared k-way term (both groups θ = 0, 3, 4 or 6 at k = 2, 3, 4,
+  group sizes 5,000 vs 500, different margins and pairwise terms per group, 600 replicates
+  per setting): λ_q95 0.88–1.17, 5 % rejection 3.9–6.9 % (asymptotic) and 2.0–5.3 %
+  (exact). At k = 4 with sparse cells (per-site logits N(0, 0.8)) the median λ is 1.15–1.38
+  (sparse-cell inflation of the median, λ_q95 ≤ 1.17); with dense cells the asymptotic p is
+  uniform (KS) at every k.
+- Groups that differ only in lower-order structure (margins shifted by 1 logit, strong
+  pairwise terms, or Markov chains with LD ρ = 0.7 vs 0.1): no Bonferroni contrast hit at
+  k = 3, 4 and λ_q95 < 1.3; at k = 2 the LD difference is found, as it should be.
+- Group membership confounded with population (80 / 20 vs 20 / 80, Fst 0.25): the
+  unstratified contrast is inflated (k = 2 λ_q95 > 1.5); the contrast within population
+  strata is calibrated (λ_q95 < 1.25, no Bonferroni hits).
+- Power: a 3-way term in one group only is the top hit (`theta_sel` > 1.5, `g2_ref` ≈ 0);
+  the within-group scan of the selected group alone is more powerful, as expected.
+
 ## Two-stage correction (`hgsse.rescore`)
 
 Discrete strata cannot express a continuous covariate (an admixture cline, a PC gradient),

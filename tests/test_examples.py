@@ -43,6 +43,11 @@ def test_twins_aggregate():
     assert "aggregate test detects the weak targets" in out
 
 
+def test_contrast_groups():
+    out = run_example("contrast_groups.py")
+    assert "contrast scan finds the selected-only term" in out
+
+
 @pytest.mark.slow
 def test_split_long_range_full():
     out = run_example("split_long_range.py")

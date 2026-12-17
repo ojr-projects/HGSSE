@@ -62,7 +62,7 @@ struct StratumRange {
   std::int32_t w0;
   std::int32_t nw;
   std::int32_t size;
-  std::int32_t pad;
+  std::int32_t group;  // M9 contrast: group of the (group x stratum) cell; 0 otherwise
 };
 
 // Histogram kernels with sample strata keep the tables of the informative strata of one
@@ -122,7 +122,8 @@ struct Params {
   // after every existing field so that those kernels see an unchanged parameter layout).
   const StratumRange* ss = nullptr;  // ss_n active strata, ascending word ranges
   std::int32_t ss_n = 0;
-  std::int32_t ss_score = 0;         // 0 = common (g2_common), 1 = sum (-log10 p of g2_sum)
+  std::int32_t ss_score = 0;         // 0 = common (g2_common), 1 = sum (-log10 p of g2_sum),
+                                     // 2 = contrast (M9, top-K kernels only)
   // sum score, mode Threshold: ss_sum_thr[n] (n = 0..ss_n) = float lower bound on the g2_sum
   // that a candidate with n informative strata needs to reach the threshold (host-computed).
   const float* ss_sum_thr = nullptr;

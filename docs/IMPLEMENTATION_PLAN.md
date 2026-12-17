@@ -1137,3 +1137,52 @@ them). GB1 and SELEX handled multiplicity by resampling rows. Weights touch ever
 kernel (popcount of AND words no longer suffices), so this is revisited only if gate 4 of
 §18.4 shows that resampling noise is a problem.
 
+
+### M9 progress log
+
+**2026-12-17 — steps 1 and 2 (synthetic; real-data gates 2–4 of §18.4 not run).**
+
+- API as §18.2: `scan(ds, topo, contrast=labels, strata=None, min_group_size=None,
+  reference=None)`; module `hgsse.contrast` (`build_contrast`, `ContrastStrata`, a
+  `SampleStrata` whose cells are group × stratum, marked with their group). Score
+  `strata_score="contrast"` in the engine, CPU (fast and simple paths, complete-case) and
+  CUDA (top-K / `min_score`). Docs: STATISTICS.md "Group contrast", API.md "Group contrast",
+  README, `examples/contrast_groups.py`.
+- Statistic: `g2_contrast = g2_het(all cells) − Σ_g g2_het(cells of g)` (= Σ_g g2_common(g)
+  − g2_common(all); without strata = `g2_het` with groups as strata); df = informative
+  groups − 1; untestable (< 2 informative groups) counted in `n_unidentifiable`, so
+  `n_testable` = informative in ≥ 2 groups. Two groups: `theta_diff`, `z_contrast` with
+  reference = first sorted label or `reference=`. Exact p: two groups without strata,
+  `P(u) ∝ w_0(u) w_1(−u)`, two-sided over `P(u) ≤ P(0)(1 + 10⁻⁷)`; NaN otherwise.
+  Oracle `hgsse.reference.g2_contrast` / `exact_log10_p_contrast` /
+  `brute_force_scan_contrast`, checked against an independent IRLS log-linear fit (~10⁻⁹).
+- CUDA: `strata_kernel<..., CONTRAST>` screens with the certified float32 `g2_sum` bound
+  (`g2_contrast ≤ g2_het ≤ g2_sum`), tracks informative groups per candidate for the
+  untestable count, and the host rescores survivors with the exact `ContrastSolver`: hits
+  and counters identical to the CPU (k = 2–6, 2–3 groups, strata, overflow configuration).
+  CPU skips use the same bound chain. A contrast histogram is CPU-only and two-group only.
+- Decisions: a stratum takes part only if every group has ≥ `min_stratum_size` samples in
+  it (others left out, warned, in `meta["contrast"]["strata_skipped"]`); without strata
+  each group is one cell whose minimum is `min_group_size`. With G > 2 ranking is by
+  `g2_contrast` (variable df), BH values are upper bounds, `max_log10_p_bonf` uses χ²₁.
+  `theta_<g>` / `g2_<g>` / `log10_p_<g>` columns only for identifier-safe, non-colliding
+  names (arrays `theta_group` etc. always). Not supported: `local_null`, `block_permute`,
+  `twins()`, contrast histogram on CUDA or with G > 2, exact p for G > 2 or strata.
+- Gate 1 (synthetic, `tests/test_contrast.py`): shared k-way term (θ = 0–6), groups
+  5,000 / 500 with different margins and pairwise terms: λ_q95 0.88–1.17, 5 % rejection
+  3.9–6.9 % asymptotic, 2.0–5.3 % exact; sparse k = 4 median λ 1.15–1.38 (sparse-cell
+  effect, uniform with dense cells). Scan level (40 blocks with θ = 4 shared): λ_gc 1.13,
+  λ_q95 1.03, no Bonferroni hit. Lower-order differences only: λ_q95 0.97 / 0.97 / 1.08 at
+  k = 2 / 3 / 4, no hit; LD chains ρ 0.7 vs 0.1: k = 3 λ_q95 0.88, no hit; k = 2 found
+  (log10 p_bonf −109). Group confounded with population (Fst 0.25): unstratified k = 2
+  λ_q95 6.76 (Bonferroni −26), k = 3 1.23; within population strata 0.98 / 1.09, no hit.
+  Power (`bench/bench_contrast.py --gates`, 3-way term in the selected group only, 2,000 ref
+  / 600 selected, 40 replicates): θ = 2 / 3 / 4 → contrast 0.65 / 0.90 / 1.00 against
+  within-selected-group 0.72 / 0.95 / 1.00.
+- Throughput (`bench/bench_contrast.py`, top-K, M = 4096, 24 threads, RTX 4070, machine
+  shared with other builds, so ±2× noise): contrast vs plain strata `common` with the same
+  cells, CPU: 2 groups 2.7e7 vs 6.5e7 (k = 3), 1.9e7 vs 2.0e7 (k = 4); 2 groups × 4 strata
+  2.7e6 vs 3.7e6, 1.5e6 vs 2.9e6; 4 groups 1.2e7 vs 1.5e7, 1.5e7 vs 9.0e6 evals/s. GPU
+  1.6–2.7× the CPU for the contrast (not profiled; every survivor of the looser g2_sum
+  screen is rescored on the host).
+- Next: real-data gates 2–4 of §18.4 (GB1, SELEX, resampling noise).

@@ -183,6 +183,8 @@ class ScanResult:
         ds = self.dataset if ds is None else ds
         if ds is None:
             raise ValueError("twins() needs the dataset: pass ds=")
+        if _is_contrast(self.extra.get("sample_strata")):
+            raise NotImplementedError("twins() is not supported for contrast scans (M9)")
         if kwargs.get("blocks") is None:
             kwargs["blocks"] = self.topology.block_sizes
         if hasattr(self.hits, "twins"):
@@ -282,6 +284,12 @@ def device_capabilities() -> dict:
         "sample_strata": (True, True, "top-K with any number of strata; hits and counters "
                           "identical"),
         "strata_score": (True, True, "'common' and 'sum' on both devices"),
+        "contrast": (True, True, "M9 group contrast, top-K / min_score: the GPU screens with "
+                     "the certified g2_sum bound and the host rescores exactly; hits and "
+                     "counters identical"),
+        "contrast+histogram": ("limited", False, "two groups only (z_contrast); CPU-only "
+                               "(explicit device='cuda' raises NotImplementedError)"),
+        "contrast+complete_case": (True, False, "as complete_case"),
         "sample_strata+histogram": (True, "limited", "GPU: at most 64 counted strata; "
                                     "auto runs larger ones on the CPU (an explicit "
                                     "device='cuda' falls back internally with a warning)"),
@@ -314,10 +322,13 @@ def _cuda_is_usable() -> bool:
 
 
 def _cpu_only_reason(*, complete_case=False, path="fast", g2_bound_skip=True,
-                     sample_strata_counted=None, histogram=False, local_null_span_edges=None):
+                     sample_strata_counted=None, histogram=False, local_null_span_edges=None,
+                     contrast=False):
     """First reason the combination cannot run on the GPU, or None (capability table)."""
     if complete_case:
         return "complete_case is CPU-only"
+    if contrast and histogram:
+        return "contrast with a histogram is CPU-only"
     if path != "fast":
         return f"path={path!r} is CPU-only"
     if not g2_bound_skip:
@@ -391,7 +402,8 @@ def select_device(device: str = "auto", *, topology=None, L: int | None = None,
                   complete_case: bool = False, path: str = "fast",
                   g2_bound_skip: bool = True, sample_strata_counted=None,
                   local_null_span_edges=None, preferred: str | None = None,
-                  warn: bool = True, stacklevel: int = 3) -> tuple[str, str]:
+                  warn: bool = True, stacklevel: int = 3,
+                  contrast: bool = False) -> tuple[str, str]:
     """Resolve ``device`` to ``("cpu" | "cuda", reason)`` (spec §16.13).
 
     Explicit ``"cpu"`` / ``"cuda"`` are returned unchanged (reason ``"requested"``; an
@@ -414,7 +426,8 @@ def select_device(device: str = "auto", *, topology=None, L: int | None = None,
                                g2_bound_skip=g2_bound_skip,
                                sample_strata_counted=sample_strata_counted,
                                histogram=histogram,
-                               local_null_span_edges=local_null_span_edges)
+                               local_null_span_edges=local_null_span_edges,
+                               contrast=contrast)
     if preferred in ("cpu", "cuda"):
         faster, reason = preferred == "cuda", f"profile device ({preferred})"
     else:
@@ -481,6 +494,8 @@ def scan_bits(bits, c: int, col_valid, topology, *, metric: str = "g2", top_k: i
         raise ValueError("min_complete needs complete-case data (presence=...)")
     if sample_strata is not None:
         _check_sample_strata(sample_strata, metric, device, strata_score)
+        if _is_contrast(sample_strata) and (histogram or strata):
+            _check_contrast_histogram(sample_strata, device)
     top_k = int(top_k)
     if top_k < 0:
         raise ValueError("top_k must be >= 0")
@@ -517,7 +532,12 @@ def _resolve_device(device, *, bits, c, topology, metric, histogram, n_threads, 
         complete_case=presence is not None, path=path, g2_bound_skip=g2_bound_skip,
         sample_strata_counted=n_counted,
         local_null_span_edges=(len(strata.get("span_edges", ())) if strata else None),
-        preferred=preferred, stacklevel=stacklevel)
+        preferred=preferred, stacklevel=stacklevel, contrast=_is_contrast(sample_strata))
+
+
+def _is_contrast(ss) -> bool:
+    """True for an M9 contrast layout (:class:`hgsse.contrast.ContrastStrata`)."""
+    return ss is not None and getattr(ss, "cell_group", None) is not None
 
 
 def _scan_bits_on(device, bits, c: int, col_valid, topology, *, metric, top_k, min_score,
@@ -610,6 +630,10 @@ def min_score_for_bonferroni(max_log10_p_bonf: float, n_tests: int, *, metric: s
       under the null, so ``min_score`` is the χ²₁ quantile at ``p = 10**(max_log10_p_bonf)
       / n_tests`` (computed in log space, valid far below 1e-308), lowered by a relative
       1e-12 so that boundary cases are kept;
+    * group contrast (``strata_score="contrast"``): the score is ``g2_contrast`` with
+      df = informative groups - 1 <= G - 1; the χ²₁ quantile is used (exact for two groups;
+      for more groups it is the smallest threshold over the possible df, so no candidate
+      with ``p_bonf`` below the cut is dropped);
     * sample strata with ``strata_score="sum"``: the score is already ``-log10 p``
       (χ²_{n_informative}), so ``min_score = log10(n_tests) - max_log10_p_bonf``;
     * ``coinfo`` / ``parity`` have no p-value: ValueError.
@@ -626,8 +650,8 @@ def min_score_for_bonferroni(max_log10_p_bonf: float, n_tests: int, *, metric: s
     lp = t - np.log10(n)                     # per-test log10 p threshold
     if strata_score == "sum":
         return float(-lp) * (1.0 - 1e-12)
-    if strata_score not in (None, "common"):
-        raise ValueError("strata_score must be 'common' or 'sum'")
+    if strata_score not in (None, "common", "contrast"):
+        raise ValueError("strata_score must be 'common', 'sum' or 'contrast'")
     # p = 2 Phi(-z): z = -ndtri(p / 2) = -ndtri_exp(ln p - ln 2)
     z = -float(special.ndtri_exp(lp * np.log(10.0) - np.log(2.0)))
     return max(z, 0.0) ** 2 * (1.0 - 1e-12)
@@ -638,10 +662,24 @@ def _check_sample_strata(ss, metric: str, device: str, strata_score: str) -> Non
     if metric != "g2":
         raise ValueError("sample strata need metric='g2' (the stratified statistic is the "
                          "log-linear k-way LRT)")
-    if strata_score not in ("common", "sum"):
+    if strata_score not in ("common", "sum", "contrast"):
         raise ValueError("strata_score must be 'common' or 'sum'")
     if ss is not None and getattr(ss, "native", None) is None:
         raise ValueError("sample_strata must be a built hgsse.strata.SampleStrata")
+    if ss is not None and (strata_score == "contrast") != _is_contrast(ss):
+        raise ValueError("strata_score='contrast' goes with (and only with) a "
+                         "hgsse.contrast.ContrastStrata layout (scan(..., contrast=labels))")
+
+
+def _check_contrast_histogram(ss, device: str) -> None:
+    """Histograms of a contrast scan: two groups (signed z_contrast), CPU only."""
+    if ss.n_groups > 2:
+        raise ValueError(f"a histogram of the contrast needs two groups (signed z_contrast, "
+                         f"1 df); this contrast has {ss.n_groups} groups and a candidate-"
+                         "dependent df. Use top_k / min_score without a histogram")
+    if device == "cuda":
+        raise NotImplementedError("a contrast scan with a histogram (or local_null) is "
+                                  "CPU-only; use device='cpu' or 'auto'")
 
 
 def _strata_kwargs(strata: dict | None) -> dict:
@@ -665,7 +703,8 @@ def scan(ds, topology=None, *, metric: str | None = None, top_k: int = 100,
          annotate: bool = True, exact_p: bool = True, strata=None,
          min_stratum_size: int | None = None, strata_score: str = "common",
          strata_tables: bool = False, max_log10_p_bonf: float | None = None,
-         min_complete: int | None = None) -> ScanResult:
+         min_complete: int | None = None, contrast=None, min_group_size: int | None = None,
+         reference=None) -> ScanResult:
     """Exhaustive scan of every candidate of ``topology`` on dataset ``ds``.
 
     Parameters
@@ -740,6 +779,23 @@ def scan(ds, topology=None, *, metric: str | None = None, top_k: int = 100,
         (``device="cuda"`` raises NotImplementedError); ``null="block_permute"`` is not
         supported. See :mod:`hgsse.complete_case`.
 
+    contrast : group contrast (M9, plan §18; ``metric="g2"``): one group label per sample
+        (original sample order). Every candidate is then scored by ``g2_contrast``, the LRT
+        of one k-way term shared by all groups against one term per group, all lower-order
+        terms free per group (per group x stratum cell with ``strata=``, which then means
+        "contrast within strata"); df = informative groups - 1. Hits get ``g2_contrast``,
+        ``df``, ``z_contrast`` / ``theta_diff`` (two groups), per-group ``theta_<g>`` /
+        ``g2_<g>`` (within-group 1-df tests) and the two-group exact conditional p-value
+        (two groups without strata; NaN otherwise); see :mod:`hgsse.contrast` and
+        :func:`hgsse.hits.annotate`. Both devices for top-K / ``min_score``; a histogram
+        (two groups only) is CPU-only; ``local_null``, ``null="block_permute"`` and
+        ``twins()`` are not supported. Complete-case datasets: CPU, each group's table over
+        its own samples present at all k loci.
+    min_group_size : groups with fewer samples raise ValueError (default 20; never merged).
+        Without strata it is also the per-candidate minimum of a group's (complete) count.
+    reference : the reference group (default: the first label in sorted order); for two
+        groups ``theta_diff = theta_other - theta_reference`` and z_contrast has its sign.
+
     ``metric`` also accepts the blueprint aliases ``"interaction_info"`` (= ``"coinfo"``)
     and ``"walsh_parity"`` (= ``"parity"``). ``histogram`` defaults to False, or to the
     profile's setting.
@@ -784,7 +840,27 @@ def scan(ds, topology=None, *, metric: str | None = None, top_k: int = 100,
         strata = sspec.resolve(ds)
         histogram = True
     sample_ss = None
-    if sample_labels is not None:  # M6 sample-side strata
+    if contrast is not None:  # M9 group contrast (strata=, if given, are within-strata cells)
+        if metric != "g2":
+            raise ValueError("contrast needs metric='g2' (the log-linear k-way LRT)")
+        if strata_score != "common":
+            raise ValueError("strata_score does not apply to a contrast scan (the score is "
+                             "g2_contrast)")
+        if local_null is not None:
+            raise NotImplementedError("local_null is not supported with contrast=")
+        if null is not None:
+            raise NotImplementedError("null='block_permute' is not supported with contrast=")
+        from .contrast import build_contrast
+        sample_ss = build_contrast(contrast, ds.bits, strata=sample_labels,
+                                   min_group_size=min_group_size,
+                                   min_stratum_size=min_stratum_size, reference=reference,
+                                   n_threads=n_threads, stacklevel=4)
+        strata_score = "contrast"
+        if histogram:
+            _check_contrast_histogram(sample_ss, "cpu")
+    elif min_group_size is not None or reference is not None:
+        raise ValueError("min_group_size / reference need contrast=...")
+    elif sample_labels is not None:  # M6 sample-side strata
         from .strata import DEFAULT_MIN_STRATUM_SIZE, SampleStrata
         mss = DEFAULT_MIN_STRATUM_SIZE if min_stratum_size is None else int(min_stratum_size)
         _check_sample_strata(None, metric, device, strata_score)
@@ -792,6 +868,8 @@ def scan(ds, topology=None, *, metric: str | None = None, top_k: int = 100,
                                              n_threads=n_threads)
     elif min_stratum_size is not None or strata_score != "common":
         raise ValueError("min_stratum_size / strata_score need strata=...")
+    if contrast is not None and min_stratum_size is not None and sample_labels is None:
+        raise ValueError("min_stratum_size needs strata=...")
     presence = None
     if getattr(ds, "presence", None) is not None:  # M7.3 complete-case dataset
         from .complete_case import check_scan
@@ -864,6 +942,9 @@ def scan(ds, topology=None, *, metric: str | None = None, top_k: int = 100,
                         min_stratum_size=int(sample_ss.min_stratum_size))
         if presence is not None:
             args.update(complete_case=True, min_complete=int(min_complete))
+        if contrast is not None:
+            args.update(contrast=True, min_group_size=int(sample_ss.min_group_size),
+                        reference=sample_ss.reference)
         res.hits = _annotate(res, ds, exact=exact_p, local_null=res.local_null,
                              permutation_null=res.permutation_null, n_threads=n_threads,
                              scan_args=args,
