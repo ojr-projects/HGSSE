@@ -41,7 +41,8 @@ from scipy import optimize
 
 __all__ = [
     "Background", "PlantTruth", "DecoyTruth", "BenchmarkTruth", "DnaTruth",
-    "draw_freqs", "binary_iid", "binary_ld", "binary_mixture", "dna_background",
+    "draw_freqs", "binary_iid", "binary_ld", "binary_mixture", "binary_gradient",
+    "dna_background",
     "dna_codes_to_chars", "plant_xor", "plant_loglinear", "insert_decoy", "make_benchmark",
     "DNA_ALPHABET",
 ]
@@ -203,6 +204,34 @@ def binary_mixture(M: int, L: int, K: int = 2, fst: float = 0.1, weights=None,
             X[idx], _ = _chain(idx.size, pf[k], r, rng)
     return X, Background("mixture", p, None,
                          {"labels": labels, "pop_freq": pf, "weights": w, "fst": fst})
+
+
+def binary_gradient(M: int, L: int, fst: float = 0.2, maf=(0.05, 0.5), ancestry=None,
+                    seed=None):
+    """Continuous ancestry gradient (an admixture cline): no discrete populations.
+
+    Two end-point populations get Balding–Nichols frequencies ``p0, p1`` around the
+    ancestral ``p`` (as in :func:`binary_mixture`, K = 2); sample i has ancestry
+    ``a_i`` (default Uniform(0, 1), or the given array) and its sites are independent
+    Bernoulli with frequency ``(1 - a_i) p0 + a_i p1``.  Given ``a`` there is no
+    association at any order, but the pooled sample has terms at every order, and coarse
+    strata (a few bins of ``a``) leave the within-bin part of the gradient.
+    Truth ``extra``: ``ancestry`` (M,), ``end_freq`` (2, L), ``fst``.
+    """
+    rng = _rng(seed)
+    p = draw_freqs(L, maf, rng)
+    if fst > 0:
+        a_ = p * (1 - fst) / fst
+        b_ = (1 - p) * (1 - fst) / fst
+        pf = np.clip(rng.beta(a_[None, :], b_[None, :], size=(2, L)), 0.01, 0.99)
+    else:
+        pf = np.tile(p, (2, 1))
+    a = rng.random(M) if ancestry is None else np.asarray(ancestry, dtype=float).reshape(-1)
+    if a.shape[0] != M:
+        raise ValueError("ancestry must have M entries")
+    f = (1.0 - a)[:, None] * pf[0][None, :] + a[:, None] * pf[1][None, :]
+    X = (rng.random((M, L)) < f).astype(np.uint8)
+    return X, Background("gradient", p, None, {"ancestry": a, "end_freq": pf, "fst": fst})
 
 
 def dna_background(M: int, L: int, maf=(0.05, 0.5), rho=0.0, third_allele_rate: float = 0.0,

@@ -386,6 +386,19 @@ an assumption, approximately met for targets placed independently of the data. T
 aggregate tests treat target sets as independent. Overlapping targets, or targets sharing
 twins, make them anti-conservative.
 
+**With sample strata** (`twin_background(..., strata=labels)`; `res.twins()` and
+`hits.twins(ds)` inherit the scan's strata). Twins correct regional site effects; strata
+correct sample structure. The two compose: targets and twins are scored with the stratified
+statistic, exactly as a stratified scan annotates its hits (`g2` = `g2_common`, or for
+`strata_score="sum"` the χ²₁ value with the same p-value as `g2_sum`, so the pooled λ stays
+on the χ²₁ scale), and a tuple with no informative stratum is unidentifiable. Unstratified
+twins of a stratified scan's hits would measure the pooled statistic's inflation, which the
+stratified p-values no longer have. On a 2-population mixture (Fst 0.15, k = 2) the pooled
+twin λ_q95 of random targets is above 3 without strata and 0.8–1.25 with the true labels
+(`tests/test_twins_strata.py`). Twins never substitute for strata: structure inflates every
+tuple of differentiated sites, wherever it is, so a local background matched by position
+and MAF inherits it and rescaling by it restores only the bulk.
+
 ## Sample strata (`strata=`)
 
 `hgsse.scan(ds, topology, strata=labels)` (opt-in, metric `g2`, CPU for now) tests each
@@ -475,8 +488,90 @@ bounds skip most candidates.
   smaller than `min_stratum_size` (see [Related samples](#related-samples-and-phylogeny)).
 - Selection on a phenotype (case-only or extreme sampling) is not a confounder in this
   sense; strata do not undo it.
-- Structure inflation in these synthetic mixtures is mainly a k = 2 (and to a lesser extent
-  k = 3) effect, so strata matter most at low order. Real data have not been checked yet.
+- In the synthetic mixtures above structure inflation is mainly a k = 2 (and k = 3)
+  effect. Real pooled ancestries are not: on 1000 Genomes (10,000 SNVs of chr21 + chr22,
+  tuples across the two chromosomes, 2,590 founders of 26 populations) unstratified λ_q95 is 21.3, 6.0, 2.1, 1.6 at
+  k = 2, 3, 4, 5 with ≥ 20,000 Bonferroni hits at k = 2–4.
+
+**Real data (`validation/results/human_strata.md`).** Stratify at **every** order for pooled
+ancestries; strata are not the remedy for relatedness or for LD.
+
+- Pooled ancestries: super-population strata bring λ_q95 to the single-ancestry level
+  (founders: 1.08, 1.04, 1.15, 1.42 at k = 2–5, against 1.00–1.04, 0.99–1.01, 1.02–1.07,
+  1.36–1.39 for EUR / AFR founders) and leave at most 1 Bonferroni hit per order; on the
+  1,372-sample pooled set of the plan, 1,273,192 → 0 hits at k = 2 and 459,991 → 0 at k = 3.
+- Relatedness: with the 612 offspring included, λ_q95 stays at 1.20–1.50 with strata (and
+  1.12–1.27 at k = 2–4 within EUR or AFR alone); drop offspring or keep one sample per
+  family.
+- LD: within-window haplotype terms remain after stratification (≥ 20,000 Bonferroni hits
+  at k = 2–3 with any labeling; they appear in single-ancestry founders too).
+- Labels vs PCs: k-means clusters on 8 PCs of LD-pruned columns (5 or 12 clusters) match
+  the labels; crossed quantile bins of PC1–PC2 leave most of the inflation (λ_q95 1.70 at
+  k = 2, thousands of hits). Prefer the coarsest labels that reach the single-ancestry
+  level: 26 populations gain little at k = 2 and cost testable candidates at k ≥ 4, where
+  the χ²₁ reference becomes anti-conservative (5 % rate 14.8 % asymptotic vs 1.7 % exact at
+  k = 4); read the exact p with many strata.
+
+### Deriving strata (`hgsse.strata`)
+
+The engine takes any label per sample; the helpers derive labels and decide what happens to
+cells smaller than `min_stratum_size` (which the engine skips):
+
+- **Labels** (`strata_from_labels`): batch, plate, population, or several columns crossed
+  (super-population × population, population × batch). Small cells fall back to their
+  parent's remainder (`EUR|*`), then to one global remainder. A remainder is a pooled set,
+  not a group: structure between the merged cells stays inside it.
+- **Principal components** (`principal_components`, `strata_from_pcs`): a randomised SVD of
+  the standardised binary matrix on a column subset (LD-pruned for haplotype data;
+  otherwise PCs describe haplotype blocks), then quantile bins per PC (crossed) or k-means
+  clusters. Bins cut a continuous gradient into steps: b quantile bins of a uniform
+  gradient leave about 1/b² of its variance inside the bins (75 % captured with 2 bins,
+  89 % with 3; `report["pc_variance_captured"]`). k-means on several PCs follows discrete
+  clusters (continents) much better than crossed bins of two PCs.
+- **Clades** (`strata_from_clades`): identity clusters of an alignment at a threshold, or
+  at a threshold searched for a target number of clades, or an external tree cut.
+
+The cost of finer strata is power and time: every stratum splits the 2^k table, so at
+k ≥ 4 many per-stratum tables are unidentifiable (`n_informative` drops, the testable
+fraction falls) and the χ²₁ reference of `g2_common` becomes anti-conservative over many
+sparse strata (use the exact p); compute grows roughly with the number of counted strata.
+
+### Diagnostics (`structure_report`)
+
+`hgsse.calibrate.structure_report(ds, topology, ks, strata={...})` puts the numbers needed
+to choose a treatment side by side: per order k and labeling, λ_gc and λ_q95 (with
+censoring flags), the testable fraction, 5 % / 1 % / 0.1 % rejection rates on random
+candidates and the Bonferroni count, next to the pooled-twin λ of random targets. Run it on
+a null design (sites beyond LD, e.g. different chromosomes). Its recommendation is a stated
+heuristic (none / dedup / strata / twins); read the findings it prints.
+
+## Two-stage correction (`hgsse.rescore`)
+
+Discrete strata cannot express a continuous covariate (an admixture cline, a PC gradient),
+sample weights, kinship or a phylogeny, and the engine only counts. The two-stage hook
+scans fast, keeps a generous list of survivors (e.g. every candidate with Bonferroni
+`log10 p ≤ 0`), and rescores them with a user model. Declaring hits on the rescored
+p-values with Bonferroni over **all** scanned candidates controls the family-wise error:
+only survivors can be declared, so the declared set is a subset of `{rescored p ≤ α/n}`.
+What the first stage costs is power, since a true term the first-stage statistic misses is
+never rescored.
+
+`logistic_kway(covariates)` is the worked example. For the k-tuple and covariates C (e.g.
+top PCs) it fits the log-linear model in which every lower-order term is a linear function
+of C and the k-way term θ is constant, through its exact conditional likelihood: a
+logistic regression of one site on intercept, C, every proper product of the other sites
+and those products × C, with and without the full product. `G² = dev₀ − dev₁` against χ²₁.
+It is the continuous analogue of the stratified common-effect test (lower-order terms free
+per stratum, one shared k-way term); without covariates it reproduces the scan's g2, and
+with stratum indicators at k = 2 it reproduces `g2_common`. On a synthetic continuous
+gradient (`synth.binary_gradient`, M = 3,000–4,000, Fst 0.3) it calibrates where coarse
+strata do not: at k = 2 (M = 4,000) the unstratified scan gives 4,609 Bonferroni hits and
+λ_q95 15.3; two PC1 quantile bins leave 34 hits, λ_q95 1.65 and 11.9 % rejections at 5 %
+on random candidates (4 or 8 bins calibrate); PC1 as a covariate gives 0 Bonferroni hits,
+λ_q95 1.06 and 5.7 % rejections, at about 2 ms per survivor (`tests/test_twins_strata.py`,
+`validation/results/human_strata.md`). The model assumes the covariates are linear on the
+logit scale (`degree=2` adds squares) and the covariates must not be downstream of the
+interaction.
 
 ## Missing data and complete-case counting
 
@@ -608,8 +703,11 @@ datasets at k = 2–3 and high Fst still produced Bonferroni-level false positiv
 this needs sample-side control: stratifying the samples by ancestry and fitting the
 no-interaction model within strata (`scan(..., strata=labels)`, see
 [Sample strata](#sample-strata-strata) below; it restores the Bonferroni rate on these
-mixtures), or including ancestry covariates (not implemented). Without strata, treat k = 2
-and k = 3 hits from structured samples as unconfirmed, and check `lambda_gc` by order.
+mixtures), or including ancestry covariates on the survivors (the two-stage hook,
+[`hgsse.rescore`](#two-stage-correction-hgsserescore)). On real pooled ancestries the
+inflation is not confined to k = 2 (see the real-data paragraph of
+[Sample strata](#sample-strata-strata)): stratify at every order, and check λ_q95 by order
+with `structure_report`.
 
 ### Related samples and phylogeny
 
