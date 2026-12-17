@@ -27,6 +27,7 @@
 #include "core/counts.hpp"
 #include "core/scan_cpu.hpp"
 #include "core/stats.hpp"
+#include "core/strata.hpp"
 #include "core/topology.hpp"
 #if HGSSE_HAS_CUDA
 #include "cuda/scan_cuda.hpp"
@@ -416,13 +417,26 @@ void put_strata(nb::dict& d, const hgsse::ScanSpec& spec, const hgsse::ScanResul
           static_cast<std::size_t>(res.strat_n_span_bins)});
 }
 
+// M6: opt-in sample strata for scan_cpu.
+void set_sample_strata(hgsse::ScanSpec& spec, const BitMatrix& bm,
+                       const hgsse::StratifiedBits* ss, const std::string& score) {
+  if (!ss) return;
+  if (&ss->bits != &bm)
+    throw std::invalid_argument("with sample_strata, bits must be sample_strata.bits");
+  spec.sample_strata = &ss->layout;
+  if (score == "common") spec.strata_score = hgsse::StrataScore::common;
+  else if (score == "sum") spec.strata_score = hgsse::StrataScore::sum_p;
+  else throw std::invalid_argument("strata_score must be 'common' or 'sum'");
+}
+
 void bind_scan(nb::module_& m) {
   m.def("scan_cpu",
         [](const BitMatrix& bm, std::int64_t c, std::optional<U8Vec> col_valid, const Topology& topo,
            const std::string& metric, std::int64_t top_k, std::optional<double> min_score,
            bool histogram, int n_threads, const std::string& path, bool g2_bound_skip,
            std::int64_t strat_region_size, std::optional<U8Vec> strat_col_maf_bin,
-           int strat_n_maf_bins, std::vector<std::int64_t> strat_span_edges) {
+           int strat_n_maf_bins, std::vector<std::int64_t> strat_span_edges,
+           const hgsse::StratifiedBits* sample_strata, const std::string& strata_score) {
           hgsse::ScanSpec spec;
           spec.metric = hgsse::parse_metric(metric);
           spec.top_k = top_k;
@@ -430,6 +444,7 @@ void bind_scan(nb::module_& m) {
           spec.min_score = min_score.value_or(0.0);
           spec.histogram = histogram;
           spec.n_threads = n_threads;
+          set_sample_strata(spec, bm, sample_strata, strata_score);  // M6 (no-op when None)
           if (path == "fast") spec.path = hgsse::ScanPath::fast;
           else if (path == "simple") spec.path = hgsse::ScanPath::simple;
           else throw std::invalid_argument("path must be 'fast' or 'simple'");
@@ -468,7 +483,10 @@ void bind_scan(nb::module_& m) {
         "g2_bound_skip"_a = true, "strat_region_size"_a = 0,
         "strat_col_maf_bin"_a.none() = nb::none(), "strat_n_maf_bins"_a = 1,
         "strat_span_edges"_a = std::vector<std::int64_t>{},
+        "sample_strata"_a.none() = nb::none(), "strata_score"_a = "common",
         "Exhaustive CPU scan (spec 6). Returns a dict of hit arrays and counters.\n"
+        "sample_strata: a StratifiedBits (M6 sample-side strata); bits must then be\n"
+        "sample_strata.bits; strata_score 'common' | 'sum' (see ScanSpec).\n"
         "strat_region_size > 0 enables the stratified histogram (key 'strat_histogram',\n"
         "shape (n_regions, n_maf_bins, n_span_bins, 482)); see ScanSpec in scan_cpu.hpp.");
   m.def("rescore_rank",
@@ -556,6 +574,225 @@ void bind_calibration(nb::module_& m) {
         "Batch annotation of candidates given as an (n, k) int64 column array: cell tables\n"
         "(n, 2^k) and g2, delta, z, unidentifiable, coinfo, parity, asymptotic and exact\n"
         "log10 p (NaN when exact=False). OpenMP-parallel, GIL released.");
+}
+
+// ---------------------------------------------------------------------------
+// M6: sample-side strata (spec 15)
+// ---------------------------------------------------------------------------
+using I32Vec = nb::ndarray<const std::int32_t, nb::ndim<1>, nb::device::cpu, nb::c_contig>;
+
+template <typename T>
+nb::ndarray<nb::numpy, T> vec_array(const std::vector<T>& v) {
+  auto* out = new T[v.size() + 1];
+  std::copy(v.begin(), v.end(), out);
+  return owned_array<T>(out, {v.size()});
+}
+
+std::pair<int, int> strata_tables_shape(const I64Mat& t) {
+  const std::size_t S = t.shape(0), n = t.shape(1);
+  int k = 0;
+  while ((std::size_t{1} << k) < n) ++k;
+  if (n < 2 || (std::size_t{1} << k) != n || k > hgsse::kMaxK)
+    throw std::invalid_argument("tables must have shape (S, 2**k) with 1 <= k <= 6");
+  if (S < 1 || S > static_cast<std::size_t>(hgsse::kMaxSampleStrata))
+    throw std::invalid_argument("number of strata must be in [1, 1024]");
+  return {static_cast<int>(S), k};
+}
+
+void bind_strata(nb::module_& m) {
+  m.attr("MAX_SAMPLE_STRATA") = hgsse::kMaxSampleStrata;
+  m.attr("DEFAULT_MIN_STRATUM_SIZE") = hgsse::kDefaultMinStratumSize;
+  nb::class_<hgsse::StratifiedBits>(m, "StratifiedBits",
+      "Stratum-sorted copy of a BitMatrix (spec 15.2): stratum h occupies words\n"
+      "[word_off[h], word_off[h] + n_words[h]) of every column, padding bits zero.")
+      .def_prop_ro("bits", [](hgsse::StratifiedBits& s) -> BitMatrix& { return s.bits; },
+                   nb::rv_policy::reference_internal)
+      .def_prop_ro("n_strata", [](const hgsse::StratifiedBits& s) { return s.layout.n_strata(); })
+      .def_prop_ro("sizes", [](const hgsse::StratifiedBits& s) { return vec_array(s.layout.size); },
+                   nb::rv_policy::move)
+      .def_prop_ro("word_off", [](const hgsse::StratifiedBits& s) { return vec_array(s.layout.word_off); },
+                   nb::rv_policy::move)
+      .def_prop_ro("n_words", [](const hgsse::StratifiedBits& s) { return vec_array(s.layout.n_words); },
+                   nb::rv_policy::move)
+      .def_prop_ro("position", [](const hgsse::StratifiedBits& s) { return vec_array(s.position); },
+                   nb::rv_policy::move,
+                   "position[m] = bit index of original sample m in the sorted matrix.")
+      .def_prop_rw("min_stratum_size",
+                   [](const hgsse::StratifiedBits& s) { return s.layout.min_stratum_size; },
+                   [](hgsse::StratifiedBits& s, std::int64_t v) {
+                     if (v < 0) throw std::invalid_argument("min_stratum_size must be >= 0");
+                     s.layout.min_stratum_size = v;
+                   })
+      .def("validate", [](const hgsse::StratifiedBits& s) { hgsse::validate_strata(s.bits, s.layout); },
+           "Check the layout and the padding-zero invariant (raises ValueError).")
+      .def("__repr__", [](const hgsse::StratifiedBits& s) {
+        return "StratifiedBits(n_strata=" + std::to_string(s.layout.n_strata()) +
+               ", n_cols=" + std::to_string(s.bits.n_cols()) +
+               ", min_stratum_size=" + std::to_string(s.layout.min_stratum_size) + ")";
+      });
+  m.def("stratify_bits",
+        [](const BitMatrix& bm, I32Vec labels, int n_strata, std::int64_t min_stratum_size,
+           int n_threads) {
+          if (labels.shape(0) != bm.M()) throw std::invalid_argument("labels must have length M");
+          const std::int32_t* lp = labels.data();
+          nb::gil_scoped_release release;
+          return hgsse::stratify_bits(bm, lp, n_strata, min_stratum_size, n_threads);
+        },
+        "bits"_a, "labels"_a, "n_strata"_a, "min_stratum_size"_a = hgsse::kDefaultMinStratumSize,
+        "n_threads"_a = 0,
+        "Build the stratum-sorted matrix from int32 labels in [0, n_strata) (original order).");
+  m.def("validate_strata_layout",
+        [](const BitMatrix& bm, std::vector<std::int64_t> word_off, std::vector<std::int64_t> n_words,
+           std::vector<std::int64_t> sizes, std::int64_t min_stratum_size) {
+          hgsse::SampleStrata st;
+          st.word_off = std::move(word_off);
+          st.n_words = std::move(n_words);
+          st.size = std::move(sizes);
+          st.min_stratum_size = min_stratum_size;
+          hgsse::validate_strata(bm, st);
+        },
+        "bits"_a, "word_off"_a, "n_words"_a, "sizes"_a, "min_stratum_size"_a = 0,
+        "The scan's layout check (ranges and padding-zero invariant); raises ValueError.");
+  m.def("cell_tables_stratified",
+        [](const hgsse::StratifiedBits& sb, I64Vec cols, bool all_strata) {
+          const auto v = column_list(sb.bits, cols);
+          const int k = static_cast<int>(v.size());
+          if (k > hgsse::kMaxK) throw std::invalid_argument("need 1..6 columns");
+          const std::size_t S = static_cast<std::size_t>(sb.layout.n_strata());
+          auto* out = new std::int64_t[(S << k) + 1];
+          hgsse::cell_tables_stratified(sb.bits, sb.layout, v.data(), k, out, all_strata);
+          return owned_array<std::int64_t>(out, {S, std::size_t{1} << k});
+        },
+        "strata"_a, "cols"_a, "all_strata"_a = true,
+        "(n_strata, 2^k) per-stratum cell tables; all_strata=False leaves strata below\n"
+        "min_stratum_size as zero rows (as the scan does).");
+  m.def("g2_stratified",
+        [](I64Mat t, std::int64_t min_stratum_size) {
+          const auto [S, k] = strata_tables_shape(t);
+          const std::size_t SS = static_cast<std::size_t>(S);
+          auto* g = new double[SS + 1];
+          auto* d0 = new double[SS + 1];
+          auto* d1 = new double[SS + 1];
+          auto* to = new double[SS + 1];
+          auto* inf = new std::uint8_t[SS + 1];
+          hgsse::StratDetail det{g, d0, d1, to, inf};
+          const hgsse::StratG2Result r = hgsse::g2_stratified(t.data(), S, k, min_stratum_size, &det);
+          nb::dict d;
+          d["g2_common"] = r.g2_common;
+          d["theta"] = r.theta;
+          d["z"] = r.z;
+          d["g2_sum"] = r.g2_sum;
+          d["g2_het"] = r.g2_het;
+          d["n_informative"] = r.n_informative;
+          d["theta_infinite"] = r.theta_infinite;
+          d["g2_strata"] = owned_array<double>(g, {SS});
+          d["delta_null"] = owned_array<double>(d0, {SS});
+          d["delta_common"] = owned_array<double>(d1, {SS});
+          d["theta_obs"] = owned_array<double>(to, {SS});
+          d["informative"] = owned_array<std::uint8_t>(inf, {SS});
+          return d;
+        },
+        "tables"_a, "min_stratum_size"_a = hgsse::kDefaultMinStratumSize,
+        "Stratified statistics of (S, 2^k) int64 tables (see reference.g2_stratified).");
+  m.def("g2_stratified_upper_bound",
+        [](I64Mat t, std::int64_t min_stratum_size, bool refined) {
+          const auto [S, k] = strata_tables_shape(t);
+          return hgsse::g2_stratified_upper_bound(t.data(), S, k, min_stratum_size, refined);
+        },
+        "tables"_a, "min_stratum_size"_a = hgsse::kDefaultMinStratumSize, "refined"_a = false);
+  m.def("g2_stratified_common_bound",
+        [](I64Mat t, std::int64_t min_stratum_size) {
+          const auto [S, k] = strata_tables_shape(t);
+          hgsse::StratSolver solver;
+          solver.prepare(t.data(), S, k, min_stratum_size);
+          return solver.common_bound();
+        },
+        "tables"_a, "min_stratum_size"_a = hgsse::kDefaultMinStratumSize,
+        "Concavity upper bound on g2_common from the per-stratum null fits (scan skipping).");
+  m.def("exact_log10_p_stratified",
+        [](I64Mat t, std::int64_t min_stratum_size) {
+          const auto [S, k] = strata_tables_shape(t);
+          return hgsse::exact_log10_p_stratified(t.data(), S, k, min_stratum_size);
+        },
+        "tables"_a, "min_stratum_size"_a = hgsse::kDefaultMinStratumSize);
+  m.def("chi2_log10_sf", &hgsse::chi2_log10_sf, "x"_a, "df"_a);
+  m.def("annotate_strata",
+        [](const hgsse::StratifiedBits& sb, I64Mat cols, bool exact, int n_threads) {
+          const std::size_t n = cols.shape(0), kk = cols.shape(1);
+          if (kk < 2 || kk > static_cast<std::size_t>(hgsse::kMaxK))
+            throw std::invalid_argument("columns must have 2..6 columns per row");
+          const std::int64_t* cp = cols.data();
+          for (std::size_t i = 0; i < n * kk; ++i)
+            if (cp[i] < 0 || static_cast<std::size_t>(cp[i]) >= sb.bits.n_cols())
+              throw std::out_of_range("column index out of range");
+          const int k = static_cast<int>(kk);
+          const int S = sb.layout.n_strata();
+          const std::size_t nc = std::size_t{1} << k, SS = static_cast<std::size_t>(S);
+          const std::int64_t mins = sb.layout.min_stratum_size;
+          auto* tab = new std::int64_t[n * SS * nc + 1];
+          auto* gc = new double[n + 1];
+          auto* th = new double[n + 1];
+          auto* zz = new double[n + 1];
+          auto* gs = new double[n + 1];
+          auto* gh = new double[n + 1];
+          auto* ni = new std::int64_t[n + 1];
+          auto* lc = new double[n + 1];
+          auto* ls = new double[n + 1];
+          auto* lh = new double[n + 1];
+          auto* le = new double[n + 1];
+          auto* sg = new double[n * SS + 1];
+          auto* sd0 = new double[n * SS + 1];
+          auto* sd1 = new double[n * SS + 1];
+          auto* sinf = new std::uint8_t[n * SS + 1];
+          {
+            nb::gil_scoped_release release;
+            const int nt = n_threads > 0 ? n_threads : omp_get_max_threads();
+#pragma omp parallel num_threads(nt)
+            {
+              hgsse::StratSolver solver;
+#pragma omp for schedule(dynamic, 4)
+              for (std::int64_t i = 0; i < static_cast<std::int64_t>(n); ++i) {
+                const std::size_t ii = static_cast<std::size_t>(i);
+                std::int64_t* t = tab + ii * SS * nc;
+                hgsse::cell_tables_stratified(sb.bits, sb.layout, cp + ii * kk, k, t, true);
+                hgsse::StratDetail det{sg + ii * SS, sd0 + ii * SS, sd1 + ii * SS, nullptr,
+                                       sinf + ii * SS};
+                const hgsse::StratG2Result r = solver.solve(t, S, k, mins, &det);
+                gc[i] = r.g2_common;
+                th[i] = r.theta;
+                zz[i] = r.z;
+                gs[i] = r.g2_sum;
+                gh[i] = r.g2_het;
+                ni[i] = r.n_informative;
+                lc[i] = hgsse::asymptotic_log10_p(r.g2_common);
+                ls[i] = hgsse::chi2_log10_sf(r.g2_sum, r.n_informative);
+                lh[i] = hgsse::chi2_log10_sf(r.g2_het, r.n_informative - 1);
+                le[i] = exact ? hgsse::exact_log10_p_stratified(t, S, k, mins) : std::nan("");
+              }
+            }
+          }
+          nb::dict d;
+          d["g2_common"] = owned_array<double>(gc, {n});
+          d["theta"] = owned_array<double>(th, {n});
+          d["z"] = owned_array<double>(zz, {n});
+          d["g2_sum"] = owned_array<double>(gs, {n});
+          d["g2_het"] = owned_array<double>(gh, {n});
+          d["n_informative"] = owned_array<std::int64_t>(ni, {n});
+          d["log10_p_common"] = owned_array<double>(lc, {n});
+          d["log10_p_sum"] = owned_array<double>(ls, {n});
+          d["log10_p_het"] = owned_array<double>(lh, {n});
+          d["log10_p_exact"] = owned_array<double>(le, {n});
+          d["strata_table"] = owned_array<std::int64_t>(tab, {n, SS, nc});
+          d["strata_g2"] = owned_array<double>(sg, {n, SS});
+          d["strata_delta_null"] = owned_array<double>(sd0, {n, SS});
+          d["strata_delta_common"] = owned_array<double>(sd1, {n, SS});
+          d["strata_informative"] = owned_array<std::uint8_t>(sinf, {n, SS});
+          return d;
+        },
+        "strata"_a, "columns"_a, "exact"_a = true, "n_threads"_a = 0,
+        "Stratified annotation of (n, k) candidates: g2_common, theta, z, g2_sum, g2_het,\n"
+        "n_informative, asymptotic log10 p (common / sum / het), exact stratified log10 p\n"
+        "(NaN when exact=False) and per-stratum tables / G2 / deltas.");
 }
 
 // ---------------------------------------------------------------------------
@@ -683,5 +920,6 @@ NB_MODULE(_core, m) {
   bind_stats(m);
   bind_scan(m);        // M1 (CPU); M2 adds CUDA
   bind_calibration(m); // M4
+  bind_strata(m);      // M6 (sample-side strata)
   bind_cuda(m);        // M2/M3 (GPU)
 }

@@ -134,7 +134,8 @@ def _as_topology(topology) -> Topology:
 def scan_bits(bits, c: int, col_valid, topology, *, metric: str = "g2", top_k: int = 100,
               min_score: float | None = None, histogram: bool = False, device: str = "cpu",
               n_threads: int | None = None, path: str = "fast",
-              g2_bound_skip: bool = True, strata: dict | None = None) -> ScanResult:
+              g2_bound_skip: bool = True, strata: dict | None = None,
+              sample_strata=None, strata_score: str = "common") -> ScanResult:
     """Scan a packed ``hgsse._core.BitMatrix`` directly (columns ``locus * c + channel``).
 
     ``col_valid``: uint8 array of length ``n_cols`` (non-zero = valid) or None (all valid).
@@ -142,12 +143,18 @@ def scan_bits(bits, c: int, col_valid, topology, *, metric: str = "g2", top_k: i
     (uint8, n_cols), ``n_maf_bins``, ``span_edges`` (see
     :meth:`hgsse.calibrate.StrataSpec.resolve`); the result is in
     ``extra["strat_histogram"]`` with shape (n_regions, n_maf_bins, n_span_bins, 482).
+    ``sample_strata`` (M6): a built :class:`hgsse.strata.SampleStrata` (sample-side strata);
+    ``bits`` is then ignored in favour of its stratum-sorted copy (which must have been
+    built from these bits) and ``strata_score`` is ``"common"`` or ``"sum"``; the
+    SampleStrata object is returned in ``extra["sample_strata"]``.
     See :func:`scan` for the other arguments.
     """
     import time
 
     if metric not in METRICS:
         raise ValueError(f"unknown metric {metric!r}; expected one of {METRICS}")
+    if sample_strata is not None:
+        _check_sample_strata(sample_strata, metric, device, strata_score)
     if device == "cuda":  # GPU engine; identical hits and counters
         from .scan_cuda import scan_bits_cuda
         return scan_bits_cuda(bits, c, col_valid, topology, metric=metric, top_k=top_k,
@@ -166,10 +173,14 @@ def scan_bits(bits, c: int, col_valid, topology, *, metric: str = "g2", top_k: i
     nt = 0 if n_threads is None else int(n_threads)
     if nt < 0:
         raise ValueError("n_threads must be positive")
+    ss_kw = {}
+    if sample_strata is not None:  # M6: scan the stratum-sorted copy
+        bits = sample_strata.native.bits
+        ss_kw = dict(sample_strata=sample_strata.native, strata_score=strata_score)
     t0 = time.perf_counter()
     d = core().scan_cpu(bits, int(c), col_valid, topo.native, metric, top_k,
                         None if min_score is None else float(min_score), bool(histogram),
-                        nt, path, bool(g2_bound_skip), **_strata_kwargs(strata))
+                        nt, path, bool(g2_bound_skip), **_strata_kwargs(strata), **ss_kw)
     wall = time.perf_counter() - t0
     hits = HitArrays(d["rank"], d["loci"], d["columns"], d["score"])
     return ScanResult(
@@ -189,8 +200,24 @@ def scan_bits(bits, c: int, col_valid, topology, *, metric: str = "g2", top_k: i
                "n_unidentifiable": int(d.get("n_unidentifiable", 0)),
                **({"strat_histogram": d["strat_histogram"],
                    "strat_unidentifiable": d["strat_unidentifiable"]}
-                  if "strat_histogram" in d else {})},
+                  if "strat_histogram" in d else {}),
+               **({"sample_strata": sample_strata, "strata_score": strata_score}
+                  if sample_strata is not None else {})},
     )
+
+
+def _check_sample_strata(ss, metric: str, device: str, strata_score: str) -> None:
+    """Validate the M6 sample-strata arguments (shared by scan / scan_bits)."""
+    if metric != "g2":
+        raise ValueError("sample strata need metric='g2' (the stratified statistic is the "
+                         "log-linear k-way LRT)")
+    if device == "cuda":
+        raise NotImplementedError("sample strata are not implemented on device='cuda' yet; "
+                                  "use device='cpu'")
+    if strata_score not in ("common", "sum"):
+        raise ValueError("strata_score must be 'common' or 'sum'")
+    if ss is not None and getattr(ss, "native", None) is None:
+        raise ValueError("sample_strata must be a built hgsse.strata.SampleStrata")
 
 
 def _strata_kwargs(strata: dict | None) -> dict:
@@ -211,7 +238,9 @@ def scan(ds, topology=None, *, metric: str | None = None, top_k: int = 100,
          n_threads: int | None = None, path: str = "fast", profile=None, local_null=None,
          null: str | None = None, n_permutations: int = 5,
          null_permutations: int | None = None, null_seed=0, segment_length: int | None = None,
-         annotate: bool = True, exact_p: bool = True) -> ScanResult:
+         annotate: bool = True, exact_p: bool = True, strata=None,
+         min_stratum_size: int | None = None, strata_score: str = "common",
+         strata_tables: bool = False) -> ScanResult:
     """Exhaustive scan of every candidate of ``topology`` on dataset ``ds``.
 
     Parameters
@@ -242,11 +271,25 @@ def scan(ds, topology=None, *, metric: str | None = None, top_k: int = 100,
         ``null_seed`` and ``segment_length``
     annotate : return annotated :class:`hgsse.hits.Hits` (default); ``exact_p=False`` skips
         the exact conditional p-value
+    strata : sample-side strata (M6, spec §15; opt-in, ``metric="g2"``, CPU only for now):
+        one label per sample (any integer or string array of length M in the dataset's
+        original sample order, or a :class:`hgsse.strata.SampleStrata`). Every candidate's
+        k-way interaction is then tested conditional on stratum (lower-order terms free
+        within each stratum). ``strata_score="common"`` (default) ranks by ``g2_common``
+        (one shared k-way term, 1 df); ``"sum"`` ranks by ``-log10 p`` of
+        ``g2_sum ~ χ²_{n_informative}`` (``min_score`` is then in -log10 p units). The
+        histogram, ``lambda_gc``, ``local_null`` and ``null="block_permute"`` (permuting
+        within strata) all use the stratified statistic; see :mod:`hgsse.strata` and
+        :func:`hgsse.hits.annotate` for the output columns.
+    min_stratum_size : strata with fewer samples contribute nothing (default 20)
+    strata_tables : also annotate per-stratum tables, G² and deltas (off by default)
 
     ``metric`` also accepts the blueprint aliases ``"interaction_info"`` (= ``"coinfo"``)
     and ``"walsh_parity"`` (= ``"parity"``). ``histogram`` defaults to False, or to the
     profile's setting.
     """
+    # The local name ``strata`` is used below for the site-side stratified histogram.
+    sample_labels, strata = strata, None
     prof = None
     if profile is not None:
         from .tuner import Profile
@@ -281,13 +324,24 @@ def scan(ds, topology=None, *, metric: str | None = None, top_k: int = 100,
         sspec = StrataSpec.coerce(local_null)
         strata = sspec.resolve(ds)
         histogram = True
+    sample_ss = None
+    if sample_labels is not None:  # M6 sample-side strata
+        from .strata import DEFAULT_MIN_STRATUM_SIZE, SampleStrata
+        mss = DEFAULT_MIN_STRATUM_SIZE if min_stratum_size is None else int(min_stratum_size)
+        _check_sample_strata(None, metric, device, strata_score)
+        sample_ss = SampleStrata.from_labels(sample_labels, ds.bits, min_stratum_size=mss,
+                                             n_threads=n_threads)
+    elif min_stratum_size is not None or strata_score != "common":
+        raise ValueError("min_stratum_size / strata_score need strata=...")
     topo = _as_topology(topology)
     if null is not None and topo.n_blocks < 2:
         raise ValueError("null='block_permute' is only accepted for multi-block (split) "
                          "topologies; see hgsse.calibrate.block_permute_null")
     res = scan_bits(ds.bits, ds.c, ds.col_valid, topo, metric=metric, top_k=top_k,
                     min_score=min_score, histogram=bool(histogram), device=device,
-                    n_threads=n_threads, path=path, **({"strata": strata} if strata else {}))
+                    n_threads=n_threads, path=path, **({"strata": strata} if strata else {}),
+                    **({"sample_strata": sample_ss, "strata_score": strata_score}
+                       if sample_ss is not None else {}))
     if strata:
         from .calibrate import LocalNull
         res.local_null = LocalNull(res.extra["strat_histogram"], strata["region_size"],
@@ -298,7 +352,9 @@ def scan(ds, topology=None, *, metric: str | None = None, top_k: int = 100,
         res.permutation_null = block_permute_null(
             ds, topo, metric=metric, n_permutations=n_permutations,
             segment_length=segment_length, top_k=top_k, min_score=min_score, seed=null_seed,
-            n_threads=n_threads, path=path)
+            n_threads=n_threads, path=path,
+            **({"sample_strata": sample_ss, "strata_score": strata_score}
+               if sample_ss is not None else {}))
     if annotate:
         from .hits import annotate as _annotate
         args = dict(metric=metric, top_k=int(top_k), min_score=min_score,
@@ -306,9 +362,13 @@ def scan(ds, topology=None, *, metric: str | None = None, top_k: int = 100,
                     profile=None if prof is None else prof.name,
                     local_null=None if sspec is None else sspec.to_dict(),
                     null=null, n_permutations=int(n_permutations) if null else None)
+        if sample_ss is not None:
+            args.update(strata_score=strata_score,
+                        min_stratum_size=int(sample_ss.min_stratum_size))
         res.hits = _annotate(res, ds, exact=exact_p, local_null=res.local_null,
                              permutation_null=res.permutation_null, n_threads=n_threads,
-                             scan_args=args)
+                             scan_args=args,
+                             **({"strata_tables": True} if strata_tables else {}))
     return res
 
 

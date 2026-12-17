@@ -54,6 +54,8 @@ double asymptotic_log10_p(double g2_value);
 // Natural log used by g2 (fdlibm algorithm, < 1 ulp from the correctly rounded value; the
 // same result whether or not the compiler vectorises it).
 double log_fast(double x) noexcept;
+// The same log for n doubles (as used inside g2; M6 stratified solver).
+void log_n(const double* in, double* out, int n) noexcept;
 
 // n * log2(n) for integer n >= 0 (0 for n <= 1), served from a lookup table for small n.
 // The table entries are computed with the same expression, so results do not depend on

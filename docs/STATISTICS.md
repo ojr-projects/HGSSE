@@ -221,6 +221,97 @@ the top hit gets eFDR 0 with probability about 1/(R+1). Single-block topologies 
 rejected, because no sample permutation preserves a block's pairwise structure while
 breaking only its k-way structure.
 
+## Sample strata (`strata=`)
+
+`hgsse.scan(ds, topology, strata=labels)` (opt-in, metric `g2`, CPU for now) tests each
+candidate's k-way interaction **conditional on a sample stratum**: batch, plate,
+population, or a cluster derived from the data. All lower-order terms are free within each
+stratum, so allele frequencies and pairwise (up to (k−1)-way) associations may differ
+arbitrarily between strata; only the k-way term is tested. The executable definitions,
+including every edge case, are in `hgsse.reference.g2_stratified`.
+
+**Statistics.** For stratum h the tables with the same (k−1)-way margins are
+`c^h − δ_h s` (as in the unstratified test). Let `f_h(δ) = Σ_x s_x ln(c^h_x − δ s_x)`.
+
+- `g2_sum = Σ_h G²_h`: each stratum's own §4.2 statistic, summed; χ² with df = number of
+  informative strata. Sensitive to a k-way term in any stratum, of any sign.
+- `g2_common` (default score): one k-way contrast θ shared by all strata, nuisance terms free
+  per stratum (the k-way analogue of Cochran–Mantel–Haenszel; at k = 2 it is the LRT of the
+  common log odds ratio). Each stratum's fit at θ solves `f_h(δ_h) = θ`; the MLE θ̂ solves
+  `Σ_h δ_h(θ) = 0`. χ²₁. Reported `theta` is θ̂ (natural-log k-way contrast;
+  `Σ_x s_x ln m_x`), `z = sign(θ̂)·√g2_common`.
+- `g2_het = g2_sum − g2_common`: heterogeneity of the k-way term between strata, df =
+  informative strata − 1. A large `g2_het` with a small `g2_common` means strata disagree
+  (opposite signs, or an effect in one stratum only).
+- Exact conditional p (`log10_p_exact`): conditional on every stratum's (k−1)-margins the
+  statistic `T = Σ_h u_h` has the convolution of the per-stratum §4.5 distributions;
+  two-sided, as §4.5. Computed for hits only.
+
+**Edge cases.** A stratum is *informative* if it has at least `min_stratum_size` samples
+(default 20) and an identifiable table; others contribute nothing (to statistics, df or the
+exact p). A table with zero cells in only one sign class is informative. If no stratum is
+informative the candidate scores 0 and is counted in `n_unidentifiable`. With a single
+informative stratum every statistic equals the unstratified one exactly. When every
+informative stratum is separated in the same direction (each has a zero cell of the same
+sign class) there is no finite θ̂: `Σ_h δ_h(θ)` keeps one sign for all θ. The statistic
+then takes its finite limit (`theta = ±inf`, `g2_het = 0`, `g2_common = g2_sum`), which
+matches iterative proportional fitting. `min_stratum_size` exists because with many tiny
+strata the unconditional MLE of a common effect is biased (Neyman–Scott); the exact p is
+conditional and unaffected.
+
+**Ranking.** `strata_score="common"` ranks by `g2_common` (1 df for every candidate, so
+comparable). `"sum"` ranks by `−log10 p` of `g2_sum ~ χ²_{n_informative}`, because df vary
+between candidates.
+
+**Validation (synthetic 2-population mixtures, M = 1000, L = 300, MAF 0.05–0.5, windows
+W = 20 / 10 at k = 2 / 3, true population labels as strata, 200 datasets per cell, ranges
+over three seeds for k = 3, Fst = 0.1; fraction of datasets with any Bonferroni-significant
+hit):**
+
+| k | Fst | no strata | site-side local null | strata: common χ²₁ | common exact | sum |
+|---|---|---|---|---|---|---|
+| 2 | 0.1 | 100 % | 88 % | 5.0 % | 4.5 % | 6.0 % |
+| 2 | 0.2 | 100 % | 86 % | 5.5 % | 5.0 % | 8.0 % |
+| 3 | 0.1 | 10.5–20 % | 8–13 % | 5.5–10.5 % | 2–3 % | 5.5–7.5 % |
+| 3 | 0.2 | 99 % | 87 % | 7.5 % | 2.0 % | 5.0 % |
+
+`lambda_gc` with the true labels as strata: 1.005–1.008 at k = 2 (2.5–6.5 without) and
+1.06–1.09 at k = 3 (1.07–1.22 without). Without structure the same k = 3 scans give 5–7 %
+(χ²₁) and ≈ 1.04–1.05 for λ: the k = 3 residue of the χ²₁ p-value with strata is a
+sparse-cell effect (each stratum has half the samples), not leftover structure. Prefer
+the exact p with strata at k ≥ 3 and low MAF.
+
+**Power.** Strata split every table. With strata that are unrelated to the data
+(`bench/power_strata.py`, planted XOR, M = 2000, Bonferroni over 10⁶ tests), the common
+rule loses almost nothing at k = 2–4 for up to 8 strata (iid: mean detection z within
+0.05 of the unstratified), loses a little at k = 5 with 8 strata on iid data (z 5.98 → 5.90), and
+loses heavily at k = 5 on LD data with 8 strata (z 2.86 → 1.52), where per-stratum tables
+become sparse or separated. The sum rule pays for its extra degrees of freedom when the
+effect is shared (k = 4, 8 strata: power 0.53 → 0.06) but is far more powerful when the
+effect sits in one stratum (k = 4, 8 strata, same number of altered samples: 0.00 → 0.72;
+common 0.01). Compute grows with the number of strata (per-stratum reductions and a nested
+solve per candidate): about 5–8× slower with 2 strata and 25–36× with 8 on the CPU when
+every candidate is fully scored (histogram on, k = 3–4), less in top-K mode where exact
+bounds skip most candidates.
+
+**When to stratify, and when it does not help.**
+
+- In unstructured data stratification is pure loss (power and time).
+- Never stratify on anything downstream of the interaction (a phenotype that the
+  interacting sites influence, or a variable selected on it). Conditioning on a
+  consequence can create or hide k-way terms.
+- Strata remove structure that is *between* strata. Structure within strata (continuous
+  ancestry gradients, admixture, sub-clusters) remains; check `lambda_gc` by order with and
+  without strata. Coarse principal-component bins capture only part of a continuous gradient.
+- Clade strata (alignments clustered by identity) only partly address phylogeny: shared
+  ancestry inside each clade still makes sites co-vary.
+- Duplicates and close relatives need deduplication or down-weighting, not strata: a
+  stratum of near-identical samples still contributes their shared combinations.
+- Selection on a phenotype (case-only or extreme sampling) is not a confounder in this
+  sense; strata do not undo it.
+- Structure inflation in these synthetic mixtures is mainly a k = 2 (and to a lesser extent
+  k = 3) effect, so strata matter most at low order. Real data have not been checked yet.
+
 ## Limitations
 
 ### Sparse cells
@@ -257,9 +348,10 @@ nominal 5 % after rescaling (`test_mixture_local_null_rescales_bulk_but_not_tail
 genome-wide-significant scores, and in the synthetic experiments 87–100 % of structured
 datasets at k = 2–3 and high Fst still produced Bonferroni-level false positives. Removing
 this needs sample-side control: stratifying the samples by ancestry and fitting the
-no-interaction model within strata, or including ancestry covariates. That is **not
-implemented**. Until it is, treat k = 2 and k = 3 hits from structured samples as
-unconfirmed, and check `lambda_gc` by order.
+no-interaction model within strata (`scan(..., strata=labels)`, see
+[Sample strata](#sample-strata-strata) below; it restores the Bonferroni rate on these
+mixtures), or including ancestry covariates (not implemented). Without strata, treat k = 2
+and k = 3 hits from structured samples as unconfirmed, and check `lambda_gc` by order.
 
 ### Related samples and phylogeny
 

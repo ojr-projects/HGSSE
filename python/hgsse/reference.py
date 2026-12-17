@@ -56,6 +56,11 @@ __all__ = [
     "HIST_LO", "HIST_HI", "HIST_WIDTH", "HIST_NBINS_INNER", "HIST_NBINS", "hist_bin",
     "Topology", "Candidate", "window", "split", "dilated", "from_patterns",
     "DEFAULT_MAX_PATTERN_ROWS", "Hit", "ScanResult", "brute_force_scan",
+    # M6: sample-side stratified test (spec §15.1)
+    "StratG2Result", "DEFAULT_MIN_STRATUM_SIZE", "STRATA_SCORES", "stratum_tables",
+    "stratum_informative", "g2_stratified", "g2_stratified_loglinear", "g2_stratified_ipf",
+    "exact_log10_p_stratified", "chi2_log10_sf", "stratified_log10_p", "stratified_score",
+    "brute_force_scan_stratified",
 ]
 
 METRICS = ("g2", "coinfo", "parity")
@@ -743,3 +748,513 @@ def brute_force_scan(X, topology: Topology, metric: str = "g2", top_k: int = 10,
     scored.sort(key=lambda t: (-t[0], t[1]))
     hits = [Hit(cd.rank, cd.loci, cd.columns, sc) for sc, _, cd in scored[:top_k]]
     return ScanResult(hits, n_eval, n_skip, hist, metric)
+
+
+# ---------------------------------------------------------------------------
+# Sample-side stratified interaction test (spec §15.1, M6)
+# ---------------------------------------------------------------------------
+#
+# Definitions (binding for the C++ engine; see docs/STATISTICS.md):
+#
+# * Strata are integer labels ``0 .. S-1``, one per sample.  ``tables`` is an int64 array
+#   of shape ``(S, 2**k)``; row h is the cell table (§4.1) of the samples of stratum h, so
+#   ``tables[h].sum()`` is the stratum size ``n_h``.
+# * A stratum is **informative** iff ``n_h >= min_stratum_size`` and its table is
+#   identifiable (not both a +cell and a -cell zero, §4.2).  A table with zeros in only
+#   one sign class ("one-sided zero") is informative.  Uninformative strata contribute
+#   nothing to any statistic, to the exact p-value or to the degrees of freedom; an empty
+#   stratum (n_h = 0) is always uninformative.
+# * For informative stratum h with interval (lo_h, hi_h) (§4.2) and
+#   ``f_h(d) = sum_x s_x ln(c^h_x - d s_x)`` (strictly decreasing, f_h → +inf at lo_h and
+#   → -inf at hi_h), ``delta_h(theta)`` is the root of ``f_h(d) = theta``: defined for every
+#   real theta, strictly decreasing, ``delta_h(theta) → lo_h`` as theta → +inf and
+#   ``→ hi_h`` as theta → -inf.  ``theta_obs_h = f_h(0)`` (+inf if lo_h = 0, -inf if
+#   hi_h = 0) is the stratum's observed log contrast; ``delta_h(theta_obs_h) = 0``.
+# * Null fit per stratum ``m0^h = c^h - delta_h(0) s``; ``G2_h`` is the §4.2 statistic.
+#   ``g2_sum = sum_h G2_h`` (df = n_informative).
+# * Common-effect fit: theta_hat is the root of ``S(theta) = sum_h delta_h(theta) = 0``,
+#   ``m1^h = c^h - delta_h(theta_hat) s``.  S is continuous and strictly decreasing from
+#   ``sum_h hi_h`` (theta → -inf) to ``sum_h lo_h`` (theta → +inf), so a finite root exists
+#   iff some informative stratum has lo_h < 0 AND some has hi_h > 0.  Otherwise (every
+#   informative stratum has a zero -cell, resp. a zero +cell — "separation" in the same
+#   direction in all strata, which includes the single stratum with a one-sided zero)
+#   theta_hat = +inf (resp. -inf) and the limit fit is ``m1^h = c^h`` (delta_h → lo_h = 0,
+#   resp. hi_h = 0): the limit statistic is finite, ``g2_het = 0`` and
+#   ``g2_common = g2_sum``.  The root always lies in [min_h theta_obs_h, max_h theta_obs_h].
+# * ``g2_het = sum_h 2 D(c^h || m1^h)`` (df = n_informative - 1) and
+#   ``g2_common = g2_sum - g2_het``, computed in the algebraically identical, termwise
+#   non-negative form ``sum_h 2 D(m1^h || m0^h)`` (Pythagorean identity of nested log-linear
+#   MLEs; no cancellation when g2_common << g2_sum), clipped at >= 0.
+#   D(a || b) = sum_x [a ln(a/b) - a + b] (cells with a = 0 contribute b).
+# * ``z = sign(theta_hat) sqrt(g2_common)`` (0 when theta_hat == 0).
+# * One informative stratum: every quantity equals the unstratified one exactly:
+#   g2_common = g2_sum = G2_h, z = the §4.2 z, g2_het = 0, theta_hat = theta_obs_h.
+# * No informative stratum: every statistic is 0 (theta 0, z 0), n_informative = 0; the
+#   candidate is counted as unidentifiable by scans.
+
+class StratG2Result(NamedTuple):
+    g2_common: float
+    theta: float              # theta_hat (natural-log k-way contrast; may be +-inf)
+    z: float                  # sign(theta_hat) sqrt(g2_common)
+    g2_sum: float
+    g2_het: float
+    n_informative: int
+    informative: np.ndarray   # (S,) bool
+    g2_strata: np.ndarray     # (S,) per-stratum G2_h (0 when uninformative)
+    delta_null: np.ndarray    # (S,) delta_h(0) (0 when uninformative)
+    delta_common: np.ndarray  # (S,) delta_h(theta_hat) (0 when uninformative)
+    theta_obs: np.ndarray     # (S,) f_h(0) (+-inf for one-sided zeros, nan if uninformative)
+    theta_infinite: bool      # theta_hat = +-inf (separation in every informative stratum)
+
+
+DEFAULT_MIN_STRATUM_SIZE = 20
+
+
+def stratum_tables(X, cols: Sequence[int], labels, n_strata: int | None = None) -> np.ndarray:
+    """Per-stratum cell tables, int64 ``(S, 2**k)``; ``labels`` int in ``[0, S)`` per sample
+    (``S = n_strata`` or ``labels.max() + 1``).  Naive: bincount of ``label * 2**k + cell``."""
+    labels = np.asarray(labels, dtype=np.int64)
+    k = len(cols)
+    if labels.shape != (np.asarray(X).shape[0],):
+        raise ValueError("labels must have one entry per sample")
+    if labels.size and labels.min() < 0:
+        raise ValueError("labels must be >= 0")
+    S = int(n_strata) if n_strata is not None else (int(labels.max()) + 1 if labels.size else 0)
+    if labels.size and labels.max() >= S:
+        raise ValueError("label out of range")
+    idx = labels * (1 << k) + _cell_index(np.asarray(X), cols)
+    return np.bincount(idx, minlength=S << k).astype(np.int64).reshape(S, 1 << k)
+
+
+def _interval(c: np.ndarray, s: np.ndarray) -> tuple[float, float]:
+    return -float(np.min(c[s < 0])), float(np.min(c[s > 0]))
+
+
+def stratum_informative(tables, min_stratum_size: int = DEFAULT_MIN_STRATUM_SIZE) -> np.ndarray:
+    """(S,) bool: stratum size >= min_stratum_size and identifiable (see above)."""
+    t = np.asarray(tables, dtype=np.int64)
+    k = _k_of(t[0]) if t.shape[0] else 1
+    s = sign_vector(k)
+    out = np.zeros(t.shape[0], dtype=bool)
+    for h in range(t.shape[0]):
+        n = int(t[h].sum())
+        if n == 0 or n < min_stratum_size:
+            continue
+        lo, hi = _interval(t[h].astype(np.float64), s)
+        out[h] = not (lo == 0.0 and hi == 0.0)
+    return out
+
+
+def _solve_delta_target(c, s, lo, hi, theta, guess=None, rtol=1e-12, max_iter=200) -> float:
+    """Root of f(d) = sum s ln(c - d s) = theta on (lo, hi): bracketed Newton with bisection
+    fallback, as :func:`_solve_delta` (which is the case theta = 0, guess = None)."""
+    width = hi - lo
+    tol = rtol * width
+    a, b = lo, hi
+    if guess is not None and lo < guess < hi:
+        d = guess
+    else:
+        d = 0.0 if lo < 0.0 < hi else 0.5 * (lo + hi)
+    for _ in range(max_iter):
+        m = c - d * s
+        f = float(np.sum(s * np.log(m))) - theta
+        if f == 0.0:
+            return d
+        if f > 0.0:
+            a = d
+        else:
+            b = d
+        fp = -float(np.sum(1.0 / m))
+        step = f / fp
+        d_new = d - step
+        if not (a < d_new < b):
+            d_new = 0.5 * (a + b)
+            step = d - d_new
+        if abs(step) <= tol or (b - a) <= tol:
+            return d_new
+        d = d_new
+    return d
+
+
+def _dev(a: np.ndarray, b: np.ndarray) -> float:
+    """2 D(a || b) = 2 sum [a ln(a/b) - a + b], cells with a = 0 contribute b."""
+    pos = a > 0
+    t = b.copy()
+    t[pos] = a[pos] * np.log(a[pos] / b[pos]) - a[pos] + b[pos]
+    return 2.0 * float(np.sum(t))
+
+
+def g2_stratified(tables, min_stratum_size: int = DEFAULT_MIN_STRATUM_SIZE,
+                  rtol: float = 1e-12, max_iter: int = 200) -> StratG2Result:
+    """Stratified k-way interaction statistics of ``tables`` (S, 2**k) (spec §15.1).
+
+    See the definitions above this function.  Algorithm (the C++ engine uses the same):
+    per-stratum §4.2 solves give G2_h and delta_h(0); then theta_hat by bracketed Newton
+    on ``S(theta)`` (``S' = -sum_h 1 / sum_x 1/m^h_x``) inside the bracket
+    ``[min theta_obs, max theta_obs]`` (expanding geometrically from the finite end when the
+    bracket is unbounded), each evaluation solving every ``delta_h(theta)`` by bracketed
+    Newton warm-started from the previous iterate; stop when the theta step or the bracket
+    is <= rtol * max(1, |theta|), at most ``max_iter`` outer iterations.
+    """
+    t = np.asarray(tables, dtype=np.int64)
+    if t.ndim != 2:
+        raise ValueError("tables must be 2-D (S, 2**k)")
+    S = t.shape[0]
+    k = _k_of(t[0]) if S else _k_of(np.zeros(4))
+    s = sign_vector(k).astype(np.float64)
+    inf_mask = stratum_informative(t, min_stratum_size) if S else np.zeros(0, dtype=bool)
+    g2h = np.zeros(S)
+    d0 = np.zeros(S)
+    d1 = np.zeros(S)
+    tobs = np.full(S, np.nan)
+    hidx = np.flatnonzero(inf_mask)
+    n_inf = int(hidx.size)
+    if n_inf == 0:
+        return StratG2Result(0.0, 0.0, 0.0, 0.0, 0.0, 0, inf_mask, g2h, d0, d1, tobs, False)
+    cs, los, his, zs = {}, {}, {}, {}
+    for h in hidx:
+        c = t[h].astype(np.float64)
+        r = g2(c)
+        g2h[h], d0[h], zs[h] = r.g2, r.delta, r.z
+        cs[h] = c
+        los[h], his[h] = _interval(c, s)
+        if los[h] == 0.0:
+            tobs[h] = math.inf
+        elif his[h] == 0.0:
+            tobs[h] = -math.inf
+        else:
+            tobs[h] = float(np.sum(s * np.log(c)))
+    g2_sum = float(np.sum(g2h))
+    if n_inf == 1:
+        h = int(hidx[0])
+        return StratG2Result(g2h[h], float(tobs[h]), zs[h], g2_sum, 0.0, 1, inf_mask, g2h, d0,
+                             d1, tobs, not math.isfinite(tobs[h]))
+    if all(los[h] == 0.0 for h in hidx) or all(his[h] == 0.0 for h in hidx):
+        th = math.inf if all(los[h] == 0.0 for h in hidx) else -math.inf
+        z = math.copysign(math.sqrt(g2_sum), th)
+        return StratG2Result(g2_sum, th, z, g2_sum, 0.0, n_inf, inf_mask, g2h, d0, d1, tobs, True)
+
+    A = float(np.min(tobs[hidx]))
+    B = float(np.max(tobs[hidx]))
+    fin = [h for h in hidx if math.isfinite(tobs[h])]
+    if A == B:  # every stratum has the same observed contrast: theta_hat = A, m1 = c
+        theta = A
+    else:
+        if fin:
+            w = np.array([1.0 / np.sum(1.0 / cs[h]) for h in fin])
+            theta = float(np.sum(w * tobs[fin]) / np.sum(w))
+        else:
+            theta = 0.0
+        theta = min(max(theta, A), B) if math.isfinite(A) and math.isfinite(B) else theta
+        if not (A <= theta <= B):
+            theta = A if math.isfinite(A) else B
+        a, b = A, B
+        guess = {h: d0[h] for h in hidx}
+        for _ in range(max_iter):
+            Ssum = 0.0
+            Sp = 0.0
+            for h in hidx:
+                dh = _solve_delta_target(cs[h], s, los[h], his[h], theta, guess[h], rtol)
+                guess[h] = dh
+                Ssum += dh
+                Sp -= 1.0 / float(np.sum(1.0 / (cs[h] - dh * s)))
+            if Ssum == 0.0:
+                break
+            if Ssum > 0.0:
+                a = theta
+            else:
+                b = theta
+            step = Ssum / Sp
+            th_new = theta - step
+            if not (a < th_new < b):
+                if math.isfinite(a) and math.isfinite(b):
+                    th_new = 0.5 * (a + b)
+                elif math.isfinite(a):
+                    th_new = a + max(1.0, abs(a))
+                else:
+                    th_new = b - max(1.0, abs(b))
+                step = theta - th_new
+            tol = rtol * max(1.0, abs(theta))
+            if abs(step) <= tol or (b - a) <= tol:
+                theta = th_new
+                break
+            # warm start: linear prediction of delta_h at the new theta
+            for h in hidx:
+                m = cs[h] - guess[h] * s
+                guess[h] = guess[h] - (th_new - theta) / float(np.sum(1.0 / m))
+            theta = th_new
+    g_het = 0.0
+    g_com = 0.0
+    for h in hidx:
+        dh = 0.0 if A == B else _solve_delta_target(cs[h], s, los[h], his[h], theta, None, rtol)
+        d1[h] = dh
+        m1 = cs[h] - dh * s
+        m0 = cs[h] - d0[h] * s
+        g_het += _dev(cs[h], m1)
+        g_com += _dev(m1, m0)
+    g_het = max(0.0, g_het)
+    g_com = max(0.0, g_com)
+    z = math.copysign(math.sqrt(g_com), theta) if theta != 0.0 else 0.0
+    return StratG2Result(g_com, float(theta), z, g2_sum, g_het, n_inf, inf_mask, g2h, d0, d1,
+                         tobs, False)
+
+
+def g2_stratified_loglinear(tables, min_stratum_size: int = DEFAULT_MIN_STRATUM_SIZE,
+                            tol: float = 1e-11, max_iter: int = 100) -> dict:
+    """Independent check of :func:`g2_stratified` (tests only): Poisson log-linear models
+    on the informative strata's (stratum x 2**k) table fitted by IRLS (Newton–Raphson):
+
+    * null: stratum x every site subset of size < k (indicator coding);
+    * common: null + the full k-site product term (no stratum interaction);
+    * saturated: common + stratum x k-site term (fits the data exactly).
+
+    Returns dict(g2_sum = dev(null), g2_common = dev(null) - dev(common),
+    g2_het = dev(common), theta = coefficient of the k-site term times 2**k... expressed as
+    the common log contrast sum_x s_x ln m_x).  Needs strictly positive cells.
+    """
+    t = np.asarray(tables, dtype=np.int64)
+    mask = stratum_informative(t, min_stratum_size)
+    t = t[mask].astype(np.float64)
+    S, size = t.shape
+    k = size.bit_length() - 1
+    s = sign_vector(k).astype(np.float64)
+    x = np.arange(size)
+    full = size - 1
+    sub = [T for T in range(size) if T != full]
+    # indicator of "all sites in T are 1" per cell
+    ind = np.array([[1.0 if (xx & T) == T else 0.0 for xx in x] for T in range(size)])
+    y = t.reshape(-1)
+
+    def design(common: bool):
+        cols = []
+        for h in range(S):
+            e = np.zeros(S)
+            e[h] = 1.0
+            for T in sub:
+                cols.append(np.kron(e, ind[T]))
+        if common:
+            cols.append(np.tile(ind[full], S))
+        return np.stack(cols, axis=1)
+
+    def fit(Xd):
+        mu = y + 0.5
+        eta = np.log(mu)
+        beta = np.linalg.lstsq(Xd, eta, rcond=None)[0]
+        dev_old = math.inf
+        for _ in range(max_iter):
+            eta = Xd @ beta
+            mu = np.exp(eta)
+            W = mu
+            zt = eta + (y - mu) / mu
+            XtW = Xd.T * W
+            beta = np.linalg.solve(XtW @ Xd, XtW @ zt)
+            mu = np.exp(Xd @ beta)
+            dev = _dev(y, mu)
+            if abs(dev - dev_old) <= tol * max(1.0, dev) or dev >= dev_old:
+                break
+            dev_old = dev
+        return mu, dev
+
+    mu0, dev0 = fit(design(False))
+    mu1, dev1 = fit(design(True))
+    m1 = mu1.reshape(S, size)
+    theta = float(np.sum(s * np.log(m1[0])))
+    return dict(g2_sum=dev0, g2_common=dev0 - dev1, g2_het=dev1, theta=theta,
+                fitted_null=mu0.reshape(S, size), fitted_common=m1)
+
+
+def g2_stratified_ipf(tables, min_stratum_size: int = DEFAULT_MIN_STRATUM_SIZE,
+                      tol: float = 1e-13, max_iter: int = 200_000) -> dict:
+    """Second independent check (tests only; handles zero cells): iterative proportional
+    fitting of the common-effect model — per-stratum (k-1)-way margins plus the pooled
+    2**k table — and of the per-stratum null model (:func:`g2_ipf`).  Returns
+    dict(g2_sum, g2_common, g2_het)."""
+    t = np.asarray(tables, dtype=np.int64)
+    mask = stratum_informative(t, min_stratum_size)
+    t = t[mask].astype(np.float64)
+    S, size = t.shape
+    k = size.bit_length() - 1
+    shape = (S,) + (2,) * k
+    T = t.reshape(shape)
+    m = np.ones(shape) * (T.sum(axis=tuple(range(1, k + 1)), keepdims=True) / size)
+    targets = [T.sum(axis=i, keepdims=True) for i in range(1, k + 1)]
+    pooled = T.sum(axis=0, keepdims=True)
+    scale = max(1.0, float(T.sum()))
+    for _ in range(max_iter):
+        for i in range(1, k + 1):
+            fm = m.sum(axis=i, keepdims=True)
+            m = m * np.divide(targets[i - 1], fm, out=np.zeros_like(fm), where=fm > 0)
+        fm = m.sum(axis=0, keepdims=True)
+        m = m * np.divide(pooled, fm, out=np.zeros_like(fm), where=fm > 0)
+        err = max(float(np.max(np.abs(m.sum(axis=i, keepdims=True) - targets[i - 1])))
+                  for i in range(1, k + 1))
+        if err <= tol * scale:
+            break
+    g_sum = sum(g2_ipf(t[h])[0] for h in range(S))
+    het = _dev(t.reshape(-1), m.reshape(-1))
+    return dict(g2_sum=g_sum, g2_common=g_sum - het, g2_het=het, fitted_common=m.reshape(S, size))
+
+
+def _log_pmf_stratum(c: np.ndarray, s: np.ndarray) -> tuple[int, np.ndarray]:
+    """(u_lo, log P(u) for u = u_lo..u_hi), unnormalised: ``-sum_x lgamma(c - u s + 1)``."""
+    ulo = -int(np.min(c[s < 0]))
+    uhi = int(np.min(c[s > 0]))
+    u = np.arange(ulo, uhi + 1, dtype=np.int64)
+    cells = c[None, :] - u[:, None] * s[None, :]
+    return ulo, -np.sum(special.gammaln(cells.astype(np.float64) + 1.0), axis=1)
+
+
+def _log_convolve(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    out = np.full(a.size + b.size - 1, -np.inf)
+    for i in range(a.size):
+        seg = out[i:i + b.size]
+        out[i:i + b.size] = np.logaddexp(seg, a[i] + b)
+    return out
+
+
+def exact_log10_p_stratified(tables, min_stratum_size: int = DEFAULT_MIN_STRATUM_SIZE) -> float:
+    """Exact conditional two-sided log10 p of the common k-way effect (spec §15.1).
+
+    Conditional on every informative stratum's (k-1)-way margins the tables are
+    ``c^h - u_h s`` with independent ``P_h(u) ∝ prod_x 1/(c^h_x - u s_x)!`` (§4.5); the
+    statistic ``T = sum_h u_h`` has the convolution of these distributions (computed in log
+    space) and ``t_obs = 0``.  p = sum of ``P(t)`` over ``P(t) <= P(0) (1 + 1e-7)``.
+    Uninformative strata are left out; none informative → 0.0 (p = 1).  With one
+    informative stratum this is :func:`exact_log10_p` of its table (returned exactly).
+    """
+    t = np.asarray(tables, dtype=np.int64)
+    mask = stratum_informative(t, min_stratum_size)
+    hidx = np.flatnonzero(mask)
+    if hidx.size == 0:
+        return 0.0
+    if hidx.size == 1:
+        return exact_log10_p(t[hidx[0]])
+    k = _k_of(t[0])
+    s = sign_vector(k)
+    tlo = 0
+    dist = None
+    for h in hidx:
+        ulo, lp = _log_pmf_stratum(t[h], s)
+        lp = lp - np.max(lp)
+        tlo += ulo
+        dist = lp if dist is None else _log_convolve(dist, lp)
+    lp0 = dist[-tlo]
+    sel = dist <= lp0 + math.log1p(1e-7)
+    lp = special.logsumexp(dist[sel]) - special.logsumexp(dist)
+    return min(0.0, float(lp) / math.log(10.0))
+
+
+def _log_gammaincc(a: float, x: float) -> float:
+    """ln Q(a, x) (regularised upper incomplete gamma), stable for huge x: series for P
+    when x < a + 1 (then ln(1 - P)), Lentz continued fraction otherwise."""
+    if x <= 0.0:
+        return 0.0
+    lpre = -x + a * math.log(x) - math.lgamma(a)
+    if x < a + 1.0:
+        ap, term, ssum = a, 1.0 / a, 1.0 / a
+        for _ in range(10000):
+            ap += 1.0
+            term *= x / ap
+            ssum += term
+            if abs(term) < abs(ssum) * 1e-17:
+                break
+        P = math.exp(lpre + math.log(ssum))
+        return math.log1p(-min(P, 1.0)) if P < 1.0 else -math.inf
+    tiny = 1e-300
+    b = x + 1.0 - a
+    c = 1.0 / tiny
+    d = 1.0 / b
+    h = d
+    for i in range(1, 10000):
+        an = -i * (i - a)
+        b += 2.0
+        d = an * d + b
+        if abs(d) < tiny:
+            d = tiny
+        c = b + an / c
+        if abs(c) < tiny:
+            c = tiny
+        d = 1.0 / d
+        de = d * c
+        h *= de
+        if abs(de - 1.0) < 1e-16:
+            break
+    return lpre + math.log(h)
+
+
+def chi2_log10_sf(x: float, df: int) -> float:
+    """log10 of the χ²_df survival function at x (stable for huge x).  df = 1 is
+    :func:`asymptotic_log10_p` exactly; df <= 0 gives 0.0 (p = 1)."""
+    df = int(df)
+    if df <= 0:
+        return 0.0
+    if df == 1:
+        return asymptotic_log10_p(x)
+    x = max(0.0, float(x))
+    return min(0.0, _log_gammaincc(0.5 * df, 0.5 * x) / math.log(10.0))
+
+
+def stratified_log10_p(r: StratG2Result) -> dict:
+    """Asymptotic log10 p-values of a :class:`StratG2Result`: ``common`` (χ²₁ of g2_common),
+    ``sum`` (χ²_{n_inf} of g2_sum), ``het`` (χ²_{n_inf - 1} of g2_het; 0 when n_inf <= 1)."""
+    return dict(common=asymptotic_log10_p(r.g2_common),
+                sum=chi2_log10_sf(r.g2_sum, r.n_informative),
+                het=chi2_log10_sf(r.g2_het, r.n_informative - 1))
+
+
+STRATA_SCORES = ("common", "sum")
+
+
+def stratified_score(r: StratG2Result, score: str = "common") -> float:
+    """Scan score: ``common`` → g2_common; ``sum`` → -log10 p of χ²_{n_inf}(g2_sum)
+    (0 when no stratum is informative)."""
+    if score == "common":
+        return r.g2_common
+    if score == "sum":
+        lp = chi2_log10_sf(r.g2_sum, r.n_informative) if r.n_informative else 0.0
+        return -lp if lp < 0.0 else 0.0
+    raise ValueError(f"unknown strata score {score!r}")
+
+
+def brute_force_scan_stratified(X, topology: Topology, labels, top_k: int = 10,
+                                min_score: float | None = None, c: int = 1, col_valid=None,
+                                histogram: bool = False, n_strata: int | None = None,
+                                min_stratum_size: int = DEFAULT_MIN_STRATUM_SIZE,
+                                score: str = "common") -> ScanResult:
+    """Stratified counterpart of :func:`brute_force_scan` (metric g2 only).
+
+    Scores every valid candidate by :func:`stratified_score`; hits as in the unstratified
+    scan (top_k, min_score, ties by rank).  Histogram: signed common z
+    (:attr:`StratG2Result.z`).  ``extra["n_unidentifiable"]`` counts evaluated candidates
+    with no informative stratum (score 0, z 0).
+    """
+    if score not in STRATA_SCORES:
+        raise ValueError(f"unknown strata score {score!r}")
+    X = np.asarray(X)
+    n_cols = X.shape[1]
+    if n_cols % c:
+        raise ValueError("n_cols must be a multiple of c")
+    L = n_cols // c
+    valid = np.ones(n_cols, dtype=bool) if col_valid is None else np.asarray(col_valid) != 0
+    labels = np.asarray(labels, dtype=np.int64)
+    S = int(n_strata) if n_strata is not None else int(labels.max()) + 1
+    hist = np.zeros(HIST_NBINS, dtype=np.int64) if histogram else None
+    scored = []
+    n_eval = n_skip = n_unid = 0
+    for cand in topology.iter_candidates(L, c):
+        cols = list(cand.columns)
+        if not valid[cols].all():
+            n_skip += 1
+            continue
+        n_eval += 1
+        r = g2_stratified(stratum_tables(X, cols, labels, S), min_stratum_size)
+        if r.n_informative == 0:
+            n_unid += 1
+        sc = stratified_score(r, score)
+        if hist is not None:
+            hist[hist_bin(r.z)] += 1
+        if min_score is None or sc >= min_score:
+            scored.append((sc, cand.rank, cand))
+    scored.sort(key=lambda t: (-t[0], t[1]))
+    hits = [Hit(cd.rank, cd.loci, cd.columns, sc) for sc, _, cd in scored[:top_k]]
+    return ScanResult(hits, n_eval, n_skip, hist, "g2", extra={"n_unidentifiable": n_unid})

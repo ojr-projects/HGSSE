@@ -60,6 +60,7 @@ add_library(hgsse_core STATIC
   src/core/topology.cpp
   src/core/stats.cpp
   src/core/scan_cpu.cpp
+  src/core/strata.cpp
 )
 target_include_directories(hgsse_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_compile_options(hgsse_core PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:${HGSSE_CXX_FLAGS}>")

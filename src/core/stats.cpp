@@ -135,6 +135,8 @@ double log_fast(double x) noexcept {
   return y;
 }
 
+void log_n(const double* in, double* out, int n) noexcept { log_array(in, out, n); }
+
 double nlog2n(std::int64_t n) noexcept {
   if (n < kNlognTable) return n <= 0 ? 0.0 : nlogn_table().v[static_cast<std::size_t>(n)];
   const double d = static_cast<double>(n);

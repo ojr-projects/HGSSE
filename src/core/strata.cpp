@@ -1,0 +1,559 @@
+#include "core/strata.hpp"
+
+#include <omp.h>
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <limits>
+#include <stdexcept>
+
+#include <math.h>  // lgamma_r
+
+#include "core/counts.hpp"
+#include "core/stats.hpp"
+
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic ignored "-Wmaybe-uninitialized"
+#endif
+
+namespace hgsse {
+
+namespace {
+
+constexpr double kInf = std::numeric_limits<double>::infinity();
+
+inline int sign_g2(int x, int k) noexcept {
+  return ((k - std::popcount(static_cast<unsigned>(x))) & 1) ? -1 : 1;
+}
+
+inline double lgamma_safe(double x) {
+  int sg;
+  return ::lgamma_r(x, &sg);
+}
+
+// Interval (lo, hi) of a table (§4.2): lo = -min_{s=-1} c, hi = min_{s=+1} c.
+inline void interval(const std::int64_t* cells, int k, std::int64_t& lo, std::int64_t& hi) noexcept {
+  std::int64_t mn = std::numeric_limits<std::int64_t>::max(), mp = mn;
+  for (int x = 0; x < (1 << k); ++x) {
+    if (sign_g2(x, k) < 0) mn = std::min(mn, cells[x]);
+    else mp = std::min(mp, cells[x]);
+  }
+  lo = -mn;
+  hi = mp;
+}
+
+// Informative: size >= max(1, min_size) and identifiable.
+inline bool informative(const std::int64_t* cells, int k, std::int64_t min_size) noexcept {
+  std::int64_t n = 0;
+  for (int x = 0; x < (1 << k); ++x) n += cells[x];
+  if (n <= 0 || n < min_size) return false;
+  std::int64_t lo, hi;
+  interval(cells, k, lo, hi);
+  return !(lo == 0 && hi == 0);
+}
+
+// Root of f(d) = sum s ln(c - d s) = theta on (lo, hi): bracketed Newton with bisection
+// fallback (reference._solve_delta_target). inv_out = sum_x 1 / m_x at the root.
+double solve_target(const double* c, const double* s, int size, double lo, double hi,
+                    double theta, bool has_guess, double guess) {
+  const double width = hi - lo;
+  const double tol = 1e-12 * width;
+  double a = lo, b = hi;
+  double d;
+  if (has_guess && lo < guess && guess < hi) d = guess;
+  else d = (lo < 0.0 && 0.0 < hi) ? 0.0 : 0.5 * (lo + hi);
+  double m[64], lm[64];
+  for (int it = 0; it < 200; ++it) {
+    for (int x = 0; x < size; ++x) m[x] = c[x] - d * s[x];
+    log_n(m, lm, size);
+    double f = 0.0, fp = 0.0;
+    for (int x = 0; x < size; ++x) {
+      f += s[x] * lm[x];
+      fp -= 1.0 / m[x];
+    }
+    f -= theta;
+    if (f == 0.0) return d;
+    if (f > 0.0) a = d;
+    else b = d;
+    double step = f / fp;
+    double d_new = d - step;
+    if (!(a < d_new && d_new < b)) {
+      d_new = 0.5 * (a + b);
+      step = d - d_new;
+    }
+    if (std::fabs(step) <= tol || (b - a) <= tol) return d_new;
+    d = d_new;
+  }
+  return d;
+}
+
+inline double inv_sum(const double* c, const double* s, int size, double d) noexcept {
+  double v = 0.0;
+  for (int x = 0; x < size; ++x) v += 1.0 / (c[x] - d * s[x]);
+  return v;
+}
+
+// 2 D(a || b) = 2 sum [a ln(a/b) - a + b]; cells with a = 0 contribute b.
+double dev2(const double* a, const double* b, int size) {
+  double ratio[64], lr[64];
+  for (int x = 0; x < size; ++x) ratio[x] = a[x] > 0.0 ? a[x] / b[x] : 1.0;
+  log_n(ratio, lr, size);
+  double sum = 0.0;
+  for (int x = 0; x < size; ++x) {
+    if (a[x] > 0.0) sum += a[x] * lr[x] - a[x] + b[x];
+    else sum += b[x];
+  }
+  return 2.0 * sum;
+}
+
+// ln Q(a, x), regularised upper incomplete gamma (reference._log_gammaincc).
+double log_gammaincc(double a, double x) {
+  if (x <= 0.0) return 0.0;
+  const double lpre = -x + a * std::log(x) - lgamma_safe(a);
+  if (x < a + 1.0) {
+    double ap = a, term = 1.0 / a, ssum = 1.0 / a;
+    for (int i = 0; i < 10000; ++i) {
+      ap += 1.0;
+      term *= x / ap;
+      ssum += term;
+      if (std::fabs(term) < std::fabs(ssum) * 1e-17) break;
+    }
+    const double P = std::exp(lpre + std::log(ssum));
+    return P < 1.0 ? std::log1p(-P) : -kInf;
+  }
+  const double tiny = 1e-300;
+  double b = x + 1.0 - a, c = 1.0 / tiny, d = 1.0 / b, h = d;
+  for (int i = 1; i < 10000; ++i) {
+    const double an = -i * (i - a);
+    b += 2.0;
+    d = an * d + b;
+    if (std::fabs(d) < tiny) d = tiny;
+    c = b + an / c;
+    if (std::fabs(c) < tiny) c = tiny;
+    d = 1.0 / d;
+    const double de = d * c;
+    h *= de;
+    if (std::fabs(de - 1.0) < 1e-16) break;
+  }
+  return lpre + std::log(h);
+}
+
+}  // namespace
+
+// ---------------------------------------------------------------------------
+// Layout
+// ---------------------------------------------------------------------------
+void validate_strata(const BitMatrix& bits, const SampleStrata& st) {
+  const int S = st.n_strata();
+  if (S < 1 || S > kMaxSampleStrata)
+    throw std::invalid_argument("number of sample strata must be in [1, 1024]");
+  if (st.word_off.size() != st.size.size() || st.n_words.size() != st.size.size())
+    throw std::invalid_argument("strata layout vectors must have equal lengths");
+  if (st.min_stratum_size < 0) throw std::invalid_argument("min_stratum_size must be >= 0");
+  std::int64_t end = 0;
+  for (int h = 0; h < S; ++h) {
+    const std::int64_t n = st.size[h], nw = st.n_words[h], off = st.word_off[h];
+    if (n < 0 || nw != (n + 63) / 64) throw std::invalid_argument("n_words must be ceil(size / 64)");
+    if (off < end) throw std::invalid_argument("stratum word ranges must be ascending and disjoint");
+    end = off + nw;
+  }
+  if (end > static_cast<std::int64_t>(bits.used_words()))
+    throw std::invalid_argument("stratum word ranges exceed the bit matrix");
+  for (std::size_t j = 0; j < bits.n_cols(); ++j) {
+    const std::uint64_t* col = bits.col(j);
+    for (int h = 0; h < S; ++h) {
+      const std::int64_t tail = st.size[h] % 64;
+      if (tail == 0) continue;
+      const std::uint64_t mask = ~((std::uint64_t{1} << tail) - 1);
+      if (col[st.word_off[h] + st.n_words[h] - 1] & mask)
+        throw std::invalid_argument("stratum padding bits must be zero");
+    }
+  }
+}
+
+StratifiedBits stratify_bits(const BitMatrix& src, const std::int32_t* labels, int n_strata,
+                             std::int64_t min_stratum_size, int n_threads) {
+  if (n_strata < 1 || n_strata > kMaxSampleStrata)
+    throw std::invalid_argument("number of sample strata must be in [1, 1024]");
+  if (min_stratum_size < 0) throw std::invalid_argument("min_stratum_size must be >= 0");
+  const std::size_t M = src.M();
+  std::vector<std::int64_t> size(static_cast<std::size_t>(n_strata), 0);
+  for (std::size_t m = 0; m < M; ++m) {
+    const std::int32_t l = labels[m];
+    if (l < 0 || l >= n_strata) throw std::invalid_argument("stratum label out of range");
+    ++size[static_cast<std::size_t>(l)];
+  }
+  StratifiedBits out;
+  SampleStrata& st = out.layout;
+  st.size = size;
+  st.min_stratum_size = min_stratum_size;
+  st.word_off.resize(size.size());
+  st.n_words.resize(size.size());
+  std::int64_t words = 0;
+  for (std::size_t h = 0; h < size.size(); ++h) {
+    st.word_off[h] = words;
+    st.n_words[h] = (size[h] + 63) / 64;
+    words += st.n_words[h];
+  }
+  std::vector<std::int64_t> next(size.size());
+  for (std::size_t h = 0; h < size.size(); ++h) next[h] = 64 * st.word_off[h];
+  out.position.resize(M);
+  for (std::size_t m = 0; m < M; ++m) out.position[m] = next[static_cast<std::size_t>(labels[m])]++;
+  out.bits = BitMatrix(static_cast<std::size_t>(64 * words), src.n_cols());
+  const std::int64_t n_cols = static_cast<std::int64_t>(src.n_cols());
+  const std::size_t used = src.used_words();
+  const std::int64_t* pos = out.position.data();
+  BitMatrix& dst = out.bits;
+  const int nt = n_threads > 0 ? n_threads : omp_get_max_threads();
+#pragma omp parallel for schedule(static) num_threads(nt)
+  for (std::int64_t j = 0; j < n_cols; ++j) {
+    const std::uint64_t* s = src.col(static_cast<std::size_t>(j));
+    std::uint64_t* d = dst.col(static_cast<std::size_t>(j));
+    for (std::size_t w = 0; w < used; ++w) {
+      std::uint64_t x = s[w];
+      while (x) {
+        const int b = std::countr_zero(x);
+        const std::int64_t p = pos[w * 64 + static_cast<std::size_t>(b)];
+        d[p >> 6] |= std::uint64_t{1} << (p & 63);
+        x &= x - 1;
+      }
+    }
+  }
+  return out;
+}
+
+void cell_tables_stratified(const BitMatrix& bits, const SampleStrata& st,
+                            const std::int64_t* cols, int k, std::int64_t* cells,
+                            bool all_strata) {
+  const int size = 1 << k;
+  const std::uint64_t* ptrs[16];
+  for (int h = 0; h < st.n_strata(); ++h) {
+    std::int64_t* row = cells + static_cast<std::size_t>(h) * static_cast<std::size_t>(size);
+    if (!all_strata && !st.active(h)) {
+      for (int x = 0; x < size; ++x) row[x] = 0;
+      continue;
+    }
+    for (int j = 0; j < k; ++j) ptrs[j] = bits.col(static_cast<std::size_t>(cols[j])) + st.word_off[h];
+    and_monomials(ptrs, k, static_cast<std::size_t>(st.n_words[h]), st.size[h], row);
+    mobius_superset(row, k);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Statistic
+// ---------------------------------------------------------------------------
+int StratSolver::n_informative(const std::int64_t* cells, int n_strata, int k,
+                               std::int64_t min_stratum_size) noexcept {
+  int n = 0;
+  for (int h = 0; h < n_strata; ++h) n += informative(cells + (static_cast<std::size_t>(h) << k), k, min_stratum_size);
+  return n;
+}
+
+int StratSolver::prepare(const std::int64_t* cells, int n_strata, int k,
+                         std::int64_t min_stratum_size) {
+  const int size = 1 << k;
+  cells_ = cells;
+  S_ = n_strata;
+  k_ = k;
+  g2_sum_ = 0.0;
+  z_single_ = 0.0;
+  idx_.clear();
+  for (int h = 0; h < n_strata; ++h)
+    if (informative(cells + (static_cast<std::size_t>(h) << k), k, min_stratum_size)) idx_.push_back(h);
+  const int n_inf = static_cast<int>(idx_.size());
+  if (n_inf == 0) return 0;
+  double s[64];
+  for (int x = 0; x < size; ++x) s[x] = sign_g2(x, k);
+  c_.resize(static_cast<std::size_t>(n_inf) * size);
+  lo_.resize(n_inf);
+  hi_.resize(n_inf);
+  d0_.resize(n_inf);
+  g2h_.resize(n_inf);
+  tobs_.resize(n_inf);
+  guess_.resize(n_inf);
+  double lc[64];
+  for (int i = 0; i < n_inf; ++i) {
+    const std::int64_t* row = cells + (static_cast<std::size_t>(idx_[i]) << k);
+    double* c = &c_[static_cast<std::size_t>(i) * size];
+    for (int x = 0; x < size; ++x) c[x] = static_cast<double>(row[x]);
+    std::int64_t lo, hi;
+    interval(row, k, lo, hi);
+    lo_[i] = static_cast<double>(lo);
+    hi_[i] = static_cast<double>(hi);
+    const G2Result g = g2(row, k);
+    g2h_[i] = g.g2;
+    d0_[i] = g.delta;
+    z_single_ = g.z;
+    if (lo == 0) {
+      tobs_[i] = kInf;
+    } else if (hi == 0) {
+      tobs_[i] = -kInf;
+    } else {
+      log_n(c, lc, size);
+      double t = 0.0;
+      for (int x = 0; x < size; ++x) t += s[x] * lc[x];
+      tobs_[i] = t;
+    }
+  }
+  for (int i = 0; i < n_inf; ++i) g2_sum_ += g2h_[i];
+  return n_inf;
+}
+
+double StratSolver::common_bound() const noexcept {
+  const int n = static_cast<int>(idx_.size());
+  if (n <= 1 || n > 64) return g2_sum_;
+  auto F = [&](double th) {
+    double v = 0.0;
+    for (int i = 0; i < n; ++i) v += std::min(g2h_[i], 2.0 * d0_[i] * th);
+    return v;
+  };
+  double best = 0.0;  // F(0)
+  for (int i = 0; i < n; ++i)
+    if (d0_[i] != 0.0) best = std::max(best, F(g2h_[i] / (2.0 * d0_[i])));
+  return std::min(best, g2_sum_);
+}
+
+StratG2Result StratSolver::solve(const std::int64_t* cells, int n_strata, int k,
+                                 std::int64_t min_stratum_size, StratDetail* detail) {
+  prepare(cells, n_strata, k, min_stratum_size);
+  return finish(detail);
+}
+
+StratG2Result StratSolver::finish(StratDetail* detail) {
+  const int k = k_, n_strata = S_;
+  const int size = 1 << k;
+  StratG2Result r;
+  if (detail) {
+    for (int h = 0; h < n_strata; ++h) {
+      if (detail->g2) detail->g2[h] = 0.0;
+      if (detail->delta_null) detail->delta_null[h] = 0.0;
+      if (detail->delta_common) detail->delta_common[h] = 0.0;
+      if (detail->theta_obs) detail->theta_obs[h] = std::nan("");
+      if (detail->informative) detail->informative[h] = 0;
+    }
+  }
+  const int n_inf = static_cast<int>(idx_.size());
+  r.n_informative = n_inf;
+  if (n_inf == 0) return r;
+  double s[64];
+  for (int x = 0; x < size; ++x) s[x] = sign_g2(x, k);
+  const double g2_sum = g2_sum_;
+  r.g2_sum = g2_sum;
+  if (detail) {
+    for (int i = 0; i < n_inf; ++i) {
+      const int h = idx_[i];
+      if (detail->g2) detail->g2[h] = g2h_[i];
+      if (detail->delta_null) detail->delta_null[h] = d0_[i];
+      if (detail->theta_obs) detail->theta_obs[h] = tobs_[i];
+      if (detail->informative) detail->informative[h] = 1;
+    }
+  }
+  if (n_inf == 1) {
+    r.g2_common = g2h_[0];
+    r.theta = tobs_[0];
+    r.z = z_single_;
+    r.theta_infinite = !std::isfinite(tobs_[0]);
+    return r;
+  }
+  bool all_lo0 = true, all_hi0 = true;
+  for (int i = 0; i < n_inf; ++i) {
+    all_lo0 = all_lo0 && lo_[i] == 0.0;
+    all_hi0 = all_hi0 && hi_[i] == 0.0;
+  }
+  if (all_lo0 || all_hi0) {
+    r.theta = all_lo0 ? kInf : -kInf;
+    r.theta_infinite = true;
+    r.g2_common = g2_sum;
+    r.z = std::copysign(std::sqrt(g2_sum), r.theta);
+    return r;
+  }
+
+  double A = kInf, B = -kInf;
+  for (int i = 0; i < n_inf; ++i) {
+    A = std::min(A, tobs_[i]);
+    B = std::max(B, tobs_[i]);
+  }
+  double theta;
+  if (A == B) {
+    theta = A;
+  } else {
+    double wsum = 0.0, wt = 0.0;
+    bool any_fin = false;
+    for (int i = 0; i < n_inf; ++i) {
+      if (!std::isfinite(tobs_[i])) continue;
+      const double* c = &c_[static_cast<std::size_t>(i) * size];
+      double iv = 0.0;
+      for (int x = 0; x < size; ++x) iv += 1.0 / c[x];
+      const double w = 1.0 / iv;
+      wsum += w;
+      wt += w * tobs_[i];
+      any_fin = true;
+    }
+    theta = any_fin ? wt / wsum : 0.0;
+    if (std::isfinite(A) && std::isfinite(B)) theta = std::min(std::max(theta, A), B);
+    if (!(A <= theta && theta <= B)) theta = std::isfinite(A) ? A : B;
+    double a = A, b = B;
+    for (int i = 0; i < n_inf; ++i) guess_[i] = d0_[i];
+    double inv[kMaxSampleStrata];
+    for (int it = 0; it < 200; ++it) {
+      double Ssum = 0.0, Sp = 0.0;
+      for (int i = 0; i < n_inf; ++i) {
+        const double* c = &c_[static_cast<std::size_t>(i) * size];
+        const double dh = solve_target(c, s, size, lo_[i], hi_[i], theta, true, guess_[i]);
+        guess_[i] = dh;
+        Ssum += dh;
+        inv[i] = inv_sum(c, s, size, dh);
+        Sp -= 1.0 / inv[i];
+      }
+      if (Ssum == 0.0) break;
+      if (Ssum > 0.0) a = theta;
+      else b = theta;
+      double step = Ssum / Sp;
+      double th_new = theta - step;
+      if (!(a < th_new && th_new < b)) {
+        if (std::isfinite(a) && std::isfinite(b)) th_new = 0.5 * (a + b);
+        else if (std::isfinite(a)) th_new = a + std::max(1.0, std::fabs(a));
+        else th_new = b - std::max(1.0, std::fabs(b));
+        step = theta - th_new;
+      }
+      const double tol = 1e-12 * std::max(1.0, std::fabs(theta));
+      if (std::fabs(step) <= tol || (b - a) <= tol) {
+        theta = th_new;
+        break;
+      }
+      for (int i = 0; i < n_inf; ++i) guess_[i] -= (th_new - theta) / inv[i];
+      theta = th_new;
+    }
+  }
+  double het = 0.0, com = 0.0;
+  double m1[64], m0[64];
+  for (int i = 0; i < n_inf; ++i) {
+    const double* c = &c_[static_cast<std::size_t>(i) * size];
+    const double dh = (A == B) ? 0.0 : solve_target(c, s, size, lo_[i], hi_[i], theta, false, 0.0);
+    if (detail && detail->delta_common) detail->delta_common[idx_[i]] = dh;
+    for (int x = 0; x < size; ++x) {
+      m1[x] = c[x] - dh * s[x];
+      m0[x] = c[x] - d0_[i] * s[x];
+    }
+    het += dev2(c, m1, size);
+    com += dev2(m1, m0, size);
+  }
+  r.theta = theta;
+  r.g2_het = std::max(0.0, het);
+  r.g2_common = std::max(0.0, com);
+  r.z = theta != 0.0 ? std::copysign(std::sqrt(r.g2_common), theta) : 0.0;
+  return r;
+}
+
+StratG2Result g2_stratified(const std::int64_t* cells, int n_strata, int k,
+                            std::int64_t min_stratum_size, StratDetail* detail) {
+  StratSolver solver;
+  return solver.solve(cells, n_strata, k, min_stratum_size, detail);
+}
+
+double g2_stratified_upper_bound(const std::int64_t* cells, int n_strata, int k,
+                                 std::int64_t min_stratum_size, bool refined) noexcept {
+  double U = 0.0;
+  for (int h = 0; h < n_strata; ++h) {
+    const std::int64_t* row = cells + (static_cast<std::size_t>(h) << k);
+    if (!informative(row, k, min_stratum_size)) continue;
+    U += refined ? g2_upper_bound_refined(row, k) : g2_upper_bound(row, k);
+  }
+  return U;
+}
+
+// ---------------------------------------------------------------------------
+// p-values
+// ---------------------------------------------------------------------------
+double exact_log10_p_stratified(const std::int64_t* cells, int n_strata, int k,
+                                std::int64_t min_stratum_size) {
+  const int size = 1 << k;
+  std::vector<int> idx;
+  for (int h = 0; h < n_strata; ++h)
+    if (informative(cells + (static_cast<std::size_t>(h) << k), k, min_stratum_size)) idx.push_back(h);
+  if (idx.empty()) return 0.0;
+  if (idx.size() == 1) return exact_log10_p(cells + (static_cast<std::size_t>(idx[0]) << k), k);
+  int s[64];
+  for (int x = 0; x < size; ++x) s[x] = sign_g2(x, k);
+  std::vector<double> dist, lp, tmp;
+  std::int64_t tlo = 0;
+  for (int h : idx) {
+    const std::int64_t* row = cells + (static_cast<std::size_t>(h) << k);
+    std::int64_t lo, hi;
+    interval(row, k, lo, hi);
+    if (hi - lo >= (std::int64_t{1} << 31))
+      throw std::invalid_argument("exact p-value support too large");
+    const std::size_t n = static_cast<std::size_t>(hi - lo) + 1;
+    lp.assign(n, 0.0);
+    double mx = -kInf;
+    for (std::size_t i = 0; i < n; ++i) {
+      const std::int64_t u = lo + static_cast<std::int64_t>(i);
+      double v = 0.0;
+      for (int x = 0; x < size; ++x) v -= lgamma_safe(static_cast<double>(row[x] - u * s[x]) + 1.0);
+      lp[i] = v;
+      mx = std::max(mx, v);
+    }
+    for (double& v : lp) v -= mx;
+    tlo += lo;
+    if (dist.empty()) {
+      dist = lp;
+      continue;
+    }
+    const std::size_t na = dist.size(), nb = lp.size();
+    tmp.assign(na + nb - 1, -kInf);
+    for (std::size_t t = 0; t < na + nb - 1; ++t) {
+      const std::size_t i0 = t + 1 > nb ? t + 1 - nb : 0, i1 = std::min(t, na - 1);
+      double m = -kInf;
+      for (std::size_t i = i0; i <= i1; ++i) m = std::max(m, dist[i] + lp[t - i]);
+      double sum = 0.0;
+      for (std::size_t i = i0; i <= i1; ++i) sum += std::exp(dist[i] + lp[t - i] - m);
+      tmp[t] = m + std::log(sum);
+    }
+    dist.swap(tmp);
+  }
+  const double lp0 = dist[static_cast<std::size_t>(-tlo)];
+  const double thr = lp0 + std::log1p(1e-7);
+  double mx = -kInf, max_sel = -kInf;
+  for (double v : dist) {
+    mx = std::max(mx, v);
+    if (v <= thr) max_sel = std::max(max_sel, v);
+  }
+  double s_all = 0.0, s_sel = 0.0;
+  for (double v : dist) {
+    s_all += std::exp(v - mx);
+    if (v <= thr) s_sel += std::exp(v - max_sel);
+  }
+  const double lse_all = mx + std::log(s_all);
+  const double lse_sel = max_sel + std::log(s_sel);
+  return std::min(0.0, (lse_sel - lse_all) / std::log(10.0));
+}
+
+double chi2_log10_sf(double x, int df) {
+  if (df <= 0) return 0.0;
+  if (df == 1) return asymptotic_log10_p(x);
+  const double xx = std::max(0.0, x);
+  return std::min(0.0, log_gammaincc(0.5 * df, 0.5 * xx) / std::log(10.0));
+}
+
+StratScore strata_score(const StratG2Result& r, StrataScore rule) noexcept {
+  StratScore out;
+  out.hist_value = r.z;
+  out.n_informative = r.n_informative;
+  if (rule == StrataScore::common) {
+    out.score = r.g2_common;
+  } else if (r.n_informative > 0) {
+    const double lp = chi2_log10_sf(r.g2_sum, r.n_informative);
+    out.score = lp < 0.0 ? -lp : 0.0;
+  }
+  return out;
+}
+
+StratScore score_columns_strata(const BitMatrix& bits, const SampleStrata& st,
+                                const std::int64_t* cols, int k, StrataScore rule,
+                                std::int64_t* cells, StratSolver& solver) {
+  cell_tables_stratified(bits, st, cols, k, cells, false);
+  return strata_score(solver.solve(cells, st.n_strata(), k, st.min_stratum_size), rule);
+}
+
+}  // namespace hgsse

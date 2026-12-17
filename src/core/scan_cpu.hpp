@@ -17,6 +17,7 @@
 
 #include "core/bitmatrix.hpp"
 #include "core/stats.hpp"
+#include "core/strata.hpp"
 #include "core/topology.hpp"
 
 namespace hgsse {
@@ -51,6 +52,16 @@ struct ScanSpec {
   const std::uint8_t* strat_col_maf_bin = nullptr;  // n_cols bytes, values < strat_n_maf_bins
   int strat_n_maf_bins = 1;                         // 1..255
   std::vector<std::int64_t> strat_span_edges;       // strictly ascending
+
+  // M6 sample-side strata (spec §15; opt-in). nullptr = off: nothing below is read and the
+  // unstratified code paths run unchanged. When set, `bits` passed to scan_cpu must be the
+  // stratum-sorted matrix described by *sample_strata (see strata.hpp; validated), metric
+  // must be g2, every candidate is scored by strata_score(g2_stratified(...)) (common:
+  // g2_common; sum_p: -log10 p of chi^2_{n_informative}(g2_sum)), the histogram value is
+  // the signed common z, and n_unidentifiable counts candidates with no informative stratum
+  // (always, not only with a histogram). min_score is in units of the chosen score.
+  const SampleStrata* sample_strata = nullptr;
+  StrataScore strata_score = StrataScore::common;
 };
 
 struct Hit {

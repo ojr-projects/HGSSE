@@ -543,7 +543,8 @@ def _segment_ids(L: int, S: int, phase: int) -> np.ndarray:
 def block_permute_null(ds, topology, *, metric: str = "g2", n_permutations: int = 5,
                        segment_length: int | None = None, top_k: int = 1000,
                        min_score: float | None = None, histogram: bool = False, seed=0,
-                       n_threads: int | None = None, path: str = "fast") -> PermutationNull:
+                       n_threads: int | None = None, path: str = "fast",
+                       sample_strata=None, strata_score: str = "common") -> PermutationNull:
     """Permutation null for multi-block (split) topologies (spec §8, ``null="block_permute"``).
 
     The locus axis is cut into consecutive segments of ``segment_length`` loci (random phase
@@ -566,6 +567,11 @@ def block_permute_null(ds, topology, *, metric: str = "g2", n_permutations: int 
 
     Raises ``ValueError`` for single-block topologies: no segment permutation keeps a
     block's pairwise structure while breaking its higher-order structure.
+
+    ``sample_strata`` (M6): a :class:`hgsse.strata.SampleStrata` (or labels). Samples are
+    then permuted *within* strata only (every segment's permutation maps each sample to one
+    of the same stratum) and every replicate is scanned with the same strata and
+    ``strata_score`` as the observed scan.
     """
     from ._native import core
     from .scan import _as_topology, scan_bits
@@ -590,6 +596,12 @@ def block_permute_null(ds, topology, *, metric: str = "g2", n_permutations: int 
     # Estimate the fraction of candidates whose blocks are in pairwise distinct segments.
     frac = _frac_decoupled(topo, L, c, S, rng)
 
+    ss = None
+    if sample_strata is not None:  # M6: permute within strata
+        from .strata import SampleStrata, permute_within
+        ss = SampleStrata.from_labels(sample_strata, M=M) if not isinstance(
+            sample_strata, SampleStrata) else sample_strata
+
     tails, complete, hists = [], [], []
     n_eval = None
     for _ in range(n_permutations):
@@ -599,12 +611,17 @@ def block_permute_null(ds, topology, *, metric: str = "g2", n_permutations: int 
         for sid in np.unique(seg):
             loci = np.flatnonzero(seg == sid)
             cols = (loci[:, None] * c + np.arange(c)[None, :]).ravel()
-            perm = rng.permutation(M)
+            perm = rng.permutation(M) if ss is None else permute_within(ss.codes, rng)
             out[:, cols] = dense[perm][:, cols]
         bits = core().BitMatrix(out)
+        ss_kw = {}
+        if ss is not None:
+            rep = SampleStrata(ss.codes, ss.names, ss.min_stratum_size)
+            rep.build(bits, n_threads=n_threads)
+            ss_kw = dict(sample_strata=rep, strata_score=strata_score)
         res = scan_bits(bits, c, ds.col_valid, topo, metric=metric, top_k=top_k,
                         min_score=min_score, histogram=histogram, n_threads=n_threads,
-                        path=path)
+                        path=path, **ss_kw)
         n_eval = res.n_evaluated
         tails.append(np.asarray(res.hits.score, dtype=np.float64).copy())
         complete.append(min_score is None and len(res.hits) >= res.n_evaluated)

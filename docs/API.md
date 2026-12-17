@@ -144,7 +144,8 @@ Building a block with more than `max_rows` pattern rows raises `ValueError`.
 hgsse.scan(ds, topology=None, *, metric=None, top_k=100, min_score=None, histogram=None,
            device="cpu", n_threads=None, path="fast", profile=None, local_null=None,
            null=None, n_permutations=5, null_permutations=None, null_seed=0,
-           segment_length=None, annotate=True, exact_p=True) -> ScanResult
+           segment_length=None, annotate=True, exact_p=True, strata=None,
+           min_stratum_size=None, strata_score="common", strata_tables=False) -> ScanResult
 ```
 
 Exhaustively scores every candidate of `topology` on dataset `ds`.
@@ -162,11 +163,18 @@ Exhaustively scores every candidate of `topology` on dataset `ds`.
 | `null` | `"block_permute"` (split topologies only) runs `calibrate.block_permute_null` with `n_permutations`, `null_seed` and `segment_length`; `null_permutations=R` is shorthand. Adds `efdr` columns |
 | `annotate` | `True` (default) returns `Hits`; `False` returns the raw `HitArrays` |
 | `exact_p` | compute the exact conditional p-value for each hit (default `True`) |
+| `strata` | sample-side strata (opt-in; g2 only; CPU only for now): one label per sample, any integer or string array of length M in the dataset's original sample order, or a `hgsse.strata.SampleStrata`. See [Sample strata](#sample-strata-hgssestrata) |
+| `min_stratum_size` | strata with fewer samples contribute nothing (default 20; needs `strata`) |
+| `strata_score` | `"common"` (default): rank by `g2_common`; `"sum"`: rank by `−log10 p` of `g2_sum ~ χ²_{n_informative}` (`min_score` is then in those units) |
+| `strata_tables` | also annotate per-stratum tables and fits (default `False`) |
 
 **Errors:**
 
 - `ValueError` for an unknown metric or device, a missing topology, `local_null` with a
-  metric other than g2, or `null="block_permute"` on a single-block topology.
+  metric other than g2, or `null="block_permute"` on a single-block topology; `strata` with
+  a metric other than g2, labels of the wrong length or with missing values, more than
+  1024 strata, or `min_stratum_size` / `strata_score` without `strata`.
+- `NotImplementedError` for `strata` with `device="cuda"` (GPU port pending).
 - `OverflowError` for rank spaces ≥ 2⁶³.
 - `NotImplementedError` for `device="cuda"` when the extension was built without CUDA.
 - `RuntimeError` if no CUDA device is present.
@@ -199,7 +207,8 @@ must fit in device memory, and L and M must be below 2³⁰.
 `extra` keys:
 
 - `n_unidentifiable`: g2 tables with a zero cell of each sign; counted only with a
-  histogram.
+  histogram. With `strata`: candidates with no informative stratum, always counted.
+- `sample_strata`, `strata_score`: with `strata` (the `SampleStrata` used and the rule).
 - `n_bound_skipped`: CPU only; candidates whose full g2 solve was skipped because a bound
   proved they could not enter the top-K. This never changes results.
 - `strat_histogram` and `strat_unidentifiable`: with `local_null`.
@@ -212,9 +221,12 @@ annotated hits.
 ### `hgsse.scan.scan_bits` and `hgsse.scan_cuda`
 
 `scan_bits(bits, c, col_valid, topology, *, metric="g2", top_k=100, min_score=None,
-histogram=False, device="cpu", n_threads=None, path="fast", g2_bound_skip=True, strata=None)`
+histogram=False, device="cpu", n_threads=None, path="fast", g2_bound_skip=True, strata=None,
+sample_strata=None, strata_score="common")`
 scans a packed `BitMatrix` directly and returns raw `HitArrays`. `strata` is the dict
-returned by `StrataSpec.resolve(ds)`.
+returned by `StrataSpec.resolve(ds)` (site-side local null); `sample_strata` is a built
+`hgsse.strata.SampleStrata` (sample-side strata; its stratum-sorted copy of the bits is
+scanned).
 
 `hgsse.scan_cuda.scan_bits_cuda(...)` and `scan_cuda(ds, topology, **kw)` expose
 GPU-specific options:
@@ -275,8 +287,40 @@ attributes (`hits.g2`) and items (`hits["g2"]`). `hits.column_names` lists them 
 - `hgsse.hits.read_parquet(path)` returns `(table, meta)`.
 
 `hgsse.hits.annotate(res, ds=None, *, exact=True, local_null=None, permutation_null=None,
-gc_clamp=True, n_threads=None, scan_args=None, bits=None)` annotates a raw result. Without
-`ds`, pass `bits=`; the dataset-dependent columns are then omitted.
+gc_clamp=True, n_threads=None, scan_args=None, bits=None, strata_tables=False)` annotates a
+raw result. Without `ds`, pass `bits=`; the dataset-dependent columns are then omitted.
+
+**With sample strata** the generic columns refer to the stratified test, so filters written
+for unstratified output select on it: `g2` = `g2_common`, `z` = sign(θ̂)·√g2_common,
+`unidentifiable` = no informative stratum, `log10_p` = χ²₁ of `g2_common`,
+`log10_p_exact` = stratified exact p, and Bonferroni / BH on these. There is no `delta`
+column. Added columns:
+
+| column | shape | meaning |
+|---|---|---|
+| `g2_common`, `theta` | (n,) | common-effect statistic and θ̂ (k-way log contrast; ±inf under separation in every informative stratum) |
+| `g2_sum`, `g2_het`, `n_informative` | (n,) | summed per-stratum G², heterogeneity, informative strata |
+| `log10_p_sum`, `log10_p_het` | (n,) | χ²_{n_inf} of `g2_sum`, χ²_{n_inf−1} of `g2_het` |
+| `g2_pooled`, `delta_pooled`, `z_pooled`, `log10_p_pooled` | (n,) | unstratified statistics of the pooled table (`table`, `coinfo`, `parity` are pooled too) |
+| `strata_table` | (n, S, 2^k) | per-stratum tables (`strata_tables=True`; flattened per row in Arrow) |
+| `strata_g2`, `strata_delta_null`, `strata_delta_common`, `strata_informative` | (n, S) | per-stratum G², δ_h(0), δ_h(θ̂), informative flag (`strata_tables=True`) |
+
+`meta["sample_strata"]` records `names`, `sizes`, `min_stratum_size`, `n_counted`,
+`score` and `n_unidentifiable`.
+
+---
+
+## Sample strata (`hgsse.strata`)
+
+`SampleStrata.from_labels(labels, bits=None, *, M=None, min_stratum_size=20,
+n_threads=None)` encodes labels (`encode_labels`: sorted unique values → codes; integer,
+boolean, string or integral float labels; None / NaN rejected; at most 1024 strata) and,
+given `bits`, builds the stratum-sorted copy (`native`, a `_core.StratifiedBits`: each
+stratum a contiguous word-aligned range of every column, padding bits zero). Properties
+`n_strata`, `sizes`, `n_counted`; `annotate(columns, exact=True)` returns the per-candidate
+stratified statistics; `describe()` the metadata. `permute_within(codes, rng)` is the
+within-stratum permutation used by `null="block_permute"` with strata. The definitions are
+in `hgsse.reference.g2_stratified` and docs/STATISTICS.md.
 
 ---
 
@@ -423,8 +467,10 @@ StrataSpec(region_size=None, max_regions=200, maf_edges=(0.1, 0.2, 0.3, 0.4),
 
 **Permutation null.**
 `block_permute_null(ds, topology, *, metric="g2", n_permutations=5, segment_length=None,
-top_k=1000, min_score=None, histogram=False, seed=0, n_threads=None, path="fast")` runs the
-segment-permutation null for split topologies and returns a `PermutationNull`:
+top_k=1000, min_score=None, histogram=False, seed=0, n_threads=None, path="fast",
+sample_strata=None, strata_score="common")` runs the segment-permutation null for split
+topologies and returns a `PermutationNull` (with `sample_strata`, samples are permuted only
+within strata and every replicate is a stratified scan):
 
 - `tails`, `complete`, `n_evaluated`, `histograms`;
 - `segment_length`, `n_permutations`, `seed`, `frac_decoupled`, `metric`;
