@@ -57,6 +57,7 @@ sys.path.insert(0, os.path.join(REPO, "python"))
 import hgsse  # noqa: E402
 from hgsse import calibrate as cal  # noqa: E402
 from hgsse._native import core  # noqa: E402
+from hgsse.hits import clump as hgsse_clump  # noqa: E402
 
 DATA_DIR = "/home/oliver/code/Multicollis-maximalis/scratch/cld823_comp_susie_panel/data/mage"
 VCFS = {"chr21": os.path.join(DATA_DIR, "chr21.phased.vcf.gz"),
@@ -339,19 +340,11 @@ def sample_rates(ds, res, loci, cols, how):
 
 
 def clump(loci, d=CLUMP_D):
-    """Greedy LD-echo clumping of hits already sorted by decreasing score: a hit is an echo
-    if every one of its sites (in locus order) is within d loci of the corresponding site
-    of an earlier index hit; otherwise it becomes a new index hit. Returns (n_index,
-    n_echo, index_positions)."""
-    loci = np.asarray(loci, dtype=np.int64)
-    idx = []
-    for i in range(loci.shape[0]):
-        if idx:
-            D = np.abs(loci[idx] - loci[i]).max(axis=1)
-            if (D <= d).any():
-                continue
-        idx.append(i)
-    return len(idx), int(loci.shape[0] - len(idx)), idx
+    """Greedy LD-echo clumping (hgsse.hits.clump) of hits already sorted by decreasing score:
+    a hit is an echo if every one of its sites is within d loci of the corresponding site of
+    a stronger index hit. Returns (n_index, n_echo, index_positions)."""
+    c = hgsse_clump(np.asarray(loci, dtype=np.int64), d)
+    return c.n_index, c.n_echo, c.index_positions.tolist()
 
 
 def hit_counts(res, top_k):

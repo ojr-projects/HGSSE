@@ -12,7 +12,9 @@ no sampling and no heuristic pruning that could change the result. It runs on CP
 HGSSE is a core module: a Python package with a C++/CUDA engine, meant to sit underneath
 downstream bioinformatics tools. It reads a numeric or character matrix and returns hits as
 NumPy arrays, Arrow tables or Parquet files. It does not read VCF or FASTA, and it does not
-clump hits into loci or interpret them biologically.
+interpret hits biologically. It groups LD echoes of a hit by locus distance
+(`Hits.clump`) and has sample hygiene helpers (`hgsse.samples`: duplicates, relatedness,
+identity clusters, alignment cleaning).
 
 - Statistics and their limits: [docs/STATISTICS.md](docs/STATISTICS.md)
 - API reference: [docs/API.md](docs/API.md)
@@ -281,8 +283,12 @@ HGSSE is version 0.1.0. The engine, calibration, tuner and export are complete a
 - **Sparse tables.** χ²₁ p-values are anti-conservative at high k with modest M (7.1 %
   rejections at nominal 5 % for k = 4, M = 500). Use the exact p-value or the local null.
 - **LD echoes.** Tuples that share most sites with a true hit and swap one for an LD
-  neighbour also score highly. Clumping hits into loci is left to downstream tools.
-- **Samples are assumed independent.** There is no correction for relatedness or phylogeny.
+  neighbour also score highly. `hits.clump(distance)` marks them (greedy, by locus index
+  distance); mapping index hits to genes or loci is left to downstream tools.
+- **Samples are assumed independent.** The engine has no kinship or phylogenetic
+  correction. Collapse duplicates, keep one sample per related group, and use identity
+  clusters as a filter or as strata for alignments (`hgsse.samples`; see
+  [STATISTICS.md](docs/STATISTICS.md#related-samples-and-phylogeny)).
 - **Not implemented:** lossless multi-allelic (4^k cell) tables; float pre-screening for
   `coinfo` on the GPU; VCF/FASTA readers.
 - The GPU needs the whole bit matrix in device memory, with L and M below 2³⁰.

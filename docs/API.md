@@ -13,7 +13,8 @@ hgsse.__version__
 ```
 
 Submodules: `hgsse.dataset`, `hgsse.topology`, `hgsse.scan`, `hgsse.scan_cuda`,
-`hgsse.hits`, `hgsse.calibrate`, `hgsse.tuner`, `hgsse.synth` and `hgsse.reference` (a slow
+`hgsse.hits`, `hgsse.strata`, `hgsse.samples`, `hgsse.calibrate`, `hgsse.tuner`, `hgsse.synth`
+and `hgsse.reference` (a slow
 pure-NumPy oracle used by the tests). `import hgsse` never requires the compiled extension.
 Functions that need it raise `ImportError` with build instructions.
 
@@ -312,6 +313,33 @@ attributes (`hits.g2`) and items (`hits["g2"]`). `hits.column_names` lists them 
 `hits.twins(ds, n_twins=8, **kw)` is the same as `ScanResult.twins`, with `blocks` taken
 from the topology in `meta`.
 
+### Clumping LD echoes (`Hits.clump`, `hgsse.hits.clump`)
+
+`hits.clump(distance, mask=None) -> Clumps` groups echoes of stronger hits. Hits are visited
+greedily by (score desc, rank asc), the scan's own order. A hit is an **echo** when each of
+its k sites is within `distance` **loci** of the corresponding site (same position in the
+sorted tuple) of a stronger **index** hit, and it joins the strongest such index hit's
+clump; otherwise it starts a new clump. Echoes never extend a clump (no chaining). The
+distance is in loci (`hits.loci`), not columns, so all channels of a one-hot locus are 0
+apart, and multi-block tuples are compared site by site. `mask` (bool, one per hit)
+restricts clumping to a subset, such as the Bonferroni hits. Added columns (exported to
+Arrow / Parquet):
+
+| column | shape | meaning |
+|---|---|---|
+| `clump_index` | (n,) bool | the hit is an index hit |
+| `clump_id` | (n,) int64 | clump number, 0.. by index-hit strength (−1 outside `mask`) |
+| `clump_index_row`, `clump_index_rank` | (n,) int64 | row in this table and candidate rank of the hit's index hit (−1 outside `mask`) |
+| `clump_size` | (n,) int64 | hits in the hit's clump (0 outside `mask`) |
+
+`meta["clump"]` holds `distance`, `n_index`, `n_echo`, `max_clump_size` and the rule.
+`hgsse.hits.clump(loci, distance, *, score=None, rank=None) -> Clumps` does the same on plain
+arrays (`loci` (n, k); without `score` the input order is the strength order). `Clumps` has
+`is_index`, `index_of` (position of the index hit), `clump_id`, `clump_size`, `distance`,
+`n_index`, `n_echo`, `index_positions` and `summary()`. Clumping is by index distance
+only: it does not look at LD, so choose `distance` from the LD decay of the data (the
+validation scripts use 5 loci within LD windows and 100 loci for tails).
+
 `hgsse.hits.annotate(res, ds=None, *, exact=True, local_null=None, permutation_null=None,
 gc_clamp=True, n_threads=None, scan_args=None, bits=None, strata_tables=False)` annotates a
 raw result. Without `ds`, pass `bits=`; the dataset-dependent columns are then omitted.
@@ -347,6 +375,49 @@ stratum a contiguous word-aligned range of every column, padding bits zero). Pro
 stratified statistics; `describe()` the metadata. `permute_within(codes, rng)` is the
 within-stratum permutation used by `null="block_permute"` with strata. The definitions are
 in `hgsse.reference.g2_stratified` and docs/STATISTICS.md.
+
+---
+
+## Sample hygiene (`hgsse.samples`)
+
+Python helpers for the sample side, outside the engine; NumPy only, deterministic (seeded
+where random). No sample weights: the engine counts samples. `seq` is any input
+`Dataset.from_numpy` accepts (integer / character matrix, list of equal-length strings);
+outputs that return rows return them in the same form. Missing symbols: negative integer
+codes, NaN, or for characters `missing=` (default `"-."`; pass `"-.X"` for protein,
+`"-.N"` for DNA).
+
+| function | returns |
+|---|---|
+| `collapse_duplicates(seq)` | `Duplicates`: `unique` rows (first-occurrence order), `counts`, `index` (row → unique row), `first`; unpacks as `unique, counts, index`; `summary()` |
+| `identity_clusters(seq, threshold, *, ignore_missing=True, missing=None, assign="best", block=1024)` | `IdentityClusters`: `labels` (M,), `representatives`, `sizes`, `identity` (to the representative), `n_clusters`, `keep_mask()`, `strata(min_size, small)`, `summary()` |
+| `pairwise_identity(a, b=None, *, ignore_missing=True, missing=None)` | dense identity matrix (moderate sizes) |
+| `relatedness(seq, *, low=0.30, high=0.70, ibs_markers=None, group=None, expected_freq=0.5, max_pairs=5e7, n_pairs=200000, seed=0)` | `Relatedness`: IBS mean / SD / quantiles, `n_pairs_low` / `n_pairs_high` (and the counts a normal fit to the bulk predicts), allele-frequency SD vs binomial, optional `groups`; `to_dict()` |
+| `one_per_group(groups, *, seed=0, method="random")` | sorted indices, one sample per group |
+| `strata_from_groups(groups, *, min_size=20, small="merge")` | `GroupStrata`: `labels` for `strata=`, `keep`, sizes, counts of small groups, `warnings`; `small` = `"merge"` (one remainder stratum, label −1), `"drop"` or `"keep"` |
+| `compare_groups(inferred, truth)` | pair precision / recall, adjusted Rand, exact and pure group fractions |
+| `clean_alignment(seq, *, max_col_gap=0.1, max_row_gap=0.1, min_cols=None, missing=None)` | `CleanAlignment`: kept `rows`, `cols`, the cleaned `matrix`, `col_gap_threshold`, `report` |
+
+- **Identity** = identical observed symbols / positions observed in both (default), or /
+  L with `ignore_missing=False` (missing never matches, not even missing). Clustering is
+  greedy in input order: a sample joins the most identical (`assign="best"`, ties to the
+  earliest) or the first (`"first"`) representative with identity ≥ `threshold`, else it
+  becomes a representative. The representatives are exactly the classic greedy redundancy
+  filter. Blocked one-hot matrix products: M = 19,917 × L = 337 protein takes 3–7 s.
+- **Relatedness** IBS uses all pairs when M(M−1)/2 ≤ `max_pairs` (exact; required for
+  `group`), else `n_pairs` random pairs. `group="low"|"high"|"both"` links pairs below
+  `low` / above `high` and returns connected components. The frequency check compares the
+  SD of allele frequencies across markers with `sqrt(p(1−p)/M)` at `expected_freq` (for
+  crosses; pass None for natural populations).
+- **clean_alignment** drops columns with gap fraction > `max_col_gap` (a float, or a ladder
+  of increasing thresholds: the first that keeps ≥ `min_cols` columns, else the last), then
+  rows with gap fraction > `max_row_gap` over the kept columns.
+
+Which tool for which problem (docs/STATISTICS.md, "Related samples and phylogeny"):
+duplicates → `collapse_duplicates`; relatedness (siblings, families) → `one_per_group`, not
+strata; redundancy and clades in alignments → `identity_clusters` as a filter
+(`representatives`) or as strata (`strata_from_groups(clusters.labels)`); gappy alignments
+→ `clean_alignment`.
 
 ---
 
