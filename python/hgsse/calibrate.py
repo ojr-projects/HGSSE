@@ -775,10 +775,13 @@ _DEFAULT_WIDEN = ((2.0, 1.0), (2.0, 2.0), (4.0, 4.0))          # widen=True (opt
 # resort, for short sequences where the shift range is capped at L - 1 (HIVdb-like windows).
 _AUTO_WIDEN = ((2.0, 1.0), (4.0, 1.0), (8.0, 1.0), (16.0, 1.0))
 _AUTO_WIDEN_K3 = _AUTO_WIDEN + ((16.0, 2.0), (16.0, 4.0))
-# widen="auto" at k = 2 (M7.6c): shift range only, applied only to targets on short
-# sequences (the widest range reaches both sequence ends); long-sequence k = 2 targets are
-# never widened, as before.
-_AUTO_WIDEN_K2 = ((2.0, 1.0), (4.0, 1.0))
+# widen="auto" at k = 2 (M7.6c): applied only to targets on short sequences; long-sequence
+# k = 2 targets are never widened, as before. The shift-only levels apply to short-sequence
+# targets whose unwidened range does not reach both ends; M7.6d (owner decision §20.3): the
+# two tolerance levels follow as a last resort for every short-sequence target (as at
+# k = 3; with half the columns invalid the shift range alone caps k = 2 at 2.4-6.1 twins of 8).
+_AUTO_WIDEN_K2_SHIFT = ((2.0, 1.0), (4.0, 1.0))
+_AUTO_WIDEN_K2 = _AUTO_WIDEN_K2_SHIFT + ((16.0, 2.0), (16.0, 4.0))
 # M7.6c: "short sequence" for a target = both sequence ends within this many default shift
 # radii (max_shift before widening); long sequences never take the eligible-count fallback.
 _SHORT_SEQ_FACTOR = 4
@@ -1841,8 +1844,13 @@ def twin_background(ds, targets, n_twins: int = 8, *, metric: str = "g2", blocks
     widen : ``"auto"`` (default: at k >= 4 the shift-only levels
         ``((2, 1), (4, 1), (8, 1), (16, 1))``; at k = 3 the same followed by ``(16, 2)``,
         ``(16, 4)`` as a last resort for short sequences, where the shift range is capped at
-        ``L - 1``; at k = 2 ``((2, 1), (4, 1))``, shift range only and only for targets on a
-        short sequence, ``params["widen_scope"] = "short_sequence"``), None / False (none),
+        ``L - 1``; at k = 2 ``((2, 1), (4, 1), (16, 2), (16, 4))`` and only for targets on a
+        short sequence, ``params["widen_scope"] = "short_sequence"``: the shift-only levels
+        for targets whose unwidened range does not reach both ends, then the two tolerance
+        levels as a last resort for every short-sequence target (M7.6d; long-sequence k = 2
+        targets are never widened). ``params["widen_tol_available"]``,
+        ``params["widen_tol_scope"]`` and ``params["n_widen_tol"]`` (targets whose kept draw
+        came from a tolerance level) record the tolerance tail), None / False (none),
         True
         (``((2, 1), (2, 2), (4, 4))``) or a sequence of ``(shift_factor, tol_factor)``
         levels. Targets with fewer than ``n_twins`` twins are redrawn at the next level
@@ -2018,13 +2026,18 @@ def twin_background(ds, targets, n_twins: int = 8, *, metric: str = "g2", blocks
     need_geo = 2 * n_twins
     # M7.6c: a target is on a short sequence when both sequence ends lie within
     # _SHORT_SEQ_FACTOR default shift radii (mx0). Only there does the min_shift fallback
-    # follow the eligible shifts, and only there does k = 2 "auto" widen (shift range only).
+    # follow the eligible shifts, and only there does k = 2 "auto" widen.
     reach = (np.maximum(loci.min(axis=1), L - 1 - loci.max(axis=1)) if n
              else np.zeros(0, np.int64))
     short_seq = reach <= _SHORT_SEQ_FACTOR * mx0
-    widen_gate = None
+    # k = 2 "auto": per-level gates. Shift-only levels: short-sequence targets whose unwidened
+    # range does not reach both ends (a wider range adds nothing otherwise); tolerance levels
+    # (M7.6d): every short-sequence target. Long sequences: never widened.
+    widen_gates = None
     if widen_short_only and n:
-        widen_gate = short_seq & (mx0 < reach)
+        shift_gate = short_seq & (mx0 < reach)
+        widen_gates = [None] + [short_seq if ft > 1.0 else shift_gate
+                                for _, ft in levels[1:]]
     ld_units = ld_table = None
     if ld_match is not None and n:
         ld_units, ld_table = _ld_units(ds, loci, ch, units_, ld_match)
@@ -2038,14 +2051,15 @@ def twin_background(ds, targets, n_twins: int = 8, *, metric: str = "g2", blocks
     ms_used = np.zeros(n, dtype=np.int64)
     ms_level = np.full(n, -1, dtype=np.int8)
     mx_used = mx0.copy()
-    todo = np.arange(n)
+    pending = np.arange(n)
     for lvl, (fs, ft) in enumerate(levels):
-        if todo.size == 0:
+        if pending.size == 0:
             break
-        if lvl > 0 and widen_gate is not None:     # k = 2 "auto": short sequences only
-            todo = todo[widen_gate[todo]]
+        todo = pending
+        if lvl > 0 and widen_gates is not None:     # k = 2 "auto": short sequences only
+            todo = pending[widen_gates[lvl][pending]]
             if todo.size == 0:
-                break
+                continue
         mx_l = np.minimum(np.maximum(1, np.round(mx0[todo] * fs)), Lcap).astype(np.int64)
         matcher = _maf_matcher(maf_match, float(maf_tol) * ft)
         ld_l = None
@@ -2090,7 +2104,7 @@ def twin_background(ds, targets, n_twins: int = 8, *, metric: str = "g2", blocks
         ms_used[upd] = np.min(np.stack(msu), axis=0)[better]
         ms_level[upd] = lev[better]
         mx_used[upd] = mx_l[better]
-        todo = todo[n_found[todo] < n_twins]
+        pending = pending[n_found[pending] < n_twins]
     short = n_found < n_twins
     if n and float(np.median(n_elig)) < need_geo:
         warnings.warn(
@@ -2166,6 +2180,13 @@ def twin_background(ds, targets, n_twins: int = 8, *, metric: str = "g2", blocks
                   exclude_unidentifiable=bool(exclude_unidentifiable), prefer=prefer,
                   widen=[list(x) for x in levels[1:]],
                   widen_scope="short_sequence" if widen_short_only else "all",
+                  # M7.6d: whether a level relaxes the MAF tolerance, where, and for how many
+                  # targets the kept draw came from such a level
+                  widen_tol_available=bool(any(ft > 1.0 for _, ft in levels[1:])),
+                  widen_tol_scope=("short_sequence" if widen_short_only else "all")
+                  if any(ft > 1.0 for _, ft in levels[1:]) else "none",
+                  n_widen_tol=int((np.array([ft for _, ft in levels])[wl.astype(np.int64)]
+                                   > 1.0).sum()),
                   widen_requested=(widen_req if isinstance(widen_req, str) or widen_req is None
                                    else bool(widen_req) if isinstance(widen_req, bool)
                                    else "levels"),

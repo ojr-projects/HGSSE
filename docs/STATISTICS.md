@@ -312,11 +312,14 @@ follows:
   triggers the fallback). Synthetic gate (L = 100–300, half the columns invalid at random
   or in runs, random pre-specified pairs and triples, 200 null sets per design): k = 3
   finds 4.6–7.5 of 8 twins (38–92 % of targets with ≥ 6), the same as the hand-set
-  `min_shift=1, max_shift=L, exclude_targets=False, widen=True`; k = 2 finds 2.4–6.1
-  (6–67 % with ≥ 6), the most any setting finds without relaxing the MAF tolerance
-  (hand-set with `widen=True`: 7.4–8.0); z_rank mean within ±0.13 and 5 % rejection
-  1.5–7.5 % in all 24 designs (two LD levels; one design at 1.5 %, just under the
-  binomial band, i.e. conservative), although most twins overlap their target's span.
+  `min_shift=1, max_shift=L, exclude_targets=False, widen=True`; k = 2 found 2.4–6.1
+  (6–67 % with ≥ 6) with the shift range alone, the most any setting finds without
+  relaxing the MAF tolerance (hand-set with `widen=True`: 7.4–8.0); z_rank mean within
+  ±0.13 and 5 % rejection 1.5–7.5 % in all 24 designs (two LD levels; one design at 1.5 %,
+  just under the binomial band, i.e. conservative), although most twins overlap their
+  target's span. Since M7.6d the k = 2 default adds the tolerance tail on short sequences
+  (below): 7.5–8.0 of 8 twins (91–99 % with ≥ 6), z_rank mean −0.12 to +0.09 and 5 %
+  rejection 3.0–7.5 % in the same 12 k = 2 designs (200 null sets each).
 - **Frequency-matched.** Each twin column's MAF is within `maf_tol` of the corresponding
   target column's (absolute, relative, or the same MAF bin). The channel is preserved, and
   invalid columns are never used.
@@ -338,9 +341,16 @@ flagged as `shortfall`. With `widen=` the shift range (and, if asked, the MAF to
 widened step by step for those targets, and the level used is recorded as `widen_level`.
 The default `"auto"` widens only the **shift range** at k ≥ 4 (levels ×2, ×4, ×8, ×16 of
 `max_shift`, capped at L − 1), at k = 3 the same followed by two tolerance levels (×2, ×4)
-as a last resort for short sequences, and at k = 2 the shift range only (×2, ×4), and
-only for targets on a short sequence (both ends within 4 × `max_shift`; M7.6c: longer
-k = 2 sequences are never widened, as before). `widen=True` keeps the M7.6b
+as a last resort for short sequences, and at k = 2 only for targets on a short sequence
+(both ends within 4 × `max_shift`; longer k = 2 sequences are never widened, as before):
+the shift range (×2, ×4; M7.6c) for targets whose range does not yet reach both ends, then
+the two tolerance levels (×2, ×4 of `maf_tol`, shift range ×16; M7.6d) as a last resort for
+every short-sequence target. With half the columns invalid, the shift range alone leaves
+k = 2 targets on L = 100–300 with 2.4–6.1 of 8 twins; the tolerance tail brings this to
+7.5–8.0 and stays calibrated (above), and at k = 2 the sparse-table argument against
+relaxing the tolerance (below) applies least. `params["n_widen_tol"]` counts the targets
+whose twins came from a tolerance level (`widen_tol_available`, `widen_tol_scope` say
+whether and where the tail applies). `widen=True` keeps the M7.6b
 levels `(2, 1), (2, 2), (4, 4)`. **Why the tolerance is not relaxed at k ≥ 4** (M7.10,
 `validation/repro/repro_twins_k4_widen.py`): the targets that are short of twins are the
 sparse ones (rare sites, whose 2^4 tables are mostly unidentifiable). Relaxing their

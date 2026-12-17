@@ -137,11 +137,14 @@ def test_widen_default_depends_on_k(ld_ds):
     T3 = _random_targets(rng, 50, 3900, 60, 3, step=13)
     t2 = twin_background(ld_ds, T2, units="loci", **QUIET)
     t3 = twin_background(ld_ds, T3, units="loci", **QUIET)
-    # M7.6c: at k = 2 "auto" widens the shift range only, and only on short sequences
+    # M7.6c: at k = 2 "auto" widens only on short sequences: the shift range first, then
+    # (M7.6d) two tolerance levels as a last resort
     assert t2.params["widen"] == [list(x) for x in _AUTO_WIDEN_K2]
     assert t2.params["widen_requested"] == "auto" and t2.params["widen_scope"] == "short_sequence"
     assert t3.params["widen_scope"] == "all"
-    assert all(b == 1.0 for _, b in _AUTO_WIDEN_K2)
+    assert [b for _, b in _AUTO_WIDEN_K2] == [1.0, 1.0, 2.0, 4.0]
+    assert t2.params["widen_tol_available"] and t2.params["widen_tol_scope"] == "short_sequence"
+    assert t2.params["n_widen_tol"] == 0
     assert np.all(t2.widen_level == 0)                  # L = 4000: never widened at k = 2
     # M7.10: "auto" widens the shift range first (tol factor 1; at k >= 4 only that), with
     # two tolerance levels last at k = 3; True keeps the old levels
@@ -433,8 +436,10 @@ def test_k2_shift_only_widening_on_short_sequences():
     none = twin_background(ds, T, units="loci", seed=0, widen=None, **QUIET)
     assert tr.n_found.mean() > none.n_found.mean()
     np.testing.assert_array_equal(tr.twin_columns[~w], none.twin_columns[~w])
-    # the MAF tolerance is never relaxed at k = 2
-    assert all(b == 1.0 for _, b in tr.params["widen"])
+    # the shift-only levels come first; the tolerance tail (M7.6d) only after them
+    assert [b for _, b in tr.params["widen"][:2]] == [1.0, 1.0]
+    assert np.any((tr.widen_level == 1) | (tr.widen_level == 2))
+    assert tr.params["n_widen_tol"] == int((tr.widen_level >= 3).sum())
 
 
 @pytest.mark.parametrize("k", [2, 3])
@@ -456,3 +461,58 @@ def test_short_sequence_null_calibrated(k):
     assert abs(z.mean()) < 0.25 and 0.75 < z.std(ddof=1) < 1.25
     assert stats.binom.cdf((p < 0.05).sum(), R, 0.05) > 0.001
     assert stats.binom.sf((p < 0.05).sum() - 1, R, 0.05) > 0.001
+
+
+# ---------------------------------------------------------------------------
+# M7.6d: k = 2 tolerance tail on short sequences (owner decision, plan §20.3)
+# ---------------------------------------------------------------------------
+@pytest.mark.filterwarnings("ignore::UserWarning")
+def test_k2_short_sequence_tolerance_tail(ld_ds):
+    """Defaults at k = 2 on short sequences with half the columns invalid find >= 7 of 8
+    twins on average (the shift range alone found 2.4-6.1, M7.6c log); long-sequence k = 2
+    targets are never widened, even when many are short of twins."""
+    found = []
+    for L in (100, 200, 300):
+        for pattern in ("random", "runs"):
+            ds = _short_invalid(L, pattern, seed=11 + L)
+            T = _valid_targets(ds, 2, 40, seed=L)
+            tr = twin_background(ds, T, units="loci", seed=2, **QUIET)
+            assert tr.params["widen_tol_scope"] == "short_sequence"
+            assert tr.params["n_widen_tol"] == int((tr.widen_level >= 3).sum())
+            assert tr.params["n_widen_tol"] > 0
+            found.append(tr.n_found.mean())
+    print("\nk=2 short-sequence twins / 8:", np.round(found, 2).tolist())
+    assert np.mean(found) >= 7
+    # long sequence, tight tolerance (many targets short of twins): never widened
+    T = _random_targets(np.random.default_rng(12), 5, 3990, 150, 2, step=7)
+    tr = twin_background(ld_ds, T, units="loci", seed=2, maf_tol=0.02, **QUIET)
+    assert tr.shortfall.any()
+    assert np.all(tr.widen_level == 0) and tr.params["n_widen_tol"] == 0
+
+
+@pytest.mark.filterwarnings("ignore::UserWarning")
+def test_k2_short_sequence_tolerance_tail_null_calibrated():
+    """Null calibration of the k = 2 defaults with the tolerance tail: random pre-specified
+    targets on null short sequences (L = 100, 200, 300; half the columns invalid at random
+    or in runs), 240 sets across the designs."""
+    z, p, wtol = [], [], []
+    designs = [(L, pat) for L in (100, 200, 300) for pat in ("random", "runs")]
+    R = 40
+    for d, (L, pat) in enumerate(designs):
+        for r in range(R):
+            ds = _short_invalid(L, pat, seed=90000 + 1000 * d + r)
+            T = _valid_targets(ds, 2, 40, seed=r)
+            tr = twin_background(ds, T, units="loci", seed=r, **QUIET)
+            z.append(tr.aggregate["z_rank"])
+            p.append(tr.aggregate["p"])
+            wtol.append(tr.params["n_widen_tol"] / len(T))
+    z, p = np.array(z), np.array(p)
+    n = z.size
+    rej = int((p < 0.05).sum())
+    print(f"\nk=2 tolerance tail null: {n} sets, z_rank mean {z.mean():+.3f} sd "
+          f"{z.std(ddof=1):.2f}, 5 % rejections {rej / n:.3f}, targets at a tolerance level "
+          f"{np.mean(wtol):.2f}")
+    assert n >= 200
+    assert abs(z.mean()) < 0.15 and 0.75 < z.std(ddof=1) < 1.25
+    lo, hi = stats.binom.ppf(0.001, n, 0.05), stats.binom.isf(0.001, n, 0.05)
+    assert lo <= rej <= hi

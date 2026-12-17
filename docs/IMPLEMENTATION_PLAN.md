@@ -1703,3 +1703,64 @@ Tests: `scripts/test.sh` 1246 passed, 1 skipped (was 1227; +19 new).
   does not stabilise borderline hits at k ≥ 3.
 - **CPU `g2` solver tolerance for extreme tables:** left unchanged; the behaviour stays
   documented as a known limit.
+
+
+### M7.6d progress log
+
+**k = 2 tolerance tail on short sequences (owner decision §20.3; `calibrate.py`).**
+
+- `widen="auto"` at k = 2 is now `((2, 1), (4, 1), (16, 2), (16, 4))`: the M7.6c
+  shift-only levels followed by the two tolerance levels measured in the M7.6c log (the same
+  tail as k = 3, which reaches ×16 on the shift range before its tolerance levels; at
+  k = 2 the ×16 is moot on short sequences, where a short-sequence target's range at ×16
+  always reaches both ends, `reach ≤ 4 × mx0`).
+- Per-level gates (k = 2 `"auto"` only): shift-only levels for short-sequence targets whose
+  unwidened range does not reach both ends (unchanged, M7.6c); tolerance levels for every
+  short-sequence target (on L = 100, 200 with `max_shift` capped at L − 1 no target passes the
+  shift gate, so the tail is the only widening there). Long-sequence targets never enter a
+  widening level: the `_LONG_DIGESTS` test passes unchanged at k = 2, 3, 4. Loop change: the
+  pending set (targets still short) is kept separately from the per-level draw set, so a
+  target skipped by a shift-only level still reaches the tolerance levels; for every other
+  `widen` setting the two sets coincide (no behaviour change).
+- Params: `widen_tol_available` (bool), `widen_tol_scope` (`"short_sequence"` for k = 2
+  `"auto"`, `"all"` when user / k = 3 levels relax the tolerance, `"none"`), `n_widen_tol`
+  (targets whose kept draw came from a tolerance level). `widen_level` per target as before
+  (3 or 4 = tolerance tail at k = 2).
+
+Gate (synthetic, as the M7.6c log: `binary_ld` M = 800, MAF 0.05–0.5, half the columns
+constant at random or in runs, 40 random pre-specified pairs of valid columns per set, 200
+null sets per design; "shift-only" = the M7.6c levels, first 20 sets):
+
+| design (k = 2) | twins / 8 (≥ 6 twins) | shift-only | targets at a tol level | z_rank mean, sd | 5 % rejection |
+|---|---|---|---|---|---|
+| ρ 0.2, L 100 random / runs | 7.59 (93 %) / 7.48 (91 %) | 2.26 / 2.64 | 99 % / 96 % | +0.08, 0.98 / −0.03, 0.97 | 6.0 / 4.5 % |
+| ρ 0.2, L 200 random / runs | 7.90 (98 %) / 7.89 (98 %) | 4.64 / 4.85 | 79 % / 79 % | −0.01, 0.96 / −0.12, 1.00 | 6.0 / 3.5 % |
+| ρ 0.2, L 300 random / runs | 7.95 (99 %) / 7.95 (99 %) | 6.04 / 6.01 | 51 % / 54 % | +0.01, 0.89 / +0.04, 0.98 | 4.0 / 7.5 % |
+| ρ 0.6, L 100 random / runs | 7.59 (93 %) / 7.47 (91 %) | 2.29 / 2.67 | 98 % / 96 % | +0.09, 1.01 / −0.03, 0.99 | 6.0 / 4.5 % |
+| ρ 0.6, L 200 random / runs | 7.90 (98 %) / 7.90 (98 %) | 4.68 / 4.59 | 80 % / 80 % | +0.06, 0.98 / +0.05, 1.01 | 3.0 / 6.0 % |
+| ρ 0.6, L 300 random / runs | 7.96 (99 %) / 7.96 (99 %) | 6.08 / 5.85 | 52 % / 54 % | +0.04, 0.96 / −0.08, 0.94 | 5.0 / 3.0 % |
+
+z_rank mean −0.12 to +0.09, 5 % rejection 3.0–7.5 % (binomial band 2.0–8.0 %) in all 12
+designs; twins 7.5–8.0 of 8 (hand-set `widen=True` reached 7.4–8.0 in M7.6c). Most
+short-sequence k = 2 targets (51–99 %) now take their twins from a tolerance level, i.e.
+twins whose MAF differs from the target's by up to 2–4 × `maf_tol`; no bias was visible on
+these LD chains. Real LD and real MAF spectra may differ: the `validation/hivdb_twins.py`
+gate 3 re-run (not run here, as instructed) decides it.
+
+Note: the `TwinShortfallWarning` (median `n_eligible` < 2 × `n_twins`) still fires on many
+of these designs although nearly every target has 8 twins: `n_eligible` is the eligible
+count of the kept draw, 11–14 at the tolerance levels. Not changed (existing behaviour;
+the warning text says the twins are few *or close to their targets*, which holds).
+
+Tests: `tests/test_twins_defaults.py` +2: `test_k2_short_sequence_tolerance_tail` (L = 100,
+200, 300 × random / runs, 40 pairs each: mean 7.12–7.90 twins, ≥ 7 on average; params;
+L = 4,000 k = 2 with `maf_tol=0.02` and targets short of twins: never widened,
+`n_widen_tol` 0) and `test_k2_short_sequence_tolerance_tail_null_calibrated` (240 sets over
+the six ρ 0.2 designs: z_rank mean +0.05, sd 1.00, 5 % rejection 5.0 %; ~2 s, not marked
+slow). Changed pre-existing tests: `test_widen_default_depends_on_k` (asserted all k = 2
+tol factors are 1; now asserts the tail and the params) and
+`test_k2_shift_only_widening_on_short_sequences` (asserted no tolerance level in
+`params["widen"]`; now asserts the shift-only levels come first and `n_widen_tol`). Docs:
+`twin_background` docstring, STATISTICS.md (twins: short sequences, widening), API.md.
+
+Tests: `scripts/test.sh` 1248 passed, 1 skipped (was 1246; +2 new).
