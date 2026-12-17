@@ -4,3 +4,11 @@
 *.ptx
 *.cubin
 *.fatbin
+
+# HGSSE dev
+.venv/
+build*/
+__pycache__/
+*.so
+*.egg-info/
+.pytest_cache/

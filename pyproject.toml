@@ -1,0 +1,33 @@
+[build-system]
+requires = ["scikit-build-core>=0.10", "nanobind>=2.0"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "hgsse"
+version = "0.1.0"
+description = "Hard-Gap Sparse Substring Engine: exhaustive k-way interaction scans over bit-packed sequence data"
+requires-python = ">=3.10"
+license = { file = "LICENSE" }
+dependencies = ["numpy>=1.24", "scipy>=1.10"]
+
+[project.optional-dependencies]
+parquet = ["pyarrow"]
+test = ["pytest>=7"]
+
+[tool.scikit-build]
+minimum-version = "0.10"
+build-dir = "build-wheel/{wheel_tag}"
+wheel.packages = ["python/hgsse"]
+cmake.build-type = "Release"
+
+[tool.scikit-build.cmake.define]
+HGSSE_CUDA = "AUTO"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["python"]
+addopts = "-ra"
+markers = [
+    "slow: long-running test, excluded with -m 'not slow'",
+    "gpu: needs the CUDA backend; auto-skipped when hgsse._core.has_cuda() is false",
+]

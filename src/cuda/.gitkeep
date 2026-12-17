@@ -1,0 +1,1 @@
+# Placeholder for the CUDA scan backend (M2). Wire .cu files into the hgsse_cuda stub in CMakeLists.txt.
