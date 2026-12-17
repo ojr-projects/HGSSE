@@ -318,44 +318,67 @@ docstrings are authoritative where this section is terse.
 - **`reduction="auto"`:** strictly biallelic data always gets `major_minor` (lossless there).
 - **Tuner** takes the Pareto front within each topology family.
 
-## 14. Status (end of M5)
+## 14. Status (end of M7; rewritten at M7.7, 2026-12-17)
 
 **Done.**
-- M0–M1: scaffold, ingestion (all reductions and missing policies), pure-Python oracle,
-  synthetic generators, topology, counting, statistics, OpenMP CPU scan; all gates met.
-- M2–M3: CUDA scan for k = 2..6, every metric, single- and multi-block topologies, with
-  the CPU-identity gate; 2+2 recovery gate at L = 10 000 in ~3 s (bench/RESULTS.md).
-- M4: calibration (asymptotic / exact p, Bonferroni, BH on the retained tail, lambda_gc,
-  stratified local null, block-permutation null), tuner, annotated hits, Parquet; findings in §13.
-- M5: README.md, docs/STATISTICS.md, docs/API.md, examples/ (quickstart, split_long_range),
-  tests/test_examples.py. Loose ends closed:
-  - The GPU reports `n_unidentifiable` exactly (equal to the CPU's, overflowed launches
-    excluded), so `lambda_gc` from a GPU g2 histogram excludes unidentifiable tables as on the CPU.
-  - The tuner's GPU throughput calibration warms up the device and times a ~0.5 s scan;
-    estimates are within 0.8–1.1x of 2–24 s scans for k = 3, 4, 5 at M = 1024 and 2000
-    (the old one gave 5.8e8 at k = 4, M = 2000 with histogram where 9.9e8 is real).
-  - `local_null=True` works on `device="cuda"`: the stratified histogram is computed in
-    separate kernel instantiations (stratum indices exact, bins approximate like the global
-    g2 histogram). Kernels without it are instruction-identical to before (SASS compared);
-    k = 4, M = 1024 g2 top-K 3.7e9 evals/s before and after; with the stratified histogram
-    9.6e8 vs 1.04e9 for the plain histogram.
-  - `auto_tune(..., split_shapes=...)`: the per-family Pareto front is shape-blind, so 2+2
-    profiles are always dominated by 1+3 / 3+1 of equal reach; this option restricts shapes.
+- M0–M5: scaffold, ingestion, pure-Python oracle, synthetic generators, topology, counting,
+  statistics, OpenMP CPU scan, CUDA scan for k = 2..6 with the CPU-identity gate, calibration
+  (asymptotic / exact p, Bonferroni, BH on the retained tail, λ_gc, stratified local null,
+  block-permutation null), tuner, annotated hits, Parquet, README / STATISTICS / API docs.
+- M6 (§15): sample strata (`strata=`, `g2_common` / `g2_sum`) on CPU and CUDA with identical
+  hits; strata helpers (labels, groups, PCs, clades), `structure_report`, twins with strata,
+  two-stage rescoring hook.
+- M7.1 measurement fixes (582-bin histogram, censoring flags, GPU histogram and throughput
+  defects); M7.2 / M7.2b sample hygiene helpers, `hits.clump`, remainder warnings; M7.3
+  complete-case counting (oracle + CPU); M7.4 / M7.4b alphabet and duplicate-row pre-flight
+  reports, `hits.verify`, complement de-duplication; M7.6 / M7.6b k-twins on real data and the
+  new twins defaults (`z_rank` primary, pool in rounds, `widen` / `exclude_targets` auto,
+  `max_shift` default, short-sequence `min_shift` fallback); M7.8 the six new-regime scripts;
+  M7.9 `device="auto"` (default of `scan` and `auto_tune`).
+- M7.7: `validation/run_all.py` runs every validation script (quick or full, device passed
+  where accepted, run log with exit code / wall time / result files, optional diff against
+  the committed JSON) and generates `validation/results/SUMMARY.md` from the JSON files
+  (`--summary-only`). Fourteen regimes are summarised there with the recommended treatment
+  per regime and what the engine can and cannot claim.
+- M7.5 (this pass): README and STATISTICS point to SUMMARY.md; STATISTICS has a "Scope: what
+  belongs at the endpoint" section (§19.1); VALIDATION_DATA statuses are current.
+
+**What the validation established** (numbers in `validation/results/SUMMARY.md`): g2 is
+calibrated in the tail on exact real nulls at k = 2–4 (k = 5 and sparse tables need the exact
+p); strata fix ancestry at every order; complete-case fixes gap artefacts; de-duplication is
+the only fix for relatedness and PCR duplicates; within-LD window terms and alignment
+phylogeny have no adequate null in the engine; on selected libraries g2 measures the
+selection.
 
 **Open.**
-- coinfo on the GPU is FP64-bound (~1e9 evals/s at k = 4); a float pre-screen with a
-  proven error bound was not implemented.
-- k >= 5 kernels are limited by register pressure; k = 6 spills.
-- g2 with histogram (needed for lambda_gc and the local null) is 3.6x / 5.3x slower than
-  g2 top-K at k = 4 / 5 on the GPU (full float solve per candidate).
-- Bit-plane 4^k (lossless multi-allelic) mode: out of scope for v1 (D9).
-- Sample-side stratification (the second reading of "k-twins"): pending the owner's answer
-  at the real-data pause; not built. The site-side local null does not control the
-  Bonferroni tail under population structure (§13).
-- `null="block_permute"` replicates always run on the CPU.
-- The tuner's GPU rate is measured on a wide window; narrow windows (few patterns per
-  anchor) run slower than estimated on the GPU.
-- Real-data validation (LD, structure, alignments with gaps): pending; not started.
+- *Stale full results.* `human_ld`, `coalescent`, `yeast`, `msa_phylo`, `selex` and
+  `epistasis` full JSON were produced before M7.1 (482-bin histogram): their histogram λ can
+  be saturated (flagged `≥`) and their local-null counts change under the current engine
+  (quick re-runs: e.g. yeast pruned-marker window k = 2, histogram λ_q95 37.5 → 350, local-null Bonferroni
+  792 → 0). `hivdb` and `selex_replicates` onehot records predate complement
+  de-duplication (M7.4: fewer candidates, same conclusions). Plain-scan λ and asymptotic
+  Bonferroni counts are unchanged. Re-run these in full when the machine is free; SUMMARY.md
+  lists the engine commit of every JSON.
+- *HIVdb on the new twins defaults* (M7.6b item 6 gate): `validation/hivdb.py` still passes
+  the hand-set short-sequence overrides; re-run its twins section on defaults.
+- *Twins at k = 4 under LD on the new defaults:* the M7.7 re-run of `validation/twins.py`
+  finds 7.99 twins per target where the old pool found about 1, but the EUR founders k = 4
+  default row now fails the Q1 gate (z_rank mean +0.25, 40 of 500 rejected; binomial range
+  16–35) while the deep-pool row on the same targets passes. Isolate whether pool rounds or
+  `widen="auto"` causes it (fits with M7.10).
+- *Tuner pre-flight testable fraction* (§16.10, §17.1 item 3): `auto_tune` does not sample
+  the unidentifiable fraction per order; power is still computed over all candidates.
+- *Relatedness on haplotype data:* `structure_report` without group labels does not flag the
+  1000 Genomes offspring (IBS on single haplotypes shows no tail), so the pooled ALL report
+  now leads with strata; pass family labels or drop offspring.
+- coinfo on the GPU is FP64-bound; k ≥ 5 kernels are register-limited (k = 6 spills); g2
+  with histogram is 3.6× / 5.3× slower than top-K at k = 4 / 5 on the GPU; histogram mode with
+  > 64 counted strata falls back to the CPU; `null="block_permute"` replicates and
+  complete-case counting run on the CPU only; the tuner's GPU rate is measured on a wide
+  window.
+- Out of scope for v1: lossless 4^k multi-allelic tables (D9); VCF / FASTA readers.
+- Next: M8 budget allocator (§17), M9 group contrast (§18), M7.10 LD-matched twins
+  investigation (§16.16).
 
 ## 15. M6 — Sample-side deconfounder (owner decision, supersedes the "parked" status)
 
@@ -1187,3 +1210,35 @@ Python only (no C++/CUDA change); synthetic gates in `tests/test_twins_defaults.
   4 regions × (2 × 150 + 10 × 12), Fst 0.15 / 0.01, k = 2): flat labels warn (remainder
   29 %, Fst 0.117 vs 0.090 between strata), λ_q95 1.82; hierarchical labels silent
   (remainder Fst 0.007–0.009 vs 0.123), λ_q95 1.00; unstratified 8.8.
+
+### M7.7 progress log
+
+- **`validation/run_all.py`** lists the fourteen validation scripts, runs any subset
+  (`--only` / `--skip`) in `--quick` or full mode, passes `--device` only to scripts that
+  accept it, and records exit code, wall time, result files and a per-script log
+  (`run_all[.quick].json`). `--outdir` keeps a run out of `validation/results/` (the
+  committed files are restored); `--compare` diffs the new JSON leaf by leaf against the
+  committed one (`git show HEAD:`), ignoring timing, provenance and device keys.
+  `--summary-only` regenerates `validation/results/SUMMARY.md` from the JSON without
+  running anything: cross-regime table, one paragraph per regime with the JSON keys it reads,
+  can / cannot claim, the engine commit of every result file, and the quick smoke results
+  (`validation/results/run_all.quick.json`). `--summary-quick` covers only the regimes whose
+  quick runs contain the full-run designs.
+- **Twins re-run on the M7.6b defaults** (`validation/twins.py`, full and quick; the
+  write-up compares against the previous run with `--previous`, stored as `previous_run`).
+  Changed: the default pool finds 7.96–8 twins on every Q1 and Q2 design (short or k = 4
+  windows still find fewer: Q3 k = 4 0.06–8, Q4d contact pairs 4.7–7.3; Q5 k = 4 under LD: 1.00 → 7.96
+  found, 99.5 % → 1.5 % short; dense targets with `exclude_targets="auto"` 8.00); MSA
+  index hits surviving twins fall to 0–12 per family and order (were up to 72); Q1 z_rank
+  passes 17 of 20 gated rows (was 18): EUR k = 4 default now fails (see Open), yeast_all
+  k = 4 fails on rejections, ATF7 k = 2 now passes. Unchanged: the 1 → 8 z_rank gain
+  (1.5–1.8×), twins do not fix pooled ancestry at k = 3–4 (strata do), and window hits inside
+  LD survive twins (65–98 of 1,461 neutral-coalescent k = 3 hits).
+- **Quick smoke test of the other thirteen scripts** (outputs kept out of `results/`): all
+  exit 0. `human_strata.py` needed one fix (`cal._dup_fraction(ds)`: the M7.4b signature
+  dropped `n_cols`). Differences from the committed quick JSON are explained by M7.1
+  (local-null and histogram values), M7.2b (`remainders` keys), M7.4 (onehot records of
+  hivdb and selex_replicates) and M7.4b/M7.6b (human_strata structure report, which now
+  leads with strata; it does not detect the 1000 Genomes offspring without labels). No
+  device-dependent differences (cuda and auto checked against cpu).
+- Full pre-M7.1 results were not re-run (Open, §14). Tests: 1101 passed, 1 skipped.

@@ -256,7 +256,8 @@ they are not a null for hits found inside LD and do not fix pooled ancestry (use
 strata, with hierarchical labels such as `{"region": ..., "population": ...}` when there
 are many small groups). Read [STATISTICS.md](docs/STATISTICS.md) before relying on any of these for
 real data. In particular, χ²₁ is anti-conservative when cells are sparse, and population
-structure is not controlled.
+structure is controlled only by sample strata you supply. What each treatment does on real
+data is summarised in [validation/results/SUMMARY.md](validation/results/SUMMARY.md).
 
 ### Auto-tuner
 
@@ -315,13 +316,19 @@ rate of 2–24 s scans for k = 3, 4, 5 at M = 1024 and 2000.
 ## Status and limitations
 
 HGSSE is version 0.1.0. The engine, calibration, tuner and export are complete and tested
-(`scripts/test.sh`: about 640 tests, under a minute and a half with a GPU).
+(`scripts/test.sh`: about 1,100 tests, about six minutes).
 
-- **Validated on synthetic data only.** Calibration under real LD, real population
-  structure and real alignments with gaps has not yet been evaluated.
-- **Population structure is not controlled.** Mixtures of subpopulations inflate g2,
-  overwhelmingly at k = 2. The site-side local null corrects the bulk of the distribution
-  but not the Bonferroni tail. Sample-side stratification is not implemented. See
+- **Real-data validation.** Fourteen validation scripts (human LD and structure, a neutral
+  coalescent null, yeast relatedness, HGDP missingness and batch, gapped and phylogenetic
+  protein alignments, HIV isolates, SELEX, combinatorial libraries, GB1, k-twins) are run by
+  `validation/run_all.py`; the cross-regime table, the recommended treatment per regime and
+  what the engine can and cannot claim are in
+  [validation/results/SUMMARY.md](validation/results/SUMMARY.md). Data sources are listed in
+  [docs/VALIDATION_DATA.md](docs/VALIDATION_DATA.md).
+- **Population structure needs sample strata.** Mixtures of subpopulations inflate g2 at
+  every order when blocks carry LD (pooled 1000 Genomes continents: λ_q95 15.5 / 4.46 / 2.0
+  at k = 2 / 3 / 4). The site-side local null corrects the bulk but not the Bonferroni tail;
+  `strata=` with population labels (or k-means clusters on PCs) restores calibration. See
   [STATISTICS.md](docs/STATISTICS.md#population-structure).
 - **Sparse tables.** χ²₁ p-values are anti-conservative at high k with modest M (7.1 %
   rejections at nominal 5 % for k = 4, M = 500). Use the exact p-value or the local null.

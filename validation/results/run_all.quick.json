@@ -1,0 +1,495 @@
+{
+ "runner": "validation/run_all.py",
+ "argv": [
+  "--quick",
+  "--outdir",
+  "<scratch>",
+  "--compare"
+ ],
+ "quick": true,
+ "device": null,
+ "python": "/home/oliver/code/HGSSE/.venv/bin/python",
+ "finished": "2026-12-17",
+ "runs": [
+  {
+   "script": "validation/human_ld.py",
+   "command": "validation/human_ld.py --quick",
+   "exit_code": 0,
+   "wall_seconds": 8.7,
+   "device_passed": "script default",
+   "device_choices": [
+    "cpu",
+    "cuda"
+   ],
+   "compare": {
+    "n_differences": 23,
+    "first": [
+     "/records[0]/frac_abs_z_ge_12: 0.004191212106732561 -> 0.0",
+     "/records[2]/frac_abs_z_ge_12: 0.0022865853658536584 -> 0.0",
+     "/records[6]/frac_abs_z_ge_12: 0.009678631051752921 -> 0.0",
+     "/records[7]/frac_abs_z_ge_12: 4.2938726437373865e-05 -> 0.0",
+     "/records[8]/frac_abs_z_ge_12: 0.0016766020864381521 -> 0.0",
+     "/records[12]/frac_abs_z_ge_12: 0.02385116054304656 -> 0.0",
+     "/records[12]/n_bonferroni_local: 768 -> 726",
+     "/records[12]/n_local_bonferroni_echo: 573 -> 538",
+     "/records[12]/n_local_bonferroni_index: 195 -> 188",
+     "/records[12]/rej_local_001: 0.013955071477195371 -> 0.013529611980939415",
+     "/records[12]/rej_local_01: 0.026803948264125254 -> 0.025527569775357386",
+     "/records[12]/rej_local_05: 0.049778761061946904 -> 0.04901293396868618",
+     "/records[13]/frac_abs_z_ge_12: 0.0006679329562295185 -> 0.0",
+     "/records[14]/frac_abs_z_ge_12: 0.011382799325463743 -> 0.0",
+     "/records[15]/frac_abs_z_ge_12: 0.01268132356206973 -> 0.0",
+     "/records[15]/local_null_lambda_by_maf[4]: 37.48575911428883 -> 49.22933635050504",
+     "/records[15]/rej_local_001: 0.00235 -> 0.00215",
+     "/records[15]/rej_local_01: 0.0126 -> 0.0115",
+     "/records[15]/rej_local_05: 0.0589 -> 0.0533",
+     "/records[15]/top_hit/lambda_local: 37.48575911428883 -> 49.22933635050504",
+     "/records[15]/top_hit/log10_p_local: -4.865592185186886 -> -3.8319632769911203",
+     "/records[16]/frac_abs_z_ge_12: 0.0007398090154572404 -> 0.0",
+     "/records[17]/frac_abs_z_ge_12: 5.967458749941391e-05 -> 0.0"
+    ],
+    "truncated": false
+   },
+   "cause": "M7.1 histogram (582 bins): local-null counts and frac_abs_z_ge_12 only, e.g. n_bonferroni_local 768 -> 726; plain-scan \u03bb and Bonferroni unchanged",
+   "compared_against": "git HEAD 3433ee2 validation/results/human_ld.quick.json"
+  },
+  {
+   "script": "validation/human_strata.py",
+   "command": "validation/human_strata.py --quick",
+   "exit_code": 0,
+   "wall_seconds": 239.6,
+   "device_passed": "script default",
+   "device_choices": [
+    "cpu"
+   ],
+   "compare": {
+    "n_differences": 97,
+    "first": [
+     "/meta/subsets/ALL/labelings/km5/remainders: new key",
+     "/meta/subsets/ALL/labelings/pc2x2/remainders: new key",
+     "/meta/subsets/FOUNDERS/labelings/km5/remainders: new key",
+     "/meta/subsets/FOUNDERS/labelings/pc2x2/remainders: new key",
+     "/structure_report_real/findings[0]: \"1.2 % of samples duplicate an earlier sample on 2,000 evenl -> \"identity-by-state on 600 samples x 3000 columns: median 0.6",
+     "/structure_report_real/findings[6]: \"k=3: pooled-twin \\u03bb_q95 7.53 vs targets' 8.04 (ratio 1. -> \"k=3: pooled-twin \\u03bb_q95 7.45 vs targets' 8.04 (ratio 1.",
+     "/structure_report_real/findings[7]: \"k=4: pooled-twin \\u03bb_q95 2.08 vs targets' 4.79 (ratio 2. -> \"k=4: pooled-twin \\u03bb_q95 2.48 vs targets' 4.48 (ratio 1.",
+     "/structure_report_real/params/remainder_checks: new key",
+     "/structure_report_real/recommendation: \"De-duplicate / one sample per related group first. Strata r -> \"Strata reduce but do not remove the inflation (best 'super'",
+     "/structure_report_real/relatedness: new key",
+     "/structure_report_real/treatments: list length 3 -> 2",
+     "/structure_report_real/treatments[0]: \"dedup\" -> \"strata\"",
+     "/structure_report_real/treatments[1]: \"strata\" -> \"twins\"",
+     "/structure_report_real/twins[0]/z_rank: new key",
+     "/structure_report_real/twins[1]/z_rank: new key",
+     "/structure_report_real/twins[2]/z_rank: new key",
+     "/structure_report_real/twins[3]/z_rank: new key",
+     "/structure_report_real/twins[4]/lambda_median: 3.1814691931080903 -> 3.126106286452672",
+     "/structure_report_real/twins[4]/lambda_q95: 7.534427544742104 -> 7.4510231577729895",
+     "/structure_report_real/twins[4]/z_paired: 0.9335022107483002 -> 0.9625532867441602",
+     "/structure_report_real/twins[4]/z_rank: new key",
+     "/structure_report_real/twins[5]/lambda_median: 1.426868228502266 -> 1.4417690022809215",
+     "/structure_report_real/twins[5]/lambda_q95: 1.2868168416090204 -> 1.2865086991356047",
+     "/structure_report_real/twins[5]/z_paired: 0.44311491818701215 -> 0.39961697463543927",
+     "/structure_report_real/twins[5]/z_rank: new key"
+    ],
+    "truncated": false
+   },
+   "cause": "first attempt exit 1 (TypeError: _dup_fraction() n_cols, M7.4b signature); fixed in human_strata.py, re-run shown. Differences: M7.2b remainders keys, M7.4b exact duplicate fraction (0), structure_report twins (M7.6b defaults) and recommendation (strata first; de-duplication no longer recommended)",
+   "compared_against": "git HEAD 3433ee2 validation/results/human_strata.quick.json"
+  },
+  {
+   "script": "validation/coalescent.py",
+   "command": "validation/coalescent.py --quick",
+   "exit_code": 0,
+   "wall_seconds": 12.2,
+   "device_passed": "script default",
+   "device_choices": [
+    "cpu",
+    "cuda"
+   ],
+   "compare": {
+    "n_differences": 10,
+    "first": [
+     "/meta/real_slice/path: \"/home/oliver/code/HGSSE/validation/cache/human_ld_slice.npz -> \"/home/oliver/code/HGSSE/.claude/worktrees/agent-a8eed49eca9",
+     "/meta/sims/OOA/cached: false -> true",
+     "/meta/sims/PANMIX/cached: false -> true",
+     "/records[6]/n_bonferroni_local: 269 -> 227",
+     "/records[6]/rej_local_001: 0.012609457092819614 -> 0.011558669001751313",
+     "/records[6]/rej_local_01: 0.029422066549912435 -> 0.026970227670753064",
+     "/records[6]/rej_local_05: 0.05779334500875657 -> 0.05499124343257443",
+     "/records[9]/rej_local_001: 0.0037 -> 0.0022",
+     "/records[9]/rej_local_01: 0.0185 -> 0.011",
+     "/records[9]/rej_local_05: 0.0693 -> 0.052"
+    ],
+    "truncated": false
+   },
+   "cause": "cache path / cached flags (environment) and M7.1 local-null values",
+   "compared_against": "git HEAD 3433ee2 validation/results/coalescent.quick.json"
+  },
+  {
+   "script": "validation/yeast.py",
+   "command": "validation/yeast.py --quick",
+   "exit_code": 0,
+   "wall_seconds": 14.6,
+   "device_passed": "script default",
+   "device_choices": [
+    "cpu",
+    "cuda"
+   ],
+   "compare": {
+    "n_differences": 13,
+    "first": [
+     "/records[4]/frac_abs_z_ge_12: 0.45878962536023055 -> 0.0",
+     "/records[4]/lambda_q95: 37.48575911428883 -> 350.2263964168694",
+     "/records[4]/local_null_lambda_global_q95: 37.48575911428883 -> 350.2263964168694",
+     "/records[4]/n_bonferroni_local: 792 -> 0",
+     "/records[4]/n_local_bonferroni_echo: 728 -> 0",
+     "/records[4]/n_local_bonferroni_index: 64 -> 0",
+     "/records[4]/rej_local_001: 0.30518731988472625 -> 0.0",
+     "/records[4]/rej_local_01: 0.3703170028818444 -> 0.0",
+     "/records[4]/rej_local_05: 0.45878962536023055 -> 0.11527377521613832",
+     "/records[4]/top_hit/lambda_local: 37.48575911428883 -> 350.2263964168694",
+     "/records[4]/top_hit/log10_p_local: -9.914163655682657 -> -1.4533219120687386",
+     "/records[6]/frac_abs_z_ge_12: 1.1385631333257428e-05 -> 0.0",
+     "/records[27]/frac_abs_z_ge_12: 0.00020271639975674033 -> 0.0"
+    ],
+    "truncated": false
+   },
+   "cause": "M7.1 histogram: pruned-marker window k=2 histogram \u03bb_q95 37.5 (saturated) -> 350, local Bonferroni 792 -> 0; plain-scan values unchanged",
+   "compared_against": "git HEAD 3433ee2 validation/results/yeast.quick.json"
+  },
+  {
+   "script": "validation/hgdp_missing.py",
+   "command": "validation/hgdp_missing.py --quick",
+   "exit_code": 0,
+   "wall_seconds": 1.3,
+   "device_passed": "script default",
+   "device_choices": [],
+   "compare": {
+    "n_differences": 0,
+    "first": [],
+    "truncated": false
+   },
+   "cause": "none",
+   "compared_against": "git HEAD 3433ee2 validation/results/hgdp_missing.quick.json"
+  },
+  {
+   "script": "validation/hgdp_batch.py",
+   "command": "validation/hgdp_batch.py --quick",
+   "exit_code": 0,
+   "wall_seconds": 6.0,
+   "device_passed": "script default",
+   "device_choices": [
+    "cpu",
+    "cuda",
+    "auto"
+   ],
+   "compare": {
+    "n_differences": 8,
+    "first": [
+     "/strata_summaries/AFRICA/library_type/remainders: new key",
+     "/strata_summaries/ALL/region/remainders: new key",
+     "/strata_summaries/ALL/region_x_library_type/remainders: new key",
+     "/strata_summaries/ALL/region_x_library_type_m10/remainders: new key",
+     "/strata_summaries/ALL/region_x_source/remainders: new key",
+     "/strata_summaries/BALANCED_3REG/region/remainders: new key",
+     "/strata_summaries/BALANCED_3REG/region_x_library_type/remainders: new key",
+     "/strata_summaries/BALANCED_3REG/region_x_source/remainders: new key"
+    ],
+    "truncated": false
+   },
+   "cause": "M7.2b `remainders` keys only",
+   "compared_against": "git HEAD 3433ee2 validation/results/hgdp_batch.quick.json"
+  },
+  {
+   "script": "validation/msa.py",
+   "command": "validation/msa.py --quick",
+   "exit_code": 0,
+   "wall_seconds": 16.8,
+   "device_passed": "script default",
+   "device_choices": [
+    "cpu",
+    "cuda"
+   ],
+   "compare": {
+    "n_differences": 0,
+    "first": [],
+    "truncated": false
+   },
+   "cause": "none",
+   "compared_against": "git HEAD 3433ee2 validation/results/msa.quick.json"
+  },
+  {
+   "script": "validation/msa_phylo.py",
+   "command": "validation/msa_phylo.py --quick",
+   "exit_code": 0,
+   "wall_seconds": 4.3,
+   "device_passed": "script default",
+   "device_choices": [
+    "cpu",
+    "cuda"
+   ],
+   "compare": {
+    "n_differences": 12,
+    "first": [
+     "/records[0]/lambda_q95_hist: 37.48575911428883 -> 78.89175518506352",
+     "/records[1]/lambda_q95_hist: 37.48575911428883 -> 75.10895837922256",
+     "/records[3]/lambda_q95_hist: 37.48575911428883 -> 45.25806289396479",
+     "/records[4]/lambda_q95_hist: 37.48575911428883 -> 43.926046816118124",
+     "/records[6]/lambda_q95_hist: 37.48575911428883 -> 63.626797522813405",
+     "/records[7]/lambda_q95_hist: 37.48575911428883 -> 60.30956674489096",
+     "/records[30]/lambda_q95_hist: 37.48575911428883 -> 65.89238501525689",
+     "/records[31]/lambda_q95_hist: 37.48575911428883 -> 64.28661713310788",
+     "/records[33]/lambda_q95_hist: 37.48575911428883 -> 50.00517981582029",
+     "/records[34]/lambda_q95_hist: 37.48575911428883 -> 49.56486830778529",
+     "/records[36]/lambda_q95_hist: 37.48575911428883 -> 57.29933479737682",
+     "/records[37]/lambda_q95_hist: 37.48575911428883 -> 56.19685052105715"
+    ],
+    "truncated": false
+   },
+   "cause": "M7.1: lambda_q95_hist no longer saturated",
+   "compared_against": "git HEAD 3433ee2 validation/results/msa_phylo.quick.json"
+  },
+  {
+   "script": "validation/hivdb.py",
+   "command": "validation/hivdb.py --quick",
+   "exit_code": 0,
+   "wall_seconds": 9.9,
+   "device_passed": "script default",
+   "device_choices": [
+    "cpu",
+    "cuda",
+    "auto"
+   ],
+   "compare": {
+    "n_differences": 200,
+    "first": [
+     "/datasets/NNRTI/clade_strata_8/remainders: new key",
+     "/datasets/NRTI/clade_strata_8/remainders: new key",
+     "/datasets/NRTI/clade_strata_8/warnings: list length 1 -> 2",
+     "/datasets/NRTI/clade_strata_8/warnings[0]: \"1339 of 1867 samples are in cells smaller than min_size=20: -> \"merged remainder '*' pools 852 small cells (1339 samples) a",
+     "/datasets/PI/clade_strata_8/remainders: new key",
+     "/records[10]/lambda_gc: 8.043471348689966 -> 8.110145741121938",
+     "/records[10]/lambda_q95: 20.65067330248691 -> 21.218710542639453",
+     "/records[10]/n_bonferroni_asym: 1187 -> 1160",
+     "/records[10]/n_bonferroni_exact: 1187 -> 1160",
+     "/records[10]/n_bonferroni_exact_testable: 1187 -> 1160",
+     "/records[10]/n_evaluated: 8656 -> 8266",
+     "/records[10]/n_retained: 1187 -> 1160",
+     "/records[10]/n_testable: 8656 -> 8266",
+     "/records[10]/n_valid_cols: 133 -> 130",
+     "/records[10]/rej_asym_0.1pct: 0.2976 -> 0.2896",
+     "/records[10]/rej_asym_1pct: 0.3868 -> 0.3814",
+     "/records[10]/rej_asym_5pct: 0.498 -> 0.4944",
+     "/records[10]/rej_exact_0.1pct: 0.3 -> 0.286",
+     "/records[10]/rej_exact_1pct: 0.3825 -> 0.3655",
+     "/records[10]/rej_exact_5pct: 0.469 -> 0.4565",
+     "/records[10]/sample_lambda_gc: 8.393035587361641 -> 8.321292373066068",
+     "/records[10]/sample_lambda_q95: 20.951658159252386 -> 20.683757449783474",
+     "/records[10]/textbook_hits[0]/log10_p_bonf: -115.48830698189744 -> -115.50832882871424",
+     "/records[10]/textbook_hits[0]/log10_p_exact_bonf: -114.71670789050333 -> -114.73672973732013",
+     "/records[10]/textbook_hits[0]/log10_p_exact_testable_bonf: -114.71670789050333 -> -114.73672973732013"
+    ],
+    "truncated": true
+   },
+   "cause": "398 leaves in total: onehot_aa records only (M7.4 complement de-duplication, n_evaluated 8656 -> 8266) and clade_strata remainders/warnings (M7.2b)",
+   "compared_against": "git HEAD 3433ee2 validation/results/hivdb.quick.json"
+  },
+  {
+   "script": "validation/selex.py",
+   "command": "validation/selex.py --quick",
+   "exit_code": 0,
+   "wall_seconds": 2.6,
+   "device_passed": "script default",
+   "device_choices": [
+    "cpu",
+    "cuda"
+   ],
+   "compare": {
+    "n_differences": 200,
+    "first": [
+     "/records[8]/lambda_local_global_q95: 37.48575911428883 -> 801.8438160540846",
+     "/records[8]/lambda_q95: 37.48575911428883 -> 801.8438160540846",
+     "/records[8]/n_bonferroni_local: 62 -> 0",
+     "/records[8]/rej_local_0.1pct: 0.33157894736842103 -> 0.0",
+     "/records[8]/rej_local_1pct: 0.41578947368421054 -> 0.015789473684210527",
+     "/records[8]/rej_local_5pct: 0.46842105263157896 -> 0.05263157894736842",
+     "/records[8]/top_hits[0]/lambda_local: 37.48575911428883 -> 801.8438160540846",
+     "/records[8]/top_hits[0]/log10_p_local_bonf: -44.862811959170486 -> -0.4976628143453796",
+     "/records[8]/top_hits[1]/lambda_local: 37.48575911428883 -> 801.8438160540846",
+     "/records[8]/top_hits[1]/log10_p_local_bonf: -40.615737833578706 -> -0.2821642351334299",
+     "/records[8]/top_hits[2]/lambda_local: 37.48575911428883 -> 801.8438160540846",
+     "/records[8]/top_hits[2]/log10_p_local_bonf: -37.450432959406086 -> -0.12056196767051741",
+     "/records[8]/top_hits[3]/lambda_local: 37.48575911428883 -> 801.8438160540846",
+     "/records[8]/top_hits[3]/log10_p_local_bonf: -23.60000676665461 -> 0.0",
+     "/records[8]/top_hits[4]/lambda_local: 37.48575911428883 -> 801.8438160540846",
+     "/records[8]/top_hits[4]/log10_p_local_bonf: -21.329619300493974 -> 0.0",
+     "/records[8]/top_hits[5]/lambda_local: 37.48575911428883 -> 801.8438160540846",
+     "/records[8]/top_hits[5]/log10_p_local_bonf: -20.882988473619406 -> 0.0",
+     "/records[8]/top_hits[6]/lambda_local: 37.48575911428883 -> 801.8438160540846",
+     "/records[8]/top_hits[6]/log10_p_local_bonf: -19.375910309471237 -> 0.0",
+     "/records[8]/top_hits[7]/lambda_local: 37.48575911428883 -> 801.8438160540846",
+     "/records[8]/top_hits[7]/log10_p_local_bonf: -17.775336469220516 -> 0.0",
+     "/records[8]/top_hits[8]/lambda_local: 37.48575911428883 -> 801.8438160540846",
+     "/records[8]/top_hits[8]/log10_p_local_bonf: -17.306694527682453 -> 0.0",
+     "/records[8]/top_hits[9]/lambda_local: 37.48575911428883 -> 801.8438160540846"
+    ],
+    "truncated": true
+   },
+   "cause": "424 leaves in total, all M7.1 local-null values",
+   "compared_against": "git HEAD 3433ee2 validation/results/selex.quick.json"
+  },
+  {
+   "script": "validation/selex_replicates.py",
+   "command": "validation/selex_replicates.py --quick",
+   "exit_code": 0,
+   "wall_seconds": 13.2,
+   "device_passed": "script default",
+   "device_choices": [
+    "cpu",
+    "cuda",
+    "auto"
+   ],
+   "compare": {
+    "n_differences": 200,
+    "first": [
+     "/comparisons[0]/frac_bonf_B_in_A: 0.029723991507430998 -> 0.03153153153153153",
+     "/comparisons[0]/jaccard_bonf: 0.028985507246376812 -> 0.03070175438596491",
+     "/comparisons[0]/n_bonf_B: 471 -> 444",
+     "/comparisons[1]/n_bonf_B: 3391 -> 3126",
+     "/comparisons[4]/frac_bonf_A_in_B: 0.375 -> 0.36752136752136755",
+     "/comparisons[4]/frac_bonf_A_nominal_in_B: 0.5294117647058824 -> 0.5384615384615384",
+     "/comparisons[4]/frac_bonf_B_in_A: 0.22566371681415928 -> 0.20574162679425836",
+     "/comparisons[4]/jaccard_bonf: 0.17346938775510204 -> 0.16044776119402984",
+     "/comparisons[4]/n_bonf_A: 136 -> 117",
+     "/comparisons[4]/n_bonf_B: 226 -> 209",
+     "/comparisons[4]/n_bonf_shared_same_sign: 51 -> 43",
+     "/comparisons[4]/n_shared_ident: 512 -> 480",
+     "/comparisons[4]/pearson_z: 0.38891449799467825 -> 0.3665756308090167",
+     "/comparisons[4]/spearman_g2: 0.12233591295364518 -> 0.11559848350036242",
+     "/comparisons[4]/spearman_z: 0.23438000680926058 -> 0.22003209649347433",
+     "/comparisons[5]/frac_bonf_A_in_B: 0.29577464788732394 -> 0.2826086956521739",
+     "/comparisons[5]/frac_bonf_A_nominal_in_B: 0.5352112676056338 -> 0.5",
+     "/comparisons[5]/frac_bonf_B_in_A: 0.01875 -> 0.012974051896207584",
+     "/comparisons[5]/jaccard_bonf: 0.01797945205479452 -> 0.012584704743465635",
+     "/comparisons[5]/n_bonf_A: 71 -> 46",
+     "/comparisons[5]/n_bonf_B: 1120 -> 1002",
+     "/comparisons[5]/n_bonf_shared_same_sign: 21 -> 13",
+     "/comparisons[5]/pearson_z: 0.11027413085109856 -> 0.08299630843334158",
+     "/comparisons[5]/spearman_g2: 0.02722574357747366 -> 0.024668407598614283",
+     "/comparisons[5]/spearman_z: 0.0860191752047972 -> 0.07783887346396498"
+    ],
+    "truncated": true
+   },
+   "cause": "287 leaves in total, onehot motif_aligned complete_case records only (M7.4 complement de-duplication); raw-read frame unchanged",
+   "compared_against": "git HEAD 3433ee2 validation/results/selex_replicates.quick.json"
+  },
+  {
+   "script": "validation/epistasis.py",
+   "command": "validation/epistasis.py --quick",
+   "exit_code": 0,
+   "wall_seconds": 4.0,
+   "device_passed": "script default",
+   "device_choices": [
+    "cpu",
+    "cuda"
+   ],
+   "compare": {
+    "n_differences": 48,
+    "first": [
+     "/records[4]/lambda_local_global_q95: 37.48575911428883 -> 84.34295800714987",
+     "/records[4]/lambda_q95: 37.48575911428883 -> 84.34295800714987",
+     "/records[4]/n_bonferroni_local: 4 -> 1",
+     "/records[4]/rej_local_0.1pct: 0.03333333333333333 -> 0.016666666666666666",
+     "/records[4]/rej_local_1pct: 0.06666666666666667 -> 0.025",
+     "/records[4]/rej_local_5pct: 0.10833333333333334 -> 0.041666666666666664",
+     "/records[4]/top_hits[0]/lambda_local: 37.48575911428883 -> 84.34295800714987",
+     "/records[4]/top_hits[0]/log10_p_local_bonf: -29.106782842217125 -> -12.259669029256107",
+     "/records[4]/top_hits[1]/lambda_local: 37.48575911428883 -> 84.34295800714987",
+     "/records[4]/top_hits[1]/log10_p_local_bonf: -4.311164878796873 -> -1.0559620094614801",
+     "/records[4]/top_hits[2]/lambda_local: 37.48575911428883 -> 84.34295800714987",
+     "/records[4]/top_hits[2]/log10_p_local_bonf: -2.790556668674714 -> -0.35065355103351203",
+     "/records[4]/top_hits[3]/lambda_local: 37.48575911428883 -> 84.34295800714987",
+     "/records[4]/top_hits[3]/log10_p_local_bonf: -1.7005621706894907 -> 0.0",
+     "/records[4]/top_hits[4]/lambda_local: 37.48575911428883 -> 84.34295800714987",
+     "/records[4]/top_hits[4]/log10_p_local_bonf: -0.6210284338256922 -> 0.0",
+     "/records[4]/top_hits[5]/lambda_local: 37.48575911428883 -> 84.34295800714987",
+     "/records[4]/top_hits[5]/log10_p_local_bonf: -0.3046602999825736 -> 0.0",
+     "/records[4]/top_hits[6]/lambda_local: 37.48575911428883 -> 84.34295800714987",
+     "/records[4]/top_hits[6]/log10_p_local_bonf: -0.25832404961904665 -> 0.0",
+     "/records[4]/top_hits[7]/lambda_local: 37.48575911428883 -> 84.34295800714987",
+     "/records[4]/top_hits[7]/log10_p_local_bonf: -0.16774964763152367 -> 0.0",
+     "/records[4]/top_hits[8]/lambda_local: 37.48575911428883 -> 84.34295800714987",
+     "/records[4]/top_hits[9]/lambda_local: 37.48575911428883 -> 84.34295800714987",
+     "/records[6]/lambda_local_global_q95: 37.48575911428883 -> 104.12710865080231"
+    ],
+    "truncated": false
+   },
+   "cause": "M7.1 local-null values only",
+   "compared_against": "git HEAD 3433ee2 validation/results/epistasis.quick.json"
+  },
+  {
+   "script": "validation/gb1.py",
+   "command": "validation/gb1.py --quick",
+   "exit_code": 0,
+   "wall_seconds": 12.0,
+   "device_passed": "script default",
+   "device_choices": [
+    "cpu",
+    "cuda",
+    "auto"
+   ],
+   "compare": {
+    "n_differences": 0,
+    "first": [],
+    "truncated": false
+   },
+   "cause": "none",
+   "compared_against": "git HEAD 3433ee2 validation/results/gb1.quick.json"
+  },
+  {
+   "script": "validation/twins.py",
+   "command": "validation/twins.py --quick",
+   "exit_code": 0,
+   "wall_seconds": 99.0,
+   "device_passed": "script default",
+   "device_choices": [
+    "cpu",
+    "cuda"
+   ],
+   "compare": {
+    "n_differences": 201,
+    "first": [
+     "/q1[0]/frac_no_twin: 0.004300000000000001 -> 0.0",
+     "/q1[0]/frac_short: 0.48719999999999997 -> 0.0",
+     "/q1[0]/mean_twins_found: 6.537999999999999 -> 8.0",
+     "/q1[0]/mean_used: 99.57 -> 100.0",
+     "/q1[0]/pooled_lambda_median_median: 1.3944459651654322 -> 1.422825096718876",
+     "/q1[0]/pooled_lambda_q95_median: 0.9978133727564368 -> 0.9951364177518671",
+     "/q1[0]/rank_chi2_p: 0.5493501484737187 -> 0.24600054494209386",
+     "/q1[0]/rank_hist[0]: 569 -> 1134",
+     "/q1[0]/rank_hist[1]: 569 -> 1093",
+     "/q1[0]/rank_hist[2]: 586 -> 1140",
+     "/q1[0]/rank_hist[3]: 523 -> 1069",
+     "/q1[0]/rank_hist[4]: 602 -> 1121",
+     "/q1[0]/rank_hist[5]: 585 -> 1152",
+     "/q1[0]/rank_hist[6]: 571 -> 1130",
+     "/q1[0]/rank_hist[7]: 556 -> 1036",
+     "/q1[0]/rank_hist[8]: 567 -> 1125",
+     "/q1[0]/rank_n: 5128 -> 10000",
+     "/q1[0]/rank_tie_frac: 0.0 -> 0.0001",
+     "/q1[0]/rank_top_frac: 0.11056942277691108 -> 0.1125",
+     "/q1[0]/z_paired/mean: -0.1749820339655002 -> -0.18457855207532442",
+     "/q1[0]/z_paired/rej05: 4 -> 3",
+     "/q1[0]/z_paired/rej05_frac: 0.04 -> 0.03",
+     "/q1[0]/z_paired/sd: 1.0472175120573228 -> 1.0559993042377924",
+     "/q1[0]/z_perm/mean: -0.08992934236807393 -> -0.08788267838174574",
+     "/q1[0]/z_perm/rej05: 5 -> 6"
+    ],
+    "truncated": true
+   },
+   "cause": "expected: M7.6b twins defaults (pool in rounds, widen/exclude_targets auto, max_shift max(200, 2 x span), z_rank primary); the committed quick JSON was regenerated on these defaults and this re-run matches it exactly",
+   "compared_against": "git HEAD 3433ee2 validation/results/twins.quick.json"
+  }
+ ],
+ "note": "All scripts run with their own default device (cpu). Device checks: epistasis with --device cuda, and gb1, hivdb, hgdp_batch and selex_replicates with --device auto (which chose the CPU), gave 0 differing leaves against the same scripts on the CPU, so no result here depends on the device. Differences against the committed quick JSON come from engine changes made after those files were committed (M7.1 histogram, M7.2b remainder keys, M7.4 onehot complement de-duplication, M7.4b exact duplicates, M7.6b twins defaults); the plain-scan \u03bb and asymptotic Bonferroni counts are unchanged except where M7.4 changes the candidate set. The committed quick results of the other scripts were not overwritten."
+}
