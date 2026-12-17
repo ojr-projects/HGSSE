@@ -1,0 +1,1772 @@
+"""M8 budget allocator (spec §17): spend a compute budget on a *set* of scans.
+
+"Here's the compute I'm willing to pay to discover the next few things visible that we're
+powered for." :func:`allocate` chooses scans that together fit ``budget_minutes``, pushes
+their reach up to the budget, and tests all of them at one family-wise level;
+:meth:`Plan.run` executes the plan and returns one combined, annotated hit table.
+
+>>> plan = hgsse.allocate(ds, budget_minutes=15)
+>>> plan.print_summary()             # scans, est. time, joint threshold, power, non-coverage
+>>> res = plan.run(ds)               # runs the scans in order with the joint threshold
+>>> res.significant()                # hits with plan-level adjusted p <= alpha
+>>> curve = hgsse.allocator.marginal_return(ds, 15)   # what each doubling of budget buys
+
+Objective (owner, 2026-12-17)
+-----------------------------
+The user states which orders matter (``orders``; default all orders 2..6 that are
+powered) and a cap on detectable ε (``eps_cap``). Every (order, family, block shape) is a
+*key* with a ladder of configurations (the tuner's grid, :func:`hgsse.tuner.auto_tune`).
+The allocator
+
+1. **secures**, in order of cost, the cheapest powered configuration of every key that fits
+   the remaining budget, then
+2. **spends** the rest greedily by the largest marginal gain ``w_k · Δ ln(testable
+   candidates) / Δ seconds`` (``order_weights`` ``w_k``, default 1), each step moving one
+   key up its ladder,
+
+and never takes a step that would leave any chosen scan unpowered at the plan's joint
+threshold. ``objective="equal_time"`` gives every covered order the same share of the
+budget; a dict ``{k: fraction}`` fixes the split.
+
+Joint multiple testing
+----------------------
+One family-wise level ``alpha`` over the whole plan, weighted Bonferroni: scan ``s`` gets
+the weight ``w_s`` (``Σ w_s = 1``) and its tests the per-test level ``alpha · w_s / N_s``
+with ``N_s`` its testable count (``count="testable"``, the scan's ``n_testable``;
+``"evaluated"`` uses ``n_evaluated``). ``alpha_split``:
+
+* ``"union"`` (default): ``w_s = N_s / Σ N`` — a single Bonferroni threshold
+  ``alpha / Σ N`` over the summed testable counts of all scans;
+* ``"equal"``: ``w_s = 1 / S``;
+* ``"weights"``: ``w_s ∝`` the order weight of the scan's k.
+
+Every hit carries ``log10_p_plan = min(0, log10_p_exact + log10(N_s / w_s))`` (exact
+conditional p-value; ``log10_p_plan_asym`` from the χ²₁ p) and ``significant``
+(``log10_p_plan <= log10(alpha)``). Candidates reachable by two scans (e.g. a window and a
+dilated scan of one order) are counted in both (conservative); the combined table keeps one
+row per column tuple (the smallest ``log10_p_plan``) and lists the other scans in
+``also_in``.
+
+Power over testable candidates
+------------------------------
+For each configuration ``n_power_samples`` random candidates are drawn and scored (with the
+scan's strata / complete-case mode): the valid and unidentifiable fractions give the
+testable count ``N ≈ C · f_valid · (1 − f_unid)``; the testable tables give the smallest
+cell and the information of the k-way log contrast ``θ`` (``Var θ̂ ≈ Σ_c 1 / n_c``; with
+strata ``1 / Σ_s (1 / V_s)``). Detectable θ at the joint threshold ``z_s`` (50 % power) is
+``z_s · sqrt(V)``; it is reported on the parity-ε scale ``ε = tanh(θ / 2^k)`` (equal to the
+tuner's ``z / √M`` for balanced tables) at the median and the 10th-percentile (90th
+percentile of ``V``) testable profile. A configuration is *powered* when the ε at
+``powered_at`` ("median" default, or "p10") is at most ``eps_cap`` and the median
+smallest cell of the testable sample (pooled table) is at least ``min_cell``.
+Identifiability depends only on the (k − 1)-way margins, so counting testable candidates
+is selection-safe for the exact conditional p-value.
+
+Mode-aware cost
+---------------
+Seconds per scan = fixed cost + candidates / rate, measured on the dataset itself with
+window scans of growing size in the plan's mode (top-K with the plan's retention
+threshold, histogram, sample strata and score, complete-case, local null) on each device
+that can run it; the fixed cost and rate come from the two largest benchmark scans
+("measured scaling"). Without a benchmark (``benchmark=False``) the rates are the
+RTX 4070 / 24-thread figures of ``bench/RESULTS.md`` (:data:`SEED_RATES`). Calibration is
+priced too: ``calibration="sample"`` (default) scores ``n_calibration`` random candidates
+per scan for ``lambda_gc`` / ``lambda_q95`` (a subsampled pass, not a second full scan);
+``"histogram"`` runs every scan in histogram mode; None skips it.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import time
+import warnings
+import zlib
+from dataclasses import dataclass, field
+from typing import Sequence
+
+import numpy as np
+from scipy import special, stats
+
+from .tuner import (DEFAULT_MIN_CELL, Profile, _candidate_configs, _finite, _profile_name,
+                    ld_decay)
+
+__all__ = ["allocate", "Plan", "PlanScan", "PlanResult", "marginal_return", "MarginalReturn",
+           "PlanWarning", "ALPHA_SPLITS", "SEED_RATES", "DEFAULT_EPS_CAP"]
+
+ALPHA_SPLITS = ("union", "equal", "weights")
+#: Default cap on the detectable parity strength ε (median testable profile, joint
+#: threshold): parity holding with probability 0.75 instead of 0.5.
+DEFAULT_EPS_CAP = 0.5
+#: Rates (evaluations/s) at M = 1024 from bench/RESULTS.md (RTX 4070 vs 24 CPU threads),
+#: used when ``benchmark=False``: (device, mode) -> {k: rate}. ``mode`` is "topk" or
+#: "hist"; sample strata divide by the measured slowdown at S strata (``_STRATA_SLOWDOWN``),
+#: complete-case halves the CPU rate. Scaled by 1024 / M.
+SEED_RATES = {
+    ("cpu", "topk"): {2: 2.5e8, 3: 1.96e8, 4: 1.45e8, 5: 7.36e7, 6: 3.5e7},
+    ("cpu", "hist"): {2: 1.0e8, 3: 8.14e7, 4: 5.96e7, 5: 3.96e7, 6: 2.0e7},
+    ("cuda", "topk"): {2: 8.0e9, 3: 8.08e9, 4: 3.7e9, 5: 1.05e9, 6: 4.0e8},
+    ("cuda", "hist"): {2: 4.0e9, 3: 4.12e9, 4: 1.04e9, 5: 1.97e8, 6: 8.0e7},
+}
+#: Slowdown of a stratified scan relative to the unstratified one (bench/RESULTS.md M6b,
+#: k = 3-4, M = 1024): (device, mode) -> {S: factor}; interpolated in log S.
+_STRATA_SLOWDOWN = {
+    ("cpu", "topk"): {1: 1.0, 2: 2.6, 4: 6.1, 8: 17.0, 32: 150.0},
+    ("cpu", "hist"): {1: 1.0, 2: 7.9, 4: 17.0, 8: 30.0, 32: 140.0},
+    ("cuda", "topk"): {1: 1.0, 2: 1.7, 4: 2.4, 8: 4.0, 32: 60.0},
+    ("cuda", "hist"): {1: 1.0, 2: 3.7, 4: 9.0, 8: 31.0, 32: 400.0},
+}
+_SEED_OVERHEAD = {"cpu": 0.005, "cuda": 0.015}
+#: GPU warm-up before the first GPU scan of a run (seconds; priced in the plan).
+GPU_WARMUP_SECONDS = 0.3
+#: Upper limit on the retained hits per scan by default (``truncated`` flags more).
+DEFAULT_TOP_K = 10_000
+#: Retention slack: a scan keeps candidates whose asymptotic p is within this factor of
+#: the plan-level per-test threshold (the decision uses the exact p).
+DEFAULT_RETAIN_FACTOR = 100.0
+
+
+class PlanWarning(UserWarning):
+    """A plan or its execution departs from what was asked (structure treatment not
+    applied, retention possibly too strict, budget exceeded)."""
+
+
+# ---------------------------------------------------------------------------
+# Configurations
+# ---------------------------------------------------------------------------
+def _shape_label(family: str, blocks) -> str:
+    if family == "split":
+        return "split " + "+".join(str(b) for b in blocks)
+    return family
+
+
+@dataclass
+class _Config:
+    family: str
+    k: int
+    blocks: tuple
+    params: dict
+    reach: int
+    candidates: int
+    rank_space: int
+    topo: object = field(repr=False)
+
+    @property
+    def key(self) -> tuple:
+        return (self.k, self.family, self.blocks)
+
+    @property
+    def name(self) -> str:
+        p = dict(self.params)
+        if "blocks" in p:
+            p["blocks"] = list(p["blocks"])
+        return _profile_name(self.family, self.k, p)
+
+
+def _key_label(key) -> str:
+    k, fam, blocks = key
+    return f"k={k} {_shape_label(fam, blocks)}"
+
+
+# ---------------------------------------------------------------------------
+# Joint threshold
+# ---------------------------------------------------------------------------
+def _alpha_weights(Ns, ks, alpha_split: str, order_weights: dict) -> np.ndarray:
+    Ns = np.asarray(Ns, dtype=np.float64)
+    if Ns.size == 0:
+        return Ns
+    if alpha_split == "union":
+        tot = float(Ns.sum())
+        return Ns / tot if tot > 0 else np.full(Ns.size, 1.0 / Ns.size)
+    if alpha_split == "equal":
+        return np.full(Ns.size, 1.0 / Ns.size)
+    w = np.array([float(order_weights.get(int(k), 1.0)) for k in ks])
+    return w / w.sum()
+
+
+def _per_test_log10(alpha: float, Ns, ws) -> np.ndarray:
+    """log10 of the per-test level alpha · w_s / N_s."""
+    Ns = np.maximum(np.asarray(Ns, dtype=np.float64), 1.0)
+    return math.log10(alpha) + np.log10(np.asarray(ws, dtype=np.float64)) - np.log10(Ns)
+
+
+def _z_from_log10_level(lp: float) -> float:
+    """Two-sided z with 2 Φ(−z) = 10**lp (valid far below 1e-308)."""
+    return float(max(-special.ndtri_exp(lp * math.log(10.0) - math.log(2.0)), 0.0))
+
+
+# ---------------------------------------------------------------------------
+# Plan objects
+# ---------------------------------------------------------------------------
+_SCAN_FLOAT_FIELDS = ("testable_est", "tests_est", "valid_fraction", "testable_fraction",
+                      "est_seconds", "est_scan_seconds", "est_calibration_seconds",
+                      "alpha_weight", "log10_level", "z_joint", "theta_detectable_median",
+                      "theta_detectable_p10", "eps_detectable_median", "eps_detectable_p10",
+                      "min_cell_median", "min_cell_p10", "lambda_q95_sample")
+
+
+@dataclass
+class PlanScan:
+    """One scan of a :class:`Plan`. ``profile`` is a :class:`hgsse.tuner.Profile`
+    (``hgsse.scan(ds, profile=scan.profile)`` runs the topology); the other fields are the
+    plan's estimates: ``testable_est`` (testable candidates), ``tests_est`` (its
+    Bonferroni count: testable or valid, per ``Plan.count``), ``est_seconds`` (scan +
+    calibration on ``device``), ``alpha_weight`` (w_s), ``log10_level`` (per-test level
+    ``log10(alpha · w_s / N_s)``), ``z_joint``, detectable θ / ε at the median and the
+    10th-percentile testable profile, ``min_cell_*`` (smallest cell of the sampled
+    testable tables), ``stage`` ("secured" or "extended") and ``cumulative_seconds``."""
+
+    profile: Profile
+    key: tuple
+    shape: str
+    candidates: int
+    testable_est: float
+    tests_est: float
+    valid_fraction: float
+    testable_fraction: float
+    est_seconds: float
+    est_scan_seconds: float
+    est_calibration_seconds: float
+    device: str
+    device_reason: str
+    alpha_weight: float = float("nan")
+    log10_level: float = float("nan")
+    z_joint: float = float("nan")
+    theta_detectable_median: float = float("nan")
+    theta_detectable_p10: float = float("nan")
+    eps_detectable_median: float = float("nan")
+    eps_detectable_p10: float = float("nan")
+    min_cell_median: float = float("nan")
+    min_cell_p10: float = float("nan")
+    lambda_q95_sample: float = float("nan")
+    powered: bool = True
+    stage: str = "secured"
+    cumulative_seconds: float = 0.0
+
+    @property
+    def name(self) -> str:
+        return self.profile.name
+
+    @property
+    def k(self) -> int:
+        return int(self.profile.k)
+
+    @property
+    def span_reach(self) -> int:
+        return int(self.profile.span_reach)
+
+    def to_dict(self) -> dict:
+        d = {f: getattr(self, f) for f in (
+            "key", "shape", "candidates", "device", "device_reason", "powered", "stage",
+            "cumulative_seconds") + _SCAN_FLOAT_FIELDS}
+        d["key"] = [d["key"][0], d["key"][1], list(d["key"][2])]
+        d["profile"] = self.profile.to_dict()
+        return _finite(d)
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "PlanScan":
+        kw = {f: (float("nan") if d.get(f) is None else d[f]) for f in _SCAN_FLOAT_FIELDS
+              if f in d}
+        key = d["key"]
+        return cls(profile=Profile.from_dict(d["profile"]),
+                   key=(int(key[0]), key[1], tuple(int(b) for b in key[2])),
+                   shape=d["shape"], candidates=int(d["candidates"]), device=d["device"],
+                   device_reason=d["device_reason"], powered=bool(d["powered"]),
+                   stage=d["stage"], cumulative_seconds=float(d["cumulative_seconds"]), **kw)
+
+
+@dataclass
+class Plan:
+    """Output of :func:`allocate`: ordered ``scans`` (:class:`PlanScan`, cheapest first)
+    with estimated and cumulative time, ``budget_seconds``, ``est_seconds`` (sum),
+    ``budget_left``, the joint-testing settings (``alpha``, ``alpha_split``, ``count``,
+    ``n_tests_est`` = Σ testable estimates), ``not_covered`` (every (order, shape) left
+    out, with the reason: "not affordable", "not powered", "not powered at the joint
+    threshold" or "not supported"), ``mode`` (strata, complete-case, calibration, local
+    null, device), ``cost_model`` (fixed cost and rate per device / order / family),
+    ``notes`` and ``plan_seconds`` (time spent planning). :meth:`run` executes it."""
+
+    scans: list
+    budget_seconds: float
+    alpha: float
+    alpha_split: str
+    count: str
+    objective: object
+    orders: list
+    eps_cap: float
+    powered_at: str
+    not_covered: list
+    mode: dict
+    cost_model: dict
+    order_weights: dict = field(default_factory=dict)
+    notes: list = field(default_factory=list)
+    plan_seconds: float = 0.0
+    dataset_summary: dict = field(default_factory=dict)
+    gpu_warmup_seconds: float = 0.0
+    _strata: object = field(default=None, repr=False, compare=False)
+    _local_null: object = field(default=None, repr=False, compare=False)
+
+    @property
+    def est_seconds(self) -> float:
+        """Σ scan estimates + the GPU warm-up (``gpu_warmup_seconds``) if any scan runs on
+        the GPU."""
+        return float(sum(s.est_seconds for s in self.scans) + self.gpu_warmup_seconds)
+
+    @property
+    def budget_left(self) -> float:
+        return float(self.budget_seconds - self.est_seconds)
+
+    @property
+    def n_tests_est(self) -> float:
+        """Σ of the scans' planned Bonferroni counts (``count``: testable or valid)."""
+        return float(sum(s.tests_est for s in self.scans))
+
+    @property
+    def names(self) -> list:
+        return [s.name for s in self.scans]
+
+    @property
+    def covered(self) -> list:
+        """Keys (k, family, blocks) in the plan."""
+        return [s.key for s in self.scans]
+
+    def __len__(self) -> int:
+        return len(self.scans)
+
+    def __iter__(self):
+        return iter(self.scans)
+
+    def __getitem__(self, name):
+        for s in self.scans:
+            if s.name == name:
+                return s
+        raise KeyError(f"no scan {name!r}; available: {self.names}")
+
+    # -- serialisation ------------------------------------------------------
+    def to_dict(self) -> dict:
+        return _finite(dict(
+            format="hgsse.plan/1", scans=[s.to_dict() for s in self.scans],
+            budget_seconds=self.budget_seconds, est_seconds=self.est_seconds,
+            budget_left=self.budget_left, alpha=self.alpha, alpha_split=self.alpha_split,
+            count=self.count, n_tests_est=self.n_tests_est,
+            objective=(self.objective if isinstance(self.objective, str)
+                       else {str(k): v for k, v in self.objective.items()}),
+            orders=list(self.orders), eps_cap=self.eps_cap, powered_at=self.powered_at,
+            order_weights={str(k): v for k, v in self.order_weights.items()},
+            not_covered=self.not_covered, mode=self.mode, cost_model=self.cost_model,
+            notes=list(self.notes), plan_seconds=self.plan_seconds,
+            gpu_warmup_seconds=self.gpu_warmup_seconds,
+            dataset_summary=self.dataset_summary))
+
+    def to_json(self, **kwargs) -> str:
+        kwargs.setdefault("indent", 2)
+        return json.dumps(self.to_dict(), default=_json_default, **kwargs)
+
+    @classmethod
+    def from_json(cls, s: str) -> "Plan":
+        d = json.loads(s)
+        obj = d["objective"]
+        if isinstance(obj, dict):
+            obj = {int(k): float(v) for k, v in obj.items()}
+        return cls(scans=[PlanScan.from_dict(x) for x in d["scans"]],
+                   budget_seconds=d["budget_seconds"], alpha=d["alpha"],
+                   alpha_split=d["alpha_split"], count=d["count"], objective=obj,
+                   orders=d["orders"], eps_cap=d["eps_cap"], powered_at=d["powered_at"],
+                   not_covered=d["not_covered"], mode=d["mode"], cost_model=d["cost_model"],
+                   order_weights={int(k): v for k, v in d.get("order_weights", {}).items()},
+                   notes=d.get("notes", []), plan_seconds=d.get("plan_seconds", 0.0),
+                   gpu_warmup_seconds=d.get("gpu_warmup_seconds", 0.0),
+                   dataset_summary=d.get("dataset_summary", {}))
+
+    # -- text ----------------------------------------------------------------
+    def summary(self) -> str:
+        m = self.mode
+        lines = [
+            f"HGSSE plan: {len(self.scans)} scans, est. {self.est_seconds:.3g} s of "
+            f"{self.budget_seconds:.3g} s budget (left {self.budget_left:.3g} s); "
+            f"planned in {self.plan_seconds:.2f} s",
+            f"  joint test: alpha={self.alpha:g} ({self.alpha_split} Bonferroni over "
+            f"{self.count} counts, Σ N_est = {self.n_tests_est:.3g}); powered: ε at the "
+            f"{self.powered_at} testable profile <= {self.eps_cap:g}",
+            f"  mode: strata={m.get('strata')}, complete_case={m.get('complete_case')}, "
+            f"calibration={m.get('calibration')}, local_null={m.get('local_null')}, "
+            f"device={m.get('device')}",
+            f"    {'scan':34s} {'stage':8s} {'k':>2s} {'candidates':>13s} {'testable':>10s} "
+            f"{'reach':>6s} {'z':>5s} {'eps50':>6s} {'eps10':>6s} {'cell50':>6s} "
+            f"{'est s':>7s} {'cum s':>7s} {'dev':>4s}",
+        ]
+        for s in self.scans:
+            lines.append(
+                f"    {s.name:34s} {s.stage:8s} {s.k:2d} {s.candidates:13,d} "
+                f"{s.testable_est:10.3g} {s.span_reach:6d} {s.z_joint:5.2f} "
+                f"{s.eps_detectable_median:6.3f} {s.eps_detectable_p10:6.3f} "
+                f"{s.min_cell_median:6.1f} {s.est_seconds:7.3g} {s.cumulative_seconds:7.3g} "
+                f"{s.device:>4s}")
+        if self.not_covered:
+            lines.append("  not covered:")
+            for nc in self.not_covered:
+                lines.append(f"    {nc['label']:22s} {nc['reason']}: {nc['detail']}")
+        for n in self.notes:
+            lines.append(f"  note: {n}")
+        return "\n".join(lines)
+
+    def print_summary(self) -> None:
+        print(self.summary())
+
+    def __repr__(self) -> str:
+        return (f"Plan(scans={self.names}, est_seconds={self.est_seconds:.3g}, "
+                f"budget_seconds={self.budget_seconds:.3g})")
+
+    # -- execution -----------------------------------------------------------
+    def run(self, ds, *, strata=None, stop_at_budget: bool = True,
+            budget_slack: float = 1.0, top_k: int = DEFAULT_TOP_K,
+            retain_factor: float = DEFAULT_RETAIN_FACTOR, n_threads: int | None = None,
+            seed=0) -> "PlanResult":
+        """Run the scans in plan order with the joint threshold.
+
+        Each scan keeps the candidates whose asymptotic p is within ``retain_factor`` of
+        its planned per-test level (at most ``top_k``; ``truncated`` is reported), and its
+        hits get the exact conditional p-value. After the last scan the per-test levels are
+        recomputed from the realised counts (``n_testable`` or ``n_evaluated`` of the scans
+        that ran; the planned estimate for scans that did not) and every hit gets
+        ``log10_p_plan`` / ``significant``. A scan whose realised level is looser than the
+        retention level used is flagged (``retention_ok=False``, :class:`PlanWarning`).
+
+        ``stop_at_budget``: a scan is not started when the elapsed time plus its estimate
+        exceeds ``budget_slack · budget_seconds``; it is reported in ``not_reached`` and
+        keeps its planned share of alpha (conservative). ``strata`` overrides the plan's
+        sample strata (needed for a plan read back from JSON with strata).
+        """
+        from .scan import min_score_for_bonferroni
+        from .scan import scan as _scan
+
+        if self.mode.get("strata") is not None:
+            ss = self._strata if strata is None else strata
+            if ss is None:
+                raise ValueError("this plan uses sample strata: pass strata=")
+        else:
+            if strata is not None:
+                raise ValueError("the plan was made without strata; re-plan with strata=")
+            ss = None
+        if (int(ds.M), int(ds.L), int(ds.c)) != tuple(self.dataset_summary.get(x) for x in
+                                                       ("M", "L", "c")):
+            warnings.warn("plan.run: the dataset differs from the one the plan was made for "
+                          "(M, L or c)", PlanWarning, stacklevel=2)
+        cal = self.mode.get("calibration")
+        hist = cal == "histogram"
+        ln = self._local_null if self._local_null is not None else self.mode.get("local_null")
+        planned_N = np.array([max(s.tests_est, 1.0) for s in self.scans])
+        ks = [s.k for s in self.scans]
+        w_plan = _alpha_weights(planned_N, ks, self.alpha_split, self.order_weights)
+        lvl_plan = _per_test_log10(self.alpha, planned_N, w_plan)
+        t_start = time.perf_counter()
+        rows, results, not_reached = [], [], []
+        warmup = 0.0
+        for i, s in enumerate(self.scans):
+            elapsed = time.perf_counter() - t_start
+            if stop_at_budget and elapsed + s.est_seconds > budget_slack * self.budget_seconds:
+                not_reached.append(dict(name=s.name, key=list(s.key), est_seconds=s.est_seconds,
+                                        elapsed_seconds=elapsed,
+                                        reason="budget reached before this scan"))
+                rows.append(dict(name=s.name, ran=False, est_seconds=s.est_seconds))
+                results.append(None)
+                continue
+            # retention: the planned level, loosened by retain_factor and by a factor 4 on
+            # the count (realised testable counts can be smaller than estimated)
+            retain_lp = min(0.0, float(lvl_plan[i]) + math.log10(retain_factor * 4.0))
+            ms = min_score_for_bonferroni(retain_lp, 1)
+            if s.device == "cuda":       # timed separately (the plan prices it once)
+                from . import tuner as _tuner
+                tw0 = time.perf_counter()
+                _tuner._gpu_warm_up(GPU_WARMUP_SECONDS)
+                warmup += time.perf_counter() - tw0
+            t0 = time.perf_counter()
+            res = _scan(ds, profile=s.profile, device=s.device, min_score=ms, top_k=top_k,
+                        histogram=hist or ln is not None, n_threads=n_threads,
+                        **({"strata": ss} if ss is not None else {}),
+                        **({"local_null": ln} if ln is not None else {}))
+            t_scan = time.perf_counter() - t0
+            if res.device == "cuda":
+                from . import tuner as _tuner
+                _tuner._GPU_WARM = time.monotonic()
+            lam = dict(lambda_gc=res.lambda_gc, lambda_q95=res.lambda_q95,
+                       calibration="histogram" if res.histogram is not None else None)
+            t_cal = 0.0
+            if cal == "sample":
+                t1 = time.perf_counter()
+                lam = _sample_lambdas(ds, s.profile.topology(), ss,
+                                      int(self.mode.get("n_calibration", 20000)),
+                                      n_threads, seed=(seed, i),
+                                      candidates=s.profile.candidates,
+                                      rank_space=s.profile.rank_space)
+                t_cal = time.perf_counter() - t1
+            actual = t_scan + t_cal
+            rows.append(dict(
+                name=s.name, ran=True, k=s.k, family=s.key[1], shape=s.shape,
+                device=res.device, est_seconds=s.est_seconds, actual_seconds=actual,
+                est_scan_seconds=s.est_scan_seconds, actual_scan_seconds=t_scan,
+                est_calibration_seconds=s.est_calibration_seconds,
+                actual_calibration_seconds=t_cal, ratio=actual / max(s.est_seconds, 1e-9),
+                n_evaluated=int(res.n_evaluated), n_testable=int(res.n_testable),
+                testable_est=s.testable_est, n_retained=len(res.hits),
+                truncated=res.truncated, retain_log10_level=retain_lp, **lam))
+            results.append(res)
+        total = time.perf_counter() - t_start
+        # realised joint levels
+        N = np.array([(r["n_testable"] if self.count == "testable" else r["n_evaluated"])
+                      if r["ran"] else max(s.tests_est, 1.0)
+                      for r, s in zip(rows, self.scans)],
+                     dtype=np.float64)
+        if self.alpha_split == "union":
+            w = N / N.sum() if N.sum() > 0 else w_plan
+        else:
+            w = w_plan
+        lvl = _per_test_log10(self.alpha, N, w)
+        adj = np.log10(np.maximum(N, 1.0)) - np.log10(w)       # log10(N_s / w_s)
+        for i, r in enumerate(rows):
+            r["alpha_weight"] = float(w[i])
+            r["log10_level"] = float(lvl[i])
+            r["n_tests"] = float(N[i])
+            if r["ran"]:
+                r["retention_ok"] = bool(r["retain_log10_level"] >= lvl[i] - 1e-12
+                                         or r["retain_log10_level"] >= 0.0)
+                if not r["retention_ok"]:
+                    warnings.warn(f"plan.run: scan {r['name']}: realised per-test level "
+                                  f"{lvl[i]:.3g} is looser than the retention level "
+                                  f"{r['retain_log10_level']:.3g}; hits between them were "
+                                  "not kept (raise retain_factor)", PlanWarning, stacklevel=2)
+        thr = math.log10(self.alpha)
+        for i, res in enumerate(results):
+            if res is None:
+                continue
+            h = res.hits
+            lp_e = np.asarray(h.data["log10_p_exact"], dtype=np.float64)
+            lp_a = np.asarray(h.data["log10_p"], dtype=np.float64)
+            h.data["log10_p_plan"] = np.minimum(lp_e + adj[i], 0.0)
+            h.data["log10_p_plan_asym"] = np.minimum(lp_a + adj[i], 0.0)
+            h.data["significant"] = h.data["log10_p_plan"] <= thr
+            h.meta["plan"] = _finite(dict(
+                scan=self.scans[i].name, alpha=self.alpha, alpha_split=self.alpha_split,
+                count=self.count, alpha_weight=float(w[i]), n_tests=float(N[i]),
+                log10_level=float(lvl[i]), n_tests_plan=float(N.sum())))
+            rows[i]["n_significant"] = int(np.sum(h.data["significant"]))
+        return PlanResult(plan=self, scans=rows, results=results, not_reached=not_reached,
+                          seconds=total, alpha=self.alpha, gpu_warmup_seconds=warmup)
+
+
+def _json_default(o):
+    if isinstance(o, np.generic):
+        return o.item()
+    if isinstance(o, np.ndarray):
+        return o.tolist()
+    if isinstance(o, tuple):
+        return list(o)
+    raise TypeError(type(o).__name__)
+
+
+def _draw_candidates(topo, L: int, c: int, col_valid, n: int, rng, candidates: int,
+                     rank_space: int):
+    """Up to ``n`` uniform random valid candidates (columns) of ``topo``: all of them when
+    there are at most ``n`` in-bounds candidates, else rejection sampling of ranks (holes
+    and invalid columns rejected; with replacement). Returns (cols, n_in_bounds_drawn,
+    n_valid_drawn)."""
+    cv = np.ones(L * c, bool) if col_valid is None else np.asarray(col_valid) != 0
+    k = topo.k
+    if candidates <= n:
+        _, _, cols = topo.enumerate(L, c)
+        ok = cv[cols].all(axis=1)
+        return np.ascontiguousarray(cols[ok]), int(cols.shape[0]), int(ok.sum())
+    cl = []
+    n_in = n_valid = 0
+    tries = 0
+    while len(cl) < n and tries < 200 * n:
+        for r in rng.integers(0, rank_space, size=2 * n):
+            tries += 1
+            d = topo.decode(int(r), L, c)
+            if d is None:
+                continue
+            n_in += 1
+            cc = d[1]
+            if not cv[list(cc)].all():
+                continue
+            n_valid += 1
+            cl.append(cc)
+            if len(cl) >= n:
+                break
+    return np.asarray(cl, dtype=np.int64).reshape(-1, k), n_in, n_valid
+
+
+def _sample_lambdas(ds, topo, ss, n: int, n_threads, seed, candidates=None,
+                    rank_space=None) -> dict:
+    """λ_gc / λ_q95 from ``n`` random candidates of ``topo`` (identifiable ones)."""
+    from .calibrate import CHI2_1_MEDIAN
+    if n <= 0:
+        return dict(lambda_gc=None, lambda_q95=None, calibration="sample", n_calibration=0)
+    L, c = int(ds.L), int(ds.c)
+    if candidates is None:
+        candidates = topo.count(L, c)
+    if rank_space is None:
+        rank_space = topo.rank_space_size(L, c)
+    rng = np.random.default_rng(np.random.SeedSequence(_seed_ints(seed)))
+    cols, _, _ = _draw_candidates(topo, L, c, ds.col_valid, n, rng, candidates, rank_space)
+    sc = _score_tables(ds, cols, ss, n_threads, tables=False)
+    g = sc["g2"][~sc["unid"]]
+    if g.size == 0:
+        return dict(lambda_gc=None, lambda_q95=None, calibration="sample",
+                    n_calibration=int(cols.shape[0]))
+    return dict(lambda_gc=float(np.median(g) / CHI2_1_MEDIAN),
+                lambda_q95=float(np.quantile(g, 0.95) / stats.chi2.ppf(0.95, 1)),
+                calibration="sample", n_calibration=int(cols.shape[0]))
+
+
+def _seed_ints(seed) -> list:
+    out = []
+
+    def walk(x):
+        if isinstance(x, (tuple, list)):
+            for y in x:
+                walk(y)
+        elif x is None:
+            out.append(0)
+        else:
+            out.append(int(x) & 0xFFFFFFFF)
+    walk(seed)
+    return out or [0]
+
+
+def _score_tables(ds, cols, ss, n_threads, *, tables: bool = True) -> dict:
+    """g2, unidentifiable and (``tables``) the Woolf variance of θ̂ and the smallest pooled
+    cell for candidate columns, in the plan's mode (strata / complete-case)."""
+    from . import complete_case as _cc
+    cols = np.ascontiguousarray(np.asarray(cols, dtype=np.int64))
+    nt = None if n_threads is None else int(n_threads)
+    pooled = _cc.annotate_columns(ds, cols, exact=False, n_threads=nt)
+    out = {}
+    if ss is None:
+        out["g2"] = np.asarray(pooled["g2"], dtype=np.float64)
+        out["unid"] = np.asarray(pooled["unidentifiable"]).astype(bool)
+        if tables:
+            t = np.asarray(pooled["table"], dtype=np.float64)
+            out["V"] = np.sum(1.0 / (t + 0.5), axis=1)
+    else:
+        sa = _cc.annotate_strata(ss, ds, cols, exact=False, n_threads=nt)
+        out["g2"] = np.asarray(sa["g2_common"], dtype=np.float64)
+        inf = np.asarray(sa["strata_informative"]).astype(bool)
+        out["unid"] = ~inf.any(axis=1)
+        if tables:
+            st = np.asarray(sa["strata_table"], dtype=np.float64)
+            Vs = np.sum(1.0 / (st + 0.5), axis=2)
+            info = np.where(inf, 1.0 / Vs, 0.0).sum(axis=1)
+            out["V"] = np.where(info > 0, 1.0 / np.maximum(info, 1e-300), np.inf)
+    if tables:
+        out["min_cell"] = np.asarray(pooled["table"]).min(axis=1).astype(np.float64)
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Results
+# ---------------------------------------------------------------------------
+@dataclass
+class PlanResult:
+    """Output of :meth:`Plan.run`: per-scan ``scans`` rows (estimated vs actual seconds,
+    ``ratio``, counts, retained / significant hits, λ's, joint level), ``results`` (the
+    :class:`hgsse.scan.ScanResult` of each scan, None if not run; their hits carry
+    ``log10_p_plan`` and ``significant``), ``not_reached``, ``seconds`` and the combined
+    table :attr:`hits` (one row per column tuple)."""
+
+    plan: Plan
+    scans: list
+    results: list
+    not_reached: list
+    seconds: float
+    alpha: float
+    gpu_warmup_seconds: float = 0.0
+    _table: dict | None = field(default=None, repr=False)
+
+    @property
+    def hits(self) -> dict:
+        """Combined hit table (dict of equal-length columns): ``scan``, ``k``, ``family``,
+        ``shape``, ``loci``, ``columns``, ``orig_pos``, ``label`` (lists per row),
+        ``score``, ``g2``, ``z``, ``log10_p``, ``log10_p_exact``, ``log10_p_plan``,
+        ``log10_p_plan_asym``, ``significant``, ``unidentifiable``, ``also_in``; sorted by
+        ``log10_p_plan`` then ``log10_p``. Duplicate column tuples across scans keep the
+        row with the smallest ``log10_p_plan``."""
+        if self._table is None:
+            self._table = self._combine()
+        return self._table
+
+    def _combine(self) -> dict:
+        names = ("scan", "k", "family", "shape", "loci", "columns", "orig_pos", "label",
+                 "score", "g2", "z", "log10_p", "log10_p_exact", "log10_p_plan",
+                 "log10_p_plan_asym", "significant", "unidentifiable")
+        rows = []
+        for res, srow in zip(self.results, self.scans):
+            if res is None:
+                continue
+            h = res.hits
+            d = h.data
+            for j in range(len(h)):
+                rows.append(dict(
+                    scan=srow["name"], k=int(srow["k"]), family=srow["family"],
+                    shape=srow["shape"], loci=[int(x) for x in h.loci[j]],
+                    columns=[int(x) for x in h.columns[j]],
+                    orig_pos=[int(x) for x in d["orig_pos"][j]] if "orig_pos" in d else None,
+                    label=[str(x) for x in d["label"][j]] if "label" in d else None,
+                    score=float(h.score[j]), g2=float(d["g2"][j]), z=float(d["z"][j]),
+                    log10_p=float(d["log10_p"][j]), log10_p_exact=float(d["log10_p_exact"][j]),
+                    log10_p_plan=float(d["log10_p_plan"][j]),
+                    log10_p_plan_asym=float(d["log10_p_plan_asym"][j]),
+                    significant=bool(d["significant"][j]),
+                    unidentifiable=bool(d["unidentifiable"][j])))
+        rows.sort(key=lambda r: (r["log10_p_plan"], r["log10_p"]))
+        seen: dict = {}
+        out = []
+        for r in rows:
+            t = tuple(r["columns"])
+            if t in seen:
+                seen[t]["also_in"].append(r["scan"])
+                continue
+            r["also_in"] = []
+            seen[t] = r
+            out.append(r)
+        cols = {n: [r[n] for r in out] for n in names + ("also_in",)}
+        for n in ("score", "g2", "z", "log10_p", "log10_p_exact", "log10_p_plan",
+                  "log10_p_plan_asym"):
+            cols[n] = np.asarray(cols[n], dtype=np.float64)
+        for n in ("significant", "unidentifiable"):
+            cols[n] = np.asarray(cols[n], dtype=bool)
+        cols["k"] = np.asarray(cols["k"], dtype=np.int64)
+        return cols
+
+    def __len__(self) -> int:
+        return len(self.hits["scan"])
+
+    def significant(self) -> dict:
+        """Rows of :attr:`hits` with ``significant`` (plan-level adjusted p <= alpha)."""
+        h = self.hits
+        m = np.asarray(h["significant"], dtype=bool)
+        return {n: (v[m] if isinstance(v, np.ndarray) else [x for x, ok in zip(v, m) if ok])
+                for n, v in h.items()}
+
+    @property
+    def n_significant(self) -> int:
+        return int(np.sum(self.hits["significant"]))
+
+    def to_pandas(self):
+        import pandas as pd
+        return pd.DataFrame({n: (list(v) if isinstance(v, np.ndarray) else v)
+                             for n, v in self.hits.items()})
+
+    def to_arrow(self):
+        import pyarrow as pa
+        h = self.hits
+        tbl = pa.table({n: (pa.array(v) if not isinstance(v, np.ndarray) else pa.array(v))
+                        for n, v in h.items()})
+        meta = json.dumps(_finite(dict(format="hgsse.plan_hits/1", alpha=self.alpha,
+                                       scans=self.scans, not_reached=self.not_reached,
+                                       seconds=self.seconds,
+                                       plan=self.plan.to_dict())), default=_json_default)
+        return tbl.replace_schema_metadata({b"hgsse": meta.encode()})
+
+    def to_parquet(self, path, **kwargs) -> None:
+        import pyarrow.parquet as pq
+        pq.write_table(self.to_arrow(), path, **kwargs)
+
+    def summary(self) -> str:
+        lines = [f"HGSSE plan run: {sum(r['ran'] for r in self.scans)} of {len(self.scans)} "
+                 f"scans in {self.seconds:.3g} s (budget {self.plan.budget_seconds:.3g} s); "
+                 f"{self.n_significant} significant at alpha={self.alpha:g}",
+                 f"    {'scan':34s} {'est s':>8s} {'actual s':>9s} {'ratio':>6s} "
+                 f"{'testable':>11s} {'level':>7s} {'kept':>6s} {'sig':>5s} {'λ_q95':>6s}"]
+        for r in self.scans:
+            if not r["ran"]:
+                lines.append(f"    {r['name']:34s} {r['est_seconds']:8.3g}  not reached")
+                continue
+            lq = r.get("lambda_q95")
+            lines.append(
+                f"    {r['name']:34s} {r['est_seconds']:8.3g} {r['actual_seconds']:9.3g} "
+                f"{r['ratio']:6.2f} {r['n_testable']:11,d} {r['log10_level']:7.2f} "
+                f"{r['n_retained']:6d}{'+' if r['truncated'] else ' '}"
+                f"{r.get('n_significant', 0):5d} "
+                f"{'n/a' if lq is None else format(lq, '.2f'):>6s}")
+        return "\n".join(lines)
+
+    def print_summary(self) -> None:
+        print(self.summary())
+
+
+# ---------------------------------------------------------------------------
+# Planner
+# ---------------------------------------------------------------------------
+_BENCH_CACHE: dict = {}
+_W_BENCH = (2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30, 40, 50, 75, 100, 150, 200, 300, 500,
+            750, 1000, 1500, 2000, 3000, 4000)
+
+
+def _ds_fingerprint(ds) -> tuple:
+    w = np.asarray(ds.words)
+    step = max(1, w.shape[0] // 64)
+    return (int(ds.M), int(ds.L), int(ds.c), hash(np.ascontiguousarray(w[::step]).tobytes()),
+            getattr(ds, "presence", None) is not None)
+
+
+def _interp_log(table: dict, x: float) -> float:
+    xs = sorted(table)
+    if x <= xs[0]:
+        return float(table[xs[0]])
+    if x >= xs[-1]:
+        return float(table[xs[-1]] * (x / xs[-1]))
+    for a, b in zip(xs, xs[1:]):
+        if a <= x <= b:
+            t = (math.log(x) - math.log(a)) / (math.log(b) - math.log(a))
+            return float(math.exp((1 - t) * math.log(table[a]) + t * math.log(table[b])))
+    return float(table[xs[-1]])
+
+
+class _Planner:
+    def __init__(self, ds, *, orders, families, split_shapes, device, alpha, alpha_split,
+                 order_weights, eps_cap, min_cell, powered_at, strata, min_stratum_size,
+                 strata_score, structure, local_null, calibration, n_calibration,
+                 n_power_samples, benchmark, n_threads, seed, count, retain_factor,
+                 bench_seconds):
+        from .hits import dataset_summary
+        from .scan import DEVICES
+        from . import scan_cuda
+
+        t0 = time.perf_counter()
+        if device not in DEVICES:
+            raise ValueError(f"unknown device {device!r}; expected one of {DEVICES}")
+        if alpha_split not in ALPHA_SPLITS:
+            raise ValueError(f"alpha_split must be one of {ALPHA_SPLITS}")
+        if count not in ("testable", "evaluated"):
+            raise ValueError("count must be 'testable' or 'evaluated'")
+        if powered_at not in ("median", "p10"):
+            raise ValueError("powered_at must be 'median' or 'p10'")
+        if calibration not in ("sample", "histogram", None):
+            raise ValueError("calibration must be 'sample', 'histogram' or None")
+        if strata_score != "common":
+            raise ValueError("a plan tests the common k-way effect (strata_score='common'); "
+                             "'sum' has no exact p-value for the joint threshold")
+        if not (0.0 < alpha < 1.0):
+            raise ValueError("alpha must be in (0, 1)")
+        self.ds = ds
+        self.alpha = float(alpha)
+        self.alpha_split = alpha_split
+        self.count = count
+        self.eps_cap = float(eps_cap)
+        self.min_cell = float(min_cell)
+        self.powered_at = powered_at
+        self.order_weights = {int(k): float(v) for k, v in (order_weights or {}).items()}
+        if any(v <= 0 for v in self.order_weights.values()):
+            raise ValueError("order_weights must be positive")
+        self.n_threads = n_threads
+        self.seed = seed
+        self.n_power = int(n_power_samples)
+        self.benchmark = bool(benchmark)
+        self.retain_factor = float(retain_factor)
+        self.bench_seconds = float(bench_seconds)
+        self.notes: list = []
+        ks_all = (2, 3, 4, 5, 6) if orders is None else tuple(int(k) for k in orders)
+        if any(k < 2 or k > 6 for k in ks_all):
+            raise ValueError("orders must be in [2, 6]")
+        self.orders_requested = orders is not None
+        self.ks = ks_all
+        M, L, c = int(ds.M), int(ds.L), int(ds.c)
+        self.M, self.L, self.c = M, L, c
+        summ = dataset_summary(ds)
+        self.summary = summ
+
+        # structure_report treatment (spec §17.2)
+        strata = self._structure_input(structure, strata)
+        self.cc = getattr(ds, "presence", None) is not None
+        self.ss = None
+        self.strata_desc = None
+        self.S = None
+        if strata is not None:
+            from .calibrate import _resolve_sample_strata
+            self.ss = _resolve_sample_strata(ds, strata, min_stratum_size, n_threads)
+            self.strata_desc = self.ss.describe()
+            self.S = int(self.ss.n_counted)
+            if self.S == 0:
+                raise ValueError("strata: no stratum reaches min_stratum_size")
+        self.local_null = None
+        self.ln_edges = None
+        if local_null not in (None, False):
+            from .calibrate import StrataSpec
+            self.local_null = StrataSpec.coerce(local_null)
+            self.ln_edges = len(tuple(self.local_null.span_edges))
+        self.calibration = calibration
+        self.n_calibration = int(n_calibration)
+        self.hist = calibration == "histogram" or self.local_null is not None
+
+        ld = ld_decay(ds, seed=seed)
+        self.decay = int(ld["decay_length"])
+        summ["linkage_decay_length"] = self.decay
+
+        # devices
+        self.device = device
+        self.cuda_ok = device != "cpu" and bool(scan_cuda.cuda_usable())
+        from .scan import _cpu_only_reason
+        self.gpu_block = _cpu_only_reason(
+            complete_case=self.cc, sample_strata_counted=self.S, histogram=self.hist,
+            local_null_span_edges=self.ln_edges)
+        if device == "cuda" and not self.cuda_ok:
+            raise RuntimeError("device='cuda' but CUDA is not usable")
+        if device == "cuda" and self.gpu_block is not None:
+            raise NotImplementedError(f"device='cuda': {self.gpu_block}")
+
+        # configurations per key
+        if split_shapes is not None:
+            split_shapes = [tuple(int(b) for b in s) for s in split_shapes]
+        from .topology import Topology
+        builders = {"window": Topology.window, "split": Topology.split,
+                    "dilated": Topology.dilated}
+        self.families = tuple(families)
+        self.ladders: dict = {}
+        for family, k, params, reach in _candidate_configs(L, ks_all, self.decay,
+                                                           set(families), split_shapes):
+            try:
+                topo = builders[family](**params)
+                C = topo.count(L, c)
+                rs = topo.rank_space_size(L, c)
+            except (ValueError, OverflowError):
+                continue
+            if C == 0:
+                continue
+            blocks = tuple(params.get("blocks", ()))
+            cfg = _Config(family, k, blocks, dict(params), int(reach), int(C), int(rs), topo)
+            self.ladders.setdefault(cfg.key, []).append(cfg)
+        # keys that exist on the grid in principle, for the non-coverage list
+        self.all_keys = []
+        from .tuner import _SPLIT_SHAPES
+        for k in ks_all:
+            for fam in families:
+                if fam == "split":
+                    shapes = (_SPLIT_SHAPES.get(k, []) if split_shapes is None
+                              else [s for s in split_shapes if sum(s) == k])
+                    self.all_keys += [(k, "split", tuple(s)) for s in shapes]
+                else:
+                    self.all_keys.append((k, fam, ()))
+        self.unsupported = {}
+        for key in self.all_keys:
+            if key not in self.ladders:
+                k, fam, blocks = key
+                if fam == "dilated" and k < 3:
+                    why = "the dilated family needs k >= 3"
+                else:
+                    why = (f"no configuration of the grid fits L={L} (LD decay "
+                           f"{self.decay})")
+                self.unsupported[key] = why
+        # cost of the run-time calibration sample (per candidate)
+        self._bench: dict = {}
+        self._power: dict = {}
+        self._fp = _ds_fingerprint(ds)
+        self._cal_rate = None
+        self._gpu_k: dict = {}
+        # small batches: a few threads are much faster than spinning up all of them
+        self.nt_sample = 4 if n_threads is None else int(n_threads)
+        self.setup_seconds = time.perf_counter() - t0
+
+    # -- structure ----------------------------------------------------------
+    def _structure_input(self, structure, strata):
+        if structure is None:
+            if isinstance(strata, dict):
+                raise ValueError("strata as a dict of named labelings needs structure= to "
+                                 "choose one (or pass one labeling)")
+            return strata
+        treat = list(getattr(structure, "treatments", None) or structure.get("treatments", []))
+        if "dedup" in treat:
+            msg = ("structure_report recommends de-duplication / one sample per family: "
+                   "collapse the samples and rebuild the dataset before planning (the plan "
+                   "cannot do it)")
+            self.notes.append(msg)
+            warnings.warn(msg, PlanWarning, stacklevel=4)
+        if "strata" in treat:
+            if strata is None:
+                msg = ("structure_report recommends sample strata but none were passed: "
+                       "the plan's costs and power are for unstratified scans")
+                self.notes.append(msg)
+                warnings.warn(msg, PlanWarning, stacklevel=4)
+            elif isinstance(strata, dict):
+                rows = getattr(structure, "rows", None) or structure.get("rows", [])
+                params = getattr(structure, "params", None) or structure.get("params", {})
+                tol = float(params.get("tol", 1.15))
+                best = None
+                for name in strata:
+                    rr = [r for r in rows if r.get("labeling") == name]
+                    if not rr:
+                        continue
+                    lv = [r.get("lambda_q95") or float("inf") for r in rr]
+                    S = rr[0].get("n_counted_strata", 1)
+                    score = (0 if max(lv) <= tol else 1, S if max(lv) <= tol else max(lv))
+                    if best is None or score < best[0]:
+                        best = (score, name)
+                if best is None:
+                    raise ValueError("strata dict: no labeling matches the structure report")
+                self.notes.append(f"strata: labeling {best[1]!r} chosen from the structure "
+                                  "report")
+                strata = strata[best[1]]
+        elif isinstance(strata, dict):
+            raise ValueError("strata as a dict of labelings needs structure= to choose one")
+        if "twins" in treat:
+            self.notes.append("structure_report also recommends twins / local rescaling: "
+                              "plan-level p-values are unadjusted; check the λ's per scan")
+        return strata
+
+    # -- cost model -----------------------------------------------------------
+    def _mode_key(self) -> tuple:
+        return (self.hist, self.S, self.cc, self.local_null is not None)
+
+    def _gpu_possible(self) -> bool:
+        return self.cuda_ok and self.gpu_block is None
+
+    def _gpu_wanted(self, k: int) -> bool:
+        """device="auto": benchmark / consider the GPU at order k only when the order's
+        largest affordable-looking configuration is near the GPU size rule and would take
+        at least 50 ms on the CPU (below that the GPU's fixed cost cannot pay)."""
+        if not self._gpu_possible():
+            return False
+        if k not in self._gpu_k:
+            from .scan import _auto_threshold
+            Cs = [c.candidates for key, lad in self.ladders.items() if key[0] == k
+                  for c in lad]
+            big = max(Cs, default=0)
+            ok = big >= 0.25 * _auto_threshold(k, self.hist, self.S)
+            if ok:
+                kk = max((key for key in self.ladders if key[0] == k),
+                         key=lambda key: max(c.candidates for c in self.ladders[key]))
+                cm = self.cost("cpu", kk)
+                ok = cm["overhead"] + big / cm["rate"] >= 0.05
+            self._gpu_k[k] = bool(ok)
+        return self._gpu_k[k]
+
+    def _bench_min_score(self) -> float:
+        from .scan import min_score_for_bonferroni
+        return min_score_for_bonferroni(
+            min(0.0, math.log10(self.alpha * self.retain_factor * 4.0) - 9.0), 1)
+
+    def _run_bench_scan(self, topo, device) -> float:
+        from .scan import scan as _scan
+        t0 = time.perf_counter()
+        _scan(self.ds, topo, device=device, min_score=self._bench_min_score(),
+              top_k=DEFAULT_TOP_K, histogram=self.hist, n_threads=self.n_threads,
+              **({"strata": self.ss} if self.ss is not None else {}),
+              **({"local_null": self.local_null} if self.local_null is not None else {}))
+        if device == "cuda":
+            from . import tuner as _tuner
+            _tuner._GPU_WARM = time.monotonic()
+        return time.perf_counter() - t0
+
+    def cost(self, device: str, key: tuple) -> dict:
+        """{"overhead": s, "rate": evals/s, "source": ...} for ``device`` and a key
+        (k, family, blocks) in the plan's mode. Per (device, k) a window benchmark of
+        growing size gives the fixed cost and the rate (affine fit); every other family /
+        shape gets its own rate from one scan of its own kind sized to about the target
+        time (the GPU rate of a 3+1 split is half that of a 1+3 split of the same size)."""
+        k = int(key[0])
+        bkey = (device, k, key[1], tuple(key[2]))
+        if bkey in self._bench:
+            return self._bench[bkey]
+        if not self.benchmark:
+            out = self._seed_cost(device, k)
+        else:
+            ck = (self._fp, bkey, self._mode_key(), self.n_threads, self.decay,
+                  self.bench_seconds,
+                  None if self.ss is None else hash(self.ss.codes.tobytes()))
+            if ck in _BENCH_CACHE:
+                out = _BENCH_CACHE[ck]
+            else:
+                out = (self._measure_window(device, k) if key[1] == "window"
+                       else self._measure_key(device, bkey))
+                _BENCH_CACHE[ck] = out
+        self._bench[bkey] = out
+        return out
+
+    def _seed_cost(self, device, k) -> dict:
+        mode = "hist" if self.hist else "topk"
+        r = SEED_RATES[(device, mode)][int(k)] * 1024.0 / max(self.M, 1)
+        if self.S is not None:
+            r /= _interp_log(_STRATA_SLOWDOWN[(device, mode)], float(self.S))
+        if self.cc:
+            r *= 0.5
+        return dict(overhead=_SEED_OVERHEAD[device], rate=float(r), source="bench/RESULTS.md")
+
+    def _target(self, device) -> float:
+        return self.bench_seconds * (3.0 if device == "cuda" else 1.0)
+
+    def _time(self, topo, device) -> float:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            # best of two (the first call of a size pays one-off set-up; timing noise)
+            return min(self._run_bench_scan(topo, device), self._run_bench_scan(topo, device))
+
+    def _fit(self, pts, device, k, label) -> dict:
+        seed = self._seed_cost(device, k)["rate"]
+        if not pts:
+            return self._seed_cost(device, k)
+        (C2, t2) = pts[-1]
+        if len(pts) >= 2:
+            (C1, t1) = pts[-2]
+            if t2 - t1 > 0.1 * t2:
+                rate = (C2 - C1) / (t2 - t1)
+                over = max(0.0, min(t1, t2 - C2 / rate))
+                return dict(overhead=float(over), rate=float(rate), source=label,
+                            points=pts)
+        # slope not resolved (fixed cost dominates): the seed rate for the slope, the
+        # measured point for the intercept
+        rate = max(seed, C2 / max(t2, 1e-9))
+        return dict(overhead=float(max(0.0, t2 - C2 / rate)), rate=float(rate),
+                    source=label + " (fixed-cost dominated)", points=pts)
+
+    def _measure_window(self, device: str, k: int) -> dict:
+        """Window scans of order k on the dataset, growing until one takes the target time
+        (``bench_seconds``; GPU 3x); affine fit t = a + C / r on the two largest."""
+        from .topology import DEFAULT_MAX_PATTERN_ROWS as LIM
+        from .topology import Topology
+        if device == "cuda":
+            from .tuner import _gpu_warm_up
+            _gpu_warm_up(GPU_WARMUP_SECONDS)
+        target = self._target(device)
+        min_C = self._seed_cost(device, k)["rate"] * target / 30.0
+        Ws = [W for W in _W_BENCH if k - 1 <= W <= self.L - 1 and math.comb(W, k - 1) <= LIM]
+        pts = []
+        for i, W in enumerate(Ws):
+            # candidates of window(k, W) without building it: L·C(W, k-1) minus the tail
+            approx = self.L * self.c ** k * math.comb(W, k - 1)
+            if approx < min_C and i < len(Ws) - 1:
+                continue
+            if pts:
+                C0, t0 = pts[-1]
+                if approx < 2.5 * C0:
+                    continue
+                if t0 * approx / C0 > 20.0 * target:
+                    break
+            topo = Topology.window(k, W)
+            C = topo.count(self.L, self.c)
+            if C == 0:
+                continue
+            pts.append((C, self._time(topo, device)))
+            if pts[-1][1] >= target:
+                break
+        return self._fit(pts, device, k, "measured")
+
+    def _measure_key(self, device: str, bkey: tuple) -> dict:
+        """Two scans of the key's own family and shape, sized to about a quarter of and
+        the full target time (from the window rate), each best of two; affine fit (the
+        window's fixed cost when the slope is not resolved)."""
+        _, k, family, blocks = bkey
+        base = self.cost(device, (k, "window", ()))
+        target = self._target(device)
+        want = base["rate"] * target
+        sizes = list(self._bench_topologies(k, family, blocks))
+        if not sizes:
+            return dict(base, source="window rate (no benchmark topology)")
+        hi = next((x for x in sizes if x[1] >= want), sizes[-1])
+        lo = None
+        for x in sizes:
+            if x[1] <= hi[1] / 3.0:
+                lo = x
+            if x[1] >= want / 4.0 and lo is not None:
+                break
+        pts = []
+        for topo, C in ([lo] if lo is not None else []) + [hi]:
+            pts.append((C, self._time(topo, device)))
+        if len(pts) == 2:
+            (C1, t1), (C2, t2) = pts
+            if t2 - t1 > 0.1 * t2:
+                rate = (C2 - C1) / (t2 - t1)
+                over = max(0.0, min(t1, t2 - C2 / rate))
+                return dict(overhead=float(over), rate=float(rate),
+                            source="measured (shape)", points=pts)
+        C, t = pts[-1]
+        a = base["overhead"]
+        if t - a > 0.3 * t:
+            return dict(overhead=a, rate=float(C / (t - a)), source="measured (shape, 1 point)",
+                        points=pts)
+        # fixed cost dominated: keep the larger of the window rate and the point's bound
+        return dict(overhead=float(max(a, t - C / base["rate"])), rate=base["rate"],
+                    source="window rate (shape point fixed-cost dominated)", points=pts)
+
+    def _bench_topologies(self, k: int, family: str, blocks: tuple):
+        """(topology, candidates) of growing size in the key's family and shape (lazy)."""
+        from .topology import Topology
+        L, c, Lm = self.L, self.c, self.L - 1
+
+        def sized(t):
+            try:
+                C = t.count(L, c)
+            except (ValueError, OverflowError):
+                return None
+            return (t, C) if C > 0 else None
+
+        if family == "split":
+            lad = self.ladders.get((k, family, blocks), [])
+            ws = sorted({cfg.params["inner_w"] for cfg in lad}) or [max(blocks) - 1]
+            w = min(ws, key=lambda x: abs(x - 10))
+            g = lad[0].params["gap_min"] if lad else max(1, self.decay + 1)
+            D = 0
+            while g + D <= Lm:
+                try:
+                    x = sized(Topology.split(blocks, inner_w=w, gap_min=g, gap_max=g + D))
+                except ValueError:
+                    break
+                if x:
+                    yield x
+                D = 1 if D == 0 else 2 * D
+        elif family == "dilated":
+            lad = self.ladders.get((k, family, blocks), [])
+            if lad:
+                p0 = min(lad, key=lambda cfg: cfg.candidates).params
+                wl, st = p0["W_local"], p0["stride"]
+                m = 1
+                while st * m <= Lm:
+                    try:
+                        x = sized(Topology.dilated(k, wl, st, st * m))
+                    except ValueError:
+                        x = None
+                    if x:
+                        yield x
+                    m *= 2
+
+    def cal_seconds(self) -> float:
+        if self.calibration != "sample" or self.n_calibration <= 0:
+            return 0.0
+        if self._cal_rate is None:
+            # scoring cost of the calibration sample (the drawing cost is per topology,
+            # measured by power_sample)
+            n = min(self.n_calibration, 20000)
+            rng = np.random.default_rng(_seed_ints((self.seed, 99)))
+            valid = np.flatnonzero(np.asarray(self.ds.col_valid) != 0)
+            k = min(3, max(valid.size, 1))
+            cols = np.sort(rng.choice(valid, size=(n, k)), axis=1) if valid.size else None
+            t0 = time.perf_counter()
+            if cols is not None:
+                _score_tables(self.ds, cols, self.ss, self.n_threads, tables=False)
+            self._cal_rate = n / max(time.perf_counter() - t0, 1e-9)
+        return self.n_calibration / self._cal_rate
+
+    def estimate(self, cfg: _Config) -> tuple:
+        """(device, est scan seconds, est calibration seconds, reason)."""
+        cal = self.cal_seconds()
+        if cal > 0:   # drawing random candidates of this topology (rejection sampling)
+            cal += self.n_calibration * self.power_sample(cfg)["draw_seconds_per_candidate"]
+        devs = []
+        if self.device in ("cpu", "auto"):
+            devs.append("cpu")
+        if self.device == "cuda":
+            devs.append("cuda")
+        elif self.device == "auto" and self._gpu_wanted(cfg.k):
+            devs.append("cuda")
+        best = None
+        for d in devs:
+            cm = self.cost(d, cfg.key)
+            t = cm["overhead"] + cfg.candidates / cm["rate"]
+            if best is None or t < best[1]:
+                best = (d, t)
+        d, t = best
+        if self.device != "auto":
+            reason = "requested"
+        elif len(devs) == 1:
+            reason = ("cuda unavailable" if not self.cuda_ok else
+                      self.gpu_block or "scan too small for GPU (not benchmarked)")
+        else:
+            other = [x for x in devs if x != d][0]
+            cm = self.cost(other, cfg.key)
+            reason = (f"planned: est. {t:.3g} s on {d} vs "
+                      f"{cm['overhead'] + cfg.candidates / cm['rate']:.3g} s on {other}")
+        return d, float(t), float(cal), reason
+
+    # -- power -----------------------------------------------------------------
+    def power_sample(self, cfg: _Config) -> dict:
+        key = (cfg.family, cfg.k, cfg.name)
+        if key in self._power:
+            return self._power[key]
+        rng = np.random.default_rng(np.random.SeedSequence(
+            _seed_ints((self.seed, cfg.k, zlib.crc32(cfg.name.encode())))))
+        n = self.n_power
+        t_draw = time.perf_counter()
+        cols, n_in, n_valid = _draw_candidates(cfg.topo, self.L, self.c, self.ds.col_valid,
+                                               n, rng, cfg.candidates, cfg.rank_space)
+        draw_seconds = time.perf_counter() - t_draw
+        f_valid = n_valid / n_in if n_in else 0.0
+        if cols.shape[0] == 0:
+            out = dict(valid_fraction=f_valid, testable_fraction=0.0, N=0.0, N_eval=0.0,
+                       V_med=np.inf,
+                       V_p90=np.inf, min_cell_median=0.0, min_cell_p10=0.0,
+                       lambda_q95=float("nan"), n=0)
+        else:
+            sc = _score_tables(self.ds, cols, self.ss, self.nt_sample)
+            ok = ~sc["unid"] & np.isfinite(sc["V"])
+            f_test = float(ok.mean())
+            if ok.any():
+                V = sc["V"][ok]
+                mc = sc["min_cell"][ok]
+                g = sc["g2"][ok]
+                out = dict(V_med=float(np.median(V)), V_p90=float(np.quantile(V, 0.9)),
+                           min_cell_median=float(np.median(mc)),
+                           min_cell_p10=float(np.quantile(mc, 0.1)),
+                           lambda_q95=float(np.quantile(g, 0.95) / stats.chi2.ppf(0.95, 1)))
+            else:
+                out = dict(V_med=np.inf, V_p90=np.inf, min_cell_median=0.0, min_cell_p10=0.0,
+                           lambda_q95=float("nan"))
+            N = cfg.candidates * f_valid * f_test
+            if cfg.candidates <= n:
+                N = float(ok.sum())
+            N_eval = (float(cols.shape[0]) if cfg.candidates <= n
+                      else cfg.candidates * f_valid)
+            out.update(valid_fraction=f_valid, testable_fraction=f_test, N=float(N),
+                       N_eval=N_eval, n=int(cols.shape[0]))
+        out["draw_seconds_per_candidate"] = (draw_seconds / cols.shape[0]
+                                             if cols.shape[0] and cfg.candidates > n else 0.0)
+        self._power[key] = out
+        return out
+
+    def _detect(self, cfg, lp_level) -> dict:
+        ps = self.power_sample(cfg)
+        z = _z_from_log10_level(lp_level)
+        th_m = z * math.sqrt(ps["V_med"]) if np.isfinite(ps["V_med"]) else float("inf")
+        th_p = z * math.sqrt(ps["V_p90"]) if np.isfinite(ps["V_p90"]) else float("inf")
+        scale = 2.0 ** cfg.k
+        return dict(z=z, theta_med=th_m, theta_p10=th_p,
+                    eps_med=float(math.tanh(th_m / scale)) if np.isfinite(th_m) else 1.0,
+                    eps_p10=float(math.tanh(th_p / scale)) if np.isfinite(th_p) else 1.0)
+
+    def _static_ok(self, cfg) -> tuple:
+        ps = self.power_sample(cfg)
+        if ps["N"] < 1:
+            return False, "no testable candidate in the sample"
+        if not ps["min_cell_median"] >= self.min_cell:
+            return False, (f"median smallest cell {ps['min_cell_median']:.3g} < "
+                           f"{self.min_cell:g} (testable fraction "
+                           f"{ps['testable_fraction']:.2f})")
+        return True, ""
+
+    def _tests(self, cfg) -> float:
+        """The Bonferroni count of a configuration (testable or valid candidates)."""
+        ps = self.power_sample(cfg)
+        return max(ps["N"] if self.count == "testable" else ps["N_eval"], 1.0)
+
+    def _levels(self, cfgs) -> np.ndarray:
+        Ns = [self._tests(c) for c in cfgs]
+        ws = _alpha_weights(Ns, [c.k for c in cfgs], self.alpha_split, self.order_weights)
+        return _per_test_log10(self.alpha, Ns, ws)
+
+    def _eps(self, d) -> float:
+        return d["eps_med"] if self.powered_at == "median" else d["eps_p10"]
+
+    def _plan_powered(self, cfgs) -> tuple:
+        """(all powered, first failing config, its eps)."""
+        if not cfgs:
+            return True, None, None
+        lv = self._levels(cfgs)
+        for c, l in zip(cfgs, lv):
+            e = self._eps(self._detect(c, float(l)))
+            if not e <= self.eps_cap:
+                return False, c, e
+        return True, None, None
+
+    # -- allocation -------------------------------------------------------------
+    def allocate(self, budget_seconds: float, objective="marginal") -> Plan:
+        t0 = time.perf_counter()
+        budget = float(budget_seconds)
+        if isinstance(objective, dict):
+            fixed = {int(k): float(v) for k, v in objective.items()}
+            if any(v < 0 for v in fixed.values()) or sum(fixed.values()) <= 0:
+                raise ValueError("objective dict: non-negative fractions with a positive sum")
+            tot = sum(fixed.values())
+            fixed = {k: v / tot for k, v in fixed.items()}
+        elif objective in ("marginal", "equal_time"):
+            fixed = None
+        else:
+            raise ValueError("objective must be 'marginal', 'equal_time' or a dict "
+                             "{k: fraction}")
+        est: dict = {}
+
+        def E(cfg):
+            if id(cfg) not in est:
+                est[id(cfg)] = self.estimate(cfg)
+            d, ts, tc, why = est[id(cfg)]
+            return ts + tc
+
+        keys = sorted(self.ladders)
+        # ladders by candidate count (the estimated time is increasing in it on either
+        # device), so power is checked before any order is benchmarked
+        ladders = {key: sorted(self.ladders[key], key=lambda c: (c.candidates, c.name))
+                   for key in keys}
+        # cheapest statically powered config per key, powered alone
+        first: dict = {}
+        why_not: dict = {}
+        for key in keys:
+            reason = None
+            for cfg in ladders[key]:
+                ok, why = self._static_ok(cfg)
+                if not ok:
+                    reason = ("not powered", why, cfg)
+                    continue
+                pw_ok, _, e = self._plan_powered([cfg])
+                if not pw_ok:
+                    reason = ("not powered", f"detectable ε {e:.3g} > cap {self.eps_cap:g} "
+                              f"even alone", cfg)
+                    continue
+                first[key] = cfg
+                break
+            if key not in first:
+                why_not[key] = reason
+        # a GPU warm-up (clocks ramp up from idle) is priced once if the GPU may be used
+        gpu_may = self.device == "cuda" or (self.device == "auto" and any(
+            self._gpu_wanted(key[0]) for key in first))
+        warm = GPU_WARMUP_SECONDS if gpu_may else 0.0
+        budget_all = budget
+        budget = max(budget - warm, 0.0)
+        # affordable part of each ladder (alone), now with the cost model
+        for key in first:      # (keys without a powered configuration are not priced)
+            lad = [c for c in ladders[key] if E(c) <= budget]
+            ladders[key] = sorted(lad or ladders[key][:1], key=lambda c: (E(c), c.candidates))
+        covered_orders = sorted({key[0] for key in first})
+        if fixed is not None:
+            caps = {k: budget * fixed.get(k, 0.0) for k in covered_orders}
+        elif objective == "equal_time" and covered_orders:
+            caps = {k: budget / len(covered_orders) for k in covered_orders}
+        else:
+            caps = None
+        chosen: dict = {}
+        stage: dict = {}
+        spent = 0.0
+        spent_k = {k: 0.0 for k in self.ks}
+        order = sorted(first, key=lambda key: (E(first[key]), key))
+        for key in order:
+            cfg = first[key]
+            t = E(cfg)
+            cap_ok = caps is None or spent_k[key[0]] + t <= caps.get(key[0], 0.0) + 1e-12
+            if spent + t > budget or not cap_ok:
+                why_not[key] = ("not affordable",
+                                f"cheapest powered configuration {cfg.name} needs "
+                                f"{t:.3g} s; {max(budget - spent, 0):.3g} s left"
+                                + ("" if caps is None else
+                                   f" (order share {caps.get(key[0], 0.0):.3g} s)"), cfg)
+                continue
+            trial = list(chosen.values()) + [cfg]
+            ok, bad, e = self._plan_powered(trial)
+            if not ok:
+                why_not[key] = ("not powered at the joint threshold",
+                                f"adding {cfg.name} leaves {bad.name} at ε {e:.3g} > cap "
+                                f"{self.eps_cap:g}", cfg)
+                continue
+            chosen[key] = cfg
+            stage[key] = "secured"
+            spent += t
+            spent_k[key[0]] += t
+        # spend the rest by marginal gain in ln(testable) per second
+        rejected = set()
+        while True:
+            opts = []
+            for key, cur in chosen.items():
+                n_cur = max(self.power_sample(cur)["N"], 1.0)
+                t_cur = E(cur)
+                w = self.order_weights.get(key[0], 1.0)
+                for cfg in ladders[key]:
+                    if cfg.candidates <= cur.candidates or (key, id(cfg)) in rejected:
+                        continue
+                    dt = E(cfg) - t_cur
+                    if spent + dt > budget + 1e-12:
+                        continue
+                    if caps is not None and spent_k[key[0]] + dt > caps.get(key[0], 0.0) + 1e-12:
+                        continue
+                    if not self._static_ok(cfg)[0]:
+                        continue
+                    dn = math.log(max(self.power_sample(cfg)["N"], 1.0)) - math.log(n_cur)
+                    if dn <= 0:
+                        continue
+                    gain = w * dn / dt if dt > 0 else float("inf")
+                    opts.append((gain, key, cfg, dt))
+            if not opts:
+                break
+            opts.sort(key=lambda o: (-o[0], o[1], o[2].candidates))
+            applied = False
+            for gain, key, cfg, dt in opts:
+                trial = [cfg if kk == key else cc for kk, cc in chosen.items()]
+                if self._plan_powered(trial)[0]:
+                    chosen[key] = cfg
+                    stage[key] = "extended"
+                    spent += dt
+                    spent_k[key[0]] += dt
+                    applied = True
+                    break
+                rejected.add((key, id(cfg)))
+            if not applied:
+                break
+        # build the plan
+        # run order: GPU scans first (one warm-up, kept warm), then CPU; cheapest first
+        cfgs = sorted(chosen.values(),
+                      key=lambda c: (est[id(c)][0] != "cuda", E(c), c.key))
+        first_gpu = next((id(c) for c in cfgs if est[id(c)][0] == "cuda"), None)
+        lv = self._levels(cfgs)
+        Ns = [self._tests(c) for c in cfgs]
+        ws = _alpha_weights(Ns, [c.k for c in cfgs], self.alpha_split, self.order_weights)
+        scans = []
+        cum = 0.0
+        maf = np.minimum(self.ds.col_freq, 1.0 - self.ds.col_freq)[self.ds.col_valid != 0]
+        for cfg, l, w in zip(cfgs, lv, ws):
+            d, ts, tc, why = est[id(cfg)]
+            det = self._detect(cfg, float(l))
+            ps = self.power_sample(cfg)
+            params = dict(cfg.params)
+            if "blocks" in params:
+                params["blocks"] = list(params["blocks"])
+            prof = Profile(
+                name=cfg.name, family=cfg.family, k=cfg.k, params=params, metric="g2",
+                histogram=self.hist, reduction=self.ds.reduction, candidates=cfg.candidates,
+                rank_space=cfg.rank_space, span_reach=cfg.reach, z_threshold=det["z"],
+                eps_detectable=det["eps_med"],
+                maf_median=float(np.median(maf)) if maf.size else float("nan"),
+                maf_p10=float(np.percentile(maf, 10)) if maf.size else float("nan"),
+                min_cell_median=ps["min_cell_median"], min_cell_p10=ps["min_cell_p10"],
+                underpowered=False, underpowered_p10=bool(det["eps_p10"] > self.eps_cap),
+                est_seconds=ts + tc, alpha=self.alpha, L=self.L, c=self.c, M=self.M,
+                device=d, device_reason=why)
+            tw = warm if id(cfg) == first_gpu else 0.0
+            cum += ts + tc + tw     # the GPU warm-up before the first GPU scan
+            scans.append(PlanScan(
+                profile=prof, key=cfg.key, shape=_shape_label(cfg.family, cfg.blocks),
+                candidates=cfg.candidates, testable_est=float(ps["N"]),
+                tests_est=float(self._tests(cfg)),
+                valid_fraction=ps["valid_fraction"], testable_fraction=ps["testable_fraction"],
+                est_seconds=ts + tc, est_scan_seconds=ts, est_calibration_seconds=tc,
+                device=d, device_reason=why, alpha_weight=float(w), log10_level=float(l),
+                z_joint=det["z"], theta_detectable_median=det["theta_med"],
+                theta_detectable_p10=det["theta_p10"], eps_detectable_median=det["eps_med"],
+                eps_detectable_p10=det["eps_p10"], min_cell_median=ps["min_cell_median"],
+                min_cell_p10=ps["min_cell_p10"], lambda_q95_sample=ps["lambda_q95"],
+                powered=True, stage=stage[cfg.key], cumulative_seconds=cum))
+        # non-coverage
+        not_cov = []
+        for key in self.all_keys:
+            if key in chosen:
+                continue
+            base = dict(order=key[0], family=key[1], blocks=list(key[2]),
+                        label=_key_label(key))
+            if key in self.unsupported:
+                not_cov.append(dict(base, reason="not supported",
+                                    detail=self.unsupported[key]))
+                continue
+            r = why_not.get(key)
+            if r is None:
+                not_cov.append(dict(base, reason="not affordable", detail="no budget left"))
+                continue
+            reason, detail, cfg = r
+            item = dict(base, reason=reason, detail=detail, config=cfg.name)
+            if cfg is not None:
+                ps = self.power_sample(cfg)
+                if reason != "not powered":       # unpowered keys are never priced
+                    item["budget_needed_seconds"] = E(cfg)
+                item.update(
+                            testable_fraction=ps["testable_fraction"],
+                            min_cell_median=ps["min_cell_median"])
+                trial = cfgs + [cfg]
+                l = self._levels(trial)[-1]
+                item["eps_detectable_at_joint"] = self._detect(cfg, float(l))["eps_med"]
+            not_cov.append(item)
+        if self.orders_requested:
+            for k in self.ks:
+                if k not in {s.k for s in scans}:
+                    self.notes.append(f"requested order k={k} is not in the plan (see "
+                                      "not_covered)")
+        cost = {}
+        for (d, k, fam, blocks), cm in sorted(self._bench.items()):
+            cost.setdefault(d, {})[_key_label((k, fam, blocks))] = dict(
+                overhead=cm["overhead"], rate=cm["rate"], source=cm["source"])
+        mode = dict(strata=self.strata_desc, strata_score="common", complete_case=self.cc,
+                    calibration=self.calibration, n_calibration=self.n_calibration,
+                    local_null=None if self.local_null is None else self.local_null.to_dict(),
+                    histogram=self.hist, device=self.device,
+                    cal_seconds_per_scan=self.cal_seconds())
+        summ = dict(self.summary)
+        return Plan(scans=scans, budget_seconds=budget_all, alpha=self.alpha,
+                    gpu_warmup_seconds=warm if first_gpu is not None else 0.0,
+                    alpha_split=self.alpha_split, count=self.count, objective=objective,
+                    orders=list(self.ks), eps_cap=self.eps_cap, powered_at=self.powered_at,
+                    not_covered=not_cov, mode=mode, cost_model=cost,
+                    order_weights=dict(self.order_weights), notes=list(self.notes),
+                    plan_seconds=self.setup_seconds + time.perf_counter() - t0,
+                    dataset_summary=summ, _strata=self.ss, _local_null=self.local_null)
+
+
+def _planner_kwargs(orders, families, split_shapes, device, alpha, alpha_split,
+                    order_weights, eps_cap, min_cell, powered_at, strata, min_stratum_size,
+                    strata_score, structure, local_null, calibration, n_calibration,
+                    n_power_samples, benchmark, n_threads, seed, count, retain_factor,
+                    bench_seconds) -> dict:
+    return dict(orders=orders, families=families, split_shapes=split_shapes, device=device,
+                alpha=alpha, alpha_split=alpha_split, order_weights=order_weights,
+                eps_cap=eps_cap, min_cell=min_cell, powered_at=powered_at, strata=strata,
+                min_stratum_size=min_stratum_size, strata_score=strata_score,
+                structure=structure, local_null=local_null, calibration=calibration,
+                n_calibration=n_calibration, n_power_samples=n_power_samples,
+                benchmark=benchmark, n_threads=n_threads, seed=seed, count=count,
+                retain_factor=retain_factor, bench_seconds=bench_seconds)
+
+
+def allocate(ds, budget_minutes: float = 15.0, *, orders: Sequence[int] | None = None,
+             eps_cap: float = DEFAULT_EPS_CAP, objective="marginal",
+             order_weights: dict | None = None, alpha: float = 0.05,
+             alpha_split: str = "union", count: str = "testable",
+             powered_at: str = "median", min_cell: float = DEFAULT_MIN_CELL,
+             families: Sequence[str] = ("window", "split", "dilated"),
+             split_shapes: Sequence[Sequence[int]] | None = None, device: str = "auto",
+             strata=None, min_stratum_size: int | None = None, strata_score: str = "common",
+             structure=None, local_null=None, calibration: str | None = "sample",
+             n_calibration: int = 20000, n_power_samples: int = 1000,
+             benchmark: bool = True, bench_seconds: float = 0.1,
+             retain_factor: float = DEFAULT_RETAIN_FACTOR, n_threads: int | None = None,
+             seed=0) -> Plan:
+    """Budget allocator (spec §17): a :class:`Plan` of scans that together fit
+    ``budget_minutes``, tested at one family-wise ``alpha`` (see the module docstring for
+    the objective, the joint threshold and the power model).
+
+    Parameters
+    ----------
+    orders : the orders that matter (default: every order 2..6 that is powered)
+    eps_cap : cap on the detectable parity strength ε at the joint threshold
+        (``powered_at`` testable profile); configurations above it are not powered
+    objective : "marginal" (default: secure the cheapest powered scan of every key, then
+        spend by marginal gain in ln testable candidates per second, weighted by
+        ``order_weights``), "equal_time" (each covered order gets the same share of the
+        budget) or a dict ``{k: fraction}`` (a fixed split)
+    alpha, alpha_split, count : the joint test: weighted Bonferroni with weights "union"
+        (∝ testable count: one threshold alpha / Σ N; default), "equal" or "weights" (∝
+        ``order_weights``); ``count`` "testable" (default) or "evaluated"
+    min_cell : the median smallest cell of the sampled testable tables must reach it
+    families, split_shapes : the tuner's grid (window, split shapes, dilated)
+    device : "auto" (default: each scan on the device with the smaller estimate, within the
+        capability table), "cpu" or "cuda"
+    strata, min_stratum_size : sample strata for every scan (common-effect statistic); a dict
+        of named labelings is accepted with ``structure``
+    structure : a :class:`hgsse.calibrate.StructureReport`: its treatment is taken as input
+        (strata: the labeling it recommends from a dict; dedup and twins: notes and a
+        :class:`PlanWarning` — the plan cannot de-duplicate)
+    local_null : run every scan with the site-side local null (implies histogram mode)
+    calibration : "sample" (default; λ from ``n_calibration`` random candidates per scan),
+        "histogram" (every scan in histogram mode) or None
+    n_power_samples : random candidates per configuration for the testable fraction, the
+        cell profile and power
+    benchmark, bench_seconds : measure the cost model on the dataset (window scans growing
+        until one takes ``bench_seconds``; GPU 3x); False: the bench/RESULTS.md rates
+    retain_factor : run-time retention slack (see :meth:`Plan.run`)
+
+    Missing values: complete-case datasets are planned and run in complete-case mode (CPU).
+    """
+    kw = _planner_kwargs(orders, families, split_shapes, device, alpha, alpha_split,
+                         order_weights, eps_cap, min_cell, powered_at, strata,
+                         min_stratum_size, strata_score, structure, local_null, calibration,
+                         n_calibration, n_power_samples, benchmark, n_threads, seed, count,
+                         retain_factor, bench_seconds)
+    pl = _Planner(ds, **kw)
+    return pl.allocate(float(budget_minutes) * 60.0, objective)
+
+
+# ---------------------------------------------------------------------------
+# Marginal return
+# ---------------------------------------------------------------------------
+@dataclass
+class MarginalReturn:
+    """Output of :func:`marginal_return`: ``plans`` (one :class:`Plan` per budget),
+    ``rows`` (per budget: scans, orders, keys, log10 Σ testable, reach and best ε per key /
+    order) and ``steps`` (per step up the ladder: what it bought — new orders, new shapes,
+    longer reach, lower ε at the same order — or nothing), ``stops_paying_at`` (the first
+    budget whose step buys nothing new and adds less than ``min_gain`` in log10 Σ
+    testable; None if every step pays)."""
+
+    budgets: list
+    plans: list
+    rows: list
+    steps: list
+    stops_paying_at: float | None
+
+    def summary(self) -> str:
+        lines = ["budget (s)  scans  orders        log10 ΣN  buys"]
+        for r, s in zip(self.rows, [None] + self.steps):
+            buys = "-" if s is None else ("; ".join(s["buys"]) or "nothing")
+            lines.append(f"{r['budget_seconds']:10.3g}  {r['n_scans']:5d}  "
+                         f"{str(r['orders']):12s}  {r['log10_tests']:8.3f}  {buys}")
+        lines.append(f"stops paying at: {self.stops_paying_at}")
+        return "\n".join(lines)
+
+    def print_summary(self) -> None:
+        print(self.summary())
+
+    def to_dict(self) -> dict:
+        return _finite(dict(budgets=self.budgets, rows=self.rows, steps=self.steps,
+                            stops_paying_at=self.stops_paying_at,
+                            plans=[p.to_dict() for p in self.plans]))
+
+
+def _plan_row(p: Plan) -> dict:
+    keys = {}
+    for s in p.scans:
+        keys[_key_label(s.key)] = dict(reach=s.span_reach, candidates=s.candidates,
+                                       testable=s.testable_est, eps=s.eps_detectable_median)
+    by_k: dict = {}
+    for s in p.scans:
+        by_k.setdefault(s.k, []).append(s.eps_detectable_median)
+    return dict(budget_seconds=p.budget_seconds, n_scans=len(p.scans),
+                orders=sorted(by_k), keys=keys,
+                eps_by_order={k: min(v) for k, v in sorted(by_k.items())},
+                log10_tests=math.log10(max(p.n_tests_est, 1.0)),
+                est_seconds=p.est_seconds)
+
+
+def marginal_return(ds, budget_minutes: float = 15.0, *,
+                    factors: Sequence[float] = (0.25, 0.5, 1, 2, 4, 8, 16),
+                    min_gain: float = 0.05, **kwargs) -> MarginalReturn:
+    """Depth-versus-compute curve (spec §17.1 item 5): :func:`allocate` on a ladder of
+    budgets ``budget_minutes × factors`` (default ÷4 … ×16), reusing one cost model and power
+    sample. Each step reports what the larger budget buys — a new order, a new shape, a
+    longer reach (more candidates) for a key, a lower detectable ε at the same order — and
+    ``stops_paying_at`` is the first budget whose step buys none of these and raises
+    log10 Σ testable by less than ``min_gain``. ``kwargs`` are those of :func:`allocate`
+    (``objective`` included)."""
+    objective = kwargs.pop("objective", "marginal")
+    sig = dict(orders=None, eps_cap=DEFAULT_EPS_CAP, order_weights=None, alpha=0.05,
+               alpha_split="union", count="testable", powered_at="median",
+               min_cell=DEFAULT_MIN_CELL, families=("window", "split", "dilated"),
+               split_shapes=None, device="auto", strata=None, min_stratum_size=None,
+               strata_score="common", structure=None, local_null=None,
+               calibration="sample", n_calibration=20000, n_power_samples=1000,
+               benchmark=True, bench_seconds=0.1, retain_factor=DEFAULT_RETAIN_FACTOR,
+               n_threads=None, seed=0)
+    unknown = set(kwargs) - set(sig)
+    if unknown:
+        raise TypeError(f"unknown arguments {sorted(unknown)}")
+    sig.update(kwargs)
+    pl = _Planner(ds, **sig)
+    budgets = sorted(float(budget_minutes) * 60.0 * float(f) for f in factors)
+    plans = [pl.allocate(b, objective) for b in budgets]
+    rows = [_plan_row(p) for p in plans]
+    steps = []
+    stop = None
+    for a, b in zip(rows, rows[1:]):
+        buys = []
+        new_k = sorted(set(b["orders"]) - set(a["orders"]))
+        if new_k:
+            buys.append("new order " + ", ".join(f"k={k}" for k in new_k))
+        new_keys = sorted(set(b["keys"]) - set(a["keys"]))
+        new_keys = [x for x in new_keys if int(x.split()[0][2:]) not in new_k]
+        if new_keys:
+            buys.append("new shape " + ", ".join(new_keys))
+        for x in sorted(set(a["keys"]) & set(b["keys"])):
+            if b["keys"][x]["candidates"] > a["keys"][x]["candidates"]:
+                ra, rb = a["keys"][x]["reach"], b["keys"][x]["reach"]
+                buys.append(f"{x}: reach {ra} -> {rb}" if rb > ra else
+                            f"{x}: candidates {a['keys'][x]['candidates']:.3g} -> "
+                            f"{b['keys'][x]['candidates']:.3g}")
+        for k in sorted(set(a["eps_by_order"]) & set(b["eps_by_order"])):
+            if b["eps_by_order"][k] < a["eps_by_order"][k] - 1e-6:
+                buys.append(f"k={k}: lower detectable ε {a['eps_by_order'][k]:.3f} -> "
+                            f"{b['eps_by_order'][k]:.3f}")
+        gain = b["log10_tests"] - a["log10_tests"]
+        steps.append(dict(from_seconds=a["budget_seconds"], to_seconds=b["budget_seconds"],
+                          buys=buys, log10_tests_gain=gain))
+        if stop is None and not new_k and not new_keys and gain < min_gain:
+            stop = b["budget_seconds"]
+    return MarginalReturn(budgets=budgets, plans=plans, rows=rows, steps=steps,
+                          stops_paying_at=stop)

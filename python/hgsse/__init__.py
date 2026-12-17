@@ -15,15 +15,15 @@ from .dataset import Alphabet, Dataset
 
 __version__ = "0.1.0"
 
-__all__ = ["Alphabet", "Dataset", "Topology", "scan", "auto_tune", "Hits", "core_available",
-           "has_cuda", "__version__"]
+__all__ = ["Alphabet", "Dataset", "Topology", "scan", "auto_tune", "allocate", "Hits",
+           "core_available", "has_cuda", "__version__"]
 
 # Submodules that may be reached as attributes (hgsse.synth, ...) without an explicit
 # import. Loaded on first access so a missing or broken optional module never breaks
 # `import hgsse`.
 _LAZY_SUBMODULES = frozenset(
     {"dataset", "reference", "synth", "topology", "scan", "calibrate", "tuner", "hits", "strata",
-     "samples", "rescore"}
+     "samples", "rescore", "allocator"}
 )
 
 
@@ -32,6 +32,7 @@ _LAZY_ATTRS = {
     "Topology": ("topology", "Topology"),
     "scan": ("scan", "scan"),
     "auto_tune": ("tuner", "auto_tune"),
+    "allocate": ("allocator", "allocate"),
     "Hits": ("hits", "Hits"),
 }
 
