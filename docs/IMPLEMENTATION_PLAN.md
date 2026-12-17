@@ -785,3 +785,109 @@ New inputs and what they change:
 - **Decision from these:** recommend strata at every order for pooled ancestries; treat
   within-LD window hits as haplotype structure unless they beat a local background (M7.6
   item 3 tests whether twins provide that).
+
+### 16.13 M7.9 — `device="auto"` (owner addition, 2026-12-17)
+
+Current state, verified in the code: `scan()` and `scan_bits()` take `device="cpu"` (default)
+or `"cuda"`, anything else raises `ValueError`; `has_cuda()` and `scan_cuda.cuda_usable()`
+exist and GPU tests auto-skip; combinations missing on the GPU raise `NotImplementedError`
+(`_check_sample_strata` today; complete-case when M7.3 lands); permutation-null replicates
+run on the CPU; `Hits.meta` records `device` but no reason; `auto_tune(device=...)` takes an
+explicit device and its throughput cache is keyed by (device, k, metric, M, threads, histogram).
+
+To build, after the M6b and M7.3 merges (it edits `scan.py`):
+- `device="auto"`: CUDA when it is usable **and** expected to be faster, else CPU. "Faster"
+  uses the tuner's cached throughput for the mode when present, otherwise a documented rule on
+  `topo.count × M` (small scans lose to GPU warm-up and threshold settling; alignments are the
+  typical CPU case).
+- **One capability table** (`hgsse.scan.device_capabilities()`): which of {metric, sample
+  strata, strata score, complete-case, local null, histogram, permutation replicates} each
+  device supports. `auto` consults it and falls back to the CPU for unsupported combinations
+  with a one-line message (a `warnings` category that can be silenced). An explicit
+  `device="cuda"` keeps raising for unsupported combinations: explicit requests do not fall
+  back silently.
+- Result and Parquet metadata record `device_requested`, `device` (used) and
+  `device_reason` (for example "cuda unavailable", "complete_case is CPU-only",
+  "scan too small for GPU").
+- `auto_tune(device="auto")` calibrates on the device each profile will run on, per mode, and
+  stores it in the profile.
+- The default stays `"cpu"` in M7; changing the default to `"auto"` is an owner decision
+  (hits are identical on both devices; g2 histograms, and so lambdas, agree only to the
+  documented tolerance).
+- Working practice, unchanged and to be stated in the README: CPU first for new statistics;
+  a GPU port only when a regime needs it. Measured GPU gain: 9.5–41× at k = 3–4 and 6–14× at
+  k = 5 on large top-K scans; little on small-L data.
+
+Gates: every row of the capability table has a test that `auto` picks the expected device and
+reason, with and without CUDA available (simulated by monkeypatching `cuda_usable`); results
+under `auto` equal those of the device it reports; metadata round-trips through Parquet.
+
+## 17. M8 — Budget allocator (owner addition, 2026-12-17; after the CUDA strata port)
+
+**Purpose, in the owner's words:** "here's the compute I'm willing to pay to discover the next
+few things visible that we're powered for." Spend the affordable compute up front to go as
+deep into the hard gap as the dataset is powered for. This is the headline use of the module
+as an analysis tool.
+
+**Current state, verified in the code (`tuner.py`):** `auto_tune(ds, budget_minutes, device)`
+measures throughput with a cached micro-benchmark, counts candidates exactly, drops every
+configuration whose own estimated time exceeds the whole budget (`if est > budget`), and
+returns the Pareto front over (order, reach, detectable ε) within each topology family, with
+the Bonferroni z, detectable parity strength and expected minimum cell per profile. It
+filters to the budget; it does not allocate it. Each profile's threshold is its own. Power
+uses all candidates, not testable ones. `split_shapes` exists, but 2+2 is never returned by
+default because 1+3 and 3+1 dominate it on reach and cost.
+
+### 17.1 What to build
+1. **Allocation.** Choose a *set* of scans that together fit the budget and push each chosen
+   scan's reach up to it. Output is a `Plan`: ordered scans with estimated time, cumulative
+   time, and the budget left.
+2. **Joint multiple testing.** One family-wise level across the whole plan. Default: a single
+   Bonferroni threshold over the summed testable counts of all scans. Option: per-scan alpha
+   weights summing to α (weighted Bonferroni), so that a small high-order scan is not priced
+   at the threshold of a huge low-order one. Candidates reachable by two scans are counted
+   twice (conservative) unless cheaply de-duplicated. Hits carry the plan-level adjusted p.
+3. **Power over testable candidates.** For each (order, design) sample random candidates and
+   estimate the unidentifiable fraction and the distribution of the smallest cell; thresholds
+   and detectable ε come from the testable count. This is selection-safe: identifiability
+   depends only on the (k−1)-way margins, never on the tested term.
+4. **Mode-aware cost.** Time estimates per mode: top-K vs histogram, sample strata (by number
+   of strata and score), complete-case, local null, device. Micro-benchmarks keyed by mode
+   plus measured scaling; seeded with the figures in `bench/RESULTS.md`. The plan also prices
+   what calibration needs (a histogram pass can be a subsampled scan rather than a second
+   full scan).
+5. **Marginal return.** A depth-versus-compute curve: re-run the allocator on a ladder of
+   budgets (÷4 … ×16) and report what each doubling buys — a lower detectable ε at the same
+   order, a longer reach, a new shape, or a new order — and where it stops paying.
+6. **Shape-aware front.** Dominance is judged within (family, block shape): 2+2, 1+3 and 3+1
+   look for different interactions and no longer eliminate one another.
+7. **Explicit non-coverage.** Every (order, shape) not in the plan is listed with the reason:
+   not affordable (budget needed), not powered (testable fraction, minimum cell, detectable ε
+   above the cap), or not supported in the requested mode.
+8. **Execution.** `plan.run(ds)` runs the scans in order with the joint threshold, records
+   estimated vs actual time per scan, can stop at the budget and report what was not reached,
+   and returns one combined, annotated hit table.
+
+### 17.2 Decisions to take when planning (proposals, not settled)
+- **Objective.** Proposed: the user states which orders matter (default: all powered orders)
+  and a cap on detectable ε; the allocator first secures, in order of cost, the cheapest
+  powered scan of every (order, shape), then spends the rest by greatest marginal gain in
+  log testable candidates per second, with an optional per-order weight. Alternatives:
+  equal time per order; user-fixed split.
+- **Alpha split:** plain union Bonferroni vs equal alpha per scan vs alpha by weight.
+- **What "powered" means at the plan level:** detectable ε at the joint threshold for a
+  candidate at the median and at the 10th-percentile testable cell profile.
+- **Strata and dedup interplay:** the plan should take the recommended treatment from
+  `structure_report` (strata, dedup, complete-case) as an input, since it changes both cost
+  and power.
+
+### 17.3 Gates
+- Estimated vs actual run time within a stated factor (proposed 1.5× on GPU, 2× on CPU) for
+  each mode on each device, on synthetic data at two sizes.
+- The plan's joint threshold verified on a synthetic null with LD: family-wise false positives
+  across the whole plan at the nominal rate within binomial error, with the exact p-value.
+- Allocation sanity on synthetic data: doubling the budget never yields a plan that is worse
+  on every axis; a planted interaction at an order and reach the plan claims to be powered
+  for is found.
+- The allocator's choice shown on the 1000 Genomes slice (single ancestry, and pooled with
+  strata) at two budgets, with the marginal-return curve, in `validation/`.
