@@ -24,6 +24,7 @@
 #include <string>
 
 #include "core/bitmatrix.hpp"
+#include "core/complete_case.hpp"
 #include "core/counts.hpp"
 #include "core/scan_cpu.hpp"
 #include "core/stats.hpp"
@@ -438,8 +439,11 @@ void bind_scan(nb::module_& m) {
            bool histogram, int n_threads, const std::string& path, bool g2_bound_skip,
            std::int64_t strat_region_size, std::optional<U8Vec> strat_col_maf_bin,
            int strat_n_maf_bins, std::vector<std::int64_t> strat_span_edges,
-           const hgsse::StratifiedBits* sample_strata, const std::string& strata_score) {
+           const hgsse::StratifiedBits* sample_strata, const std::string& strata_score,
+           const BitMatrix* presence, std::int64_t min_complete) {
           hgsse::ScanSpec spec;
+          spec.presence = presence;          // M7.3 complete-case (no-op when None)
+          spec.min_complete = min_complete;
           spec.metric = hgsse::parse_metric(metric);
           spec.top_k = top_k;
           spec.has_min_score = min_score.has_value();
@@ -486,7 +490,11 @@ void bind_scan(nb::module_& m) {
         "strat_col_maf_bin"_a.none() = nb::none(), "strat_n_maf_bins"_a = 1,
         "strat_span_edges"_a = std::vector<std::int64_t>{},
         "sample_strata"_a.none() = nb::none(), "strata_score"_a = "common",
+        "presence"_a.none() = nb::none(), "min_complete"_a = hgsse::kDefaultMinComplete,
         "Exhaustive CPU scan (spec 6). Returns a dict of hit arrays and counters.\n"
+        "presence: a BitMatrix with one column per locus (M7.3 complete-case counting;\n"
+        "with sample_strata the stratum-sorted presence); min_complete: the unstratified\n"
+        "complete-count floor (see ScanSpec).\n"
         "sample_strata: a StratifiedBits (M6 sample-side strata); bits must then be\n"
         "sample_strata.bits; strata_score 'common' | 'sum' (see ScanSpec).\n"
         "strat_region_size > 0 enables the stratified histogram (key 'strat_histogram',\n"
@@ -798,6 +806,212 @@ void bind_strata(nb::module_& m) {
 }
 
 // ---------------------------------------------------------------------------
+// M7.3: complete-case counting (spec 16.5)
+// ---------------------------------------------------------------------------
+std::vector<std::int64_t> cc_columns(const BitMatrix& bm, const BitMatrix& pres, std::int64_t c,
+                                     const I64Vec& cols) {
+  const auto v = column_list(bm, cols);
+  if (v.size() > static_cast<std::size_t>(hgsse::kMaxK)) throw std::invalid_argument("need 1..6 columns");
+  if (c < 1 || pres.n_cols() * static_cast<std::size_t>(c) != bm.n_cols() || pres.M() != bm.M())
+    throw std::invalid_argument("presence must have n_cols / c columns and the same M");
+  return v;
+}
+
+void check_cc_rows(const BitMatrix& bm, const BitMatrix& pres, std::int64_t c, const I64Mat& cols,
+                   std::size_t kmin) {
+  const std::size_t n = cols.shape(0), kk = cols.shape(1);
+  if (kk < kmin || kk > static_cast<std::size_t>(hgsse::kMaxK))
+    throw std::invalid_argument("columns must have 1..6 columns per row (2..6 with strata)");
+  if (c < 1 || pres.n_cols() * static_cast<std::size_t>(c) != bm.n_cols() || pres.M() != bm.M())
+    throw std::invalid_argument("presence must have n_cols / c columns and the same M");
+  const std::int64_t* cp = cols.data();
+  for (std::size_t i = 0; i < n * kk; ++i)
+    if (cp[i] < 0 || static_cast<std::size_t>(cp[i]) >= bm.n_cols())
+      throw std::out_of_range("column index out of range");
+}
+
+void bind_complete_case(nb::module_& m) {
+  m.attr("DEFAULT_MIN_COMPLETE") = hgsse::kDefaultMinComplete;
+  m.def("validate_presence",
+        [](const BitMatrix& bm, const BitMatrix& pres, std::int64_t c) {
+          hgsse::validate_presence(bm, pres, c);
+        },
+        "bits"_a, "presence"_a, "c"_a,
+        "Check a presence matrix against value bits (one column per locus, same M, padding\n"
+        "zero, value bits only where present); raises ValueError.");
+  m.def("and_monomials_cc",
+        [](const BitMatrix& bm, const BitMatrix& pres, std::int64_t c, I64Vec cols) {
+          const auto v = cc_columns(bm, pres, c, cols);
+          const int k = static_cast<int>(v.size());
+          const std::uint64_t* vp[16];
+          const std::uint64_t* pp[16];
+          for (int j = 0; j < k; ++j) {
+            vp[j] = bm.col(static_cast<std::size_t>(v[j]));
+            pp[j] = pres.col(static_cast<std::size_t>(v[j] / c));
+          }
+          auto* out = new std::int64_t[std::size_t{1} << k];
+          hgsse::and_monomials_cc(vp, pp, k, 0, bm.used_words(), out);
+          return owned_array<std::int64_t>(out, {std::size_t{1} << k});
+        },
+        "bits"_a, "presence"_a, "c"_a, "cols"_a,
+        "Complete-case AND-monomials N(T) = popcount(AND_{j in T} v_j AND_{j not in T} p_j).");
+  m.def("cell_table_cc",
+        [](const BitMatrix& bm, const BitMatrix& pres, std::int64_t c, I64Vec cols) {
+          const auto v = cc_columns(bm, pres, c, cols);
+          const int k = static_cast<int>(v.size());
+          auto* out = new std::int64_t[std::size_t{1} << k];
+          hgsse::cell_table_cc(bm, pres, c, v.data(), k, out);
+          return owned_array<std::int64_t>(out, {std::size_t{1} << k});
+        },
+        "bits"_a, "presence"_a, "c"_a, "cols"_a, "Complete-case cell table (2^k int64).");
+  m.def("cell_tables_stratified_cc",
+        [](const hgsse::StratifiedBits& sb, const hgsse::StratifiedBits& sp, std::int64_t c,
+           I64Vec cols, bool all_strata) {
+          const auto v = cc_columns(sb.bits, sp.bits, c, cols);
+          const int k = static_cast<int>(v.size());
+          const std::size_t S = static_cast<std::size_t>(sb.layout.n_strata());
+          auto* out = new std::int64_t[(S << k) + 1];
+          hgsse::cell_tables_stratified_cc(sb.bits, sp.bits, c, sb.layout, v.data(), k, out,
+                                           all_strata);
+          return owned_array<std::int64_t>(out, {S, std::size_t{1} << k});
+        },
+        "strata"_a, "presence_strata"_a, "c"_a, "cols"_a, "all_strata"_a = true,
+        "(n_strata, 2^k) per-stratum complete-case tables of stratum-sorted bits and presence.");
+  m.def("annotate_columns_cc",
+        [](const BitMatrix& bm, const BitMatrix& pres, std::int64_t c, I64Mat cols,
+           std::int64_t min_complete, bool exact, int n_threads) {
+          check_cc_rows(bm, pres, c, cols, 1);
+          const std::size_t n = cols.shape(0), kk = cols.shape(1);
+          const std::int64_t* cp = cols.data();
+          const int k = static_cast<int>(kk);
+          const std::size_t nc = std::size_t{1} << k;
+          auto* tab = new std::int64_t[n * nc + 1];
+          auto* g2v = new double[n + 1];
+          auto* dv = new double[n + 1];
+          auto* zv = new double[n + 1];
+          auto* un = new std::uint8_t[n + 1];
+          auto* ci = new double[n + 1];
+          auto* pa = new double[n + 1];
+          auto* la = new double[n + 1];
+          auto* le = new double[n + 1];
+          auto* mc = new std::int64_t[n + 1];
+          {
+            nb::gil_scoped_release release;
+            const int nt = n_threads > 0 ? n_threads : omp_get_max_threads();
+#pragma omp parallel for schedule(dynamic, 16) num_threads(nt)
+            for (std::int64_t i = 0; i < static_cast<std::int64_t>(n); ++i) {
+              std::int64_t* t = tab + static_cast<std::size_t>(i) * nc;
+              hgsse::cell_table_cc(bm, pres, c, cp + static_cast<std::size_t>(i) * kk, k, t);
+              std::int64_t tot = 0;
+              for (std::size_t x = 0; x < nc; ++x) tot += t[x];
+              mc[i] = tot;
+              const bool inf = hgsse::table_informative(t, k, min_complete);
+              const hgsse::G2Result r = inf ? hgsse::g2(t, k) : hgsse::G2Result{};
+              g2v[i] = r.g2;
+              dv[i] = r.delta;
+              zv[i] = r.z;
+              un[i] = inf ? 0 : 1;
+              ci[i] = tot > 0 ? hgsse::coinfo(t, k) : 0.0;
+              pa[i] = tot > 0 ? hgsse::parity(t, k) : 0.0;
+              la[i] = hgsse::asymptotic_log10_p(r.g2);
+              le[i] = !exact ? std::nan("") : inf ? hgsse::exact_log10_p(t, k) : 0.0;
+            }
+          }
+          nb::dict d;
+          d["table"] = owned_array<std::int64_t>(tab, {n, nc});
+          d["g2"] = owned_array<double>(g2v, {n});
+          d["delta"] = owned_array<double>(dv, {n});
+          d["z"] = owned_array<double>(zv, {n});
+          d["unidentifiable"] = owned_array<std::uint8_t>(un, {n});
+          d["coinfo"] = owned_array<double>(ci, {n});
+          d["parity"] = owned_array<double>(pa, {n});
+          d["log10_p"] = owned_array<double>(la, {n});
+          d["log10_p_exact"] = owned_array<double>(le, {n});
+          d["m_complete"] = owned_array<std::int64_t>(mc, {n});
+          return d;
+        },
+        "bits"_a, "presence"_a, "c"_a, "columns"_a, "min_complete"_a = hgsse::kDefaultMinComplete,
+        "exact"_a = true, "n_threads"_a = 0,
+        "annotate_columns on complete-case tables, plus m_complete. Candidates that are not\n"
+        "informative (m_complete < min_complete or unidentifiable) get g2 = delta = z = 0,\n"
+        "unidentifiable = 1 and log10 p = 0, exactly as the scan scores them.");
+  m.def("annotate_strata_cc",
+        [](const hgsse::StratifiedBits& sb, const hgsse::StratifiedBits& sp, std::int64_t c,
+           I64Mat cols, bool exact, int n_threads) {
+          check_cc_rows(sb.bits, sp.bits, c, cols, 2);
+          const std::size_t n = cols.shape(0), kk = cols.shape(1);
+          const std::int64_t* cp = cols.data();
+          const int k = static_cast<int>(kk);
+          const int S = sb.layout.n_strata();
+          const std::size_t nc = std::size_t{1} << k, SS = static_cast<std::size_t>(S);
+          const std::int64_t mins = sb.layout.min_stratum_size;
+          auto* tab = new std::int64_t[n * SS * nc + 1];
+          auto* gc = new double[n + 1];
+          auto* th = new double[n + 1];
+          auto* zz = new double[n + 1];
+          auto* gs = new double[n + 1];
+          auto* gh = new double[n + 1];
+          auto* ni = new std::int64_t[n + 1];
+          auto* lc = new double[n + 1];
+          auto* ls = new double[n + 1];
+          auto* lh = new double[n + 1];
+          auto* le = new double[n + 1];
+          auto* sg = new double[n * SS + 1];
+          auto* sd0 = new double[n * SS + 1];
+          auto* sd1 = new double[n * SS + 1];
+          auto* sinf = new std::uint8_t[n * SS + 1];
+          {
+            nb::gil_scoped_release release;
+            const int nt = n_threads > 0 ? n_threads : omp_get_max_threads();
+#pragma omp parallel num_threads(nt)
+            {
+              hgsse::StratSolver solver;
+#pragma omp for schedule(dynamic, 4)
+              for (std::int64_t i = 0; i < static_cast<std::int64_t>(n); ++i) {
+                const std::size_t ii = static_cast<std::size_t>(i);
+                std::int64_t* t = tab + ii * SS * nc;
+                hgsse::cell_tables_stratified_cc(sb.bits, sp.bits, c, sb.layout, cp + ii * kk, k,
+                                                 t, true);
+                hgsse::StratDetail det{sg + ii * SS, sd0 + ii * SS, sd1 + ii * SS, nullptr,
+                                       sinf + ii * SS};
+                const hgsse::StratG2Result r = solver.solve(t, S, k, mins, &det);
+                gc[i] = r.g2_common;
+                th[i] = r.theta;
+                zz[i] = r.z;
+                gs[i] = r.g2_sum;
+                gh[i] = r.g2_het;
+                ni[i] = r.n_informative;
+                lc[i] = hgsse::asymptotic_log10_p(r.g2_common);
+                ls[i] = hgsse::chi2_log10_sf(r.g2_sum, r.n_informative);
+                lh[i] = hgsse::chi2_log10_sf(r.g2_het, r.n_informative - 1);
+                le[i] = exact ? hgsse::exact_log10_p_stratified(t, S, k, mins) : std::nan("");
+              }
+            }
+          }
+          nb::dict d;
+          d["g2_common"] = owned_array<double>(gc, {n});
+          d["theta"] = owned_array<double>(th, {n});
+          d["z"] = owned_array<double>(zz, {n});
+          d["g2_sum"] = owned_array<double>(gs, {n});
+          d["g2_het"] = owned_array<double>(gh, {n});
+          d["n_informative"] = owned_array<std::int64_t>(ni, {n});
+          d["log10_p_common"] = owned_array<double>(lc, {n});
+          d["log10_p_sum"] = owned_array<double>(ls, {n});
+          d["log10_p_het"] = owned_array<double>(lh, {n});
+          d["log10_p_exact"] = owned_array<double>(le, {n});
+          d["strata_table"] = owned_array<std::int64_t>(tab, {n, SS, nc});
+          d["strata_g2"] = owned_array<double>(sg, {n, SS});
+          d["strata_delta_null"] = owned_array<double>(sd0, {n, SS});
+          d["strata_delta_common"] = owned_array<double>(sd1, {n, SS});
+          d["strata_informative"] = owned_array<std::uint8_t>(sinf, {n, SS});
+          return d;
+        },
+        "strata"_a, "presence_strata"_a, "c"_a, "columns"_a, "exact"_a = true, "n_threads"_a = 0,
+        "annotate_strata on per-stratum complete-case tables (a stratum is informative iff\n"
+        "its complete count >= min_stratum_size and its table is identifiable).");
+}
+
+// ---------------------------------------------------------------------------
 // Build / runtime information
 // ---------------------------------------------------------------------------
 void bind_info(nb::module_& m) {
@@ -923,5 +1137,6 @@ NB_MODULE(_core, m) {
   bind_scan(m);        // M1 (CPU); M2 adds CUDA
   bind_calibration(m); // M4
   bind_strata(m);      // M6 (sample-side strata)
+  bind_complete_case(m);  // M7.3 (complete-case counting, CPU)
   bind_cuda(m);        // M2/M3 (GPU)
 }

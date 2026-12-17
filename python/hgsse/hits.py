@@ -64,6 +64,14 @@ per-stratum (on request)   ``strata_table`` (n, S, 2^k), ``strata_g2``,
                            ``strata_informative`` (n, S); with ``strata_tables=True``
 =========================  ===========================================================
 
+Complete-case datasets (M7.3, ``missing="complete_case"``)
+---------------------------------------------------------
+Every table is the candidate's complete-case table (samples present at all k loci) and
+``m_complete`` (n,) is its total; with ``strata_tables=True`` also ``strata_m_complete``
+(n, S), the per-stratum complete counts. Candidates that are not informative
+(``m_complete < min_complete`` or unidentifiable) have g2 = 0 and ``unidentifiable``.
+``Hits.meta["complete_case"]`` records ``min_complete`` and the presence summary.
+
 There is no ``delta`` column with strata (the shift is per stratum; see
 ``strata_delta_*``).  ``Hits.meta["sample_strata"]`` records the strata names, sizes,
 ``min_stratum_size``, the score rule and ``n_unidentifiable``.
@@ -94,7 +102,7 @@ META_KEY = b"hgsse"
 _LIST_COLS = ("loci", "columns", "orig_pos", "channel", "label", "table",
               # M6 per-stratum columns (multi-dimensional ones are flattened per row)
               "strata_table", "strata_g2", "strata_delta_null", "strata_delta_common",
-              "strata_informative")
+              "strata_informative", "strata_m_complete")
 
 
 @dataclass
@@ -146,6 +154,9 @@ class Hits(HitArrays):
             kwargs["blocks"] = tuple(bs) if bs else None
         kwargs.setdefault("selected", True)
         kwargs.setdefault("stacklevel", 3)
+        mc = (self.meta.get("complete_case") or {}).get("min_complete")
+        if mc is not None:  # M7.3: twins use the scan's complete-count floor
+            kwargs.setdefault("min_complete", int(mc))
         tr = twin_background(ds, self, n_twins, **kwargs)
         self.data.update(tr.hit_columns(n_evaluated=self.meta.get("n_evaluated")))
         self.meta["twins"] = _clean(tr.to_dict())
@@ -356,12 +367,19 @@ def annotate(res, ds=None, *, exact: bool = True, local_null=None, permutation_n
         raise ValueError("annotate needs a dataset or bits")
     cols = np.ascontiguousarray(np.asarray(h.columns, dtype=np.int64).reshape(n, k))
     nt = 0 if n_threads is None else int(n_threads)
-    a = core().annotate_columns(bm, cols, bool(exact), nt)
-    n_eval = int(res.n_evaluated)
     extra = getattr(res, "extra", None) or {}
+    from . import complete_case as _cc
+    cc = _cc.is_complete_case(ds)  # M7.3: tables over each candidate's complete set
+    if cc:
+        a = _cc.annotate_columns(ds, cols, exact=exact, n_threads=n_threads,
+                                 min_complete=extra.get("min_complete"))
+    else:
+        a = core().annotate_columns(bm, cols, bool(exact), nt)
+    n_eval = int(res.n_evaluated)
     sample_ss = extra.get("sample_strata")
     if sample_ss is not None:  # M6: generic columns refer to the stratified test
-        sa = sample_ss.annotate(cols, exact=exact, n_threads=n_threads)
+        sa = (_cc.annotate_strata(sample_ss, ds, cols, exact=exact, n_threads=n_threads) if cc
+              else sample_ss.annotate(cols, exact=exact, n_threads=n_threads))
         pooled = a
         a = dict(pooled)
         a["g2"], a["z"] = sa["g2_common"], sa["z"]
@@ -387,6 +405,8 @@ def annotate(res, ds=None, *, exact: bool = True, local_null=None, permutation_n
     q, ex = cal.bh_log10_tail(a["log10_p"], max(n_eval, n), is_prefix=prefix)
     data["log10_q_bh"] = q
     data["bh_exact"] = ex
+    if cc:
+        data["m_complete"] = np.asarray(a["m_complete"], dtype=np.int64)
     if sample_ss is not None:
         del data["delta"]
         for key in ("g2_common", "theta", "g2_sum", "g2_het", "n_informative", "log10_p_sum",
@@ -401,6 +421,8 @@ def annotate(res, ds=None, *, exact: bool = True, local_null=None, permutation_n
                         "strata_delta_common"):
                 data[key] = sa[key]
             data["strata_informative"] = sa["strata_informative"].astype(bool)
+            if cc:  # per-stratum complete counts
+                data["strata_m_complete"] = np.asarray(sa["strata_table"]).sum(axis=-1)
 
     if ds is not None:
         loci = np.asarray(h.loci, dtype=np.int64).reshape(n, k)
@@ -465,6 +487,9 @@ def annotate(res, ds=None, *, exact: bool = True, local_null=None, permutation_n
             sample_ss.describe(), score=extra.get("strata_score", "common"),
             n_unidentifiable=int(extra.get("n_unidentifiable", 0)),
             multiple_testing="Bonferroni / BH on the common-effect p-values")
+    if cc:
+        meta["complete_case"] = _cc.describe(ds, extra.get("min_complete"),
+                                             extra.get("n_unidentifiable"))
     meta = _clean(meta)
     return Hits(rank=h.rank, loci=h.loci, columns=h.columns, score=h.score, data=data,
                 meta=meta)

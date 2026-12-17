@@ -48,7 +48,7 @@ Path prefixes used below:
   vs all 6,404 haplotypes vs single-ancestry founders; test deduplication against strata.
   Supersedes the 1,372-sample label file for strata.
 
-### 1.3 HGDP whole genomes, chr21 — planned (M7.3 missingness, M7.6 replication, M7.8 batch)
+### 1.3 HGDP whole genomes, chr21 — used for M7.3 missingness (`validation/hgdp_missing.py`); planned (M7.6 replication, M7.8 batch)
 - `HGDP/hgdp_wgs.20190516.full.chr21.vcf.gz` (4.9 GB): 929 genomes, **unphased**, with real
   `./.` missing calls, 54 populations. Stream a slice.
 - `EXTRAS/hgdp_wgs.20190516.metadata.txt`: 929 rows matching the VCF 1:1; `library_type`

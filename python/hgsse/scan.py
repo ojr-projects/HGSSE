@@ -215,7 +215,8 @@ def scan_bits(bits, c: int, col_valid, topology, *, metric: str = "g2", top_k: i
               min_score: float | None = None, histogram: bool = False, device: str = "cpu",
               n_threads: int | None = None, path: str = "fast",
               g2_bound_skip: bool = True, strata: dict | None = None,
-              sample_strata=None, strata_score: str = "common") -> ScanResult:
+              sample_strata=None, strata_score: str = "common", presence=None,
+              min_complete: int | None = None) -> ScanResult:
     """Scan a packed ``hgsse._core.BitMatrix`` directly (columns ``locus * c + channel``).
 
     ``col_valid``: uint8 array of length ``n_cols`` (non-zero = valid) or None (all valid).
@@ -227,12 +228,21 @@ def scan_bits(bits, c: int, col_valid, topology, *, metric: str = "g2", top_k: i
     ``bits`` is then ignored in favour of its stratum-sorted copy (which must have been
     built from these bits) and ``strata_score`` is ``"common"`` or ``"sum"``; the
     SampleStrata object is returned in ``extra["sample_strata"]``.
+    ``presence`` (M7.3): a ``_core.BitMatrix`` with one column per locus (complete-case
+    counting, see :mod:`hgsse.complete_case`; CPU and g2 only), with ``min_complete`` the
+    unstratified complete-count floor (default 1); with ``sample_strata`` its stratum-sorted
+    copy is built and kept on the SampleStrata object.
     See :func:`scan` for the other arguments.
     """
     import time
 
     if metric not in METRICS:
         raise ValueError(f"unknown metric {metric!r}; expected one of {METRICS}")
+    if presence is not None:  # M7.3 complete-case counting (CPU only)
+        from .complete_case import check_scan
+        min_complete = check_scan(metric=metric, device=device, min_complete=min_complete)
+    elif min_complete is not None:
+        raise ValueError("min_complete needs complete-case data (presence=...)")
     if sample_strata is not None:
         _check_sample_strata(sample_strata, metric, device, strata_score)
     top_k = int(top_k)
@@ -262,6 +272,11 @@ def scan_bits(bits, c: int, col_valid, topology, *, metric: str = "g2", top_k: i
     if sample_strata is not None:  # M6: scan the stratum-sorted copy
         bits = sample_strata.native.bits
         ss_kw = dict(sample_strata=sample_strata.native, strata_score=strata_score)
+    if presence is not None:  # M7.3
+        if sample_strata is not None:
+            from .complete_case import stratify_presence
+            presence = stratify_presence(sample_strata, presence, n_threads).bits
+        ss_kw.update(presence=presence, min_complete=int(min_complete))
     t0 = time.perf_counter()
     d = core().scan_cpu(bits, int(c), col_valid, topo.native, metric, k_engine,
                         None if min_score is None else float(min_score), bool(histogram),
@@ -287,7 +302,9 @@ def scan_bits(bits, c: int, col_valid, topology, *, metric: str = "g2", top_k: i
                    "strat_unidentifiable": d["strat_unidentifiable"]}
                   if "strat_histogram" in d else {}),
                **({"sample_strata": sample_strata, "strata_score": strata_score}
-                  if sample_strata is not None else {})},
+                  if sample_strata is not None else {}),
+               **({"complete_case": True, "min_complete": int(min_complete)}
+                  if presence is not None else {})},
     ), top_k)
 
 
@@ -374,7 +391,8 @@ def scan(ds, topology=None, *, metric: str | None = None, top_k: int = 100,
          null_permutations: int | None = None, null_seed=0, segment_length: int | None = None,
          annotate: bool = True, exact_p: bool = True, strata=None,
          min_stratum_size: int | None = None, strata_score: str = "common",
-         strata_tables: bool = False, max_log10_p_bonf: float | None = None) -> ScanResult:
+         strata_tables: bool = False, max_log10_p_bonf: float | None = None,
+         min_complete: int | None = None) -> ScanResult:
     """Exhaustive scan of every candidate of ``topology`` on dataset ``ds``.
 
     Parameters
@@ -426,6 +444,15 @@ def scan(ds, topology=None, *, metric: str | None = None, top_k: int = 100,
         strict compared with the ``log10_p_bonf`` column. g2 only (with sample strata:
         either score rule; unadjusted p-values, not the local-null ones). Exclusive with
         ``min_score``.
+    min_complete : complete-case datasets only (``Dataset.from_numpy(...,
+        missing="complete_case")``, M7.3): every candidate's table counts only the samples
+        present at all k of its loci (``m_complete`` of them, reported per hit); a candidate
+        is a test iff ``m_complete >= min_complete`` (default 1) and its table is
+        identifiable, otherwise it scores 0 and counts in ``n_unidentifiable``. With
+        ``strata=`` the per-stratum complete counts are compared with ``min_stratum_size``
+        instead (``min_complete`` is then not accepted). CPU and metric g2 only
+        (``device="cuda"`` raises NotImplementedError); ``null="block_permute"`` is not
+        supported. See :mod:`hgsse.complete_case`.
 
     ``metric`` also accepts the blueprint aliases ``"interaction_info"`` (= ``"coinfo"``)
     and ``"walsh_parity"`` (= ``"parity"``). ``histogram`` defaults to False, or to the
@@ -476,6 +503,20 @@ def scan(ds, topology=None, *, metric: str | None = None, top_k: int = 100,
                                              n_threads=n_threads)
     elif min_stratum_size is not None or strata_score != "common":
         raise ValueError("min_stratum_size / strata_score need strata=...")
+    presence = None
+    if getattr(ds, "presence", None) is not None:  # M7.3 complete-case dataset
+        from .complete_case import check_scan
+        if sample_ss is not None and min_complete is not None:
+            raise ValueError("with strata=, complete counts are compared with "
+                             "min_stratum_size; min_complete is for unstratified scans")
+        min_complete = check_scan(metric=metric, device=device, min_complete=min_complete)
+        if null is not None:
+            raise ValueError("null='block_permute' is not supported with complete-case data "
+                             "(missing='complete_case')")
+        presence = ds.presence
+    elif min_complete is not None:
+        raise ValueError("min_complete needs a complete-case dataset "
+                         "(Dataset.from_numpy(..., missing='complete_case'))")
     topo = _as_topology(topology)
     if max_log10_p_bonf is not None:
         if min_score is not None:
@@ -490,7 +531,9 @@ def scan(ds, topology=None, *, metric: str | None = None, top_k: int = 100,
                     min_score=min_score, histogram=bool(histogram), device=device,
                     n_threads=n_threads, path=path, **({"strata": strata} if strata else {}),
                     **({"sample_strata": sample_ss, "strata_score": strata_score}
-                       if sample_ss is not None else {}))
+                       if sample_ss is not None else {}),
+                    **({"presence": presence, "min_complete": min_complete}
+                       if presence is not None else {}))
     res.dataset = ds
     if strata:
         from .calibrate import LocalNull
@@ -517,6 +560,8 @@ def scan(ds, topology=None, *, metric: str | None = None, top_k: int = 100,
         if sample_ss is not None:
             args.update(strata_score=strata_score,
                         min_stratum_size=int(sample_ss.min_stratum_size))
+        if presence is not None:
+            args.update(complete_case=True, min_complete=int(min_complete))
         res.hits = _annotate(res, ds, exact=exact_p, local_null=res.local_null,
                              permutation_null=res.permutation_null, n_threads=n_threads,
                              scan_args=args,
