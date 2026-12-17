@@ -766,3 +766,22 @@ New inputs and what they change:
   6. `validation/hgdp_batch.py`: `library_type` and `source` strata within populations.
   M7.8.1 and M7.8.2 need no engine change beyond M6a and can start as soon as M7.1 lands;
   the rest follow M7.2 and M7.3. M7.7's summary includes all of them.
+
+### 16.12 Progress log
+
+- **M7.1 done** (808 tests). Histogram is now 582 bins (§12). Open from it: GPU histogram-mode
+  scans run at about half the earlier rate (5.5·10⁸ evals/s at k = 4, M = 1024) because the
+  earlier figure came from the defective solve; the CPU g2 solver's absolute tolerance sets
+  the score for tables whose fitted cell is ~10⁻¹¹ of the interval width (left unchanged).
+- **M7.2 and `hits.clump` done.** Findings: tetrads cannot be expressed as strata (dedup is
+  the tool; identity-inferred sibling groups have recall 0.45 against true tetrads); clade
+  strata remove a median 74 % of alignment excess but leave λ_q95 1.7–88.
+- **M7.8.1–2 done** (`validation/coalescent.py`, `validation/msa_phylo.py`). Findings: neutral
+  coalescent haplotypes reproduce the replicable k ≥ 3 window terms and the pooled k = 3–5
+  inflation; strata with true labels return unlinked tuples to λ_q95 ≈ 1 at every order but do
+  not remove within-window terms; phylogeny alone reproduces 37–87 % of alignment excess
+  depending on the substitution model; pairwise contact enrichment survives strata
+  (precision 18 % → 35 %, base rate 5 %); k ≥ 3 co-evolution not confirmed.
+- **Decision from these:** recommend strata at every order for pooled ancestries; treat
+  within-LD window hits as haplotype structure unless they beat a local background (M7.6
+  item 3 tests whether twins provide that).
