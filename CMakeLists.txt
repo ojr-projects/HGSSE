@@ -75,6 +75,7 @@ target_link_libraries(hgsse_core PUBLIC OpenMP::OpenMP_CXX)
 if(HGSSE_WITH_CUDA)
   add_library(hgsse_cuda STATIC
     src/cuda/kernels.cu
+    src/cuda/kernels_strata.cu
     src/cuda/scan_cuda.cpp
   )
   set_target_properties(hgsse_cuda PROPERTIES CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON)

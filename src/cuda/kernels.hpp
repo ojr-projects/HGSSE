@@ -55,6 +55,20 @@ struct GroupChunk {
   std::int64_t local[kMaxR];       // p_B * c^k + last channel, per option
 };
 
+// M6 sample strata: one counted ("active") stratum of the stratum-sorted matrix, in 32-bit
+// device words. Its samples are the low `size` bits of words [w0, w0 + nw); every other bit
+// of the range is zero (padding-zero invariant of core/strata.hpp).
+struct StratumRange {
+  std::int32_t w0;
+  std::int32_t nw;
+  std::int32_t size;
+  std::int32_t pad;
+};
+
+// Histogram kernels with sample strata keep the tables of the informative strata of one
+// candidate in local memory for the common-effect solve: at most this many counted strata.
+constexpr int kMaxHistStrata = 64;
+
 struct Params {
   // data
   const unsigned int* words = nullptr;   // 32-bit words (word-major, see above)
@@ -103,6 +117,15 @@ struct Params {
   std::int32_t strat_n_maf = 1;
   std::int32_t strat_n_span = 1;             // number of span edges + 1 (<= kMaxSpanEdges + 1)
   std::int32_t strat_span_edges[kMaxSpanEdges] = {};  // strictly ascending, clamped to int32
+  // M6 sample strata (g2 only; see kernels_strata.cu). ss_n == 0: off,
+  // and only the kernels without any sample-strata code run (the fields below are appended
+  // after every existing field so that those kernels see an unchanged parameter layout).
+  const StratumRange* ss = nullptr;  // ss_n active strata, ascending word ranges
+  std::int32_t ss_n = 0;
+  std::int32_t ss_score = 0;         // 0 = common (g2_common), 1 = sum (-log10 p of g2_sum)
+  // sum score, mode Threshold: ss_sum_thr[n] (n = 0..ss_n) = float lower bound on the g2_sum
+  // that a candidate with n informative strata needs to reach the threshold (host-computed).
+  const float* ss_sum_thr = nullptr;
 };
 
 // Kernel organisation (benchmarking knob; results are identical for every variant):
@@ -118,6 +141,10 @@ int launch_scan(const Params& p, int block_threads, std::int64_t grid_blocks, in
 
 // Options per GroupChunk that the given variant's kernel consumes (R) for this k.
 int kernel_R(int k, int metric, int variant);
+// R of the sample-strata kernels (launch_scan with p.ss_n > 0; variants do not apply).
+int kernel_R_strata(int k, bool histogram);
+// The sample-strata kernels (kernels_strata.cu); launch_scan routes p.ss_n > 0 here.
+int launch_strata(const Params& p, int block_threads, std::int64_t grid_blocks, void* stream);
 
 }  // namespace cudak
 }  // namespace hgsse

@@ -785,3 +785,12 @@ New inputs and what they change:
 - **Decision from these:** recommend strata at every order for pooled ancestries; treat
   within-LD window hits as haplotype structure unless they beat a local background (M7.6
   item 3 tests whether twins provide that).
+- **M6b (GPU sample strata) done.** `scan(..., sample_strata=..., device="cuda")` runs on the
+  device for both scores, top-K and histogram (incl. `local_null`); counters and top-K equal
+  the CPU's, histogram z within 1.1·10⁻⁶ on adversarial tables. Kernels are in
+  `src/cuda/kernels_strata.cu`; the existing kernels are SASS-identical and strata-off
+  throughput unchanged. Two-stage certified screen (per-stratum cheap bounds, then refined
+  bounds with a concavity bound for `common`); without stage 2, S = 32 was slower than the CPU
+  because half of all candidates survived. Limits: histogram with > 64 counted strata falls
+  back to the CPU with a warning; `null="block_permute"` replicates stay on the CPU.
+  Benchmarks in `bench/RESULTS.md`.

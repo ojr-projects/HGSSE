@@ -419,7 +419,7 @@ void put_strata(nb::dict& d, const hgsse::ScanSpec& spec, const hgsse::ScanResul
           static_cast<std::size_t>(res.strat_n_span_bins)});
 }
 
-// M6: opt-in sample strata for scan_cpu.
+// M6: opt-in sample strata (scan_cpu and scan_cuda).
 void set_sample_strata(hgsse::ScanSpec& spec, const BitMatrix& bm,
                        const hgsse::StratifiedBits* ss, const std::string& score) {
   if (!ss) return;
@@ -822,7 +822,8 @@ void bind_cuda(nb::module_& m) {
            std::int64_t initial_batch, double target_launch_seconds, int host_threads,
            int variant, bool debug_verify, bool debug_screen_all, bool debug_rows,
            std::int64_t strat_region_size, std::optional<U8Vec> strat_col_maf_bin,
-           int strat_n_maf_bins, std::vector<std::int64_t> strat_span_edges) {
+           int strat_n_maf_bins, std::vector<std::int64_t> strat_span_edges,
+           const hgsse::StratifiedBits* sample_strata, const std::string& strata_score) {
           hgsse::ScanSpec spec;
           spec.metric = hgsse::parse_metric(metric);
           spec.top_k = top_k;
@@ -830,6 +831,7 @@ void bind_cuda(nb::module_& m) {
           spec.min_score = min_score.value_or(0.0);
           spec.histogram = histogram;
           spec.n_threads = host_threads;
+          set_sample_strata(spec, bm, sample_strata, strata_score);  // M6 (no-op when None)
           set_strata(spec, bm, strat_region_size, strat_col_maf_bin, strat_n_maf_bins,
                      std::move(strat_span_edges));
           hgsse::CudaScanOptions opt;
@@ -903,9 +905,11 @@ void bind_cuda(nb::module_& m) {
         "debug_rows"_a = false, "strat_region_size"_a = 0,
         "strat_col_maf_bin"_a.none() = nb::none(), "strat_n_maf_bins"_a = 1,
         "strat_span_edges"_a = std::vector<std::int64_t>{},
+        "sample_strata"_a.none() = nb::none(), "strata_score"_a = "common",
         "Exhaustive GPU scan (spec 6): same hits and counters as scan_cpu; GPU options and\n"
         "statistics in d['cuda_stats']. strat_* as scan_cpu (g2 only on the GPU; the\n"
-        "stratified histogram is approximate like the global g2 histogram).");
+        "stratified histogram is approximate like the global g2 histogram).\n"
+        "sample_strata / strata_score as scan_cpu (M6; bits must be sample_strata.bits).");
 #else
   m.def("cuda_device_count", []() { return 0; },
         "Number of usable CUDA devices (always 0: built without CUDA).");

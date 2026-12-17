@@ -597,8 +597,16 @@ def test_errors_and_labels():
     lab = np.arange(100) % 2
     with pytest.raises(ValueError):
         hgsse.scan(ds, topo, metric="coinfo", strata=lab)
-    with pytest.raises(NotImplementedError):
-        hgsse.scan(ds, topo, device="cuda", strata=lab)
+    # M6b: sample strata run on the GPU too (identity: tests/test_strata_gpu.py); without a
+    # usable device the GPU front end raises as for any scan.
+    from hgsse.scan_cuda import cuda_usable
+    if cuda_usable():
+        g = hgsse.scan(ds, topo, top_k=5, device="cuda", strata=lab, annotate=False)
+        np.testing.assert_array_equal(
+            g.hits.score, hgsse.scan(ds, topo, top_k=5, strata=lab, annotate=False).hits.score)
+    else:
+        with pytest.raises((NotImplementedError, RuntimeError)):
+            hgsse.scan(ds, topo, device="cuda", strata=lab)
     with pytest.raises(ValueError):
         hgsse.scan(ds, topo, strata=lab[:-1])
     with pytest.raises(ValueError):

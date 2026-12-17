@@ -25,6 +25,15 @@
 // rank interval, hence a contiguous range of first-site loci and of regions. Its strata
 // are counted into a device scratch array covering just those regions, which is added to
 // the host totals only when the launch did not overflow (like the global histogram).
+//
+// Sample strata (spec.sample_strata, M6): `bits` is the stratum-sorted matrix; the counted
+// strata's word ranges go to the device and the strata kernels run (kernels_strata.cu). The threshold loop is unchanged; thr is in units of the chosen score. For
+// strata_score = sum the kernel compares the bound on g2_sum with a per-n threshold table
+// (sum_thresholds) recomputed per launch. Survivors are rescored with
+// score_columns_strata (the function both CPU paths are identical to). The histogram
+// kernels keep each candidate's informative tables in local memory: at most
+// cudak::kMaxHistStrata counted strata; with more, a histogram scan runs on the CPU engine
+// (path "cpu-fallback(...)"). Top-K scans support every layout scan_cpu accepts.
 
 #include "cuda/scan_cuda.hpp"
 
@@ -310,6 +319,24 @@ class CudaScanner {
     want_hist_ = spec.histogram || strat_;  // the stratified kernels also fill the global one
     variant_ = want_hist_ ? 0 : opt.variant;
     R_ = cudak::kernel_R(k_, static_cast<int>(spec.metric), variant_);
+    ss_ = spec.sample_strata;
+    mtot_ = M_;
+    if (ss_) {
+      // Validated by scan_cuda(); eps_abs uses the total sample count, as the CPU's margin.
+      variant_ = 0;
+      R_ = cudak::kernel_R_strata(k_, want_hist_);
+      mtot_ = 0;
+      for (int h = 0; h < ss_->n_strata(); ++h) {
+        mtot_ += ss_->size[static_cast<std::size_t>(h)];
+        if (ss_->active(h)) {
+          cudak::StratumRange r{};
+          r.w0 = static_cast<std::int32_t>(2 * ss_->word_off[static_cast<std::size_t>(h)]);
+          r.nw = static_cast<std::int32_t>((ss_->size[static_cast<std::size_t>(h)] + 31) / 32);
+          r.size = static_cast<std::int32_t>(ss_->size[static_cast<std::size_t>(h)]);
+          ss_ranges_.push_back(r);
+        }
+      }
+    }
     bs_ = std::clamp(opt.block_threads, 32, 256) / 32 * 32;
     // One work unit (one segment x one item) appends at most bs_ * R_ survivors.
     cap_ = std::max<std::int64_t>(opt.capacity, static_cast<std::int64_t>(bs_) * R_);
@@ -440,6 +467,10 @@ class CudaScanner {
     n_items_ = static_cast<std::int64_t>(gcs_host_.size()) * nqp_;
 
     counters_.reserve(4);
+    if (ss_) {
+      ss_dev_.upload(ss_ranges_.data(), ss_ranges_.size());
+      if (spec_.strata_score == StrataScore::sum_p) ss_thr_dev_.reserve(ss_ranges_.size() + 1);
+    }
     if (strat_) {
       // MAF bin per device column (dc = channel * L + locus); the zero column gets bin 0
       // (it is never part of an evaluated candidate).
@@ -584,7 +615,7 @@ class CudaScanner {
         f = std::nextafter(f, -std::numeric_limits<float>::infinity());
       p.thr_lo = f;
     }
-    p.eps_abs = static_cast<float>(1e-9 + 1e-11 * static_cast<double>(M_));
+    p.eps_abs = static_cast<float>(1e-9 + 1e-11 * static_cast<double>(mtot_));
     p.log2N = log2N_;
     p.nlog2n = nlog2n_.get();
     p.counters = counters_.get();
@@ -614,6 +645,17 @@ class CudaScanner {
             spec_.strat_span_edges[static_cast<std::size_t>(i)], std::numeric_limits<std::int32_t>::max()));
     }
 
+    if (ss_) {
+      p.ss = ss_dev_.get();
+      p.ss_n = static_cast<std::int32_t>(ss_ranges_.size());
+      p.ss_score = spec_.strata_score == StrataScore::sum_p ? 1 : 0;
+      if (p.ss_score == 1 && th.mode == cudak::kModeThreshold) {
+        sum_thresholds(th.thr);
+        ss_thr_dev_.upload(ss_thr_host_.data(), ss_thr_host_.size());
+        p.ss_sum_thr = ss_thr_dev_.get();
+      }
+    }
+
     counters_.zero(4);
     if (want_hist_) hist_dev_.zero(kHistBins);
     const std::int64_t total = p.n_segs * p.n_items;
@@ -626,6 +668,51 @@ class CudaScanner {
     ++st_.n_launches;
     counters_.download(cnt.data(), 4);
     return cnt[0];
+  }
+
+  // Sample strata, strata_score = sum: ss_thr_host_[n] (n = 0..n_active) = a float x_n such
+  // that every g2_sum < x_n scores below thr' = thr - margin |thr| with n informative strata
+  // (score(x, n) = -chi2_log10_sf(x, n), clamped at 0, is increasing in x for fixed n; x_n is
+  // the lower end of a bisection bracket [lo, hi] with score(lo) < thr' <= score(hi), rounded
+  // down to float). thr' <= 0: every candidate may reach it (-inf). Entry 0 is unused (n = 0
+  // scores exactly 0 and is compared exactly).
+  void sum_thresholds(double thr) {
+    const std::size_t S = ss_ranges_.size();
+    ss_thr_host_.assign(S + 1, -std::numeric_limits<float>::infinity());
+    const double tp = thr - std::max(opt_.margin, 0.0) * std::fabs(thr);
+    if (!(tp > 0.0)) return;
+    auto score = [](double x, int n) {
+      const double lp = chi2_log10_sf(x, n);
+      return lp < 0.0 ? -lp : 0.0;
+    };
+#pragma omp parallel for num_threads(nt_) schedule(dynamic, 4)
+    for (std::int64_t n = 1; n <= static_cast<std::int64_t>(S); ++n) {
+      const int df = static_cast<int>(n);
+      double lo = 0.0, hi = std::max(1.0, static_cast<double>(df));
+      bool found = false;
+      for (int i = 0; i < 200; ++i) {
+        if (score(hi, df) >= tp) {
+          found = true;
+          break;
+        }
+        lo = hi;
+        hi *= 2.0;
+        if (hi > 1e300) break;
+      }
+      float f;
+      if (!found) {
+        f = std::numeric_limits<float>::max();
+      } else {
+        for (int i = 0; i < 200 && hi - lo > 1e-12 * hi; ++i) {
+          const double mid = 0.5 * (lo + hi);
+          if (score(mid, df) >= tp) hi = mid;
+          else lo = mid;
+        }
+        f = static_cast<float>(lo);
+        if (static_cast<double>(f) > lo) f = std::nextafter(f, -std::numeric_limits<float>::infinity());
+      }
+      ss_thr_host_[static_cast<std::size_t>(n)] = f;
+    }
   }
 
   // Recount and rescore survivors on the host; push them into `into`. With `seen` (overflow
@@ -656,6 +743,8 @@ class CudaScanner {
     {
       TopK local(spec_.top_k, spec_.has_min_score, spec_.min_score);
       std::int64_t cells[64];
+      std::vector<std::int64_t> scells(ss_ ? static_cast<std::size_t>(ss_->n_strata()) << k_ : 0);
+      StratSolver solver;
       std::uint64_t bad = 0;
       std::string msg;
 #pragma omp for schedule(dynamic, 64)
@@ -668,6 +757,37 @@ class CudaScanner {
           for (int j = 0; j < k_; ++j) ok = ok && valid_[h.cols[j]];
         if (!ok) {
           if (++bad == 1) msg = "survivor rank " + std::to_string(h.rank) + " is a hole or invalid";
+          continue;
+        }
+        if (ss_) {
+          // score_columns_strata, with the intermediate result kept for the checks.
+          cell_tables_stratified(bits_, *ss_, h.cols, k_, scells.data(), false);
+          const StratG2Result g = solver.solve(scells.data(), ss_->n_strata(), k_, ss_->min_stratum_size);
+          const StratScore s = strata_score(g, spec_.strata_score);
+          h.score = s.score;
+          if (verify) {
+            // v0 = screen value (stage 1 and 2: >= g2_common or g2_sum), v1 = U >= g2_sum,
+            // v2 = float z (histogram kernels), v3 = n_informative.
+            const double v0 = val_host_[i * 4], v1 = val_host_[i * 4 + 1], v3 = val_host_[i * 4 + 3];
+            const double need0 = spec_.strata_score == StrataScore::common ? g.g2_common : g.g2_sum;
+            if (!(need0 <= v0) || !(g.g2_sum <= v1) || v3 != static_cast<double>(g.n_informative)) {
+              if (++bad == 1)
+                msg = "strata screen check failed at rank " + std::to_string(h.rank) +
+                      ": g2_common=" + std::to_string(g.g2_common) + " g2_sum=" +
+                      std::to_string(g.g2_sum) + " n_inf=" + std::to_string(g.n_informative) +
+                      " gpu v0=" + std::to_string(v0) + " v1=" + std::to_string(v1) +
+                      " n_inf=" + std::to_string(v3);
+            }
+            if (opt_.debug_rows) {
+#pragma omp critical(hgsse_debug_rows)
+              {
+                const double* v = &val_host_[i * 4];
+                opt_.debug_rows->insert(opt_.debug_rows->end(),
+                                        {static_cast<double>(h.rank), s.score, s.hist_value, v[0], v[1], v[2], v[3]});
+              }
+            }
+          }
+          local.push(h);
           continue;
         }
         const Score s = score_columns(bits_, h.cols, k_, spec_.metric, cells);
@@ -820,6 +940,8 @@ class CudaScanner {
   DevArray<unsigned long long> strat_hist_dev_;
   DevArray<unsigned long long> strat_unid_dev_;
   DevArray<std::uint8_t> strat_maf_dev_;
+  DevArray<cudak::StratumRange> ss_dev_;
+  DevArray<float> ss_thr_dev_;
 
   std::vector<GroupChunk> gcs_host_;
   std::vector<Segment> segs_host_;
@@ -836,6 +958,10 @@ class CudaScanner {
   std::int64_t launch_region0_ = 0, launch_n_regions_ = 0;
   std::vector<std::int64_t> strat_hist_, strat_unid_;
   std::vector<unsigned long long> scratch_;
+  const SampleStrata* ss_ = nullptr;          // M6 sample strata (nullptr = off)
+  std::vector<cudak::StratumRange> ss_ranges_;  // counted strata
+  std::vector<float> ss_thr_host_;
+  std::int64_t mtot_ = 0;                     // samples (with strata: sum of stratum sizes)
 };
 
 }  // namespace
@@ -881,6 +1007,25 @@ ScanResult scan_cuda(const BitMatrix& bits, std::int64_t c, const std::uint8_t* 
     return r;
   }
   topo.layout(L, c);  // validates (overflow_error for rank spaces >= 2^63)
+  if (spec.sample_strata) {
+    // As scan_cpu (same messages), plus the GPU's limit for histogram scans.
+    if (spec.metric != Metric::g2) throw std::invalid_argument("sample strata need metric g2");
+    validate_strata(bits, *spec.sample_strata);
+    const SampleStrata& ss = *spec.sample_strata;
+    int n_active = 0;
+    for (int h = 0; h < ss.n_strata(); ++h) n_active += ss.active(h) ? 1 : 0;
+    const bool hist = spec.histogram || spec.stratified_histogram;
+    const char* why = nullptr;
+    if (n_active == 0) why = "cpu-fallback(no counted stratum)";
+    else if (hist && n_active > cudak::kMaxHistStrata)
+      why = "cpu-fallback(histogram with more than 64 counted strata)";
+    if (why) {
+      ScanResult r = scan_cpu(bits, c, col_valid, topo, spec);
+      r.device = "cuda";
+      r.path = why;
+      return r;
+    }
+  }
   CudaScanner sc(bits, c, col_valid, topo, spec, opt, st);
   return sc.run();
 }

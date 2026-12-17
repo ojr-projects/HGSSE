@@ -165,7 +165,7 @@ Exhaustively scores every candidate of `topology` on dataset `ds`.
 | `null` | `"block_permute"` (split topologies only) runs `calibrate.block_permute_null` with `n_permutations`, `null_seed` and `segment_length`; `null_permutations=R` is shorthand. Adds `efdr` columns |
 | `annotate` | `True` (default) returns `Hits`; `False` returns the raw `HitArrays` |
 | `exact_p` | compute the exact conditional p-value for each hit (default `True`) |
-| `strata` | sample-side strata (opt-in; g2 only; CPU only for now): one label per sample, any integer or string array of length M in the dataset's original sample order, or a `hgsse.strata.SampleStrata`. See [Sample strata](#sample-strata-hgssestrata) |
+| `strata` | sample-side strata (opt-in; g2 only; both devices, see GPU specifics): one label per sample, any integer or string array of length M in the dataset's original sample order, or a `hgsse.strata.SampleStrata`. See [Sample strata](#sample-strata-hgssestrata) |
 | `min_stratum_size` | strata with fewer samples contribute nothing (default 20; needs `strata`) |
 | `strata_score` | `"common"` (default): rank by `g2_common`; `"sum"`: rank by `−log10 p` of `g2_sum ~ χ²_{n_informative}` (`min_score` is then in those units) |
 | `strata_tables` | also annotate per-stratum tables and fits (default `False`) |
@@ -178,7 +178,6 @@ Exhaustively scores every candidate of `topology` on dataset `ds`.
   `min_score`, or `null="block_permute"` on a single-block topology; `strata` with
   a metric other than g2, labels of the wrong length or with missing values, more than
   1024 strata, or `min_stratum_size` / `strata_score` without `strata`.
-- `NotImplementedError` for `strata` with `device="cuda"` (GPU port pending).
 - `OverflowError` for rank spaces ≥ 2⁶³.
 - `NotImplementedError` for `device="cuda"` when the extension was built without CUDA.
 - `RuntimeError` if no CUDA device is present.
@@ -191,6 +190,17 @@ candidate's z lies within about 10⁻⁴ of a bin edge (measured |Δz| − 10⁻
 M ≤ 5000 and ≤ 3·10⁻⁵ at M = 10⁶, including near-degenerate tables). The coinfo and parity
 histograms, `n_unidentifiable` and `truncated` are exact. The GPU supports at most 31 span edges in `local_null`. The bit matrix
 must fit in device memory, and L and M must be below 2³⁰.
+
+With `strata` (sample strata) the GPU returns the same hits, `n_evaluated`,
+`n_skipped_invalid` and `n_unidentifiable` (no informative stratum) for both
+`strata_score` rules; the histogram value, the signed common z, is solved on the device in
+float32 to the same tolerance (measured |Δz| − 10⁻⁶|z| ≤ 1.1·10⁻⁶ on adversarial
+per-stratum tables, including infinite θ̂ and strata separated in opposite directions).
+Top-K scans take any number of strata. A scan with a histogram (or `local_null`) and more
+than 64 counted strata runs on the CPU engine (`path` starts with `"cpu-fallback"`, with a
+`UserWarning`). `null="block_permute"` replicates run on the CPU. Throughput falls with the
+number of strata (per-stratum bounds and, with a histogram, a nested solve per candidate);
+see bench/RESULTS.md.
 
 ### `ScanResult`
 

@@ -247,7 +247,8 @@ def scan_bits(bits, c: int, col_valid, topology, *, metric: str = "g2", top_k: i
         return _drop_extra_hit(
             scan_bits_cuda(bits, c, col_valid, topology, metric=metric, top_k=k_engine,
                            min_score=min_score, histogram=histogram, n_threads=n_threads,
-                           strata=strata), top_k)
+                           strata=strata, sample_strata=sample_strata,
+                           strata_score=strata_score), top_k)
     if device != "cpu":
         raise ValueError(f"unknown device {device!r}")
     if path not in ("fast", "simple"):
@@ -345,9 +346,6 @@ def _check_sample_strata(ss, metric: str, device: str, strata_score: str) -> Non
     if metric != "g2":
         raise ValueError("sample strata need metric='g2' (the stratified statistic is the "
                          "log-linear k-way LRT)")
-    if device == "cuda":
-        raise NotImplementedError("sample strata are not implemented on device='cuda' yet; "
-                                  "use device='cpu'")
     if strata_score not in ("common", "sum"):
         raise ValueError("strata_score must be 'common' or 'sum'")
     if ss is not None and getattr(ss, "native", None) is None:
@@ -405,7 +403,9 @@ def scan(ds, topology=None, *, metric: str | None = None, top_k: int = 100,
         ``null_seed`` and ``segment_length``
     annotate : return annotated :class:`hgsse.hits.Hits` (default); ``exact_p=False`` skips
         the exact conditional p-value
-    strata : sample-side strata (M6, spec §15; opt-in, ``metric="g2"``, CPU only for now):
+    strata : sample-side strata (M6, spec §15; opt-in, ``metric="g2"``; both devices, see
+        :mod:`hgsse.scan_cuda` for the GPU's limits; ``null="block_permute"`` replicates
+        always run on the CPU):
         one label per sample (any integer or string array of length M in the dataset's
         original sample order, or a :class:`hgsse.strata.SampleStrata`). Every candidate's
         k-way interaction is then tested conditional on stratum (lower-order terms free

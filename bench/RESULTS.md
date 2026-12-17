@@ -104,3 +104,95 @@ the code small. Default: R=4 for k=3..6 with g2/coinfo, R=8 for k=2 and for pari
   ramp-up of the batch size while the top-K threshold settles; 5-20 % on these scans,
   more on scans under ~0.3 s.
 - The CPU side is the M1 OpenMP engine with 24 threads; GPU/CPU ratios are 6x-50x.
+
+## M6b: sample strata on the GPU (`bench/bench_strata_gpu.py --seconds 2`)
+
+RTX 4070 vs CPU engine with 24 threads. Window topologies as above (k=3 W=92, k=4 W=31),
+independent sites (MAF 0.1-0.5), samples assigned to S strata uniformly at random (all
+counted). top_k=100. "hist" = histogram mode (signed common z of every candidate). Rates are
+end-to-end evaluations/s; each device's L is calibrated so one run takes about 2 s. Last
+column: fraction of candidates the GPU screen passes to host rescoring.
+
+| k | M | S | mode | GPU evals/s | CPU evals/s | GPU/CPU | GPU survivors / evaluated |
+|---|---|---|---|---|---|---|---|
+| 3 | 1024 | - | topK (unstratified) | 6.05e+09 | 1.91e+08 | 31.7x | 7.7e-06 |
+| 3 | 1024 | - | hist (unstratified) | 1.91e+09 | 5.91e+07 | 32.4x | 7.7e-06 |
+| 3 | 1024 | 2 | topK common | 3.52e+09 | 7.3e+07 | 48.2x | 9.6e-06 |
+| 3 | 1024 | 2 | topK sum | 3.67e+09 | 5.6e+07 | 65.6x | 8e-06 |
+| 3 | 1024 | 2 | hist | 5.14e+08 | 7.45e+06 | 69.0x | 2.3e-05 |
+| 3 | 1024 | 4 | topK common | 2.34e+09 | 2.86e+07 | 81.6x | 1.7e-05 |
+| 3 | 1024 | 4 | topK sum | 2.57e+09 | 3.39e+07 | 75.9x | 7.6e-06 |
+| 3 | 1024 | 4 | hist | 2.14e+08 | 3.12e+06 | 68.7x | 8.6e-05 |
+| 3 | 1024 | 8 | topK common | 1.33e+09 | 7.4e+06 | 179.3x | 8.7e-05 |
+| 3 | 1024 | 8 | topK sum | 1.63e+09 | 1.5e+07 | 108.7x | 8.3e-06 |
+| 3 | 1024 | 8 | hist | 6.19e+07 | 1.41e+06 | 43.8x | 0.00055 |
+| 3 | 1024 | 32 | topK common | 5.94e+07 | 1.02e+06 | 58.2x | 0.0012 |
+| 3 | 1024 | 32 | topK sum | 4.68e+08 | 3.05e+06 | 153.5x | 3.1e-05 |
+| 3 | 1024 | 32 | hist | 4.77e+06 | 4.1e+05 | 11.6x | 0.0087 |
+| 3 | 4096 | - | topK (unstratified) | 2.15e+09 | 1.25e+08 | 17.3x | 3.1e-05 |
+| 3 | 4096 | - | hist (unstratified) | 1.21e+09 | 4.62e+07 | 26.1x | 3.1e-05 |
+| 3 | 4096 | 2 | topK common | 1.08e+09 | 5.61e+07 | 19.2x | 3.8e-05 |
+| 3 | 4096 | 2 | topK sum | 1e+09 | 4.56e+07 | 22.0x | 3e-05 |
+| 3 | 4096 | 2 | hist | 4.25e+08 | 7.27e+06 | 58.4x | 3.7e-05 |
+| 3 | 4096 | 4 | topK common | 9.68e+08 | 3.03e+07 | 31.9x | 6.5e-05 |
+| 3 | 4096 | 4 | topK sum | 8.53e+08 | 2.94e+07 | 29.0x | 3e-05 |
+| 3 | 4096 | 4 | hist | 2.75e+08 | 3.58e+06 | 76.9x | 7.4e-05 |
+| 3 | 4096 | 8 | topK common | 6.17e+08 | 7.95e+06 | 77.5x | 0.00016 |
+| 3 | 4096 | 8 | topK sum | 7.16e+08 | 1.48e+07 | 48.2x | 3.1e-05 |
+| 3 | 4096 | 8 | hist | 1.2e+08 | 1.68e+06 | 71.4x | 0.00036 |
+| 3 | 4096 | 32 | topK common | 2.98e+07 | 7.65e+05 | 38.9x | 0.0055 |
+| 3 | 4096 | 32 | topK sum | 3.85e+08 | 2.88e+06 | 133.8x | 3.2e-05 |
+| 3 | 4096 | 32 | hist | 5.89e+06 | 4.02e+05 | 14.7x | 0.015 |
+| 4 | 1024 | - | topK (unstratified) | 3.59e+09 | 1.14e+08 | 31.5x | 7.7e-06 |
+| 4 | 1024 | - | hist (unstratified) | 5.46e+08 | 4.31e+07 | 12.7x | 1.8e-05 |
+| 4 | 1024 | 2 | topK common | 2.14e+09 | 4.26e+07 | 50.2x | 8.9e-06 |
+| 4 | 1024 | 2 | topK sum | 1.96e+09 | 3.94e+07 | 49.8x | 7.6e-06 |
+| 4 | 1024 | 2 | hist | 6.32e+07 | 6.07e+06 | 10.4x | 0.00016 |
+| 4 | 1024 | 4 | topK common | 1.6e+09 | 1.87e+07 | 85.8x | 1.1e-05 |
+| 4 | 1024 | 4 | topK sum | 1.52e+09 | 2.36e+07 | 64.5x | 1.1e-05 |
+| 4 | 1024 | 4 | hist | 2.47e+07 | 2.58e+06 | 9.6x | 0.00045 |
+| 4 | 1024 | 8 | topK common | 9.91e+08 | 6.55e+06 | 151.3x | 1.8e-05 |
+| 4 | 1024 | 8 | topK sum | 9.62e+08 | 1.07e+07 | 89.6x | 1.4e-05 |
+| 4 | 1024 | 8 | hist | 1.01e+07 | 2.22e+06 | 4.6x | 0.0011 |
+| 4 | 1024 | 32 | topK common | 3.2e+08 | 6.6e+06 | 48.5x | 4.5e-05 |
+| 4 | 1024 | 32 | topK sum | 3.98e+08 | 7.8e+06 | 51.1x | 2.5e-05 |
+| 4 | 1024 | 32 | hist | 7.54e+06 | 3.64e+06 | 2.1x | 0.0017 |
+| 4 | 4096 | - | topK (unstratified) | 1.07e+09 | 1.28e+08 | 8.4x | 3e-05 |
+| 4 | 4096 | - | hist (unstratified) | 3.81e+08 | 5.52e+07 | 6.9x | 3e-05 |
+| 4 | 4096 | 2 | topK common | 1.04e+09 | 5.81e+07 | 17.9x | 3.7e-05 |
+| 4 | 4096 | 2 | topK sum | 9.71e+08 | 5.14e+07 | 18.9x | 3e-05 |
+| 4 | 4096 | 2 | hist | 9.49e+07 | 8.47e+06 | 11.2x | 0.00012 |
+| 4 | 4096 | 4 | topK common | 9.16e+08 | 2.69e+07 | 34.0x | 5.8e-05 |
+| 4 | 4096 | 4 | topK sum | 9.37e+08 | 2.94e+07 | 31.9x | 3e-05 |
+| 4 | 4096 | 4 | hist | 4.03e+07 | 4.23e+06 | 9.5x | 0.00039 |
+| 4 | 4096 | 8 | topK common | 5.36e+08 | 7.48e+06 | 71.7x | 0.00011 |
+| 4 | 4096 | 8 | topK sum | 6.98e+08 | 1.33e+07 | 52.3x | 3e-05 |
+| 4 | 4096 | 8 | hist | 1.37e+07 | 1.97e+06 | 6.9x | 0.0016 |
+| 4 | 4096 | 32 | topK common | 5.24e+07 | 1.27e+06 | 41.3x | 0.00058 |
+| 4 | 4096 | 32 | topK sum | 2.75e+08 | 2.64e+06 | 104.2x | 3.8e-05 |
+| 4 | 4096 | 32 | hist | 2.03e+06 | 5.94e+05 | 3.4x | 0.0056 |
+
+Strata off, before vs after this change (bench_gpu setup, k=4, M=1024, W=31, L about 976k,
+six interleaved before/after process pairs): g2 top-K end-to-end 3.63e9 vs 3.60e9 evals/s
+(ranges 3.57-3.70e9 vs 3.50-3.67e9), kernel-only 3.92-4.06e9 vs 3.93-4.03e9, g2 histogram
+5.50e8 vs 5.48e8. Within run-to-run noise; the SASS of all 70 pre-existing kernels is
+byte-identical (strata kernels live in their own translation unit).
+
+Honest notes:
+
+- Top-K ratios compare runs of different size: the GPU's L is 10-100x the CPU's, and a
+  longer scan settles a higher top-K threshold, which helps both screens. The top-K ratios
+  (18x-180x) therefore overstate the gain at equal L somewhat; the histogram rows (every
+  candidate solved) are a like-for-like comparison.
+- Histogram mode with strata is where the GPU gains least: 10-77x at k=3, 2-11x at k=4, and
+  only 2.1x (k=4, M=1024, S=32) to 3.4x (M=4096). Each candidate needs a per-stratum float
+  root solve for theta-hat (nested Newton), and the per-stratum tables live in local memory
+  (5-21 KB of stack per thread at k=4..6, 255 registers at k=6). The CPU's histogram cost
+  grows much less with S at k=4 because its solve dominates either way.
+- Top-K "common" uses a two-stage certified screen. With only the stage-1 bound
+  (per-stratum cheap bound, max of the two sign-separated sums) S=32 passed ~50 % of all
+  candidates to the host and ran at 0.6x the CPU (k=3, M=1024: 5.2e5 vs 9.1e5 evals/s).
+  Stage 2 (refined per-stratum bounds plus the concavity bound with certified slope
+  intervals) brings survivors to 1e-3 and the rate to 5.9e7 (58x).
+- Survivors still rise with S (0.1-1.5 % for "common" and histogram at S=32), because the
+  certified bounds are looser than the exact solve; that, not counting, limits S=32.

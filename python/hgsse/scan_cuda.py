@@ -24,6 +24,14 @@ this function for ``top_k + 1`` hits); calling it directly leaves ``truncated`` 
 The stratified histogram of the local empirical null (``strata=``, g2 only) uses the same
 strata as the CPU; its counts per stratum are exact in total, and the bin within a stratum
 is approximate in the same way as the global g2 histogram.
+
+Sample strata (``sample_strata=``, M6): hits, ``n_evaluated``, ``n_skipped_invalid`` and
+``n_unidentifiable`` (no informative stratum) equal the CPU's for both ``strata_score``
+rules; the histogram value is the signed common z, solved on the device in float32 (same
+tolerance as the unstratified g2 histogram). Top-K scans take any number of strata; a scan
+with a histogram (or ``local_null``) and more than 64 counted strata runs on the CPU engine
+(``path == "cpu-fallback(...)"``, with a warning). ``null="block_permute"`` replicates
+always run on the CPU.
 """
 
 from __future__ import annotations
@@ -59,7 +67,8 @@ def scan_bits_cuda(bits, c: int, col_valid, topology, *, metric: str = "g2", top
                    capacity: int = 1 << 20, margin: float = 1e-3, initial_batch: int = 0,
                    target_launch_seconds: float = 0.15, variant: int = 0,
                    debug_verify: bool = False, debug_screen_all: bool = False,
-                   debug_rows: bool = False, strata: dict | None = None):
+                   debug_rows: bool = False, strata: dict | None = None,
+                   sample_strata=None, strata_score: str = "common"):
     """GPU scan of a packed ``hgsse._core.BitMatrix`` (see :func:`hgsse.scan.scan_bits`).
 
     GPU options
@@ -79,11 +88,19 @@ def scan_bits_cuda(bits, c: int, col_valid, topology, *, metric: str = "g2", top
         survivor; debug_rows returns per-survivor (rank, cpu score, cpu hist value, gpu
         values...) in ``extra["debug_rows"]``.
     strata : opt-in stratified histogram (g2 only), as for :func:`hgsse.scan.scan_bits`
+    sample_strata, strata_score : M6 sample strata, as for :func:`hgsse.scan.scan_bits`
+        (``bits`` is then replaced by the stratum-sorted copy)
     """
-    from .scan import METRICS, HitArrays, ScanResult, _as_topology, _strata_kwargs
+    from .scan import (METRICS, HitArrays, ScanResult, _as_topology, _check_sample_strata,
+                       _strata_kwargs)
 
     if metric not in METRICS:
         raise ValueError(f"unknown metric {metric!r}; expected one of {METRICS}")
+    ss_kw = {}
+    if sample_strata is not None:  # M6: scan the stratum-sorted copy
+        _check_sample_strata(sample_strata, metric, "cuda", strata_score)
+        bits = sample_strata.native.bits
+        ss_kw = dict(sample_strata=sample_strata.native, strata_score=strata_score)
     top_k = int(top_k)
     if top_k < 0:
         raise ValueError("top_k must be >= 0")
@@ -104,8 +121,12 @@ def scan_bits_cuda(bits, c: int, col_valid, topology, *, metric: str = "g2", top
                     int(device_id), int(block_threads), int(capacity), float(margin),
                     int(initial_batch), float(target_launch_seconds), nt, int(variant),
                     bool(debug_verify), bool(debug_screen_all), bool(debug_rows),
-                    **_strata_kwargs(strata))
+                    **_strata_kwargs(strata), **ss_kw)
     wall = time.perf_counter() - t0
+    if str(d["path"]).startswith("cpu-fallback(histogram"):
+        import warnings
+        warnings.warn(f"scan_cuda: {d['path']}: the GPU histogram supports at most 64 counted "
+                      "sample strata; this scan ran on the CPU engine", stacklevel=2)
     st = dict(d["cuda_stats"])
     extra = {"cuda_stats": st, "histogram_exact": bool(st["histogram_exact"]),
              "histogram_fraction": float(st["histogram_fraction"]),
@@ -115,6 +136,8 @@ def scan_bits_cuda(bits, c: int, col_valid, topology, *, metric: str = "g2", top
         extra["strat_unidentifiable"] = d["strat_unidentifiable"]
     if debug_rows:
         extra["debug_rows"] = d["debug_rows"]
+    if sample_strata is not None:
+        extra.update(sample_strata=sample_strata, strata_score=strata_score)
     return ScanResult(
         hits=HitArrays(d["rank"], d["loci"], d["columns"], d["score"]),
         n_evaluated=int(d["n_evaluated"]),
