@@ -923,3 +923,52 @@ Still to settle when planning:
   ad hoc numbers now reproduce from `validation/human_strata.py`.
 - Open from M6b: `structure_report` does not identify relatedness as a cause on real data
   (no duplicate rows, no odd-order deficit with trios); give it a pedigree/IBS-based check.
+
+### 16.15 Third-wave findings and decisions (2026-12-17)
+
+- **M7.8 items 3–6 done** (`validation/{hivdb,gb1,selex_replicates,hgdp_batch}.py`), written in
+  a separate session with another model class and reviewed by the orchestrator.
+- **M7.6 done** (`validation/twins.py`). Findings: the aggregate test is calibrated on real
+  nulls with `z_rank` (18 of 20 gated rows) or `z_perm` (16), not `z_paired` (11; biased low
+  by right-skewed contrasts); the 1 → 8 twins gain for `z_rank` is 1.57–1.75× on real
+  single-ancestry data (synthetic 1.28×); contact pairs are detected as pre-specified targets
+  (z_rank 2.1–7.3 in 3 of 4 families); twins do **not** give a usable local background inside
+  LD (5–352 survivors on neutral coalescent data) and do not fix pooled ancestry (strata do).
+- **Owner decision: apply five twins changes** (M7.6b): (1) `z_rank` primary, `z_perm` and
+  `z_paired` secondary; (2) replacement pool drawn in rounds until `n_twins` identifiable
+  twins are found or shifts run out, keeping order and nestedness, then `widen=True` default
+  at k ≥ 3; (3) `exclude_targets` default "auto": exclude only when targets cover under ~10 %
+  of loci; (4) default `max_shift = max(200, 2 × span)`; (5) docs: twins calibrate regional
+  site effects for pre-specified targets and are not a null for hits inside LD. Also close the
+  guard gap where hit columns passed as a plain array return an aggregate p-value.
+
+### 16.16 M7.10 — Investigation: twins matched on within-tuple LD (owner request)
+
+**Why.** On neutral coalescent data, hits inside LD have less LD within the tuple than their
+twins (mean r² 0.17–0.18 vs 0.31–0.45). Twins match geometry and marginal frequency, not the
+within-tuple dependence pattern that generates neutral k-way terms, so they are not a local
+null there.
+
+**When.** After M7.6b lands and M7 closes (M7.7 summary), in parallel with M8 planning: it is
+Python-only (`calibrate.py`, `validation/twins.py`), independent of the allocator, and must
+not delay it. It is an investigation with a stop rule, not a committed feature.
+
+**What to try, in order of cost.**
+1. Matching on a scalar summary of within-tuple LD: mean / max pairwise r² (or D′) over the
+   tuple's site pairs, within a tolerance, in addition to MAF and geometry.
+2. Matching on the full lower-order table: twins whose (k−1)-way margins are close to the
+   target's (distance on pairwise haplotype frequencies) — the quantities the k-way test
+   conditions on.
+3. A model-based local null instead of matching: predicted variance of the k-way term from
+   the tuple's own lower-order margins under a haplotype-copying or coalescent approximation.
+
+**Gates (stop rule).**
+- Primary: on the neutral coalescent control (`validation/coalescent.py` generator), clumped
+  window hits surviving twin rescaling fall to about the nominal number (order of 0–5) at
+  k = 3, where today 5–352 survive; the same on real single-ancestry windows is then read as
+  the number of tuples exceeding their local haplotype background.
+- No loss elsewhere: aggregate-test calibration on the real nulls unchanged (the M7.6 gates);
+  shortfall (targets with fewer than `n_twins` twins) reported, since stricter matching
+  shrinks the eligible pool; power on planted signals inside LD measured.
+- If neither 1 nor 2 passes the primary gate, record the negative result, keep the current
+  documentation (twins are not a null inside LD), and decide on 3 separately.
