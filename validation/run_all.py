@@ -912,17 +912,38 @@ def ex_twins(d):
     gtxt = ", ".join(f"{x['regime']} D={x['D']}: {g(x['gr'])}×" for x in gains) or "n/a"
     ptxt = "; ".join(f"{x['config']}: {g(x['mean_twins_found'])} found, {pct(x['frac_short'], 1)} "
                      "short" for x in pool) or "n/a"
+    ld = load("twins_ld") or {}
+    ldtxt = ""
+    if ld.get("g1"):
+        g1 = ld["g1"]["rows"]
+        reps = ld.get("g1b") or []
+        s.lines.append("M7.10 LD matching: `twins_ld.json` g1.rows[], g1b[].rows[] → "
+                       "`config, n_survive_rescaled_all, n_index`")
+
+        def surv(cfg):
+            out = [f"{r['n_survive_rescaled_all']}/{r['n_index']}" for r in g1 if r["config"] == cfg]
+            for rep in reps:
+                out += [f"{r['n_survive_rescaled_all']}/{r['n_index']}" for r in rep["rows"]
+                        if r["config"] == cfg]
+            return ", ".join(out)
+        cfgs = [g1[0]["config"]] + [c for c in ("r2 tol 0.05", "margins tol 0.2, max_shift 1000")
+                                    if any(r["config"] == c for r in g1)]
+        ldtxt = (" Matching twins on the LD inside the tuple (`ld_match`, M7.10, `twins_ld.md`) "
+                 "does not make them a null inside LD: index hits surviving rescaling on four "
+                 "neutral coalescent seeds (gate ≤ 5): "
+                 + "; ".join(f"{c}: {surv(c)}" for c in cfgs) + ".")
     para = (f"For pre-specified targets the aggregate twins test is calibrated on real nulls with "
             f"`z_rank` ({by['z_rank']} of {len(q1)} gated rows pass all three gates; `z_perm` "
             f"{by['z_perm']}, `z_paired` {by['z_paired']}, which right-skewed g2 contrasts bias "
-            f"low). Rows where z_rank fails: {btxt}. The EUR k = 4 default row passed in the "
-            "pre-M7.6b run (`twins.json` previous_run), when the default pool found few twins at "
-            "k = 4; on the same targets the deep-pool row passes, so at k = 4 under LD the deep "
-            "pool is the safer setting (twins.md, 'Changed by the M7.6b defaults'). The 1 → 8 twins gain in z_rank on planted signals with real backgrounds is "
-            f"{gtxt}. Replacement pool on k = 4 under LD (Q5): {ptxt}. Twins do not give a local "
-            f"background inside LD: on neutral coalescent windows (k = 3) index hits surviving "
-            f"twin rescaling: {q3txt or 'n/a'}. They do not fix pooled ancestry; strata do. "
-            "Write-up: `twins.md`, Q1–Q6 and the section on changes since M7.6b.")
+            f"low). Rows where z_rank fails: {btxt}. The M7.6b widening levels (MAF tolerance "
+            "relaxed for twin-short targets) biased z_rank upward at k = 4 under LD (+0.25 on EUR); "
+            "since M7.10 `widen='auto'` widens only the shift range at k ≥ 4 "
+            "(twins.md, 'The k = 4 regression and its fix'), at the cost of more twin-short "
+            "targets at k = 4. The 1 → 8 twins gain in z_rank on planted signals with real "
+            f"backgrounds is {gtxt}. Replacement pool on k = 4 under LD (Q5): {ptxt}. Twins do not "
+            f"give a local background inside LD: on neutral coalescent windows (k = 3) index hits "
+            f"surviving twin rescaling: {q3txt or 'n/a'}.{ldtxt} They do not fix pooled ancestry; "
+            "strata do. Write-up: `twins.md`, Q1–Q6 and the section on changes since M7.6b.")
     return dict(rows=rows, paragraph=para, sources=s.lines)
 
 
@@ -953,8 +974,9 @@ CLAIMS = """
 - De-duplication (one sample per family, `collapse_duplicates`) removes the relatedness and
   PCR-duplicate inflation that no other treatment touches.
 - For pre-specified targets, the k-twins aggregate test (`z_rank`) is calibrated on real
-  nulls in most regimes and gains power with more twins (Q4a gains in the twins row). Exceptions are listed in the twins row: at k = 4 under LD use the deep
-  pool, and at k = 2 on EUR the test is conservative.
+  nulls in most regimes and gains power with more twins (Q4a gains in the twins row). Exceptions are listed in the twins row: at k = 2 on EUR the test is
+  conservative, and at k = 4 under LD more targets are short of twins since the M7.10 fix of
+  the k = 4 bias.
 
 **Cannot claim.**
 - A significant k-way term is a property of the joint distribution of the sampled rows, on

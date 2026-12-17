@@ -16,7 +16,8 @@ from hgsse import synth
 pytestmark = pytest.mark.skipif(not hgsse.core_available(), reason="hgsse._core not built")
 
 if hgsse.core_available():
-    from hgsse.calibrate import (_DEFAULT_WIDEN, TwinSelectionWarning, TwinShortfallWarning,
+    from hgsse.calibrate import (_AUTO_WIDEN, _AUTO_WIDEN_K3, _DEFAULT_WIDEN,
+                                 TwinSelectionWarning, TwinShortfallWarning,
                                  TwinTargetsWarning, twin_background)
 
 QUIET = dict(selected=False, n_permutations=0)
@@ -137,7 +138,13 @@ def test_widen_default_depends_on_k(ld_ds):
     t2 = twin_background(ld_ds, T2, units="loci", **QUIET)
     t3 = twin_background(ld_ds, T3, units="loci", **QUIET)
     assert t2.params["widen"] == [] and t2.params["widen_requested"] == "auto"
-    assert t3.params["widen"] == [list(x) for x in _DEFAULT_WIDEN]
+    # M7.10: "auto" widens the shift range first (tol factor 1; at k >= 4 only that), with
+    # two tolerance levels last at k = 3; True keeps the old levels
+    assert t3.params["widen"] == [list(x) for x in _AUTO_WIDEN_K3]
+    assert all(b == 1.0 for _, b in _AUTO_WIDEN)
+    T4 = _random_targets(rng, 50, 3900, 60, 4, step=13)
+    assert twin_background(ld_ds, T4, units="loci", **QUIET).params["widen"] == \
+        [list(x) for x in _AUTO_WIDEN]
     assert twin_background(ld_ds, T3, units="loci", widen=None, **QUIET).params["widen"] == []
     assert twin_background(ld_ds, T3, units="loci", widen=False, **QUIET).params["widen"] == []
     assert twin_background(ld_ds, T2, units="loci", widen=True, **QUIET).params["widen"] == \

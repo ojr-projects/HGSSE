@@ -71,7 +71,7 @@ LOG05 = math.log10(0.05)
 Z05 = float(stats.norm.isf(0.05))
 CLUMP_D = 5
 PAD = 4100                 # invalid loci between chr21 and chr22 (> 4 x the largest max_shift)
-PAD_Y = 130                # yeast: between chromosomes (max_shift 30, widen x4)
+PAD_Y = 500                # yeast: between chromosomes (> max_shift 30 x widen x16, M7.10)
 YEAST_THIN = 10
 YEAST_MAX_SHIFT = 30
 CROSS_BLOCKS = {2: (1, 1), 3: (1, 2), 4: (2, 2)}
@@ -384,13 +384,19 @@ def q1(ctx, args):
         ds = dset(pad_chr(X, hd["n1"]))
         for k in ks:
             g = gen_cross(hd["n1"], hd["n2"], k)
-            for deep in ([False] if (q or k < 4) else [False, True]):
+            variants = [("default", False, None)]
+            if not q and k == 4:
+                variants += [("deep pool", True, None)]
+                if sub == "EUR_F":
+                    # M7.10 Task 1: the pre-M7.10 widen='auto' levels (MAF tolerance x2, x4)
+                    variants += [("widen=True", False, dict(widen=True))]
+            for variant, deep, tkw in variants:
                 rec = dict(regime=f"human_{sub}_cross", data=f"1000G {sub} chr21 x chr22",
                            M=int(ds.M), k=k, blocks=list(CROSS_BLOCKS[k]),
-                           block_shift="independent", gated=True,
-                           variant="deep pool" if deep else "default")
+                           block_shift="independent", gated=variant != "widen=True",
+                           variant=variant)
                 add(rec, calib(ds, g, n_sets=ns, n_targets=nt, seed=11 + k, blocks=CROSS_BLOCKS[k],
-                               block_shift="independent", deep=deep))
+                               block_shift="independent", deep=deep, twin_kw=tkw))
     # pooled founders: structure, with and without strata (extra rows, not gated: exchangeable
     # but not a homogeneous null)
     if not q:
@@ -2316,16 +2322,18 @@ def md_changes(out, s):
     if not P:
         return
     old, new = P["key_numbers"], key_numbers(out)
-    s.append("\n## Changes since the pre-M7.6b run\n")
-    s.append(f"The previous run (git {str(P.get('git_head'))[:9]}, library defaults before M7.6b: "
-             "fixed replacement pool of n_twins + n_twins // 2 + 2 shifts, `max_shift` 200, "
-             "`min_shift` span + 1, `exclude_targets` True, `widen` False, `z_paired` primary) "
-             "is compared with this one (M7.6b defaults: pool drawn in rounds, `max_shift` "
-             "max(200, 2 × span) capped at L − 1, short-sequence `min_shift` fallback, "
-             "`exclude_targets` and `widen` 'auto', `z_rank` primary). The script's own "
-             "settings are unchanged; rows that set a parameter explicitly are affected only "
-             "through the parameters left at their defaults. Old numbers are read from "
-             "`previous_run.key_numbers` in the JSON.\n")
+    s.append("\n## Changes since the M7.6b run\n")
+    s.append(f"The previous run (git {str(P.get('git_head'))[:9]}, M7.6b defaults: "
+             "`widen='auto'` = levels ((2, 1), (2, 2), (4, 4)) at k ≥ 3, i.e. the shift range "
+             "and the MAF tolerance doubled, then both ×4) is compared with this one (M7.10: "
+             "`widen='auto'` widens only the shift range at k ≥ 4, levels ((2, 1), (4, 1), "
+             "(8, 1), (16, 1)); at k = 3 the same followed by (16, 2), (16, 4) as a last resort "
+             "for short sequences; nothing else changed in the library). The script changed in "
+             "two places: the yeast layout pads chromosomes with 500 invalid loci (was 130, "
+             "below the widened shift range) and Q1 adds an EUR k = 4 row with `widen=True` "
+             "(the M7.6b levels; not gated). The comparison with the pre-M7.6b run is in the "
+             "git history of this file. Old numbers are read from `previous_run.key_numbers` "
+             "in the JSON.\n")
     # Q1
     og, ng = old["q1_gate_counts"], new["q1_gate_counts"]
     s.append(f"\n**Q1 gate counts** (gated rows {old['q1_n_gated']} → {new['q1_n_gated']}): "
@@ -2423,17 +2431,21 @@ def write_md(out, path):
              "the targets' mid-ranks among their twins (generalised sign test). The aggregate "
              "tests are valid only for targets chosen independently of the statistic on the "
              "data tested.\n")
-    s.append("\n**Library defaults (M7.6b).** This run uses the twins defaults applied after the "
-             "first M7.6 run: replacement pool drawn in rounds until n_twins identifiable twins "
-             "are found or the eligible shifts run out (Bug 1 of the first run: a fixed pool of "
-             "n_twins + n_twins // 2 + 2 shifts left targets with 0–3 twins, "
-             "`validation/repro/repro_twin_pool_shortfall.py`); `widen='auto'` (widening levels "
-             "at k ≥ 3); `exclude_targets='auto'` (exclude target loci only when targets cover "
-             "< 10 % of the valid loci); `max_shift` max(200, 2 × span) capped at L − 1; "
-             "`min_shift` span + 1 with a per-target fallback on short sequences; `z_rank` "
-             "primary. The `deep` columns (n_twins = "
+    s.append("\n**Library defaults (M7.6b, widening revised in M7.10).** Replacement pool "
+             "drawn in rounds until n_twins identifiable twins are found or the eligible shifts "
+             "run out (Bug 1 of the first run: a fixed pool of n_twins + n_twins // 2 + 2 shifts "
+             "left targets with 0–3 twins, `validation/repro/repro_twin_pool_shortfall.py`); "
+             "`widen='auto'`: at k ≥ 4 the shift range is widened ×2, ×4, ×8, ×16 for targets "
+             "short of twins and the MAF tolerance is never relaxed, at k = 3 the same followed "
+             "by two tolerance levels (×2, ×4) as a last resort, none at k = 2 (M7.10: relaxing "
+             "the tolerance biased the k = 4 aggregate test, "
+             "`validation/repro/repro_twins_k4_widen.py`); `exclude_targets='auto'` (exclude "
+             "target loci only when targets cover < 10 % of the valid loci); `max_shift` "
+             "max(200, 2 × span) capped at L − 1; `min_shift` span + 1 with a per-target "
+             "fallback on short sequences; `z_rank` primary. The `deep` columns (n_twins = "
              f"{m['deep_pool']}, first 8 identifiable kept) are kept as a cross-check of the "
-             "library's pool. What changed relative to the first run is in the section 'Changes since the pre-M7.6b run'.\n")
+             "library's pool. What changed relative to the M7.6b run is in the section "
+             "'Changes since the M7.6b run'.\n")
     for fn in (md_q1, md_q2, md_q3, md_q4a, md_q4b, md_q4c, md_q4d, md_q4e, md_q5, md_q6,
                md_changes):
         try:
@@ -2475,26 +2487,35 @@ def conclusions(out):
              "twins (the first run found 0.1-1.5 at k = 3) and remove most index hits (0-8 "
              "survivors per family and order without strata, 0-12 with clade strata; the first "
              "run left up to 72); a residue remains in most families - neither fully. Dense "
-             "windows inside LD - neither: with twins now found for every hit, about 375-440 of "
-             "2,075 real EUR k = 3 window hits and 65-100 of 1,461 neutral-coalescent hits "
-             "survive (Q3).\n")
-    s.append("\n**Changed by the M7.6b defaults (Q1; full run).** The default pool now finds twins at "
-             "k = 4 (EUR 1.12 -> 7.99 found), and the EUR k = 4 default row fails the gates for "
-             "all three statistics (z_rank mean +0.25, 40 rejections at 5 % in 500 sets, binomial range 16-35), while the deep-pool row on the "
-             "same targets passes (mean +0.03, 25). So the twins the default call now finds at "
-             "k = 4 under LD do not behave like the first 8 of a deep draw (n_twins = 64); "
-             "this run does not isolate which default (pool rounds or widen='auto') causes "
-             "it, and the deep pool is the safer setting there. yeast_all "
-             "k = 4 z_rank also fails on rejections (37 in 500; z_perm passes), ATF7 k = 2 "
-             "z_rank now passes. z_rank remains the statistic that passes most often "
-             "(17 of 20 gated rows; 18 in the first run).\n")
+             "windows inside LD - neither: with twins now found for every hit, about 380-440 of "
+             "2,075 real EUR k = 3 window hits and 62-86 of 1,461 neutral-coalescent hits "
+             "survive (Q3); matching the twins on the LD inside the tuple (M7.10, "
+             "`validation/results/twins_ld.md`) does not change that conclusion.\n")
+    s.append("\n**The k = 4 regression and its fix (M7.10; full run).** The M7.6b run failed "
+             "the EUR k = 4 default row for all three statistics (z_rank mean +0.25, 40 of 500 "
+             "rejected). Toggling one setting at a time "
+             "(`validation/repro/repro_twins_k4_widen.py`, 300 sets) isolates the cause: the "
+             "M7.6b widening levels relax the MAF tolerance (×2, ×4) for the targets that are "
+             "short of twins, which are the sparse, rare-site ones; their twins then come from "
+             "more common sites whose sparse-table g2 is smaller, so these targets rank high "
+             "(+0.27 with the M7.6b levels, +0.25 with tolerance-only levels, -0.01 with widening "
+             "off; pool rounds, exclude_targets and max_shift have no effect). `widen='auto'` "
+             "now widens only the shift range at k >= 4: the EUR k = 4 default row passes "
+             "z_rank (+0.11, 26 rejections; the `widen=True` row on the same targets keeps "
+             "+0.25, 40), z_rank passes 19 of 20 gated rows (17 in the M7.6b run). The cost is "
+             "a partial return of the shortfall at k = 4: 7.82 twins per target on EUR k = 4 "
+             "(was 7.99), 10 % of Q5's k = 4 targets short of 8 (was 1.5 %), and dense k = 4 "
+             "window hits (Q3) find 0.2-4 twins on real EUR (were 1.1-8) and 0.06-0.4 on the "
+             "simulation (were 0.06-4.3). z_perm now fails the k = 4 rows "
+             "(36-40 rejections, ranges up to 35); z_rank is the primary statistic.\n")
     s.append("\n**Defaults (applied in M7.6b; this run uses them).** The first run's "
              "recommendations are now the library defaults: (1) `z_rank` is the primary "
              "aggregate statistic (z_paired is pulled down by the right skew of g2 contrasts "
              "and rejects too rarely); (2) `exclude_targets='auto'` excludes target loci only "
              "when the targets cover < 10 % of valid loci; (3) the replacement pool is drawn in "
              "rounds until n_twins are found or the candidates run out, and `widen='auto'` "
-             "turns widening on at k >= 3; (4) maf_tol stays 0.1 absolute; (5) `max_shift` "
+             "widens the shift range at k >= 3 (and, at k = 3 only, the MAF tolerance as a "
+             "last resort; M7.10); (4) maf_tol stays 0.1 absolute; (5) `max_shift` "
              "defaults to max(200, 2 x span), capped at L - 1, and `min_shift` falls back on "
              "short sequences; (6) for split / cross-chromosome targets use "
              "block_shift='independent' with invalid padding between chromosomes, or twins "
