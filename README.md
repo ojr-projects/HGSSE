@@ -191,6 +191,15 @@ interaction in samples), signed `z`, the 2^k cell table, the asymptotic and exac
 and their adjustments. [STATISTICS.md](docs/STATISTICS.md) explains what each one means
 and when to trust it.
 
+**Group contrast.** `hgsse.scan(ds, topo, contrast=labels)` asks instead whether a k-way
+term *differs* between groups of samples (selected vs reference library, cases vs
+controls): `g2_contrast` tests one k-way term shared by all groups against one per group,
+with every lower-order term free per group (and per stratum with `strata=`). Hits carry
+`theta_<group>` / `g2_<group>` per group, `theta_diff` and `z_contrast` for two groups, and
+an exact conditional p for two groups without strata
+([STATISTICS.md](docs/STATISTICS.md#group-contrast-contrast),
+[examples/contrast_groups.py](examples/contrast_groups.py)).
+
 ### Top-K semantics
 
 A scan keeps the `top_k` highest scores (only scores `>= min_score`, if you give one). Ties

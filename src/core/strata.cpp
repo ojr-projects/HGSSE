@@ -160,6 +160,14 @@ void validate_strata(const BitMatrix& bits, const SampleStrata& st) {
   }
   if (end > static_cast<std::int64_t>(bits.used_words()))
     throw std::invalid_argument("stratum word ranges exceed the bit matrix");
+  if (st.has_groups()) {  // M9 contrast cells
+    if (st.group.size() != st.size.size())
+      throw std::invalid_argument("contrast groups must have one entry per stratum");
+    if (st.n_groups < 2 || st.n_groups > kMaxSampleStrata)
+      throw std::invalid_argument("a contrast needs 2..1024 groups");
+    for (const std::int32_t g : st.group)
+      if (g < -1 || g >= st.n_groups) throw std::invalid_argument("contrast group out of range");
+  }
   for (std::size_t j = 0; j < bits.n_cols(); ++j) {
     const std::uint64_t* col = bits.col(j);
     for (int h = 0; h < S; ++h) {
@@ -554,6 +562,186 @@ StratScore score_columns_strata(const BitMatrix& bits, const SampleStrata& st,
                                 std::int64_t* cells, StratSolver& solver) {
   cell_tables_stratified(bits, st, cols, k, cells, false);
   return strata_score(solver.solve(cells, st.n_strata(), k, st.min_stratum_size), rule);
+}
+
+// ---------------------------------------------------------------------------
+// M9 group contrast
+// ---------------------------------------------------------------------------
+int ContrastSolver::n_groups_informative(const std::int64_t* cells, const SampleStrata& st,
+                                         int k) noexcept {
+  const int G = st.n_groups;
+  std::uint64_t seen_small = 0;  // groups < 64
+  std::vector<std::uint8_t> seen_big;
+  int n = 0;
+  for (int h = 0; h < st.n_strata(); ++h) {
+    const int g = st.group[static_cast<std::size_t>(h)];
+    if (g < 0) continue;
+    if (g < 64 ? ((seen_small >> g) & 1u) : (!seen_big.empty() && seen_big[static_cast<std::size_t>(g)]))
+      continue;
+    if (!informative(cells + (static_cast<std::size_t>(h) << k), k, st.min_stratum_size)) continue;
+    if (g < 64) {
+      seen_small |= std::uint64_t{1} << g;
+    } else {
+      if (seen_big.empty()) seen_big.assign(static_cast<std::size_t>(G), 0);
+      seen_big[static_cast<std::size_t>(g)] = 1;
+    }
+    ++n;
+  }
+  return n;
+}
+
+int ContrastSolver::prepare(const std::int64_t* cells, const SampleStrata& st, int k) {
+  const int G = st.n_groups;
+  const std::size_t size = std::size_t{1} << k;
+  st_ = &st;
+  k_ = k;
+  off_.assign(static_cast<std::size_t>(G) + 1, 0);
+  cnt_.assign(static_cast<std::size_t>(G), 0);
+  ninf_.assign(static_cast<std::size_t>(G), 0);
+  int total = 0;
+  for (int h = 0; h < st.n_strata(); ++h) {
+    const int g = st.group[static_cast<std::size_t>(h)];
+    if (g >= 0) {
+      ++cnt_[static_cast<std::size_t>(g)];
+      ++total;
+    }
+  }
+  for (int g = 0; g < G; ++g) off_[static_cast<std::size_t>(g) + 1] = off_[static_cast<std::size_t>(g)] + cnt_[static_cast<std::size_t>(g)];
+  buf_.resize(static_cast<std::size_t>(total) * size);
+  std::vector<int>& pos = ninf_;  // reused as a write cursor, then recomputed below
+  for (int g = 0; g < G; ++g) pos[static_cast<std::size_t>(g)] = off_[static_cast<std::size_t>(g)];
+  for (int h = 0; h < st.n_strata(); ++h) {
+    const int g = st.group[static_cast<std::size_t>(h)];
+    if (g < 0) continue;
+    const std::int64_t* src = cells + (static_cast<std::size_t>(h) << k);
+    std::copy(src, src + size, buf_.data() + static_cast<std::size_t>(pos[static_cast<std::size_t>(g)]++) * size);
+  }
+  ng_inf_ = 0;
+  for (int g = 0; g < G; ++g) {
+    const int n = StratSolver::n_informative(buf_.data() + static_cast<std::size_t>(off_[static_cast<std::size_t>(g)]) * size,
+                                             cnt_[static_cast<std::size_t>(g)], k, st.min_stratum_size);
+    ninf_[static_cast<std::size_t>(g)] = n;
+    ng_inf_ += n > 0;
+  }
+  all_.prepare(buf_.data(), total, k, st.min_stratum_size);
+  return ng_inf_;
+}
+
+ContrastResult ContrastSolver::finish(ContrastDetail* detail, bool need_thetas) {
+  const SampleStrata& st = *st_;
+  const int G = st.n_groups, k = k_;
+  const std::size_t size = std::size_t{1} << k;
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  ContrastResult r;
+  r.n_groups_informative = ng_inf_;
+  if (detail) {
+    for (int g = 0; g < G; ++g) {
+      if (detail->theta) detail->theta[g] = nan;
+      if (detail->g2) detail->g2[g] = 0.0;
+      if (detail->n_informative) detail->n_informative[g] = ninf_[static_cast<std::size_t>(g)];
+      if (detail->table) {
+        std::int64_t* t = detail->table + static_cast<std::size_t>(g) * size;
+        std::fill(t, t + size, std::int64_t{0});
+        for (int i = off_[static_cast<std::size_t>(g)]; i < off_[static_cast<std::size_t>(g) + 1]; ++i) {
+          const std::int64_t* row = buf_.data() + static_cast<std::size_t>(i) * size;
+          for (std::size_t x = 0; x < size; ++x) t[x] += row[x];
+        }
+      }
+    }
+  }
+  const bool thetas = need_thetas || detail != nullptr;
+  // Per-group fits: needed for the score when a group has >= 2 informative cells (its own
+  // heterogeneity), for theta_g / g2_g otherwise.
+  double het_groups = 0.0;
+  double th[2] = {nan, nan};
+  for (int g = 0; g < G; ++g) {
+    const int n = ninf_[static_cast<std::size_t>(g)];
+    if (n == 0 || (n == 1 && !thetas)) continue;
+    const StratG2Result rg =
+        grp_.solve(buf_.data() + static_cast<std::size_t>(off_[static_cast<std::size_t>(g)]) * size,
+                   cnt_[static_cast<std::size_t>(g)], k, st.min_stratum_size);
+    het_groups += rg.g2_het;
+    if (g < 2) th[g] = rg.theta;
+    if (detail) {
+      if (detail->theta) detail->theta[g] = rg.theta;
+      if (detail->g2) detail->g2[g] = rg.g2_common;
+    }
+  }
+  const StratG2Result ra = all_.finish();
+  r.n_cells_informative = ra.n_informative;
+  r.g2_sum = ra.g2_sum;
+  r.g2_common = ra.g2_common;
+  r.theta_common = ra.theta;
+  if (ng_inf_ < 2) return r;
+  r.df = ng_inf_ - 1;
+  r.g2_contrast = std::max(0.0, ra.g2_het - het_groups);
+  if (G == 2 && thetas) {
+    r.theta_diff = th[1] - th[0];
+    const double sg = r.theta_diff > 0.0 ? 1.0 : (r.theta_diff < 0.0 ? -1.0 : 0.0);
+    r.z = sg * std::sqrt(r.g2_contrast);
+  } else {
+    r.z = std::sqrt(r.g2_contrast);
+  }
+  return r;
+}
+
+ContrastResult ContrastSolver::solve(const std::int64_t* cells, const SampleStrata& st, int k,
+                                     ContrastDetail* detail, bool need_thetas) {
+  prepare(cells, st, k);
+  return finish(detail, need_thetas);
+}
+
+StratScore contrast_score(const ContrastResult& r) noexcept {
+  StratScore out;
+  out.score = r.g2_contrast;
+  out.hist_value = r.z;
+  out.n_informative = r.n_groups_informative;
+  return out;
+}
+
+StratScore score_columns_contrast(const BitMatrix& bits, const SampleStrata& st,
+                                  const std::int64_t* cols, int k, std::int64_t* cells,
+                                  ContrastSolver& solver, bool need_z) {
+  cell_tables_stratified(bits, st, cols, k, cells, false);
+  return contrast_score(solver.solve(cells, st, k, nullptr, need_z));
+}
+
+double exact_log10_p_contrast2(const std::int64_t* c0, const std::int64_t* c1, int k,
+                               std::int64_t min_size) {
+  if (!informative(c0, k, min_size) || !informative(c1, k, min_size)) return 0.0;
+  const int size = 1 << k;
+  int s[64];
+  for (int x = 0; x < size; ++x) s[x] = sign_g2(x, k);
+  std::int64_t lo0, hi0, lo1, hi1;
+  interval(c0, k, lo0, hi0);
+  interval(c1, k, lo1, hi1);
+  // u = u_0 = -u_1: c0 - u s >= 0 and c1 + u s >= 0.
+  const std::int64_t lo = std::max(lo0, -hi1), hi = std::min(hi0, -lo1);
+  if (hi - lo >= (std::int64_t{1} << 31)) throw std::invalid_argument("exact p-value support too large");
+  const std::size_t n = static_cast<std::size_t>(hi - lo) + 1;
+  std::vector<double> lp(n);
+  for (std::size_t i = 0; i < n; ++i) {
+    const std::int64_t u = lo + static_cast<std::int64_t>(i);
+    double v = 0.0;
+    for (int x = 0; x < size; ++x) {
+      v -= lgamma_safe(static_cast<double>(c0[x] - u * s[x]) + 1.0);
+      v -= lgamma_safe(static_cast<double>(c1[x] + u * s[x]) + 1.0);
+    }
+    lp[i] = v;
+  }
+  const double lp0 = lp[static_cast<std::size_t>(-lo)];
+  const double thr = lp0 + std::log1p(1e-7);
+  double mx = -kInf, max_sel = -kInf;
+  for (double v : lp) {
+    mx = std::max(mx, v);
+    if (v <= thr) max_sel = std::max(max_sel, v);
+  }
+  double s_all = 0.0, s_sel = 0.0;
+  for (double v : lp) {
+    s_all += std::exp(v - mx);
+    if (v <= thr) s_sel += std::exp(v - max_sel);
+  }
+  return std::min(0.0, (max_sel + std::log(s_sel) - mx - std::log(s_all)) / std::log(10.0));
 }
 
 }  // namespace hgsse

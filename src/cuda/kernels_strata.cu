@@ -735,9 +735,16 @@ __device__ __noinline__ float stage2_tables(const int* T, int n, float eps_abs, 
 // no informative stratum -> 0 exactly; one -> g2_hist exactly as the unstratified kernels
 // (so one stratum reproduces their bins); more -> strat_hist_z, or strat_double where that
 // declines. STRAT adds the site-side stratified histogram exactly as scan_kernel.
-template <int K, int R, bool HIST, bool STRAT>
+//
+// CONTRAST (M9, top-K only, ss_score == 2): every StratumRange is a (group x stratum) cell and
+// carries its group in `group`. The score g2_contrast <= g2_het(all cells) <= g2_sum, so the
+// screen value is the sum score's (sum_h U_h, stage 2 sum_h U'_h) compared with thr_lo; a
+// candidate with fewer than two groups that have an informative cell is untestable: it
+// scores 0 exactly and is counted in counters[3], as on the CPU (ContrastSolver).
+template <int K, int R, bool HIST, bool STRAT, bool CONTRAST = false>
 __global__ void __launch_bounds__(256) strata_kernel(const Params p) {
   static_assert(!STRAT || HIST, "site-side stratified histogram needs HIST");
+  static_assert(!CONTRAST || !HIST, "the contrast kernels are top-K only");
   static_assert(!HIST || R == 1, "histogram strata kernels keep one option's tables");
   constexpr int H = 1 << (K - 1);
   constexpr int NC = 1 << K;
@@ -817,10 +824,18 @@ __global__ void __launch_bounds__(256) strata_kernel(const Params p) {
 
     float usum[R], upos[R], uneg[R];
     int ninf[R];
+    int gfirst[CONTRAST ? R : 1];
+    bool gmulti[CONTRAST ? R : 1];
+    (void)gfirst;
+    (void)gmulti;
 #pragma unroll
     for (int r = 0; r < R; ++r) {
       usum[r] = upos[r] = uneg[r] = 0.0f;
       ninf[r] = 0;
+      if constexpr (CONTRAST) {
+        gfirst[r] = -1;
+        gmulti[r] = false;
+      }
     }
     for (int h = 0; h < p.ss_n; ++h) {
       const StratumRange sr = p.ss[h];
@@ -870,6 +885,10 @@ __global__ void __launch_bounds__(256) strata_kernel(const Params p) {
           for (int T = 0; T < NC; ++T)
             if (!(T & (1 << j))) n[T] -= n[T | (1 << j)];
         if (unidentifiable<K>(n)) continue;
+        if constexpr (CONTRAST) {
+          if (gfirst[r] < 0) gfirst[r] = sr.group;
+          else if (sr.group != gfirst[r]) gmulti[r] = true;
+        }
         if constexpr (HIST) {
 #pragma unroll
           for (int x = 0; x < NC; ++x) tabs[ninf[r] * NC + x] = n[x];
@@ -889,13 +908,17 @@ __global__ void __launch_bounds__(256) strata_kernel(const Params p) {
     for (int r = 0; r < R; ++r) {
       if (!use[r]) continue;
       const std::uint64_t rank = rank_base + static_cast<std::uint64_t>(gc.local[r]);
-      const bool unid = ninf[r] == 0;
+      bool unid = ninf[r] == 0;
+      if constexpr (CONTRAST) unid = !gmulti[r];
       const float vsum = usum[r] * (1.0f + 2e-4f);
       const float vcom = fmaxf(upos[r], uneg[r]) * (1.0f + 2e-4f);
       // Screen value: stage 1 (cheap bounds), then stage 2 (refined bounds and, for the
       // common score, the concavity bound) for the stage-1 survivors (all with debug).
-      float vs = p.ss_score == 0 ? vcom : vsum;
-      const float cut = p.ss_score == 0 ? p.thr_lo : (p.mode == kModeThreshold ? p.ss_sum_thr[ninf[r]] : 0.0f);
+      // CONTRAST: the sum bound against thr_lo (p.ss_score == 2, so stage 2 is sum_h U'_h).
+      float vs = (!CONTRAST && p.ss_score == 0) ? vcom : vsum;
+      const float cut = (CONTRAST || p.ss_score == 0)
+                            ? p.thr_lo
+                            : (p.mode == kModeThreshold ? p.ss_sum_thr[ninf[r]] : 0.0f);
       bool pass;
       if (unid) {
         pass = exact_pass(p, 0.0);
@@ -975,6 +998,7 @@ cudaError_t dispatch_strata(const Params& p, int block, std::int64_t grid, cudaS
   const unsigned int g = static_cast<unsigned int>(grid);
   if (p.strat_hist) strata_kernel<K, 1, true, true><<<g, block, 0, s>>>(p);
   else if (p.histogram) strata_kernel<K, 1, true, false><<<g, block, 0, s>>>(p);
+  else if (p.ss_score == 2) strata_kernel<K, r_strata(K, false), false, false, true><<<g, block, 0, s>>>(p);
   else strata_kernel<K, r_strata(K, false), false, false><<<g, block, 0, s>>>(p);
   return cudaGetLastError();
 }

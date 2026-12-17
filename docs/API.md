@@ -216,7 +216,8 @@ hgsse.scan(ds, topology=None, *, metric=None, top_k=100, min_score=None, histogr
            null=None, n_permutations=5, null_permutations=None, null_seed=0,
            segment_length=None, annotate=True, exact_p=True, strata=None,
            min_stratum_size=None, strata_score="common", strata_tables=False,
-           max_log10_p_bonf=None, min_complete=None) -> ScanResult
+           max_log10_p_bonf=None, min_complete=None, contrast=None, min_group_size=None,
+           reference=None) -> ScanResult
 ```
 
 Exhaustively scores every candidate of `topology` on dataset `ds`.
@@ -239,6 +240,9 @@ Exhaustively scores every candidate of `topology` on dataset `ds`.
 | `strata_score` | `"common"` (default): rank by `g2_common`; `"sum"`: rank by `−log10 p` of `g2_sum ~ χ²_{n_informative}` (`min_score` is then in those units) |
 | `strata_tables` | also annotate per-stratum tables and fits (default `False`) |
 | `max_log10_p_bonf` | retention by significance: keep hits whose asymptotic Bonferroni `log10 p` is at most this (e.g. `log10(0.05)`), still capped at `top_k` (check `truncated`). Converted to `min_score` by `hgsse.scan.min_score_for_bonferroni` over `topology.count(L, c)`, an upper bound on `n_evaluated`, so the cut is slightly stricter than the `log10_p_bonf` column. g2 only; with `strata`, `"common"` uses χ²₁ and `"sum"` its `−log10 p` score directly. Unadjusted p (not local-null). Exclusive with `min_score` |
+| `contrast` | group contrast (opt-in; g2 only; both devices for top-K): one group label per sample (integer, string or boolean array of length M, original order). Every candidate is scored by `g2_contrast`, the LRT of one k-way term shared by all groups against one per group (lower-order terms free per group, or per group × stratum with `strata`; then `strata` are the within-group strata, "contrast within strata"). See [Group contrast](#group-contrast-hgssecontrast) |
+| `min_group_size` | contrast: a group with fewer samples raises `ValueError` (default 20; groups are never merged). Without `strata` it is also each group's informative-cell minimum |
+| `reference` | contrast: the reference group label (default the first label in sorted order); two groups: `theta_diff = θ_other − θ_reference`, `z_contrast` has its sign |
 | `min_complete` | `complete_case` datasets, unstratified: a candidate with fewer complete samples is not a test (scores 0, counted in `n_unidentifiable`). Default 1. With `strata` use `min_stratum_size` instead |
 
 **Errors:**
@@ -252,6 +256,13 @@ Exhaustively scores every candidate of `topology` on dataset `ds`.
   (`"auto"` runs on the CPU); `ValueError`
   for a metric other than g2, `null="block_permute"`, or `min_complete` together with
   `strata`. `min_complete` on any other dataset is a `ValueError`.
+- With `contrast`: `ValueError` for a metric other than g2, fewer than two groups, a group
+  below `min_group_size`, labels of the wrong length or with missing values, `strata_score`,
+  `min_stratum_size` without `strata`, no stratum containing every group, more than 1024
+  group × stratum cells, a histogram with more than two groups, or `min_group_size` /
+  `reference` without `contrast`; `NotImplementedError` for `local_null`,
+  `null="block_permute"`, a histogram with an explicit `device="cuda"`,
+  `ScanResult.twins()` / `Hits.twins()`.
 - `OverflowError` for rank spaces ≥ 2⁶³.
 - `NotImplementedError` for `device="cuda"` when the extension was built without CUDA.
 - `RuntimeError` if no CUDA device is present.
@@ -313,6 +324,9 @@ values `True`, `False` or `"limited"`):
 | `local_null` | yes | limited | at most 31 span edges on the GPU (more: CPU) |
 | `sample_strata`, `strata_score` | yes | yes | top-K with any number of strata, both scores |
 | `sample_strata+histogram` | yes | limited | at most 64 counted strata on the GPU; `"auto"` runs larger ones on the CPU (explicit `"cuda"` falls back internally: `device == "cpu"`, warning, reason recorded) |
+| `contrast` | yes | yes | top-K / `min_score`; the GPU screens with the certified `g2_sum` bound (`g2_contrast ≤ g2_sum`) and the host rescores exactly: identical hits and counters |
+| `contrast+histogram` | limited | no | two groups only (signed `z_contrast`); explicit `"cuda"` raises `NotImplementedError`, `"auto"` runs on the CPU |
+| `contrast+complete_case` | yes | no | as `complete_case` |
 | `complete_case` | yes | no | explicit `"cuda"` raises `NotImplementedError` |
 | `null=block_permute` | yes | no | the replicates always run on the CPU; the observed scan follows the device |
 | `path='simple'` | yes | no | CPU cross-check path (the GPU ignores `path`) |
@@ -350,7 +364,10 @@ Results under `"auto"` are those of the device it reports.
 
 - `n_unidentifiable`: as the property (every g2 scan since M7.1; before, only with a
   histogram).
-- `sample_strata`, `strata_score`: with `strata` (the `SampleStrata` used and the rule).
+- `sample_strata`, `strata_score`: with `strata` (the `SampleStrata` used and the rule);
+  with `contrast` the `hgsse.contrast.ContrastStrata` and `"contrast"`
+  (`n_unidentifiable` then counts untestable candidates: fewer than two informative
+  groups).
 - `n_bound_skipped`: CPU only; candidates whose full g2 solve was skipped because a bound
   proved they could not enter the top-K. This never changes results.
 - `strat_histogram` and `strat_unidentifiable`: with `local_null`.
@@ -540,6 +557,9 @@ column. Added columns:
 `meta["sample_strata"]` records `names`, `sizes`, `min_stratum_size`, `n_counted`,
 `score` and `n_unidentifiable`.
 
+With `contrast` (group contrast) the generic columns refer to the contrast test and the
+contrast columns are added; see [Group contrast](#group-contrast-hgssecontrast).
+
 ---
 
 ## Sample strata (`hgsse.strata`)
@@ -584,6 +604,48 @@ with 2 bins, 89 % with 3); PCs of dense haplotype data need `select="ld"`, or th
 haplotype blocks rather than ancestry.
 
 ---
+
+## Group contrast (`hgsse.contrast`)
+
+`scan(ds, topology, contrast=labels, strata=None, min_group_size=None, reference=None)`
+tests whether the k-way term differs between groups of samples (definitions, exact test
+and limits: docs/STATISTICS.md "Group contrast"; executable definitions:
+`hgsse.reference.g2_contrast`, `exact_log10_p_contrast`, `brute_force_scan_contrast`).
+The groups (× strata) are laid out as engine strata, so both CPU paths, complete-case
+counting (CPU) and the CUDA strata kernel are reused; `ScanResult.extra["sample_strata"]`
+is a `ContrastStrata`.
+
+`build_contrast(labels, bits=None, *, M=None, strata=None, min_group_size=None,
+min_stratum_size=None, reference=None, n_threads=None)` builds it directly (and
+`scan_bits(..., sample_strata=cs, strata_score="contrast")` scans with it). Groups are
+ordered reference first, then sorted. `ContrastStrata` adds to `SampleStrata`:
+`group_names`, `reference`, `strata_names` (or None), `cell_group` (group of each
+group × stratum cell, −1 for left-out strata), `group_sizes`, `min_group_size`,
+`stratum_used`, `warnings`, `n_groups`, `stratified`, `exact_available` (two groups, no
+strata), `annotate(columns, exact=True)` (`_core.annotate_contrast`) and `describe()`
+(recorded as `Hits.meta["contrast"]` with `n_untestable` / `n_testable`).
+
+Hits columns of a contrast scan (the generic `g2`, `z`, `unidentifiable`, `log10_p`,
+`log10_p_exact` and the Bonferroni / BH columns refer to the contrast):
+
+| column | shape | meaning |
+|---|---|---|
+| `g2_contrast` | (n,) | the LRT statistic (= `g2`) |
+| `df` | (n,) | informative groups − 1 |
+| `log10_p_contrast` | (n,) | χ²_df p (= `log10_p`) |
+| `z_contrast`, `theta_diff` | (n,) | two groups: `sign(theta_diff)·√g2_contrast`, `θ̂_other − θ̂_reference` (±inf under separation, NaN if not informative); NaN for G > 2 |
+| `log10_p_exact` | (n,) | two groups without strata: exact conditional (Zelen-type) p; NaN otherwise |
+| `n_informative_groups`, `n_informative_cells` | (n,) | groups / cells that contributed; < 2 groups = untestable (`unidentifiable`) |
+| `g2_sum`, `g2_common`, `theta_common` | (n,) | stratified statistics over all cells (null fit) |
+| `theta_group`, `g2_group`, `log10_p_group`, `n_informative_cells_group` | (n, G) | within-group common fit, its 1-df test and χ²₁ p, informative cells per group |
+| `theta_<g>`, `g2_<g>`, `log10_p_<g>` | (n,) | the same per named group, when every group name is a valid Python identifier and no name collides with another column |
+| `group_table` | (n, G, 2^k) | per-group tables (summed over strata) |
+| `cell_table` | (n, G·S, 2^k) | per-cell tables (`strata_tables=True`) |
+| `g2_pooled`, `delta_pooled`, `z_pooled`, `log10_p_pooled` | (n,) | the ordinary pooled-table test |
+
+`log10_p_exact_testable_bonf` uses `n_testable` (candidates informative in at least two
+groups). There is no `delta` column. With more than two groups `log10_q_bh` holds upper
+bounds and `max_log10_p_bonf` converts with χ²₁ (conservative).
 
 ## Sample hygiene (`hgsse.samples`)
 
@@ -974,6 +1036,13 @@ Binary data are `uint8 (M, L)`.
 | `binary_mixture(M, L, K=2, fst=0.1, weights=None, maf=(0.05, 0.5), rho=0.0, seed=None)` | K populations with Balding–Nichols frequencies (inflation tests); `truth.extra` has `labels` and `pop_freq` |
 | `binary_gradient(M, L, fst=0.2, maf=(0.05, 0.5), ancestry=None, seed=None)` | continuous ancestry cline: sample i has ancestry `a_i` (Uniform(0, 1) or given) and independent sites with frequency `(1−a_i) p0 + a_i p1` (Balding–Nichols end points); `truth.extra` has `ancestry` and `end_freq`. Coarse strata leave part of it |
 | `dna_background(M, L, maf=(0.05, 0.5), rho=0.0, third_allele_rate=0.0, missing_rate=0.0, output="codes", ...)` | DNA alignment from a binary skeleton (`output="chars"` for characters) |
+
+**Groups (contrast).**
+
+| function | generates |
+|---|---|
+| `binary_groups_blocks(sizes, n_blocks, k, theta, *, maf=(0.1, 0.5), pair_sd=0.0, group_maf_shift=0.0, seed=None)` | samples of `len(sizes)` groups; sites in independent blocks of k consecutive sites, each block log-linear with k-way term `theta` per (group, block) (scalar, (G,), (n_blocks,) or (G, n_blocks)), per-group logit shifts `N(0, group_maf_shift)` of the site frequencies and per-group pairwise terms `N(0, pair_sd)`. Returns `(X, groups, truth)`; `truth` has `theta`, `probs`, `block_loci`, `sizes` |
+| `block_loglinear_probs(k, theta, main, pair=None)` | the 2^k pattern probabilities of one block (θ on the engine's scale, `Σ_x s_x ln p(x)`) |
 
 `draw_freqs` draws per-site frequencies, and `dna_codes_to_chars` converts DNA codes to
 characters.

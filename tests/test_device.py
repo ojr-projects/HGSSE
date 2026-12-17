@@ -114,6 +114,12 @@ ROWS = [
     ("null=block_permute", dict(null="block_permute", n_permutations=2), _ds, "cuda",
      "large scan"),
     ("path='simple'", dict(path="simple"), _ds, "cpu", "path='simple' is CPU-only"),
+    # M9 group contrast
+    ("contrast", dict(contrast=np.arange(400) % 2), _ds, "cuda", "large scan"),
+    ("contrast+histogram", dict(contrast=np.arange(400) % 2, histogram=True), _ds, "cpu",
+     "contrast with a histogram is CPU-only"),
+    ("contrast+complete_case", dict(contrast=np.arange(300) % 2), _cc_ds, "cpu",
+     "complete_case is CPU-only"),
 ]
 ROW_IDS = [f"{r[0]}-{r[3]}" for r in ROWS]
 
@@ -129,11 +135,14 @@ def test_capability_table_rows_are_covered():
     covered = {r[0] for r in ROWS} | {"g2_bound_skip=False"}   # scan_bits row below
     assert set(caps) == covered
     for name, row in caps.items():
-        assert row["cpu"] is True, name
+        assert row["cpu"] in (True, "limited"), name
         assert row["cuda"] in (True, False, "limited") and row["note"]
     # rows the GPU cannot run at all; "limited" rows have a size limit tested below
     assert {n for n, r in caps.items() if r["cuda"] is False} == {
-        "complete_case", "null=block_permute", "path='simple'", "g2_bound_skip=False"}
+        "complete_case", "null=block_permute", "path='simple'", "g2_bound_skip=False",
+        "contrast+histogram", "contrast+complete_case"}
+    # contrast+histogram: CPU for two groups only (G > 2 has no signed z / fixed df)
+    assert {n for n, r in caps.items() if r["cpu"] is not True} == {"contrast+histogram"}
     assert {n for n, r in caps.items() if r["cuda"] == "limited"} == {
         "local_null", "sample_strata+histogram"}
 

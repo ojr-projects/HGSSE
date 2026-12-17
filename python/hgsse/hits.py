@@ -64,6 +64,43 @@ per-stratum (on request)   ``strata_table`` (n, S, 2^k), ``strata_g2``,
                            ``strata_informative`` (n, S); with ``strata_tables=True``
 =========================  ===========================================================
 
+Group contrast (M9, ``scan(..., contrast=labels)``)
+---------------------------------------------------
+The generic columns refer to the contrast test (does the k-way term differ between
+groups?); docs/STATISTICS.md "Group contrast" has the definitions:
+
+=============================  =======================================================
+``g2``, ``g2_contrast``        LRT of one k-way term shared by all groups against one per
+                               group (lower-order terms free per group × stratum)
+``df``                         informative groups − 1 (varies between hits when G > 2)
+``z``, ``z_contrast``          two groups: ``sign(theta_diff) sqrt(g2_contrast)``; NaN
+                               for G > 2
+``theta_diff``                 two groups: theta(other) − theta(reference) (±inf, NaN)
+``unidentifiable``             fewer than 2 informative groups (untestable; g2 = 0)
+``log10_p``,                   χ²_df of ``g2_contrast``
+``log10_p_contrast``
+``log10_p_exact``              exact conditional (Zelen-type) p: two groups without
+                               strata only, NaN otherwise
+``n_informative_groups``,      groups / (group × stratum) cells that contributed
+``n_informative_cells``
+``g2_sum, g2_common,``         the per-cell statistics over all cells (§ sample strata)
+``theta_common``
+``theta_group, g2_group,``     (n, G) per-group common fits (group order:
+``log10_p_group``,             ``meta["contrast"]["groups"]``, reference first)
+``n_informative_cells_group``
+``group_table``                (n, G, 2^k) per-group tables
+``theta_<g>, g2_<g>,``         the same per group, when every group name is a valid
+``log10_p_<g>``                identifier and no column name collides
+``g2_pooled`` ...              the unstratified pooled-table statistics, as above
+``cell_table``                 (n, G·S, 2^k) per-cell tables with ``strata_tables=True``
+=============================  =======================================================
+
+Bonferroni columns use ``n_evaluated``; ``log10_p_exact_testable_bonf`` uses
+``n_testable`` = candidates informative in at least two groups. BH is exact over the
+retained prefix only for two groups (with G > 2 df vary, so the ranking by ``g2`` is not a
+p-value ranking). ``Hits.meta["contrast"]`` records the groups, reference, sizes, strata
+used / left out and the counts.
+
 Complete-case datasets (M7.3, ``missing="complete_case"``)
 ---------------------------------------------------------
 Every table is the candidate's complete-case table (samples present at all k loci) and
@@ -104,6 +141,9 @@ _LIST_COLS = ("loci", "columns", "orig_pos", "channel", "label", "table",
               # M6 per-stratum columns (multi-dimensional ones are flattened per row)
               "strata_table", "strata_g2", "strata_delta_null", "strata_delta_common",
               "strata_informative", "strata_m_complete",
+              # M9 contrast per-group / per-cell columns
+              "theta_group", "g2_group", "log10_p_group", "n_informative_cells_group",
+              "group_table", "cell_table",
               # M7.4 verify()
               "dp_table", "dp_symbols", "verify_table")
 
@@ -157,6 +197,8 @@ class Hits(HitArrays):
         is passed explicitly (``strata=False``: unstratified twins)."""
         from .calibrate import twin_background
 
+        if "contrast" in self.meta:
+            raise NotImplementedError("twins() is not supported for contrast scans (M9)")
         _inherit_strata(self, kwargs)
         if kwargs.get("blocks") is None:
             bs = (self.meta.get("topology") or {}).get("block_sizes")
@@ -401,7 +443,16 @@ def annotate(res, ds=None, *, exact: bool = True, local_null=None, permutation_n
         a = core().annotate_columns(bm, cols, bool(exact), nt)
     n_eval = int(res.n_evaluated)
     sample_ss = extra.get("sample_strata")
-    if sample_ss is not None:  # M6: generic columns refer to the stratified test
+    is_contrast = extra.get("strata_score") == "contrast"
+    if is_contrast:  # M9: generic columns refer to the group contrast
+        ca = _annotate_contrast(sample_ss, ds, cols, exact=exact, n_threads=n_threads)
+        pooled = a
+        a = dict(pooled)
+        a["g2"], a["z"] = ca["g2_contrast"], ca["z_contrast"]
+        a["unidentifiable"] = (ca["n_informative_groups"] < 2).astype(np.uint8)
+        a["log10_p"] = ca["log10_p_contrast"]
+        a["log10_p_exact"] = ca["log10_p_exact"]
+    elif sample_ss is not None:  # M6: generic columns refer to the stratified test
         sa = (_cc.annotate_strata(sample_ss, ds, cols, exact=exact, n_threads=n_threads) if cc
               else sample_ss.annotate(cols, exact=exact, n_threads=n_threads))
         pooled = a
@@ -425,13 +476,17 @@ def annotate(res, ds=None, *, exact: bool = True, local_null=None, permutation_n
     n_unid = int(extra.get("n_unidentifiable", 0))
     n_testable = max(n_eval - n_unid, 0)
     data["log10_p_exact_testable_bonf"] = cal.bonferroni_log10(a["log10_p_exact"], n_testable)
-    prefix = res.metric == "g2" and (sample_ss is None or extra.get("strata_score") == "common")
+    prefix = res.metric == "g2" and (sample_ss is None or extra.get("strata_score") == "common"
+                                     or (is_contrast and sample_ss.n_groups == 2))
     q, ex = cal.bh_log10_tail(a["log10_p"], max(n_eval, n), is_prefix=prefix)
     data["log10_q_bh"] = q
     data["bh_exact"] = ex
     if cc:
         data["m_complete"] = np.asarray(a["m_complete"], dtype=np.int64)
-    if sample_ss is not None:
+    if is_contrast:
+        del data["delta"]
+        _contrast_columns(data, ca, pooled, sample_ss, strata_tables)
+    elif sample_ss is not None:
         del data["delta"]
         for key in ("g2_common", "theta", "g2_sum", "g2_het", "n_informative", "log10_p_sum",
                     "log10_p_het"):
@@ -508,7 +563,16 @@ def annotate(res, ds=None, *, exact: bool = True, local_null=None, permutation_n
         meta["local_null"] = local_null.describe()
     if permutation_null is not None:
         meta["permutation_null"] = permutation_null.describe()
-    if sample_ss is not None:
+    if is_contrast:
+        meta["contrast"] = dict(
+            sample_ss.describe(), n_untestable=int(extra.get("n_unidentifiable", 0)),
+            n_testable=n_testable,
+            statistic="g2_contrast: one k-way term shared by all groups vs one per group, "
+                      "lower-order terms free per group (x stratum); df = informative "
+                      "groups - 1",
+            multiple_testing="Bonferroni over n_evaluated (asymptotic) and n_testable "
+                             "(candidates informative in >= 2 groups; exact p)")
+    elif sample_ss is not None:
         meta["sample_strata"] = dict(
             sample_ss.describe(), score=extra.get("strata_score", "common"),
             n_unidentifiable=int(extra.get("n_unidentifiable", 0)),
@@ -519,10 +583,67 @@ def annotate(res, ds=None, *, exact: bool = True, local_null=None, permutation_n
     meta = _clean(meta)
     out = Hits(rank=h.rank, loci=h.loci, columns=h.columns, score=h.score, data=data,
                meta=meta)
-    if sample_ss is not None:   # M6b: twins() / rescore() reuse the scan's strata
+    if sample_ss is not None and not is_contrast:  # M6b: twins() / rescore() reuse strata
         out._sample_strata = sample_ss
         out._strata_score = extra.get("strata_score", "common")
     return out
+
+
+def _annotate_contrast(cs, ds, cols, *, exact: bool, n_threads) -> dict:
+    """``ContrastStrata.annotate`` on ordinary or (complete-case datasets) complete-case
+    cell tables."""
+    from . import complete_case as _cc
+    if _cc.is_complete_case(ds):
+        sp = _cc.stratify_presence(cs, ds.presence, n_threads)
+        return cs.annotate(cols, exact=exact, n_threads=n_threads, presence_strata=sp,
+                           c=int(ds.c))
+    return cs.annotate(cols, exact=exact, n_threads=n_threads)
+
+
+#: Per-group column stems of a contrast scan (``theta_<group>`` etc.).
+_CONTRAST_GROUP_STEMS = ("theta", "g2", "log10_p")
+
+
+def _contrast_columns(data: dict, ca: dict, pooled: dict, cs, strata_tables: bool) -> None:
+    """Contrast annotation columns (M9; module docstring)."""
+    from .reference import asymptotic_log10_p
+    for key in ("g2_contrast", "df", "z_contrast", "theta_diff", "n_informative_groups",
+                "n_informative_cells", "g2_sum", "g2_common", "theta_common"):
+        data[key] = ca[key]
+    data["log10_p_contrast"] = ca["log10_p_contrast"]
+    if cs.n_groups != 2:   # signed quantities are two-group only
+        data["z_contrast"] = np.full_like(np.asarray(ca["z_contrast"], dtype=np.float64), np.nan)
+        data["theta_diff"] = np.full_like(np.asarray(ca["theta_diff"], dtype=np.float64), np.nan)
+    th = np.asarray(ca["theta_group"], dtype=np.float64)
+    g2g = np.asarray(ca["g2_group"], dtype=np.float64)
+    lpg = np.array([[asymptotic_log10_p(float(v)) for v in row] for row in g2g]).reshape(g2g.shape)
+    data["theta_group"] = th
+    data["g2_group"] = g2g
+    data["log10_p_group"] = lpg
+    data["n_informative_cells_group"] = np.asarray(ca["n_informative_cells_group"], np.int64)
+    data["group_table"] = ca["group_table"]
+    names = [str(_name_of(x)) for x in cs.group_names.tolist()]
+    safe = all(n.isidentifier() for n in names) and len(set(names)) == len(names)
+    if safe:
+        new = {f"{stem}_{n}" for stem in _CONTRAST_GROUP_STEMS for n in names}
+        safe = not (new & set(data)) and not (new & set(pooled))
+    if safe:
+        for j, n in enumerate(names):
+            data[f"theta_{n}"] = th[:, j]
+            data[f"g2_{n}"] = g2g[:, j]
+            data[f"log10_p_{n}"] = lpg[:, j]
+    data["g2_pooled"] = pooled["g2"]
+    data["delta_pooled"] = pooled["delta"]
+    data["z_pooled"] = pooled["z"]
+    data["log10_p_pooled"] = pooled["log10_p"]
+    if strata_tables:
+        data["cell_table"] = ca["cell_table"]
+
+
+def _name_of(x):
+    if isinstance(x, (bytes, np.bytes_)):
+        return x.decode(errors="replace")
+    return x
 
 
 def _inherit_strata(hits, kwargs: dict) -> None:

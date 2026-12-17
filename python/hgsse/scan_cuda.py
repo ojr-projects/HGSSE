@@ -34,6 +34,12 @@ with a histogram (or ``local_null``) and more than 64 counted strata runs on the
 ``device_reason``, with a warning; ``device="auto"`` sends such scans to the CPU directly).
 ``null="block_permute"`` replicates always run on the CPU.
 
+Group contrast (``strata_score="contrast"`` with a :class:`hgsse.contrast.ContrastStrata`,
+M9): top-K / ``min_score`` only. The kernel screens with the certified float32 ``g2_sum``
+bound (``g2_contrast <= g2_sum``) and counts informative groups per candidate; the host
+rescores the survivors exactly, so hits and counters equal the CPU's. A contrast histogram
+is CPU-only (NotImplementedError).
+
 ``device="auto"`` (the default of :func:`hgsse.scan`) chooses between this engine and the
 CPU: see :func:`hgsse.scan.select_device` and :func:`hgsse.scan.device_capabilities`.
 """

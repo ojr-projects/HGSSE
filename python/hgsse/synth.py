@@ -44,6 +44,7 @@ __all__ = [
     "draw_freqs", "binary_iid", "binary_ld", "binary_mixture", "binary_hierarchy",
     "binary_gradient", "dna_background",
     "dna_codes_to_chars", "plant_xor", "plant_loglinear", "insert_decoy", "make_benchmark",
+    "block_loglinear_probs", "binary_groups_blocks",
     "DNA_ALPHABET",
 ]
 
@@ -483,6 +484,86 @@ def plant_loglinear(X, loci: Sequence[int], lam: float, rng=None, *,
     after = _table(X, loci)
     return X, PlantTruth("loglinear", loci, target, D, n, before, after, float(lam),
                          _loglin_lambda(after))
+
+
+# ---------------------------------------------------------------------------
+# Groups with block log-linear models (M9 group contrast gates)
+# ---------------------------------------------------------------------------
+
+def block_loglinear_probs(k: int, theta: float, main, pair=None) -> np.ndarray:
+    """Probabilities of the 2^k patterns (cell bit j = site j) of the log-linear model
+    ``ln p(x) = const + sum_j main_j x_j + sum_{i<j} pair_ij x_i x_j + (theta / 2^k) s_x``.
+
+    ``theta`` is on the engine's scale: the k-way log contrast ``sum_x s_x ln p(x)``
+    (:func:`hgsse.reference.g2_stratified`'s theta); for k = 2 the pairwise term is the
+    k-way term, so ``pair`` must be None.  ``main``: (k,) logits; ``pair``: (k, k) (upper
+    triangle used) or None.  Higher non-top orders are zero."""
+    x = np.arange(1 << k)
+    bits = ((x[:, None] >> np.arange(k)[None, :]) & 1).astype(float)
+    eta = bits @ np.asarray(main, dtype=float).reshape(k)
+    if pair is not None:
+        if k == 2:
+            raise ValueError("for k = 2 the pairwise term is the k-way term: use theta")
+        P = np.asarray(pair, dtype=float).reshape(k, k)
+        for i in range(k):
+            for j in range(i + 1, k):
+                eta = eta + P[i, j] * bits[:, i] * bits[:, j]
+    eta = eta + float(theta) / (1 << k) * _sign_vector(k)
+    p = np.exp(eta - eta.max())
+    return p / p.sum()
+
+
+def binary_groups_blocks(sizes: Sequence[int], n_blocks: int, k: int, theta, *,
+                         maf=(0.1, 0.5), pair_sd: float = 0.0, group_maf_shift: float = 0.0,
+                         seed=None):
+    """Samples of several groups whose sites come in independent blocks of k consecutive
+    sites, each block drawn from :func:`block_loglinear_probs` (M9 contrast gates).
+
+    ``sizes``: samples per group; ``theta``: k-way log contrast per (group, block) (scalar,
+    (G,), (n_blocks,) or (G, n_blocks)); main effects are the logits of per-site
+    frequencies from :func:`draw_freqs` (shared by the groups) plus, per group, a
+    ``N(0, group_maf_shift)`` logit shift per site (different marginals per group); pairwise
+    terms ``N(0, pair_sd)`` drawn independently per group and block (different LD per group;
+    ignored for k = 2).  Sites of different blocks are independent, so a tuple that spans
+    blocks has no k-way term in any group.
+
+    Returns ``(X (M, n_blocks * k) uint8, groups (M,) int64, truth dict)``; ``truth`` has
+    ``theta`` (G, n_blocks), ``probs`` (G, n_blocks, 2^k), ``block_loci`` (n_blocks, k).
+    """
+    rng = _rng(seed)
+    sizes = [int(s) for s in sizes]
+    G = len(sizes)
+    L = n_blocks * k
+    t = np.asarray(theta, dtype=float)
+    if t.ndim == 0:
+        th = np.full((G, n_blocks), float(t))
+    elif t.ndim == 1 and t.size == G:          # per group (checked first)
+        th = np.repeat(t[:, None], n_blocks, axis=1)
+    elif t.ndim == 1 and t.size == n_blocks:   # per block, shared by the groups
+        th = np.repeat(t[None, :], G, axis=0)
+    elif t.shape == (G, n_blocks):
+        th = t.copy()
+    else:
+        raise ValueError("theta must be a scalar, (G,), (n_blocks,) or (G, n_blocks)")
+    f = draw_freqs(L, maf, rng)
+    base = np.log(f / (1 - f))
+    probs = np.empty((G, n_blocks, 1 << k))
+    X = np.empty((sum(sizes), L), dtype=np.uint8)
+    groups = np.repeat(np.arange(G, dtype=np.int64), sizes)
+    pw = 1 << np.arange(k)
+    row = 0
+    for g in range(G):
+        logit = base + (rng.normal(0.0, group_maf_shift, L) if group_maf_shift > 0 else 0.0)
+        for b in range(n_blocks):
+            sl = slice(b * k, (b + 1) * k)
+            pair = rng.normal(0.0, pair_sd, (k, k)) if (pair_sd > 0 and k > 2) else None
+            p = block_loglinear_probs(k, th[g, b], logit[sl], pair)
+            probs[g, b] = p
+            cells = rng.choice(1 << k, size=sizes[g], p=p)
+            X[row:row + sizes[g], sl] = ((cells[:, None] & pw[None, :]) > 0).astype(np.uint8)
+        row += sizes[g]
+    loci = np.arange(L).reshape(n_blocks, k)
+    return X, groups, dict(theta=th, probs=probs, block_loci=loci, sizes=sizes)
 
 
 # ---------------------------------------------------------------------------

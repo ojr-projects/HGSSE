@@ -333,6 +333,7 @@ class CudaScanner {
           r.w0 = static_cast<std::int32_t>(2 * ss_->word_off[static_cast<std::size_t>(h)]);
           r.nw = static_cast<std::int32_t>((ss_->size[static_cast<std::size_t>(h)] + 31) / 32);
           r.size = static_cast<std::int32_t>(ss_->size[static_cast<std::size_t>(h)]);
+          r.group = ss_->has_groups() ? ss_->group[static_cast<std::size_t>(h)] : 0;  // M9
           ss_ranges_.push_back(r);
         }
       }
@@ -648,7 +649,9 @@ class CudaScanner {
     if (ss_) {
       p.ss = ss_dev_.get();
       p.ss_n = static_cast<std::int32_t>(ss_ranges_.size());
-      p.ss_score = spec_.strata_score == StrataScore::sum_p ? 1 : 0;
+      p.ss_score = spec_.strata_score == StrataScore::sum_p      ? 1
+                   : spec_.strata_score == StrataScore::contrast ? 2
+                                                                 : 0;
       if (p.ss_score == 1 && th.mode == cudak::kModeThreshold) {
         sum_thresholds(th.thr);
         ss_thr_dev_.upload(ss_thr_host_.data(), ss_thr_host_.size());
@@ -745,6 +748,7 @@ class CudaScanner {
       std::int64_t cells[64];
       std::vector<std::int64_t> scells(ss_ ? static_cast<std::size_t>(ss_->n_strata()) << k_ : 0);
       StratSolver solver;
+      ContrastSolver csolver;  // M9
       std::uint64_t bad = 0;
       std::string msg;
 #pragma omp for schedule(dynamic, 64)
@@ -757,6 +761,35 @@ class CudaScanner {
           for (int j = 0; j < k_; ++j) ok = ok && valid_[h.cols[j]];
         if (!ok) {
           if (++bad == 1) msg = "survivor rank " + std::to_string(h.rank) + " is a hole or invalid";
+          continue;
+        }
+        if (ss_ && spec_.strata_score == StrataScore::contrast) {
+          // M9: score_columns_contrast, with the intermediate result kept for the checks.
+          cell_tables_stratified(bits_, *ss_, h.cols, k_, scells.data(), false);
+          const ContrastResult g = csolver.solve(scells.data(), *ss_, k_, nullptr, false);
+          h.score = contrast_score(g).score;
+          if (verify) {
+            // v0 = screen value >= g2_contrast, v1 = U >= g2_sum, v3 = informative cells.
+            const double v0 = val_host_[i * 4], v1 = val_host_[i * 4 + 1], v3 = val_host_[i * 4 + 3];
+            if (!(g.g2_contrast <= v0) || !(g.g2_sum <= v1) ||
+                v3 != static_cast<double>(g.n_cells_informative)) {
+              if (++bad == 1)
+                msg = "contrast screen check failed at rank " + std::to_string(h.rank) +
+                      ": g2_contrast=" + std::to_string(g.g2_contrast) + " g2_sum=" +
+                      std::to_string(g.g2_sum) + " n_inf=" + std::to_string(g.n_cells_informative) +
+                      " gpu v0=" + std::to_string(v0) + " v1=" + std::to_string(v1) +
+                      " n_inf=" + std::to_string(v3);
+            }
+            if (opt_.debug_rows) {
+#pragma omp critical(hgsse_debug_rows)
+              {
+                const double* v = &val_host_[i * 4];
+                opt_.debug_rows->insert(opt_.debug_rows->end(),
+                                        {static_cast<double>(h.rank), h.score, g.z, v[0], v[1], v[2], v[3]});
+              }
+            }
+          }
+          local.push(h);
           continue;
         }
         if (ss_) {
@@ -1012,6 +1045,11 @@ ScanResult scan_cuda(const BitMatrix& bits, std::int64_t c, const std::uint8_t* 
     if (spec.metric != Metric::g2) throw std::invalid_argument("sample strata need metric g2");
     validate_strata(bits, *spec.sample_strata);
     const SampleStrata& ss = *spec.sample_strata;
+    if ((spec.strata_score == StrataScore::contrast) != ss.has_groups())
+      throw std::invalid_argument("strata_score 'contrast' needs (and needs only) contrast groups "
+                                  "in the sample strata");
+    if (spec.strata_score == StrataScore::contrast && (spec.histogram || spec.stratified_histogram))
+      throw std::invalid_argument("scan_cuda: a contrast scan with a histogram is CPU-only");
     int n_active = 0;
     for (int h = 0; h < ss.n_strata(); ++h) n_active += ss.active(h) ? 1 : 0;
     const bool hist = spec.histogram || spec.stratified_histogram;

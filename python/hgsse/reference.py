@@ -1300,6 +1300,246 @@ def brute_force_scan_stratified(X, topology: Topology, labels, top_k: int = 10,
 
 
 # ---------------------------------------------------------------------------
+# Group contrast (plan §18, M9)
+# ---------------------------------------------------------------------------
+#
+# Definitions (binding for the C++ engine, ``hgsse._core.g2_contrast`` / the contrast scan):
+#
+# * Tables: one 2**k table per *cell*; a cell is (group g, sample stratum h), or just the
+#   group without strata.  ``groups[i]`` is the group of cell i in ``0..G-1``, or -1 for a cell
+#   left out (its stratum lacks one of the groups); left-out cells are ignored entirely.
+# * A cell is informative under the M6 rule (``stratum_informative``: total >=
+#   ``min_size`` and identifiable).  A group is informative if at least one of its cells is.
+# * Null model: lower-order terms (every site subset of size < k) free per cell, one k-way
+#   term theta shared by every informative cell.  Alternative: one theta_g per group, shared
+#   by the group's cells.  ``g2_contrast`` = 2 (loglik_alt - loglik_null) =
+#   ``sum_g g2_common(cells of g) - g2_common(all cells)``; df = (informative groups) - 1.
+#   Computed as ``g2_het(all) - sum_g g2_het(cells of g)`` with :func:`g2_stratified` (the two
+#   are equal; the latter needs no cancellation in the unstratified case, where every group
+#   has one cell, ``g2_het(group) = 0`` and g2_contrast is the strata heterogeneity
+#   statistic with the groups as strata).
+# * Fewer than two informative groups: untestable; every statistic 0, df 0 (scans count the
+#   candidate as unidentifiable).
+# * theta_g = the group's :func:`g2_stratified` theta_hat (one cell: its observed log
+#   contrast; +-inf under one-directional separation in every informative cell of the group;
+#   NaN for a group that is not informative), ``g2_g`` = its g2_common (1-df test of
+#   theta_g = 0).  Two groups (group 0 = reference): ``theta_diff = theta_1 - theta_0`` (may
+#   be +-inf or NaN) and ``z = sign(theta_diff) sqrt(g2_contrast)`` (0 when theta_diff is NaN
+#   or 0).  More groups: ``z = sqrt(g2_contrast)`` (unsigned).
+# * Exact p (two groups, one cell each): conditional on each table's (k-1)-way margins and
+#   on ``u_0 + u_1 = 0`` (u_g = shift of table g along s; the sum is sufficient for the
+#   shared theta), ``P(u) ∝ w_0(u) w_1(-u)`` with ``w_g(u) = prod_x 1/(c^g_x - u s_x)!``;
+#   two-sided p = sum of ``P(u)`` over ``P(u) <= P(0) (1 + 1e-7)`` (the §4.5 convention).
+#   Either table uninformative: 0.0 (p = 1).  Otherwise (more groups or cells): no exact p.
+
+class ContrastResult(NamedTuple):
+    g2_contrast: float
+    z: float
+    theta_diff: float
+    df: int
+    n_groups_informative: int
+    theta: np.ndarray        # (G,) theta_g (nan if the group is not informative)
+    g2: np.ndarray           # (G,) within-group g2_common
+    n_informative: np.ndarray  # (G,) informative cells per group
+    g2_sum: float
+    g2_common: float          # null fit over all informative cells
+    theta_common: float
+
+
+def g2_contrast(tables, groups, n_groups: int | None = None,
+                min_size: int = DEFAULT_MIN_STRATUM_SIZE) -> ContrastResult:
+    """Group contrast of cell ``tables`` (S, 2**k) with ``groups`` (S,) (see the definitions
+    above)."""
+    t = np.asarray(tables, dtype=np.int64)
+    g = np.asarray(groups, dtype=np.int64).reshape(-1)
+    if t.ndim != 2 or t.shape[0] != g.shape[0]:
+        raise ValueError("tables must be (S, 2**k) and groups (S,)")
+    G = int(n_groups) if n_groups is not None else int(g.max()) + 1
+    if G < 2:
+        raise ValueError("a contrast needs at least two groups")
+    use = g >= 0
+    allr = g2_stratified(t[use], min_size) if use.any() else None
+    theta = np.full(G, np.nan)
+    g2g = np.zeros(G)
+    ninf = np.zeros(G, dtype=np.int64)
+    het_g = 0.0
+    for j in range(G):
+        rows = t[g == j]
+        if rows.shape[0] == 0:
+            continue
+        ninf[j] = int(stratum_informative(rows, min_size).sum())
+        if ninf[j] == 0:
+            continue
+        r = g2_stratified(rows, min_size)
+        theta[j], g2g[j] = r.theta, r.g2_common
+        het_g += r.g2_het
+    ng = int(np.sum(ninf > 0))
+    g2_sum = allr.g2_sum if allr is not None else 0.0
+    g2c = allr.g2_common if allr is not None else 0.0
+    thc = allr.theta if allr is not None else 0.0
+    if ng < 2:
+        return ContrastResult(0.0, 0.0, math.nan, 0, ng, theta, g2g, ninf, g2_sum, g2c, thc)
+    stat = max(0.0, allr.g2_het - het_g)
+    if G == 2:
+        with np.errstate(invalid="ignore"):
+            d = float(theta[1] - theta[0])
+        sg = 1.0 if d > 0 else (-1.0 if d < 0 else 0.0)
+        z = sg * math.sqrt(stat)
+    else:
+        d = math.nan
+        z = math.sqrt(stat)
+    return ContrastResult(stat, z, d, ng - 1, ng, theta, g2g, ninf, g2_sum, g2c, thc)
+
+
+def contrast_log10_p(r: ContrastResult) -> float:
+    """Asymptotic log10 p of a :class:`ContrastResult` (χ²_df; 0 when untestable)."""
+    return chi2_log10_sf(r.g2_contrast, r.df)
+
+
+def exact_log10_p_contrast(table0, table1, min_size: int = DEFAULT_MIN_STRATUM_SIZE) -> float:
+    """Exact conditional two-sided log10 p of homogeneity of two groups' k-way terms
+    (one table per group; see the definitions above).  Direct enumeration of u."""
+    c0 = np.asarray(table0, dtype=np.int64)
+    c1 = np.asarray(table1, dtype=np.int64)
+    inf = stratum_informative(np.stack([c0, c1]), min_size)
+    if not inf.all():
+        return 0.0
+    k = _k_of(c0)
+    s = sign_vector(k)
+    lo = max(-int(np.min(c0[s < 0])), -int(np.min(c1[s > 0])))
+    hi = min(int(np.min(c0[s > 0])), int(np.min(c1[s < 0])))
+    u = np.arange(lo, hi + 1, dtype=np.int64)
+    a = c0[None, :] - u[:, None] * s[None, :]
+    b = c1[None, :] + u[:, None] * s[None, :]
+    lp = -(np.sum(special.gammaln(a + 1.0), axis=1) + np.sum(special.gammaln(b + 1.0), axis=1))
+    lp0 = lp[-lo]
+    sel = lp <= lp0 + math.log1p(1e-7)
+    out = special.logsumexp(lp[sel]) - special.logsumexp(lp)
+    return min(0.0, float(out) / math.log(10.0))
+
+
+def g2_contrast_loglinear(tables, groups, n_groups: int | None = None,
+                          min_size: int = DEFAULT_MIN_STRATUM_SIZE, tol: float = 1e-12,
+                          max_iter: int = 200) -> dict:
+    """Independent check of :func:`g2_contrast` (tests only): the two nested Poisson
+    log-linear models fitted by IRLS on the informative cells' (cell x 2**k) table.
+
+    * null: cell x every site subset of size < k (indicator coding) + one k-site term;
+    * alternative: the same with one k-site term per group.
+
+    ``g2_contrast = dev(null) - dev(alt)``; ``theta`` (G,) are the alternative's fitted log
+    contrasts ``sum_x s_x ln m_x`` of each group's first informative cell.  Needs finite
+    MLEs (strictly positive cells are safe).
+    """
+    t = np.asarray(tables, dtype=np.int64)
+    g = np.asarray(groups, dtype=np.int64).reshape(-1)
+    G = int(n_groups) if n_groups is not None else int(g.max()) + 1
+    use = g >= 0
+    t, g = t[use], g[use]
+    mask = stratum_informative(t, min_size)
+    t, g = t[mask].astype(np.float64), g[mask]
+    S, size = t.shape
+    k = size.bit_length() - 1
+    s = sign_vector(k).astype(np.float64)
+    full = size - 1
+    ind = np.array([[1.0 if (xx & T) == T else 0.0 for xx in range(size)] for T in range(size)])
+    y = t.reshape(-1)
+    base = []
+    for h in range(S):
+        e = np.zeros(S)
+        e[h] = 1.0
+        for T in range(full):
+            base.append(np.kron(e, ind[T]))
+    gl = sorted(set(int(x) for x in g))
+    x_null = np.stack(base + [np.tile(ind[full], S)], axis=1)
+    alt = []
+    for j in gl:
+        alt.append(np.kron((g == j).astype(np.float64), ind[full]))
+    x_alt = np.stack(base + alt, axis=1)
+
+    def fit(Xd):
+        mu = y + 0.5
+        beta = np.linalg.lstsq(Xd, np.log(mu), rcond=None)[0]
+        dev_old = math.inf
+        for _ in range(max_iter):
+            eta = Xd @ beta
+            mu = np.exp(eta)
+            zt = eta + (y - mu) / mu
+            XtW = Xd.T * mu
+            beta = np.linalg.solve(XtW @ Xd, XtW @ zt)
+            mu = np.exp(Xd @ beta)
+            dev = _dev(y, mu)
+            if abs(dev - dev_old) <= tol * max(1.0, dev):
+                break
+            dev_old = dev
+        return mu, dev
+
+    _, d0 = fit(x_null)
+    mu1, d1 = fit(x_alt)
+    m1 = mu1.reshape(S, size)
+    theta = np.full(G, np.nan)
+    for j in gl:
+        h = int(np.flatnonzero(g == j)[0])
+        theta[j] = float(np.sum(s * np.log(m1[h])))
+    return dict(g2_contrast=max(0.0, d0 - d1), dev_null=d0, dev_alt=d1, theta=theta,
+                df=len(gl) - 1)
+
+
+def brute_force_scan_contrast(X, topology: Topology, groups, strata=None, top_k: int = 10,
+                              min_score: float | None = None, c: int = 1, col_valid=None,
+                              histogram: bool = False, n_groups: int | None = None,
+                              n_strata: int | None = None,
+                              min_size: int = DEFAULT_MIN_STRATUM_SIZE, P=None) -> ScanResult:
+    """Contrast counterpart of :func:`brute_force_scan` (metric g2): every valid candidate
+    scored by :func:`g2_contrast` of its (group x stratum) cell tables.
+
+    ``groups``: (M,) int group per sample in ``0..G-1``; ``strata``: (M,) int stratum per
+    sample or None.  Cells are ``g * S + h``; a stratum takes part only if every group has
+    at least ``min_size`` samples in it (other cells get group -1).  Without strata every
+    group is one cell (``min_size`` then applies per group).  Hits as in the unstratified
+    scan; histogram of z; ``extra["n_unidentifiable"]`` counts candidates with fewer than two
+    informative groups.  ``P`` (M, L) presence: complete-case cell tables
+    (:func:`complete_case_stratum_tables`; the cell rule then applies to complete counts).
+    """
+    X = np.asarray(X)
+    n_cols = X.shape[1]
+    if n_cols % c:
+        raise ValueError("n_cols must be a multiple of c")
+    L = n_cols // c
+    valid = np.ones(n_cols, dtype=bool) if col_valid is None else np.asarray(col_valid) != 0
+    gr = np.asarray(groups, dtype=np.int64)
+    G = int(n_groups) if n_groups is not None else int(gr.max()) + 1
+    st = np.zeros_like(gr) if strata is None else np.asarray(strata, dtype=np.int64)
+    S = (int(n_strata) if n_strata is not None else int(st.max()) + 1) if strata is not None else 1
+    cell = gr * S + st
+    sizes = np.bincount(cell, minlength=G * S).reshape(G, S)
+    ok_stratum = np.all(sizes >= max(1, min_size), axis=0)
+    cell_group = np.array([gg if ok_stratum[h] else -1 for gg in range(G) for h in range(S)])
+    hist = np.zeros(HIST_NBINS, dtype=np.int64) if histogram else None
+    scored = []
+    n_eval = n_skip = n_unid = 0
+    for cand in topology.iter_candidates(L, c):
+        cols = list(cand.columns)
+        if not valid[cols].all():
+            n_skip += 1
+            continue
+        n_eval += 1
+        tabs = (stratum_tables(X, cols, cell, G * S) if P is None
+                else complete_case_stratum_tables(X, P, cols, cell, c, G * S))
+        r = g2_contrast(tabs, cell_group, G, min_size)
+        if r.n_groups_informative < 2:
+            n_unid += 1
+        sc = r.g2_contrast
+        if hist is not None:
+            hist[hist_bin(r.z)] += 1
+        if min_score is None or sc >= min_score:
+            scored.append((sc, cand.rank, cand))
+    scored.sort(key=lambda t: (-t[0], t[1]))
+    hits = [Hit(cd.rank, cd.loci, cd.columns, sc) for sc, _, cd in scored[:top_k]]
+    return ScanResult(hits, n_eval, n_skip, hist, "g2", extra={"n_unidentifiable": n_unid})
+
+
+# ---------------------------------------------------------------------------
 # Complete-case counting (spec §16.5, M7.3)
 # ---------------------------------------------------------------------------
 #
