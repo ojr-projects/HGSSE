@@ -409,3 +409,352 @@ Stratification costs power (cells split; severe at k=5–6) and is pure loss in 
 data; never stratify on something downstream of the interaction; clade strata only partly
 address phylogeny; duplicates/relatedness need deduplication; selection on a phenotype is not
 a confounder in this sense.
+
+## 16. M7 — Real-data remediation
+
+Scope set by the five validation reports in `validation/results/` (human LD, yeast, MSA,
+SELEX, epistasis) and a review of proposed top-K and alphabet changes against them. M7 fixes
+what those runs show to be wrong or missing. It does not add retention or alphabet features
+the runs do not call for (§16.8).
+
+Numbers marked *(report)* are from `validation/results/*.md`. Numbers marked *(ad hoc)* come
+from one-off CPU checks on the cached slices on 2026-12-17; they are not in the validation
+suite, and each one must be reproduced by a validation script before it is used as a gate.
+
+### 16.1 What the runs showed
+
+- **Top-K saturation follows miscalibration; it is not an LD-echo effect on a calibrated scan.**
+  The 20 000 cap is hit only where the null fails: k = 2 windows inside LD (EUR, W = 50:
+  368 073 of 498 725 candidates pass Bonferroni, *ad hoc*), pooled ancestries, raw gappy MSAs.
+  Calibrated scans never fill it: single-ancestry cross-chromosome 0 Bonferroni hits at
+  k = 2–5 *(report)*; EUR k = 4 window 160 hits.
+- **Sample strata remove the structure-driven lists.** POOLED cross-chromosome, CPU,
+  super-population strata: 1 273 192 → 0 Bonferroni hits at k = 2 and 459 991 → 0 at k = 3;
+  stratified λ_gc 1.03 and 1.36 *(ad hoc)*. Strata do not remove within-window haplotype
+  terms (POOLED k = 3, W = 30: 319 137 → 200 292), which replicate across halves *(report)*
+  and are real.
+- **Gaps.** On raw MSAs the gap pattern alone reproduces the inflation: residue-shuffled data
+  keep 15 682 to ≥ 20 000 Bonferroni hits at k = 3 under `major`, `symbol` and `drop_site`
+  *(report)*. Removing fragment rows and gappy columns restores λ 0.94–1.1 but discards most
+  columns (3uyi: 85 of 337 kept, *ad hoc*) or all of them (L = 0 for two MSAs at 0.1, *report*).
+- **Duplicates and relatedness.** PCR duplicates: ATF7 R/Y k = 3 λ_gc 942 → 2.93 after
+  de-duplication. Yeast sibling spores: λ_gc 1.26 / 0.88 / 1.06 / 0.98 at k = 2..5 (even
+  orders inflated, odd deflated) → 1.10 / 0.98 / 1.02 / 1.01 with one segregant per sibling
+  group. MSA 62 %-identity filter: λ_gc at k = 3 falls to 0.29–0.68 of the matched random
+  subset *(all report)*.
+- **Summaries that mislead.** λ from the histogram saturates silently at 316.5 (median) and
+  37.5 (q95) because the histogram ends at |z| = 12. The median λ_gc reads 1.3–2.7 on a
+  calibrated null at k = 3–5 where λ_q95 reads 1.00–1.10. Unidentifiable tables are 54–100 %
+  of candidates at k ≥ 3 under real LD and still count in `n_evaluated` *(all report)*.
+- **Two GPU defects** with scripts in `validation/repro/`: the g2 histogram bins a wrong z for
+  near-degenerate tables (`repro_gpu_hist.py`); throughput collapses at small L with large
+  pattern tables, k = 5 (`repro_gpu_perf.py`).
+- **Protein binary reductions are heavy collapses.** On three cleaned MSAs 80–84 % of loci
+  have a third symbol above 5 %, and the commonest minor symbol holds 27–33 % of the
+  `major_minor` class 1. Restricting Bonferroni hits to the two dominant symbols per site
+  keeps 46–73 % significant at k = 2 (g2 loss matches the sample loss) but 13–25 % at k = 3
+  (g2 falls about three times more than the sample loss explains) *(ad hoc; phylogeny
+  confounds both)*.
+- **Not needed on this corpus:** exact complementary one-hot channel pairs are 1 of 560
+  two-channel loci; 1.06·10⁹ skipped one-hot candidates cost 0.17 s on the GPU.
+
+### 16.2 Order and dependencies
+
+M7.1 → M6b (§15, CUDA strata and its real-data gates) → M7.2 → M7.3 → M7.4, with M7.5 at any
+point after M7.1. M7.1 goes first because every later gate reads λ and Bonferroni counts
+that M7.1 corrects. M7.3 was blocked on the orchestrator review in §16.5; that review is now
+recorded there (approved for oracle + CPU only).
+
+*Orchestrator amendments (review of 2026-12-17):*
+- M7.2, `hits.clump` (from M7.4) and M7.3 are Python- or CPU-only and do not depend on the
+  CUDA strata port, so they run in parallel with M6b once M7.1 has landed. Only one agent at
+  a time rebuilds the extension in the main tree; the others work in worktrees.
+- M6b includes everything still open in §15.3–15.4, not only the CUDA port: PC and clade
+  strata helpers, the by-order diagnostics helper, the two-stage hook, twins scored with the
+  stratified statistic, and the real-data strata gates.
+- M7.6 (§16.9, k-twins validation) is added; it runs after M7.1, `hits.clump` and the
+  twins-with-strata wiring.
+- M7.7 (§16.10, consolidated runner and cross-regime summary) closes the stage.
+
+Real-data gates are run by the orchestrator with the scripts in `validation/` on the
+provided read-only sets. Unit tests stay synthetic and seeded (§11 unchanged). Each real-data
+gate needs its script updated in the same step, so the gate is a number in a regenerated report.
+
+### 16.3 M7.1 — Measurement fixes
+
+- **GPU g2 histogram.** Fix the mis-binned z for near-degenerate tables. The documented
+  tolerance (a candidate within ~10⁻⁴ of a bin edge may move one bin) stays; nothing larger.
+- **Saturation.** Lambdas whose quantile falls in an overflow bin are flagged as lower bounds
+  (`lambda_gc_censored`, `lambda_q95_censored`, per-stratum flag in `LocalNull`, per-hit
+  flag next to `lambda_local`). Widening the histogram is allowed only if the bin layout
+  change is confined to `kHistBins` / `HIST_EDGES` and CPU/GPU stay consistent; otherwise
+  flag only.
+- **λ_q95** as a first-class result next to `lambda_gc` (`ScanResult.lambda_q95`).
+- **Testable count.** `n_testable = n_evaluated − n_unidentifiable`, counted in every scan
+  (today `n_unidentifiable` exists only with a histogram), and `log10_p_exact_testable_bonf`
+  over it. Valid for the exact conditional test: an unidentifiable table has a one-point
+  conditional support given its (k−1)-margins, so it cannot reject (Tarone). The asymptotic
+  Bonferroni columns keep `n_evaluated`.
+- **Retention.** `scan(..., max_log10_p_bonf=)` as a way to set `min_score`, computed over
+  `topo.count(L, c)` (an upper bound on `n_evaluated`, hence slightly strict; documented).
+  `ScanResult.truncated`, obtained by running the engine with `top_k + 1` and dropping the
+  last hit, so it is exact and identical on both devices. No engine change: `top_k` with
+  `min_score` already pins the threshold until the heap fills.
+- **GPU throughput at small L.** Diagnose `repro_gpu_perf.py`; fix if the cause is launch
+  sizing, otherwise record it under Open with the measured rates.
+
+*Orchestrator amendments:*
+- `n_unidentifiable` in every scan adds a counter to the 60 non-histogram GPU kernels, so they
+  are no longer instruction-identical to today; the throughput gate below is the check. The
+  count must be exact under bound skipping (CPU) and screening (GPU): it is an integer test on
+  the table, which both paths already compute before any bound.
+- Bonferroni over `n_testable` is also valid for the asymptotic p of unidentifiable tables
+  (they score 0 by convention and cannot reject). Keeping `n_evaluated` there is a choice for
+  conservatism, not a requirement. Full Tarone (count only candidates whose minimum attainable
+  exact p is below the threshold) would recover more at k ≥ 4 and is deferred.
+- The local-null lambda is clamped at ≥ 1, so it cannot correct deflation (yeast odd orders).
+  Keep the clamp; expose the unclamped value per stratum and document.
+- `block_permute` eFDR counts LD-clustered tail hits as independent (EUR k = 2: 33 hits from
+  2 locus pairs). Once `hits.clump` exists, compute eFDR on index hits for observed and
+  permuted lists alike; until then document it.
+
+Gates: both histogram repro scripts print matching CPU and GPU bins and flagged lambdas;
+the identity suite is unchanged; g2 top-K throughput at k = 4, M = 1024 is within noise of
+3.7·10⁹ evaluations/s; regenerated reports carry no unflagged 316.5 / 37.5 and no `≥` count
+without `truncated`.
+
+### 16.4 M7.2 — Sample hygiene helpers (Python, outside the engine)
+
+- `hgsse.samples.collapse_duplicates(seq)` → unique rows, counts, index map.
+- `hgsse.samples.identity_clusters(seq, threshold)` → cluster label per sample (greedy, in
+  input order, deterministic), usable as `strata=` or to keep one sample per cluster.
+- A relatedness diagnostic: pairwise identity-by-state summary with the low-tail and
+  high-tail counts the yeast report used.
+- No sample weights in the engine in M7.
+
+Gates: `validation/selex.py` and `validation/yeast.py` reproduce their de-duplicated and
+one-per-sibling-group λ values through the helpers; `validation/msa.py` uses
+`identity_clusters` for its redundancy ablation and adds clade strata (the §15.4 MSA gate).
+
+### 16.5 M7.3 — Complete-case counting  ⚠ ORCHESTRATOR REVIEW REQUIRED BEFORE EXECUTION
+
+**Status: design proposal. No implementation agent starts M7.3 until the orchestrator has
+reviewed this subsection critically, resolved the questions below and recorded the decision
+here.** It is the only M7 item that changes counting and kernels.
+
+Proposal: `missing="complete_case"`. A candidate's table counts only the samples observed at
+all k of its sites.
+
+- **Data.** One presence bit-column per locus (shared by its channels), stored alongside the
+  value columns; value bits are 0 where the sample is missing. Channel frequencies and the
+  MAF filter use the samples present at the locus.
+- **Counting.** For a subset T of the k sites, `N(T) = popcount(AND_{j∈T} v_j AND_{j∉T} p_j)`;
+  cells follow by the usual inversion and `N(∅)` is the candidate's sample count. That is 2^k
+  AND-popcounts per candidate, against 2^k − k − 1 today, and the prefix reuse carries over
+  with each prefix site contributing `v` or `p`.
+- **Statistics.** g2, delta, z, exact p and the unidentifiable rule apply to the table
+  unchanged. Hits report `m_complete`. Scope g2 only at first, like strata.
+- **Why it should work.** Presence at all k sites is a product of per-site conditions only
+  when gaps are independent across sites; real gaps are not, which is the mixture that
+  inflates the current policies. Conditioning on the complete rows removes the gapped /
+  ungapped split from the table. Under the residue-shuffle null, residues are independent
+  given the gap pattern, so the complete-case table is exactly null: the gate below is a
+  real test and should pass by construction.
+- **Order.** Oracle → CPU → CUDA, with the usual identity gates. Off by default; with it
+  off, results are bit-identical and kernels instruction-identical to before (separate
+  instantiations, as for the stratified histogram).
+
+Questions the review must settle:
+
+1. **Is the engine change justified over a row/column cleaning helper?** Cleaning already
+   gives λ ≈ 1 but discards most or all columns on gappy alignments. Decide whether keeping
+   those columns is worth a counting change, or whether M7 ships the helper only.
+2. **Screening bound.** The float32 upper bound and `eps_abs` in `kernels.cu` are argued for
+   a fixed M. Re-derive them for a per-candidate sample count before any kernel work.
+3. **Kernel cost.** Another template dimension multiplies instantiations (k × metric ×
+   histogram × stratified × variant), and k = 5–6 are already register-limited. Decide the
+   supported k range and whether histogram kernels are included.
+4. **Composition with M6 strata.** Word-range strata and presence masks compose in principle.
+   Decide whether M7.3 must support both together, on which devices, and the test matrix.
+5. **Small complete sets.** A candidate with few complete samples is unidentifiable or
+   powerless. Decide between leaving it to the unidentifiable rule and a `min_complete`
+   floor; a floor needs a third counter so that evaluated + skipped still equals
+   `topo.count`.
+6. **Statistical limits to document.** Complete-case is not valid when missingness depends
+   on the residues jointly (it is then a selection, and the epistasis report shows selection
+   creates terms of every order). Per-candidate sample sets also make scores less comparable
+   across candidates; Bonferroni is unaffected.
+7. **One-hot.** With `complete_case` there is no gap channel; confirm that indel
+   co-occurrence is then out of scope and say so in the docs.
+
+**Orchestrator decision (2026-12-17): approved for oracle + CPU; CUDA deferred.**
+
+1. *Engine change vs cleaning helper:* justified. Cleaning discards 75 % of columns on the
+   best alignment and all of them on two; a two-stage route (imputed screen, complete-case
+   rescoring) is unsound because imputed scores do not bound complete-case scores and the
+   imputed list is saturated by artefacts. But the regime that needs it (gappy MSAs) is
+   small-L: L = 337, k = 4, W = 20 is about 4·10⁵ candidates, seconds on the CPU. Build the
+   oracle and the CPU path as separate instantiations; ship a cleaning helper as well
+   (`hgsse.samples.clean_alignment`, in M7.2) because it is the right tool when few rows are
+   fragments.
+2. *Screening bound:* not needed now (no kernel work). Recorded for a later port: every error
+   term must be re-derived with the candidate's own complete count, not M.
+3. *Kernel cost:* no new GPU instantiations in M7. Trigger for a CUDA port: a large-L dataset
+   with correlated missingness where the CPU path is the bottleneck (the optional HGDP slice
+   is the candidate test case).
+4. *Composition with strata:* required on the CPU, because the MSA regime needs clade strata
+   and gap handling together. Word-range strata and presence bits compose directly. Test
+   matrix: oracle vs CPU for complete-case × {no strata, 2, 4 strata}, k = 2..4 in full and
+   k = 5–6 as smoke tests, both scan paths.
+5. *Small complete sets:* no third counter. Reuse `min_stratum_size`: a table (or stratum
+   table) is informative iff its complete count is at least the minimum and it is
+   identifiable; otherwise it is counted as unidentifiable and falls out of `n_testable`.
+   The unstratified case is one stratum; its default minimum stays 1 unless set.
+6. *Limits to document, sharpened:* complete-case preserves "no k-way interaction" whenever
+   the probability of being complete factorises into terms that each involve at most k − 1 of
+   the candidate's sites (multiplying the joint by such a function adds no k-way term). It
+   fails only when missingness depends on the k residues jointly at full order. It removes the
+   gap artefact, not phylogeny. g2 stays comparable across candidates (1 df each) although
+   power varies with `m_complete`.
+7. *One-hot:* no gap channel under `complete_case`; indel co-occurrence is out of scope for
+   this mode and remains available through `missing="symbol"`.
+- The counting cost in the proposal is slightly understated: against the current kernels
+  (2^(k−1) popcounts per last-site option) complete-case needs 2^k, about 2×, and lower-order
+  counts cannot be cached. Irrelevant for the CPU-only scope, relevant to a later port.
+- Frequencies used by the MAF filter, MAF strata, twins matching and the tuner come from the
+  samples present at each locus.
+
+Gates (CPU): residue-shuffle null on the raw alignments, all four MSAs, k = 2–4:
+λ_q95 within 0.9–1.15 and Bonferroni counts of the order of the cleaned-alignment null
+(0–5 per configuration), against 15 682 to ≥ 20 000 today; CPU equals the oracle per the
+matrix in decision 4; `device="cuda"` with `complete_case` raises NotImplementedError; results
+and CPU throughput with the option off unchanged.
+
+### 16.6 M7.4 — Alphabet diagnostics and hit helpers (Python)
+
+- **Pre-flight report** on `Dataset`: per locus, the number of symbols above `min_maf`, the
+  third-symbol frequency and the share of each class held by its commonest symbol; a warning
+  when a binary reduction is used and most loci are multi-allelic. `Dataset` keeps its
+  channel map (today `classes` is discarded).
+- **`hgsse.hits.verify(hits, seq)`.** Takes the original `seq` again (no stored codes),
+  recomputes the hit columns' bits and checks them against the dataset. Primary output: the
+  1-df g2 and exact p of the dominant-pair sub-table (the commonest symbol of each class at
+  each site, samples outside dropped), with the fraction of samples kept. Secondary output:
+  the omnibus no-k-way G² on the table of active symbols plus an "other" class, with a
+  parametric-bootstrap p-value. No χ² p-value with nominal df is reported for it.
+- **Exact-complement dedup.** When two valid channels of a locus have counts summing to M,
+  invalidate the one with the higher frequency. Generic over reductions. No
+  `drop_reference` option.
+- **`hits.clump(distance)`.** Greedy, by (score desc, rank asc), index distance only: a hit
+  is an echo when each of its sites is within `distance` loci of the corresponding site of a
+  stronger index hit. Replaces the private copies in `validation/human_ld.py` and
+  `validation/yeast.py`.
+
+Gates: `verify` agrees with the oracle table on synthetic multi-allelic plants, flags a
+planted mixture artefact (binary hit, null sub-table and omnibus) and confirms a planted
+allele-specific interaction; `validation/msa.py` reports the dominant-pair confirmation
+rate per MSA and k; dedup leaves `n_evaluated + n_skipped_invalid = topo.count` and removes
+exactly the mirror hits on synthetic biallelic one-hot data.
+
+### 16.7 M7.5 — Documentation
+
+README and STATISTICS.md: results now come from real data, with the reports linked;
+within-LD windows are not a null and their hits are haplotype structure; pooled ancestries
+need strata at every order, not only k = 2; relatedness inflates even orders and deflates
+odd ones; duplicates must be collapsed; g2 on a phenotype-selected library measures the
+selection; read λ_q95, not the median, at k ≥ 3; thin dense crosses before scanning;
+`block_permute` treats structure and relatedness as signal. The README line "it does not
+clump hits" changes with M7.4. §14 (Status) is rewritten at the end of M7.
+
+### 16.8 Deferred and dropped
+
+- **Deferred, with a trigger:** per-anchor-region top-K (batch cuts at region boundaries on
+  the GPU, region loop on the CPU, no kernel change) and `anchor_range`. Build only if a
+  calibrated configuration still reports `truncated` after M6b and M7.3.
+- **Deferred:** n-class grouped one-hot and protein class presets, until MSAs have a working
+  sample-side control; `ds.dedup_ld` (document thinning instead).
+- **Dropped:** 2-D `(region_b1, region_b2)` heaps (need per-segment thresholds in every
+  kernel); `drop_reference` for three or more symbols (removes the best-powered distinct
+  test); dominant-pair as a scan mode (without a mask it is the second symbol's one-hot
+  channel); `dna_walsh3` (complementary to one-hot, not better, and no run calls for it);
+  frequency-ranked compact one-hot (skipped candidates are nearly free).
+
+### 16.9 M7.6 — k-twins validation on real data (added by the orchestrator)
+
+`twin_background` has only been tested on synthetic data. `validation/twins.py` (same
+conventions as the other scripts: `--device`, `--quick`, JSON records, write-up) answers:
+
+1. **Is the aggregate test calibrated on real nulls?** Random pre-specified target sets
+   (never scan hits) on EUR and AFR cross-chromosome tuples (independent block shifts), yeast
+   cross-chromosome tuples (all samples and one per sibling group) and SELEX background reads:
+   distribution of `z_paired`, `z_perm`, `z_rank` over ≥ 100 target sets, and rank uniformity.
+2. **Does twin rescaling calibrate hits where other nulls fail?** On the null designs with
+   known failure (pooled ancestries cross-chromosome, cleaned MSAs, yeast with siblings):
+   Bonferroni counts under plain / stratified local null / twins / sample strata / strata +
+   twins, on clumped index hits. Expectation to test, not assume: twins help with regional
+   site effects and not with sample structure.
+3. **Local background inside LD.** Within-ancestry dense windows carry replicable haplotype
+   terms. Do twins drawn from the same region (max_shift within vs beyond the LD decay
+   length) reduce the hit list to tuples that exceed their local haplotype background?
+4. **Power of the aggregate test, with real backgrounds.**
+   (a) Semi-synthetic: weak signals planted at pre-specified tuples in real EUR and yeast
+   data; aggregate z for n_twins ∈ {1, 2, 4, 8, 16}. Synthetic data gave 1.28× from 1 to 8;
+   the owner's experience suggests more where local backgrounds are heterogeneous.
+   (b) Split-half: targets selected as hits in one half of the samples, tested against twins
+   in the other half (independent of the statistic, so the aggregate test is valid).
+   (c) SELEX: targets are tuples inside the known motif (truth.json) in motif-aligned
+   selected reads, twins outside it.
+   (d) If the owner can supply residue contact maps for the alignments: contacting pairs and
+   triples as targets. Not fetched; (d) is skipped without them.
+5. **Tuning on real frequency spectra:** shortfall rates and calibration across `max_shift`,
+   `maf_tol`, `exclusion` and `exclude_targets`; revisit defaults (the default excluded nearly
+   all twins for dense target sets in the synthetic timing test).
+6. The selection-bias guard fires on real scan hits.
+
+Gates: aggregate z on the real nulls has mean within ±0.2 and sd within 0.85–1.15, one-sided
+5 % rejections within binomial error; the write-up states for each regime whether twins,
+strata, both or neither restore calibration, and the measured n_twins curve.
+
+### 16.10 M7.7 — Consolidated validation (added by the orchestrator)
+
+`validation/run_all.py` runs every script (quick or full, CPU or CUDA) and builds
+`validation/results/SUMMARY.md`: one cross-regime table (pure LD, LD + structure, relatedness,
+gapped MSAs, clean DNA null, selected libraries) of λ_gc, λ_q95, censoring flags, testable
+fraction, tail rejection rates and Bonferroni counts per treatment (plain, local null, twins,
+strata, complete-case, hygiene helpers), with the recommended treatment per regime. All
+*(ad hoc)* numbers in §16.1 must appear in a regenerated report or be removed. README and
+STATISTICS.md cite SUMMARY.md. Also: the tuner's pre-flight samples the unidentifiable
+fraction per order and reports power over testable candidates.
+
+### 16.11 Additional validation data and the changes it causes (2026-12-17)
+
+`docs/VALIDATION_DATA.md` is the registry of every dataset and tool, with roles and status.
+New inputs and what they change:
+
+- **M7.2 gates use ground truth.** Yeast: true tetrad `family_id` replaces identity-threshold
+  sibling groups; the relatedness diagnostic is scored against it. 1000 Genomes: the pedigree
+  file gives founders vs offspring and super-population labels for all 3,202 samples.
+- **M6b real-data strata gates** use the pedigree labels (all samples, not 1,372) and add a
+  founders-only arm, so relatedness and ancestry are separated.
+- **M7.3 gates** add real genotype missingness (HGDP `./.`) next to the MSAs. If the HGDP
+  slice makes the CPU path the bottleneck, that is the trigger recorded in §16.5 decision 3.
+- **M7.6** gains two real pre-specified target sets: residue contacts for the four alignment
+  families (item 4d is no longer conditional) and cross-cohort replication (targets found on
+  1000 Genomes founders, twins aggregate on matching SNPs in HGDP).
+- **M7.8 — new-regime validation (added).** One script per regime, same conventions:
+  1. `validation/coalescent.py`: msprime/stdpopsim neutral haplotypes, single- and
+     multi-population. Question: do neutral haplotype blocks alone give the replicable k ≥ 3
+     window terms and the pooled k = 3–4 inflation? Also the structured null with LD inside
+     blocks for the strata gate.
+  2. `validation/msa_phylo.py`: FastTree on cleaned alignments, `iqtree3 --alisim` nulls down
+     the inferred trees (with and without the real gap pattern reimposed); inflation by order
+     for plain / clade strata / deduplicated; contact precision and recall of k = 2 hits and
+     clique support of k = 3 hits against that null.
+  3. `validation/hivdb.py`: the three HIVdb sets with the encoding in the registry; recovery
+     of the textbook resistance pairs and triples under plain / clade strata / twins.
+  4. `validation/gb1.py`: one-hot protein positive control with the additive-model control.
+  5. `validation/selex_replicates.py`: cycle 4 vs 6 and independent libraries, raw vs
+     deduplicated; replication rate of Bonferroni hits across libraries.
+  6. `validation/hgdp_batch.py`: `library_type` and `source` strata within populations.
+  M7.8.1 and M7.8.2 need no engine change beyond M6a and can start as soon as M7.1 lands;
+  the rest follow M7.2 and M7.3. M7.7's summary includes all of them.
