@@ -242,8 +242,13 @@ def test_scan_counts_without_histogram_and_result_fields():
     assert res.device == "cpu" and res.path == "fast" and res.seconds >= 0
     with pytest.raises(ValueError):
         hgsse.scan(ds, topo, metric="nope")
-    with pytest.raises(NotImplementedError):
-        hgsse.scan(ds, topo, device="cuda")
+    from hgsse.scan_cuda import cuda_usable
+    if cuda_usable():  # M2: the GPU engine returns the CPU's hits
+        np.testing.assert_array_equal(hgsse.scan(ds, topo, top_k=5, device="cuda").hits.rank,
+                                      res.hits.rank)
+    elif not hgsse.has_cuda():
+        with pytest.raises(NotImplementedError):
+            hgsse.scan(ds, topo, device="cuda")
     with pytest.raises(ValueError):
         hgsse.scan(ds, topo, path="turbo")
     with pytest.raises(ValueError):

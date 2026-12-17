@@ -4,7 +4,8 @@
 # to sys.path).
 #
 # Environment overrides:
-#   PYTHON       interpreter to build against   (default: .venv/bin/python)
+#   PYTHON       interpreter to build against   (default: .venv/bin/python, or the main
+#                checkout's .venv when run from a git worktree)
 #   BUILD_DIR    build directory                (default: build)
 #   BUILD_TYPE   CMake build type               (default: Release)
 #   HGSSE_CUDA   AUTO | ON | OFF                (default: AUTO)
@@ -12,7 +13,18 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-PYTHON="${PYTHON:-$ROOT/.venv/bin/python}"
+# Default interpreter: $ROOT/.venv, else the .venv of the main checkout when ROOT is a git
+# worktree (worktrees share the main checkout's virtualenv). PYTHON overrides both.
+if [[ -z "${PYTHON:-}" ]]; then
+  PYTHON="$ROOT/.venv/bin/python"
+  if [[ ! -x "$PYTHON" ]]; then
+    _common="$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
+    if [[ -n "$_common" && -x "$(dirname "$_common")/.venv/bin/python" ]]; then
+      PYTHON="$(dirname "$_common")/.venv/bin/python"
+    fi
+  fi
+fi
+export PYTHON
 VENV_BIN="$(dirname "$PYTHON")"
 CMAKE="${CMAKE:-$VENV_BIN/cmake}"
 command -v "$CMAKE" >/dev/null 2>&1 || CMAKE=cmake
