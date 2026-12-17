@@ -1552,3 +1552,56 @@ underspends). The split `gap_min` comes from `ld_decay` of the pooled data even 
 (2,000 loci, the cap, on pooled founders; 786 / 1,409 within EUR / AFR).
 
 Tests: `scripts/test.sh` 1227 passed, 1 skipped (was 1225).
+
+## 20. Real-data gates for the contrast and the short-sequence twins (2026-12-17)
+
+Scripts `validation/{gb1_contrast,selex_contrast,hivdb_twins}.py`, written in a separate
+session with another model class (as the M7.8 scripts were) and reviewed by the
+orchestrator: safe I/O, quick modes reproduce the stored JSON exactly.
+
+### 20.1 Results
+
+- **GB1 contrast, gate 1: pass.** Of 207 pairwise Bonferroni hits of the input library on
+  its own, 13 (6.3 %) are contrast hits carried by the input group (criterion ≤ 10 %); none
+  at k = 3–4. Contrast hits agree with the fitness-weighted analysis (rank correlation of z
+  0.72 at k = 2; 66 % of contrast hits are fitness-weighted hits) and not with the additive
+  or global-nonlinearity controls (0 overlap).
+- **SELEX contrast, gate 2: fail as specified.** Of 1,317 pairwise Bonferroni hits of the
+  background libraries, 35 % are no longer hits in the contrast, 13 % are contrast hits
+  carried by the background, and 51 % are contrast hits carried by the selected library.
+  The gate assumed the contrast removes background structure. It does not: it tests whether
+  the term differs, so a background term that selection amplifies, weakens or reverses is a
+  legitimate hit. Reading a contrast therefore needs the direction (per-group columns), and
+  contrast hits replicate across libraries less well than selected-alone hits (rank
+  correlation of z 0.44 against 0.53 in read coordinates at k = 2; 0.02 against 0.25 in
+  motif-aligned coordinates).
+- **HIVdb twins, gate 3: fail.** Pure defaults find 1.3–4.1 twins per target (88–98 % of
+  targets short of 8) where the hand-set overrides find 2.9–7.8, and aggregate z_rank
+  differs (15.0 against 23.5 for PI at k = 2). The null check passes: on random
+  pre-specified tuples z_rank has mean within ±0.15 and 5 % rejection 1.6–8.0 % across 18
+  designs, so the defaults are calibrated but under-powered here.
+- **Resampling noise (decides §19.2).** At 400,000 rows per group, Bonferroni hit sets
+  overlap between seeds with Jaccard 0.78 at k = 2, 0.61 at k = 3 and 0.23 at k = 4; top
+  hits are stable (relative SD of z 2–5 %), borderline hits are not.
+
+### 20.2 Follow-ups
+
+1. **M7.6c — twins fallback must count eligible shifts, not geometric ones.** The
+   short-sequence `min_shift` fallback of M7.6b triggers when fewer than `2 × n_twins`
+   shifts fit in the sequence; on HIVdb 47–67 % of positions are constant or filtered, so
+   shifts fit geometrically but land on invalid or unmatched columns and no fallback
+   happens (60 % of targets stay at level 0). Trigger the fallback (and at k = 2 the
+   shift-only widening) on the number of *eligible* shifts. Gate: synthetic short sequences
+   with half the columns invalid find ≥ 6 of 8 twins on defaults and stay calibrated; then
+   `hivdb_twins.py` gate 3 re-run.
+2. **M9b — direction of a contrast hit.** Add a `carried_by` column (group with the larger
+   within-group term, or "reversed" when the signs differ) and a convenience filter, and
+   state in the docs that the contrast does not remove reference structure. Re-state gate 2
+   as: contrast hits carried by the background are at most a stated fraction; report it.
+3. **§19.2 re-opened — per-row multiplicities.** The evidence favours them for borderline
+   hits at k ≥ 3. Owner decision needed: it touches every counting kernel, and with true
+   read counts (tens of millions) nearly every term becomes significant, so effect-size
+   thresholds would have to accompany it.
+4. Add the three scripts to `validation/run_all.py` and regenerate `SUMMARY.md` (with
+   M7.6c, so the twins row is final).
+
