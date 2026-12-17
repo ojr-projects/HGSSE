@@ -62,6 +62,17 @@ struct ScanSpec {
   // (always, not only with a histogram). min_score is in units of the chosen score.
   const SampleStrata* sample_strata = nullptr;
   StrataScore strata_score = StrataScore::common;
+
+  // M7.3 complete-case counting (spec §16.5; opt-in, CPU only, metric g2). nullptr = off:
+  // nothing below is read and every other code path runs unchanged. When set, presence has
+  // one column per locus (n_cols / c columns, same M and word layout as bits; stratum-sorted
+  // like bits when sample_strata is set), value bits are 0 where the sample is missing, and
+  // every candidate's table counts only the samples present at all k of its loci (see
+  // complete_case.hpp). A table (with strata: a stratum table) is informative iff its
+  // complete count is >= min_complete (with strata: >= sample_strata->min_stratum_size) and
+  // it is identifiable; uninformative candidates score 0 and count in n_unidentifiable.
+  const BitMatrix* presence = nullptr;
+  std::int64_t min_complete = 1;
 };
 
 struct Hit {

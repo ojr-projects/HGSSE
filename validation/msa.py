@@ -8,8 +8,10 @@ treated as missing like a gap.
 Checks: missing-data policies (major / symbol / drop_site at several max_missing), alphabet
 reductions (major_minor, physicochemical hydrophobic-vs-polar, onehot), the gap pattern
 alone, two shuffled nulls (residues permuted among non-gap rows; whole columns permuted),
-a sequence-redundancy ablation (greedy identity filters vs random subsets of matched M), and
-clade strata (identity clusters as scan(..., strata=...), the spec 15.4 MSA gate; CPU only).
+a sequence-redundancy ablation (greedy identity filters vs random subsets of matched M),
+clade strata (identity clusters as scan(..., strata=...), the spec 15.4 MSA gate; CPU only),
+and complete-case counting (missing="complete_case", M7.3 / spec 16.5; CPU only) on the raw
+alignments, alone and with clade strata, against the residue-shuffle null (the 16.5 gate).
 Cleaning, identity clustering and strata labels come from hgsse.samples.
 
 Usage:  .venv/bin/python validation/msa.py [--device cpu|cuda] [--quick]
@@ -35,6 +37,7 @@ import hgsse  # noqa: E402
 from hgsse import calibrate as cal  # noqa: E402
 from hgsse._native import core  # noqa: E402
 from hgsse import samples as hs  # noqa: E402
+from hgsse import complete_case as hcc  # noqa: E402
 
 RESULTS_DIR = os.path.join(REPO, "validation", "results")
 CACHE_DIR = os.path.join(REPO, "validation", "cache")
@@ -157,7 +160,13 @@ def run_config(ds, topo, *, device="cpu", n_sample=20000, seed=0, retain_factor=
     rec.update(k=k, topology=repr(topo), device=device, M=int(ds.M), L=int(ds.L), c=int(ds.c),
                n_evaluated=n_eval, n_skipped_invalid=int(res.n_skipped_invalid),
                n_unidentifiable=n_unid,
-               frac_unidentifiable=(n_unid / n_eval) if n_eval else float("nan"))
+               frac_unidentifiable=(n_unid / n_eval) if n_eval else float("nan"),
+               frac_testable=(res.n_testable / n_eval) if n_eval else float("nan"),
+               n_valid_loci=int(np.asarray(ds.col_valid, bool).reshape(ds.L, ds.c).any(axis=1).sum()))
+    cc = hcc.is_complete_case(ds)
+    if cc:
+        rec["complete_case"] = True
+        rec["min_complete"] = int(res.extra.get("min_complete", 1))
     if sstr is not None:
         sz = sstr.sizes
         cnt = sz >= sstr.min_stratum_size
@@ -170,11 +179,11 @@ def run_config(ds, topo, *, device="cpu", n_sample=20000, seed=0, retain_factor=
         return rec, hits, res, None
     hist = cal.remove_unidentifiable(res.histogram, n_unid)
     rec["lambda_gc"] = float(res.lambda_gc)
-    rec["lambda_gc_saturated"] = bool(rec["lambda_gc"] >= 144.0 / cal.CHI2_1_MEDIAN - 1e-9)
     rec["lambda_q95"] = float(cal.lambda_from_histogram(hist, 0.95))
-    # |z| >= 12 is the histogram's overflow bin: a quantile landing there is only known
-    # to be >= 12, so lambda_q95 (and every local-null lambda) saturates at 144 / 3.841.
-    rec["lambda_q95_saturated"] = bool(rec["lambda_q95"] >= 144.0 / stats.chi2.isf(0.05, 1) - 1e-9)
+    # A quantile in the histogram's overflow bin (|z| >= 65536 since M7.1) is only a lower
+    # bound: flagged by the scan (*_censored); "_saturated" keeps the old key name.
+    rec["lambda_gc_saturated"] = bool(res.lambda_gc_censored)
+    rec["lambda_q95_saturated"] = bool(res.lambda_q95_censored)
     rec["lambda_local_global_q95"] = float(res.local_null.lambda_global)
     for a in ALPHAS:
         rec[f"rej_asym_hist_{akey(a)}"] = hist_tail_rate(hist, a)
@@ -191,12 +200,21 @@ def run_config(ds, topo, *, device="cpu", n_sample=20000, seed=0, retain_factor=
         rec["sample_is_all_candidates"] = False
     sample = None
     if loci.shape[0]:
-        an = core().annotate_columns(ds.bits, np.ascontiguousarray(cols), True, 0)
+        # complete-case datasets: complete-case tables (hgsse.complete_case dispatches)
+        an = hcc.annotate_columns(ds, np.ascontiguousarray(cols), exact=True,
+                                  min_complete=res.extra.get("min_complete"))
         ident = ~an["unidentifiable"].astype(bool)
+        if cc:
+            mcs = np.asarray(an["m_complete"])
+            rec["sample_m_complete_q"] = [float(np.quantile(mcs, q))
+                                          for q in (0.0, 0.1, 0.5, 0.9, 1.0)]
+            rec["sample_m_complete_frac"] = float(np.mean(mcs) / ds.M)
+            rec["sample_frac_m_complete_lt20"] = float(np.mean(mcs < 20))
         if sstr is not None:   # stratified statistics for the sampled candidates
             sa = {key: [] for key in ("g2_common", "log10_p_common", "log10_p_exact", "n_informative")}
             for s0 in range(0, cols.shape[0], 2000):
-                a_ = sstr.annotate(np.ascontiguousarray(cols[s0:s0 + 2000]), exact=True)
+                a_ = hcc.annotate_strata(sstr, ds, np.ascontiguousarray(cols[s0:s0 + 2000]),
+                                         exact=True)
                 for key in sa:
                     sa[key].append(np.asarray(a_[key]))
             sa = {key: np.concatenate(v) for key, v in sa.items()}
@@ -238,6 +256,10 @@ def run_config(ds, topo, *, device="cpu", n_sample=20000, seed=0, retain_factor=
             bsel = hits.log10_p_bonf < LOG10_005
             rec["bonf_hits_mean_n_informative"] = (float(np.mean(hits.n_informative[bsel]))
                                                    if bsel.any() else None)
+        if cc:
+            bsel = hits.log10_p_bonf < LOG10_005
+            rec["bonf_hits_median_m_complete"] = (float(np.median(hits.m_complete[bsel]))
+                                                  if bsel.any() else None)
         top = []
         for i in range(min(n_top, n_ret)):
             ex = hit_extra(hits, i) if hit_extra else None
@@ -649,6 +671,36 @@ def main():
         extras[name]["clade_strata"] = cs
         extras[name]["redundancy"] = abl
 
+        # H. complete-case counting (M7.3, spec 16.5) on the RAW alignment: each candidate
+        # is counted over the rows with a residue at all k of its columns; nothing is
+        # imputed and rows are not removed globally. Real data and the residue-shuffle null
+        # (same shuffled alignment as section D), major_minor (onehot without a gap channel
+        # as well in the full run); then with clade strata from identity clusters of the
+        # raw alignment (gaps ignored in the identity).
+        if args.device != "cpu":
+            raise SystemExit("complete-case counting needs --device cpu (CPU only, spec 16.5)")
+        A_null = nulls["null_residue_shuffle"]
+        for sub, Adat in (("all", A), ("null_residue_shuffle", A_null)):
+            for k in ks:
+                run(Adat, "major_minor", "complete_case", None, k, sub)
+            if not quick:
+                for k in ks:
+                    run(Adat, "onehot", "complete_case", None, k, sub, windows=WINDOWS_ONEHOT)
+        t_ic = time.time()
+        thr = CLADE_THRESHOLDS[0]
+        ic = hs.identity_clusters(codes, thr)
+        gs = hs.strata_from_groups(ic.labels, min_size=MIN_STRATUM, small="merge")
+        extras[name]["cc_clade_strata"] = dict(threshold=thr, clusters=ic.summary(),
+                                               strata=gs.summary(),
+                                               seconds=time.time() - t_ic)
+        print(name, f"raw clade strata id{thr}", gs.summary(), flush=True)
+        for sub, Adat in (("all", A), ("null_residue_shuffle", A_null)):
+            for k in ks:
+                run(Adat, "major_minor", "complete_case", None, k, f"{sub}+clade_strata_id{thr}",
+                    extra_fields=dict(identity_threshold=thr, strata_min_size=MIN_STRATUM,
+                                      n_clusters=ic.n_clusters),
+                    strata=gs.labels, min_stratum_size=MIN_STRATUM)
+
     out = dict(regime="msa", quick=quick, device=args.device, seed=args.seed,
                n_sample=n_sample, windows=WINDOWS, windows_onehot=WINDOWS_ONEHOT,
                physicochemical_class1=sorted(HYDROPHOBIC),
@@ -750,12 +802,11 @@ def render_md(out):
              f"class 1 = hydrophobic {{{''.join(out['physicochemical_class1'])}}}; class 0 = "
              "polar/charged plus G and P.\n")
     s.append("Calibration measures: `lambda_gc` = median(G²)/0.455, `lambda_q95` = "
-             "Q95(G²)/3.84 over identifiable candidates. **The scan histogram is capped at "
-             "|z| = 12, so the histogram-based `lambda_gc` saturates at 316.6 and `lambda_q95` "
-             "(and every local-null lambda) at 37.5.** Most MSA configurations hit that "
-             "ceiling, so the tables report the unsaturated `_sample` versions computed from "
-             f"{out['n_sample']} uniformly sampled evaluated candidates (the histogram "
-             "values are in the JSON). Rejection rates (`rej_*`) are on the same random "
+             "Q95(G²)/3.84 over identifiable candidates. Since M7.1 the scan histogram "
+             "extends to |z| = 65536 and a λ whose quantile falls in its overflow bin is "
+             "flagged as a lower bound (`≥`); the tables mostly report the `_sample` versions "
+             f"computed from {out['n_sample']} uniformly sampled evaluated candidates (the "
+             "histogram values are in the JSON and in §1b). Rejection rates (`rej_*`) are on the same random "
              "sample; Bonferroni counts are over all retained hits (`>=` = retention cap "
              "reached, count is a lower bound). In real MSAs true co-evolution exists, so a "
              "rejection rate is *not* a miscalibration measure there; the shuffled nulls "
@@ -782,7 +833,8 @@ def render_md(out):
              "Table: `major_minor`, k = 3 (other k in the appendix).\n")
     rows = []
     for n in names:
-        for pol in ["major", "symbol", "drop_site@0.1", "drop_site@0.3", "drop_site@0.5"]:
+        for pol in ["major", "symbol", "drop_site@0.1", "drop_site@0.3", "drop_site@0.5",
+                    "complete_case"]:
             for k in [3] if 3 in ks else ks[-1:]:
                 r = _one(R, dataset=n, subset="all", reduction="major_minor", missing=pol, k=k)
                 if not r:
@@ -846,6 +898,10 @@ def render_md(out):
              "`major_minor`):\n")
     s.append(_table(["MSA", "k", "major vs symbol", "major vs drop_site@0.3",
                      "symbol vs drop_site@0.3"], jrows))
+
+    # ---- 1b. complete-case counting
+    if any(r.get("missing") == "complete_case" for r in R):
+        s.append(CC_SECTION(out))
 
     # ---- 2. clean alignment
     s.append("\n## 2. A clean alignment: phylogeny and co-evolution without gap artefacts\n")
@@ -946,6 +1002,210 @@ def render_md(out):
                      "rej5 asym (hist)", "rej5 asym", "rej5 exact", "rej5 local",
                      "rej0.1 local", "Bonf asym", "Bonf exact", "Bonf local", "BH", "s"], rows))
     return "\n".join(s) + "\n"
+
+
+CC_GATE = (0.9, 1.15, 5)   # spec 16.5: shuffle-null lambda_q95 in [0.9, 1.15], Bonf <= ~5
+
+
+def _cc_gate(r):
+    lq = r.get("lambda_q95")
+    if lq is None or not r.get("n_evaluated"):
+        return None
+    b = r.get("n_bonferroni_asym") or 0
+    return bool(CC_GATE[0] <= lq <= CC_GATE[1] and not r.get("lambda_q95_saturated")
+                and b <= CC_GATE[2])
+
+
+def _mq(r):
+    q = r.get("sample_m_complete_q")
+    return "–" if not q else f"{q[0]:.0f}/{q[1]:.0f}/{q[2]:.0f}/{q[3]:.0f}/{q[4]:.0f}"
+
+
+def CC_SECTION(out):
+    R = out["records"]
+    D = out["datasets"]
+    names = list(D)
+    ks = sorted({r["k"] for r in R})
+    pols = ["major", "symbol", "drop_site@0.1", "drop_site@0.3", "drop_site@0.5",
+            "complete_case"]
+    s = ["\n## 1b. Complete-case counting on the raw alignments (M7.3, spec §16.5)\n"]
+    s.append("`Dataset.from_numpy(..., missing=\"complete_case\")`: nothing is imputed and no "
+             "row is removed globally; every candidate's 2^k table counts only the rows that "
+             "have a residue at all k of its columns (`m_complete` rows). Frequencies and the "
+             "MAF filter use the rows present at each column. `major_minor`, same windows as "
+             "above, CPU. **Gate (§16.5):** on the residue-shuffle null (residues permuted "
+             "among the non-gap rows of each column, gaps kept) λ_q95 (scan histogram, "
+             f"identifiable candidates) within {CC_GATE[0]}–{CC_GATE[1]} and asymptotic "
+             f"Bonferroni counts of the order of the cleaned-alignment null (0–{CC_GATE[2]}).\n")
+    s.append("\n**Residue-shuffle null, every policy** (λ_q95 from the scan histogram, `≥` = "
+             "censored lower bound; testable = 1 − unidentifiable fraction; Bonferroni "
+             "asymptotic / exact among retained hits, `>=` = retention cap reached):\n")
+    rows = []
+    gate_all = []
+    for n in names:
+        for k in ks:
+            for pol in pols:
+                r = _one(R, dataset=n, subset="null_residue_shuffle", reduction="major_minor",
+                         missing=pol, k=k)
+                if not r:
+                    continue
+                if not r.get("n_evaluated"):
+                    rows.append([n.replace("fs_fam_", ""), k, pol, r.get("L"), 0, "–", "–", "–",
+                                 "–", "–", "–", "no valid columns"])
+                    continue
+                g = _cc_gate(r) if pol == "complete_case" else None
+                if pol == "complete_case":
+                    gate_all.append(g)
+                rows.append([n.replace("fs_fam_", ""), k, pol, r.get("n_valid_loci"),
+                             r.get("n_evaluated"), r.get("frac_testable"),
+                             _lsat(r, "lambda_q95"), r.get("lambda_q95_sample"),
+                             _bonf(r, "n_bonferroni_asym"), _bonf(r, "n_bonferroni_exact"),
+                             _mq(r) if pol == "complete_case" else "",
+                             "" if g is None else ("pass" if g else "FAIL")])
+    s.append(_table(["MSA", "k", "missing", "columns", "n_evaluated", "testable",
+                     "λq95 (hist)", "λq95 sample", "Bonf asym", "Bonf exact",
+                     "m_complete min/p10/med/p90/max (sample)", "gate"], rows))
+    n_pass = sum(1 for g in gate_all if g)
+    s.append(f"\n**Gate: {n_pass} of {len(gate_all)} complete-case configurations pass**"
+             + (" — the gate is met.\n" if gate_all and n_pass == len(gate_all) else ".\n"))
+    out.setdefault("cc_gate", dict(n_pass=n_pass, n_total=len(gate_all)))
+
+    # real data: complete-case on raw vs the clean alignment
+    s.append("\n**Real data: complete-case on the raw alignment vs the cleaned alignment** "
+             "(clean = `hgsse.samples.clean_alignment` core columns × near-complete rows, "
+             "residual gaps imputed, §2). `columns` = loci with a valid channel; "
+             "λ from the random candidates (unsaturated); Bonferroni asymptotic among "
+             "retained hits:\n")
+    rows = []
+    for n in names:
+        for k in ks:
+            rc = _one(R, dataset=n, subset="all", reduction="major_minor", missing="complete_case", k=k)
+            rcn = _one(R, dataset=n, subset="null_residue_shuffle", reduction="major_minor",
+                       missing="complete_case", k=k)
+            rl = _one(R, dataset=n, subset="clean", k=k)
+            rln = _one(R, dataset=n, subset="clean_null_residue_shuffle", k=k)
+            if not rc:
+                continue
+            nt_c = (rc.get("n_evaluated") or 0) * (rc.get("frac_testable") or 0)
+            nt_l = (rl.get("n_evaluated") or 0) * (rl.get("frac_testable") or 0) if rl else 0
+            rows.append([n.replace("fs_fam_", ""), k, rc.get("n_valid_loci"),
+                         rl.get("n_valid_loci") if rl else None, int(round(nt_c)),
+                         int(round(nt_l)) if rl else None,
+                         (nt_c / nt_l) if nt_l else None, _mq(rc), rl.get("M") if rl else None,
+                         rc.get("lambda_gc_sample"), rl.get("lambda_gc_sample") if rl else None,
+                         rc.get("lambda_q95_sample"), rl.get("lambda_q95_sample") if rl else None,
+                         rcn.get("lambda_q95_sample") if rcn else None,
+                         rln.get("lambda_q95_sample") if rln else None,
+                         _bonf(rc, "n_bonferroni_asym"), _bonf(rl, "n_bonferroni_asym") if rl else "–",
+                         rc.get("bonf_hits_median_m_complete")])
+    s.append(_table(["MSA", "k", "columns CC (raw)", "columns clean", "testable CC",
+                     "testable clean", "ratio", "m_complete (sample)", "M clean",
+                     "λgc CC", "λgc clean", "λq95 CC", "λq95 clean", "λq95 CC null",
+                     "λq95 clean null", "Bonf CC", "Bonf clean", "median m_complete (Bonf hits)"],
+                    rows))
+
+    # onehot
+    oh = [r for r in R if r.get("missing") == "complete_case" and r.get("reduction") == "onehot"]
+    if oh:
+        s.append("\n**`onehot` (no gap channel under complete-case)** vs `onehot` + `symbol` "
+                 "(gap channel), windows as §4:\n")
+        rows = []
+        for n in names:
+            for k in ks:
+                for sub in ("null_residue_shuffle", "all"):
+                    for pol in ("symbol", "complete_case"):
+                        r = _one(R, dataset=n, subset=sub, reduction="onehot", missing=pol, k=k)
+                        if not r or not r.get("n_evaluated"):
+                            continue
+                        rows.append([n.replace("fs_fam_", ""), k, sub, pol, r.get("n_evaluated"),
+                                     r.get("frac_testable"), _lsat(r, "lambda_q95"),
+                                     r.get("lambda_q95_sample"), _bonf(r, "n_bonferroni_asym"),
+                                     _bonf(r, "n_bonferroni_exact")])
+        s.append(_table(["MSA", "k", "data", "missing", "n_evaluated", "testable",
+                         "λq95 (hist)", "λq95 sample", "Bonf asym", "Bonf exact"], rows))
+
+    # clade strata
+    st = [r for r in R if "+clade_strata" in r.get("subset", "")]
+    if st:
+        s.append("\n**Complete-case with clade strata** (identity clusters of the *raw* "
+                 "alignment, gaps ignored in the identity, clusters < "
+                 f"{MIN_STRATUM} merged; a stratum is informative iff its complete count ≥ "
+                 f"{MIN_STRATUM} and its table is identifiable):\n")
+        rows = []
+        for n in names:
+            info = D[n].get("cc_clade_strata")
+            for k in ks:
+                for sub in ("null_residue_shuffle", "all"):
+                    r0 = _one(R, dataset=n, subset=sub, reduction="major_minor",
+                              missing="complete_case", k=k)
+                    r = _find(R, dataset=n, k=k)
+                    r = [x for x in r if x.get("subset", "").startswith(sub + "+clade_strata")]
+                    if not r:
+                        continue
+                    r = r[0]
+                    rows.append([n.replace("fs_fam_", ""), k, sub,
+                                 info["strata"]["n_strata"] if info else None,
+                                 r.get("frac_testable"), _lsat(r0, "lambda_q95"), _lsat(r, "lambda_q95"),
+                                 r0.get("lambda_q95_sample"), r.get("lambda_q95_sample"),
+                                 _bonf(r0, "n_bonferroni_asym"), _bonf(r, "n_bonferroni_asym"),
+                                 r.get("sample_mean_n_informative")])
+        s.append(_table(["MSA", "k", "data", "strata", "testable (strata)",
+                         "λq95 hist CC", "λq95 hist CC+strata", "λq95 sample CC",
+                         "λq95 sample CC+strata", "Bonf CC", "Bonf CC+strata",
+                         "mean n_inf (sample)"], rows))
+    s.append(CC_FINDINGS(out))
+    return "\n".join(s) + "\n"
+
+
+def CC_FINDINGS(out):
+    """Plain conclusions for §1b, computed from the records."""
+    R = out["records"]
+    names = list(out["datasets"])
+    ks = sorted({r["k"] for r in R})
+    cc_null = [r for r in R if r.get("missing") == "complete_case" and r.get("reduction") ==
+               "major_minor" and r.get("subset") == "null_residue_shuffle" and r.get("n_evaluated")]
+    imp_null = [r for r in R if r.get("missing") in ("major", "symbol", "drop_site@0.3", "drop_site@0.5")
+                and r.get("reduction") == "major_minor" and r.get("subset") == "null_residue_shuffle"
+                and r.get("n_evaluated")]
+    s = ["\n**Findings (§1b).** "]
+    s.append(f"(1) On the residue-shuffle null complete-case gives λ_q95 "
+             f"{_rng([r.get('lambda_q95') for r in cc_null])} (scan histogram) and "
+             f"{_rng([r.get('n_bonferroni_asym') for r in cc_null])} asymptotic Bonferroni hits per "
+             f"configuration, against λ_q95 {_rng([r.get('lambda_q95') for r in imp_null])} and "
+             f"{_rng([r.get('n_bonferroni_asym') for r in imp_null])} hits (20000 = the retention "
+             "cap, a lower bound) for `major`, `symbol` and `drop_site@0.3/0.5` on the same "
+             "shuffled alignments. ")
+    rat = []
+    for n in names:
+        for k in ks:
+            rc = _one(R, dataset=n, subset="all", reduction="major_minor", missing="complete_case", k=k)
+            rl = _one(R, dataset=n, subset="clean", k=k)
+            if rc.get("n_evaluated") and rl.get("n_evaluated"):
+                rat.append((rc["n_evaluated"] * rc.get("frac_testable", 1)) /
+                           max(rl["n_evaluated"] * rl.get("frac_testable", 1), 1))
+    s.append(f"(2) On the raw alignments complete-case tests {_rng(rat, 2)} × as many "
+             "candidates as the cleaned alignments (every column passing the MAF filter stays), "
+             "at the price of a per-candidate sample size (`m_complete`) that varies with the "
+             "gap pattern. ")
+    lc = [(_one(R, dataset=n, subset="all", reduction="major_minor", missing="complete_case", k=k).get("lambda_q95_sample"),
+           _one(R, dataset=n, subset="clean", k=k).get("lambda_q95_sample")) for n in names for k in ks]
+    lc = [(a, b) for a, b in lc if a and b]
+    if lc:
+        s.append(f"(3) The real-data inflation remains: λ_q95 (sample) complete-case "
+                 f"{_rng([a for a, _ in lc])} vs cleaned {_rng([b for _, b in lc])} — "
+                 "complete-case removes the gap artefact, not phylogeny or co-evolution. ")
+    st_null = [r for r in R if r.get("subset", "").startswith("null_residue_shuffle+clade_strata")
+               and r.get("n_evaluated")]
+    st_real = [r for r in R if r.get("subset", "").startswith("all+clade_strata") and r.get("n_evaluated")]
+    if st_real:
+        s.append(f"(4) With clade strata (raw-alignment identity clusters) the shuffle null stays "
+                 f"at λ_q95 {_rng([r.get('lambda_q95') for r in st_null])} with "
+                 f"{_rng([r.get('n_bonferroni_asym') for r in st_null])} Bonferroni hits, and the "
+                 f"real-data λ_q95 (sample) is {_rng([r.get('lambda_q95_sample') for r in st_real])}. "
+                 "The stratified null drifts above 1.15 at k = 4, where few strata are "
+                 "informative (small per-stratum complete sets give sparse tables); the gate "
+                 "applies to unstratified complete-case.")
+    return "".join(s) + "\n"
 
 
 def _clade_rows(out):
@@ -1225,21 +1485,22 @@ def MSA_FINDINGS(out):
              "redundancy ablation bounds the phylogenetic part only loosely. Whether k = 3–4 "
              "hits on clean data are real higher-order co-evolution is undetermined.\n")
     s.append("\n## Recommendations\n")
-    s.append("- **Do not scan raw gappy MSAs with any of the current missing policies.** "
+    s.append("- **Do not scan raw gappy MSAs with the imputing missing policies.** "
              "`major`, `symbol` and `drop_site` (0.1–0.5) all let the shared gap pattern create "
-             "thousands of Bonferroni hits on data with no residue dependence. Remove fragment "
-             "rows (e.g. <= 10 % gaps over the core columns) and very gappy columns first; the "
-             "remaining sparse gaps can then be imputed with `major` safely (clean-null λ ≈ 1). "
-             "`hgsse.samples.clean_alignment` does this (and reports what it discards).\n"
+             "thousands of Bonferroni hits on data with no residue dependence. Either use "
+             "`missing=\"complete_case\"` (§1b: calibrated on the residue-shuffle null of the "
+             "raw alignments, keeps every column) or remove fragment rows (e.g. <= 10 % gaps "
+             "over the core columns) and very gappy columns first and impute the remaining "
+             "sparse gaps with `major` (clean-null λ ≈ 1; `hgsse.samples.clean_alignment`).\n"
              "- If gaps must be kept, report hits that involve gap channels or gappy "
              "columns as indel co-occurrence, not residue interaction, and run the "
              "residue-shuffle null (cheap: one permutation per column) to see how much of the "
              "signal the gap pattern alone produces.\n"
              "- Engine/docs: (a) document that `lambda_gc`, `lambda_q95` and the local-null "
              "lambdas saturate at 316.6 / 37.5 because the histogram stops at |z| = 12 (all "
-             "silently); expose a flag or widen the range. (b) A per-candidate complete-case "
-             "option (drop samples missing at any of the k sites) would remove the gap "
-             "artefact without discarding rows globally. (c) Sample-side control for phylogeny: "
+             "silently); expose a flag or widen the range (done in M7.1). (b) Per-candidate "
+             "complete-case counting (`missing=\"complete_case\"`, M7.3, §1b) removes the gap "
+             "artefact without discarding rows or columns globally. (c) Sample-side control for phylogeny: "
              "identity clusters as clade strata (`hgsse.samples.identity_clusters` + "
              "`strata_from_groups`, section 3b) or as a redundancy filter (section 3); "
              "sequence weights are not implemented.\n"

@@ -478,6 +478,98 @@ bounds skip most candidates.
 - Structure inflation in these synthetic mixtures is mainly a k = 2 (and to a lesser extent
   k = 3) effect, so strata matter most at low order. Real data have not been checked yet.
 
+## Missing data and complete-case counting
+
+`Dataset.from_numpy(..., missing=...)` decides how a missing entry (an alignment gap, a
+`./.` call) enters the 2^k tables:
+
+- `major` imputes the locus's major symbol, `drop_site` drops loci with more than
+  `max_missing` missing and imputes the rest, `symbol` makes "missing" a symbol of its own.
+  All three put the missing samples into the tables.
+- `complete_case` (M7.3) puts them nowhere. Each candidate's table is counted over its
+  **complete set**, the samples observed at all k of its loci:
+  `N(T) = popcount(AND_{j∈T} v_j AND AND_{j∉T} p_j)` with value bits `v` (0 where missing)
+  and presence bits `p`, `N(∅) = m_complete`, cells by Möbius inversion. G², δ, z, the
+  exact conditional p-value and the identifiability rule then apply to that table
+  unchanged. A candidate whose complete set is smaller than `min_complete` (default 1) or
+  whose table is unidentifiable scores 0 and counts in `n_unidentifiable`, so `n_testable`
+  is the number of real tests. With sample strata each stratum uses its own complete set
+  and is informative iff it holds at least `min_stratum_size` complete samples. The
+  executable definitions are `hgsse.reference.complete_case_table` and
+  `brute_force_scan_complete_case`.
+
+**Why imputation fails when missingness is shared.** If the same samples are missing at
+several loci (fragments in an alignment, a low-coverage batch), imputing them to one symbol
+gives those samples the same value at all those loci. That shared pattern is a dependence
+between the loci that is not in the observed data, and it reaches every order k. Treating
+"missing" as a symbol (`symbol`) makes it worse, and `drop_site` only helps if the
+threshold removes nearly every gappy locus.
+
+**When complete-case is valid.** Let `R` be the event "observed at all k loci". The complete
+set is distributed as `P(x | R) ∝ P(R | x) P(x)`. If `P(x)` has no k-way log-linear term and
+`P(R | x)` factorises into terms each involving at most k − 1 of the k loci' values, the
+product has no k-way term either: **complete-case preserves "no k-way interaction" whenever
+the probability of being complete factorises into terms each involving ≤ k − 1 sites.** That
+covers missingness that is completely at random, that depends on the sample (a fragment, a
+batch, a clade gapped in a block of columns) but not on the values, that depends on each
+locus's own value (e.g. a deletion allele that also causes no-calls), or that depends
+jointly on any k − 1 of the values. It **fails only when missingness depends on all k values
+jointly at full order** (selection on the k-way pattern itself): with
+`P(R | x) ∝ exp(γ · parity(x))` the complete set carries an exact k-way term of size γ
+(`tests/test_complete_case.py::test_documented_limit_joint_k_way_missingness`).
+
+The sample-dependent case needs one qualification: if missingness depends on a sample
+covariate that is itself associated with the values (a clade that is both gapped and
+divergent), the complete set over-represents the other samples. That changes the mixture
+of subpopulations a table sees, which is population structure (below), not a missing-data
+artefact. Complete-case removes the gap artefact, not phylogeny or structure; combine it
+with `strata=` for those.
+
+**Cost.** 2^k AND-popcounts per candidate instead of 2^(k−1) (the presence half is shared
+by the channels of a one-hot locus). Measured CPU throughput is 0.55–0.97 of an ordinary
+scan. Each candidate has its own sample size `m_complete`, reported per hit, so power varies
+with the missingness pattern, and the χ²₁ approximation is as good as the complete set is
+large (see [Sparse cells](#sparse-cells)); `min_complete` drops candidates with too few
+complete samples. CPU only (`device="cuda"` raises `NotImplementedError`), metric g2 only,
+and no `null="block_permute"`. Under `onehot` there is no gap channel: co-occurring indels
+are not tested.
+
+**Measurements.**
+
+- Synthetic (the block-deletion generator of `tests/test_complete_case.py`; 20 datasets,
+  M = 1500, L = 70, DNA, `major_minor`, six latent "fragment" groups each missing a block of
+  4–10 loci in 25 % of samples, no dependence between loci; windows W = 8 / 6 / 5; λ_q95
+  median [range], datasets with any Bonferroni hit; `test_block_deletions_*` assert the
+  complete-case column and the imputation failure):
+
+  | k | `major` | `symbol` | `drop_site@0.3` | `complete_case` |
+  |---|---|---|---|---|
+  | 2 | 6.80 [3.43, 10.8], 20/20 | 82.5 [48, 102], 20/20 | 4.97 [1.70, 7.48], 20/20 | 0.98 [0.89, 1.13], 0/20 |
+  | 3 | 2.51 [1.39, 3.60], 20/20 | 30.0 [15.1, 37.5], 20/20 | 1.80 [1.10, 2.90], 19/20 | 1.01 [0.93, 1.12], 0/20 |
+  | 4 | 1.41 [1.12, 1.87], 9/20 | 9.80 [4.40, 12.2], 20/20 | 1.27 [0.93, 1.69], 7/20 | 1.05 [0.95, 1.19], 1/20 |
+
+- Raw protein alignments (four fold-switch families, `validation/results/msa.md` §1b),
+  residue-shuffle null (residues permuted among the non-gap rows of each column, gaps
+  kept), k = 2–4: complete-case λ_q95 0.98–1.06 with 0–1 Bonferroni hits per configuration
+  (12 of 12 configurations pass the 0.9–1.15 / ≤ 5 gate), against λ_q95 13–640 and 1,328 to
+  ≥ 20,000 hits for `major`, `symbol` and `drop_site@0.3/0.5`. `onehot` complete-case on
+  the same nulls: λ_q95 1.00–1.07, except 1.24 at k = 4 on the gappiest family (sparse
+  tables), 0–1 hits. On the real alignments complete-case keeps 2–32 × as many testable
+  candidates as the cleaned alignments, and its inflation is of the same size as theirs
+  (λ_q95 2.9–415 vs 2.9–891): it is phylogeny and co-evolution, not gaps. Clade strata on
+  top lower the real-data λ_q95 to 1.7–51; on the null they stay at 0.98–1.09 for k ≤ 3
+  but drift to 1.1–1.34 at k = 4, where few strata hold enough complete samples.
+- HGDP chr21 genotypes (`validation/results/hgdp_missing.md`; 223 East Asian genomes,
+  carrier indicator, 2,000 pericentromeric SNPs with 44 % missing calls that are only weakly
+  shared between sites): on the shuffle null `major` gives up to 6 Bonferroni hits,
+  complete-case none; complete-case λ_q95 is 1.07–1.25, the excess at k = 3 coming from
+  sparse tables (median `m_complete` ≈ 40) and shrinking with `min_complete=50`.
+
+**Recommendation.** For gappy alignments use `missing="complete_case"` rather than any
+imputing policy; set `min_complete` (or `min_stratum_size` with strata) so tables have
+enough samples, check `m_complete` of the hits, and add clade strata against phylogeny.
+Cleaning the alignment first (below) remains valid and is needed for the GPU.
+
 ## Limitations
 
 ### Sparse cells
@@ -558,10 +650,12 @@ case (`hgsse.samples`, Python, outside the engine; no sample weights):
   Strata keep every sample but cost power (cells split); shared ancestry *inside* each
   clade remains, so clade-stratified hits are not evidence of co-evolution without a
   phylogeny-aware null.
-- **Gappy alignments → clean first** (`clean_alignment`: drop gappy columns, then
-  fragment rows). The shared gap pattern alone fabricates thousands of Bonferroni hits
-  under every missing-data policy; cleaning restores λ ≈ 1 on the residue-shuffle null but
-  can discard most columns.
+- **Gappy alignments → complete-case or clean first.** The shared gap pattern alone
+  fabricates thousands of Bonferroni hits under every imputing missing-data policy
+  (`major`, `symbol`, `drop_site`). `missing="complete_case"` removes it and keeps every
+  column (see [Missing data](#missing-data-and-complete-case-counting)); cleaning
+  (`clean_alignment`: drop gappy columns, then fragment rows) also restores λ ≈ 1 on the
+  residue-shuffle null but can discard most columns.
 
 ### LD echoes of a true hit
 
@@ -593,7 +687,7 @@ it can create a k-way term that the full table does not have. `onehot` avoids me
 tests each channel combination separately: it has more candidates, sparser tables, and,
 for biallelic sites, complementary channels that duplicate tests. Imputing missing data to
 the major symbol (`missing="major"`) also biases tables, so use it only when missingness is
-rare. `reduction="auto"` chooses `major_minor` for strictly biallelic data, where it is
+rare (or use `missing="complete_case"`). `reduction="auto"` chooses `major_minor` for strictly biallelic data, where it is
 lossless.
 
 ### Synthetic validation only

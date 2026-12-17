@@ -64,6 +64,10 @@ __all__ = [
     "stratum_informative", "g2_stratified", "g2_stratified_loglinear", "g2_stratified_ipf",
     "exact_log10_p_stratified", "chi2_log10_sf", "stratified_log10_p", "stratified_score",
     "brute_force_scan_stratified",
+    # M7.3: complete-case counting (spec §16.5)
+    "DEFAULT_MIN_COMPLETE", "complete_mask", "m_complete", "complete_case_table",
+    "and_monomials_complete_case", "complete_case_stratum_tables", "complete_case_g2",
+    "brute_force_scan_complete_case", "brute_force_scan_stratified_complete_case",
 ]
 
 METRICS = ("g2", "coinfo", "parity")
@@ -1291,5 +1295,189 @@ def brute_force_scan_stratified(X, topology: Topology, labels, top_k: int = 10,
         if min_score is None or sc >= min_score:
             scored.append((sc, cand.rank, cand))
     scored.sort(key=lambda t: (-t[0], t[1]))
+    hits = [Hit(cd.rank, cd.loci, cd.columns, sc) for sc, _, cd in scored[:top_k]]
+    return ScanResult(hits, n_eval, n_skip, hist, "g2", extra={"n_unidentifiable": n_unid})
+
+
+# ---------------------------------------------------------------------------
+# Complete-case counting (spec §16.5, M7.3)
+# ---------------------------------------------------------------------------
+#
+# Definitions (binding for the C++ engine; see docs/STATISTICS.md):
+#
+# * Data are a 0/1 value matrix ``X`` (M, L*c) and a 0/1 presence matrix ``P`` (M, L), one
+#   presence column per locus shared by its c channels.  Value bits are 0 wherever the
+#   sample is missing at the locus (``X[m, l*c + ch] <= P[m, l]``).
+# * A candidate with columns ``cols`` (loci ``cols // c``) counts only the samples present
+#   at all k of its loci: its **complete set**.  The cell table is the ordinary §4.1 table of
+#   the complete rows; ``m_complete`` (= the table total) is the size of the complete set.
+# * Counting identity (what the engine computes): for a subset T of the k sites,
+#       N(T) = popcount( AND_{j in T} v_j  AND  AND_{j not in T} p_j )
+#   (equivalently popcount(AND_{j in T} v_j AND P) with P = AND_j p_j, since v_j ⊆ p_j);
+#   N(∅) = m_complete, and the cells follow by the usual superset Möbius inversion.  That is
+#   2^k AND-popcounts per candidate (no N(T) is a constant: every one depends on all k
+#   presence columns).
+# * Statistics (g2, delta, z, exact p, unidentifiable rule) apply to the table unchanged.
+# * **Informative** (unstratified): ``m_complete >= min_complete`` (default 1) and the table is
+#   identifiable.  An uninformative candidate scores 0 (z 0) and is counted as
+#   unidentifiable (no third counter).  With sample strata each stratum's table is the
+#   complete-case table of the stratum's samples and the M6 rule applies unchanged: a
+#   stratum is informative iff its *complete* count is >= min_stratum_size and its table is
+#   identifiable.  The unstratified case is exactly the one-stratum case with
+#   min_stratum_size = min_complete.
+# * With no missing data (P all ones) every quantity equals the ordinary one exactly.
+
+DEFAULT_MIN_COMPLETE = 1
+
+
+def complete_mask(P, loci: Sequence[int]) -> np.ndarray:
+    """(M,) bool: samples present at every locus in ``loci``."""
+    P = np.asarray(P)
+    out = np.ones(P.shape[0], dtype=bool)
+    for l in loci:
+        out &= P[:, int(l)] != 0
+    return out
+
+
+def m_complete(P, loci: Sequence[int]) -> int:
+    """Size of the complete set of a candidate (samples present at all its loci)."""
+    return int(complete_mask(P, loci).sum())
+
+
+def _check_cc(X, P, c: int):
+    X = np.asarray(X)
+    P = np.asarray(P)
+    if X.ndim != 2 or P.ndim != 2 or X.shape[0] != P.shape[0]:
+        raise ValueError("X (M, L*c) and P (M, L) must be 2-D with the same M")
+    if X.shape[1] != P.shape[1] * int(c):
+        raise ValueError("X must have L*c columns for P with L columns")
+    rep = np.repeat(P != 0, int(c), axis=1)
+    if np.any((X != 0) & ~rep):
+        raise ValueError("value bits must be 0 where the sample is missing (X <= P)")
+    return X, P
+
+
+def complete_case_table(X, P, cols: Sequence[int], c: int = 1) -> np.ndarray:
+    """Naive complete-case cell table: the §4.1 table of the rows present at every locus of
+    ``cols`` (loci ``col // c``).  int64, length ``2**k``."""
+    X, P = _check_cc(X, P, c)
+    rows = complete_mask(P, [int(col) // int(c) for col in cols])
+    return cell_table(X[rows], cols)
+
+
+def and_monomials_complete_case(X, P, cols: Sequence[int], c: int = 1) -> np.ndarray:
+    """The counting identity: ``N[T] = #samples with value 1 at every column in T and
+    present at every other column's locus`` (direct AND of value and presence columns)."""
+    X, P = _check_cc(X, P, c)
+    k = len(cols)
+    M = X.shape[0]
+    out = np.empty(1 << k, dtype=np.int64)
+    for T in range(1 << k):
+        acc = np.ones(M, dtype=bool)
+        for j in range(k):
+            if T >> j & 1:
+                acc &= X[:, cols[j]] != 0
+            else:
+                acc &= P[:, cols[j] // c] != 0
+        out[T] = int(acc.sum())
+    return out
+
+
+def complete_case_stratum_tables(X, P, cols: Sequence[int], labels, c: int = 1,
+                                 n_strata: int | None = None) -> np.ndarray:
+    """Per-stratum complete-case tables ``(S, 2**k)``: :func:`stratum_tables` of the complete
+    rows (an empty complete set gives a zero row)."""
+    X, P = _check_cc(X, P, c)
+    labels = np.asarray(labels, dtype=np.int64)
+    S = int(n_strata) if n_strata is not None else int(labels.max()) + 1
+    rows = complete_mask(P, [int(col) // int(c) for col in cols])
+    return stratum_tables(X[rows], cols, labels[rows], S)
+
+
+def complete_case_g2(table, min_complete: int = DEFAULT_MIN_COMPLETE) -> G2Result:
+    """g2 of a complete-case table with the ``min_complete`` floor: the §4.2 result if the
+    table is informative (total >= min_complete and identifiable), else all zeros with
+    ``unidentifiable=True``."""
+    t = np.asarray(table, dtype=np.int64)
+    if not stratum_informative(t[None, :], int(min_complete))[0]:
+        return G2Result(0.0, 0.0, 0.0, True)
+    return g2(t)
+
+
+def brute_force_scan_complete_case(X, P, topology: Topology, top_k: int = 10,
+                                   min_score: float | None = None, c: int = 1, col_valid=None,
+                                   histogram: bool = False,
+                                   min_complete: int = DEFAULT_MIN_COMPLETE) -> ScanResult:
+    """Complete-case counterpart of :func:`brute_force_scan` (metric g2 only).
+
+    Every valid candidate is scored by :func:`complete_case_g2` on its complete-case table;
+    hits, histogram (signed z) and tie rules as in the ordinary scan.
+    ``extra["n_unidentifiable"]`` counts evaluated candidates that are not informative
+    (unidentifiable table or ``m_complete < min_complete``); ``extra["m_complete"]`` maps
+    hit rank -> m_complete."""
+    X, P = _check_cc(X, P, c)
+    n_cols = X.shape[1]
+    L = n_cols // c
+    valid = np.ones(n_cols, dtype=bool) if col_valid is None else np.asarray(col_valid) != 0
+    hist = np.zeros(HIST_NBINS, dtype=np.int64) if histogram else None
+    scored = []
+    n_eval = n_skip = n_unid = 0
+    mc = {}
+    for cand in topology.iter_candidates(L, c):
+        cols = list(cand.columns)
+        if not valid[cols].all():
+            n_skip += 1
+            continue
+        n_eval += 1
+        t = complete_case_table(X, P, cols, c)
+        r = complete_case_g2(t, min_complete)
+        n_unid += bool(r.unidentifiable)
+        if hist is not None:
+            hist[hist_bin(r.z)] += 1
+        if min_score is None or r.g2 >= min_score:
+            scored.append((r.g2, cand.rank, cand))
+            mc[cand.rank] = int(t.sum())
+    scored.sort(key=lambda t_: (-t_[0], t_[1]))
+    hits = [Hit(cd.rank, cd.loci, cd.columns, sc) for sc, _, cd in scored[:top_k]]
+    return ScanResult(hits, n_eval, n_skip, hist, "g2",
+                      extra={"n_unidentifiable": n_unid,
+                             "m_complete": {h.rank: mc[h.rank] for h in hits}})
+
+
+def brute_force_scan_stratified_complete_case(
+        X, P, topology: Topology, labels, top_k: int = 10, min_score: float | None = None,
+        c: int = 1, col_valid=None, histogram: bool = False, n_strata: int | None = None,
+        min_stratum_size: int = DEFAULT_MIN_STRATUM_SIZE, score: str = "common") -> ScanResult:
+    """Complete-case counterpart of :func:`brute_force_scan_stratified`: per-stratum
+    complete-case tables (:func:`complete_case_stratum_tables`), then the §15.1 statistic
+    unchanged (a stratum is informative iff its complete count >= min_stratum_size and its
+    table is identifiable)."""
+    if score not in STRATA_SCORES:
+        raise ValueError(f"unknown strata score {score!r}")
+    X, P = _check_cc(X, P, c)
+    n_cols = X.shape[1]
+    L = n_cols // c
+    valid = np.ones(n_cols, dtype=bool) if col_valid is None else np.asarray(col_valid) != 0
+    labels = np.asarray(labels, dtype=np.int64)
+    S = int(n_strata) if n_strata is not None else int(labels.max()) + 1
+    hist = np.zeros(HIST_NBINS, dtype=np.int64) if histogram else None
+    scored = []
+    n_eval = n_skip = n_unid = 0
+    for cand in topology.iter_candidates(L, c):
+        cols = list(cand.columns)
+        if not valid[cols].all():
+            n_skip += 1
+            continue
+        n_eval += 1
+        r = g2_stratified(complete_case_stratum_tables(X, P, cols, labels, c, S),
+                          min_stratum_size)
+        if r.n_informative == 0:
+            n_unid += 1
+        sc = stratified_score(r, score)
+        if hist is not None:
+            hist[hist_bin(r.z)] += 1
+        if min_score is None or sc >= min_score:
+            scored.append((sc, cand.rank, cand))
+    scored.sort(key=lambda t_: (-t_[0], t_[1]))
     hits = [Hit(cd.rank, cd.loci, cd.columns, sc) for sc, _, cd in scored[:top_k]]
     return ScanResult(hits, n_eval, n_skip, hist, "g2", extra={"n_unidentifiable": n_unid})

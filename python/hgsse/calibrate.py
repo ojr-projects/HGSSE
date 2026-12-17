@@ -655,6 +655,9 @@ def block_permute_null(ds, topology, *, metric: str = "g2", n_permutations: int 
     from .scan import _as_topology, scan_bits
 
     topo = _as_topology(topology)
+    if getattr(ds, "presence", None) is not None:  # M7.3
+        raise ValueError("block_permute_null does not support complete-case datasets "
+                         "(missing='complete_case')")
     if topo.n_blocks < 2:
         raise ValueError(
             "null='block_permute' needs a multi-block (split) topology: for a single block "
@@ -1246,6 +1249,12 @@ def _twin_aggregate(t, tw, used, *, alternative, n_permutations, seed, selected)
     return out
 
 
+def _annotate_cols(ds, cols, nt, min_complete=None):
+    """annotate_columns without the exact p (complete-case tables for complete-case data)."""
+    from .complete_case import annotate_columns
+    return annotate_columns(ds, cols, exact=False, n_threads=nt, min_complete=min_complete)
+
+
 def twin_background(ds, targets, n_twins: int = 8, *, metric: str = "g2", blocks=None,
                     block_shift: str = "joint", min_shift: int | None = None,
                     max_shift: int = 200, exclusion: int = 1, maf_match: str = "abs",
@@ -1254,7 +1263,8 @@ def twin_background(ds, targets, n_twins: int = 8, *, metric: str = "g2", blocks
                     prefer: str = "random", widen=None, shortfall: str = "keep",
                     alternative: str = "greater", n_permutations: int = 999, seed=0,
                     selected: bool | None = None, units: str = "columns", channels=None,
-                    n_threads: int | None = None, stacklevel: int = 2) -> TwinResult:
+                    n_threads: int | None = None, stacklevel: int = 2,
+                    min_complete: int | None = None) -> TwinResult:
     """Matched local background ("k-twins"): ``n_twins`` control tuples per target.
 
     For every target tuple (scan hits, or any list of locus/column tuples, e.g. a
@@ -1337,6 +1347,9 @@ def twin_background(ds, targets, n_twins: int = 8, *, metric: str = "g2", blocks
     units : ``"columns"`` (default; targets are column indices) or ``"loci"`` (with
         ``channels`` when ``ds.c > 1``).
     n_threads : threads for the batched scoring; stacklevel : of the selection warning.
+    min_complete : complete-case datasets (M7.3): targets and twins are scored on their
+        complete-case tables, and a tuple with fewer than ``min_complete`` complete samples
+        (default 1) counts as unidentifiable, as in the scan.
 
     Aggregate statistics (``TwinResult.aggregate``): ``z_paired`` = mean contrast /
     standard error (contrast = target − mean of its twins); ``z_perm`` = randomisation
@@ -1431,7 +1444,7 @@ def twin_background(ds, targets, n_twins: int = 8, *, metric: str = "g2", blocks
         sc = {key: np.full((m, n_pool), np.nan) for key in ("score", "g2", "z")}
         unid = np.zeros((m, n_pool), dtype=bool)
         if flat.shape[0]:
-            a = core().annotate_columns(ds.bits, flat, False, nt)
+            a = _annotate_cols(ds, flat, nt, min_complete)
             sc["score"][ok] = _metric_values(a, metric)
             sc["g2"][ok] = a["g2"]
             sc["z"][ok] = a["z"]
@@ -1460,7 +1473,7 @@ def twin_background(ds, targets, n_twins: int = 8, *, metric: str = "g2", blocks
 
     # Score the targets.
     if n:
-        a = core().annotate_columns(ds.bits, cols, False, nt)
+        a = _annotate_cols(ds, cols, nt, min_complete)
         t_score = _metric_values(a, metric)
         t_g2, t_z = np.asarray(a["g2"], float), np.asarray(a["z"], float)
         t_unid = a["unidentifiable"].astype(bool)

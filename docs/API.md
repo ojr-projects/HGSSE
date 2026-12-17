@@ -34,7 +34,7 @@ Conventions used throughout:
 
 ```python
 Dataset.from_numpy(seq, alphabet="binary", reduction="native", min_maf=0.05,
-                   missing="error", compact=True, *, classes=None, max_missing=0.1,
+                   missing="error", compact=True, *, classes=None, max_missing=None,
                    auto_k=None) -> Dataset
 ```
 
@@ -46,7 +46,8 @@ Builds a filtered, reduced and bit-packed sample × locus matrix.
 | `alphabet` | `"binary"` (0/1), `"DNA"` (ACGT, case-insensitive, U≡T), `"protein"` (20 amino acids), a list of symbols, or an `Alphabet` |
 | `reduction` | `"native"` (binary alphabets only, c = 1), `"major_minor"` (bit 1 = not the locus's major symbol, c = 1), `"R/Y"` / `"S/W"` / `"M/K"` (DNA collapses: bit 1 = Y = {C,T}, W = {A,T}, K = {G,T}), `"physicochemical"` (bit 1 = symbol in class 1 of `classes`), `"onehot"` (one channel per symbol), `"auto"` |
 | `min_maf` | a channel is valid iff `min_maf <= freq <= 1 - min_maf` (freq = fraction of samples with bit 1) |
-| `missing` | `"error"`, `"major"` (impute the locus's major symbol), `"symbol"` (missing is its own symbol: class 1 under `major_minor`, an extra channel under `onehot`; not allowed for other reductions), `"drop_site"` (loci with missing fraction > `max_missing` get no valid channel; the rest are imputed) |
+| `missing` | `"error"`, `"major"` (impute the locus's major symbol), `"symbol"` (missing is its own symbol: class 1 under `major_minor`, an extra channel under `onehot`; not allowed for other reductions), `"drop_site"` (loci with missing fraction > `max_missing`, default 0.1, get no valid channel; the rest are imputed), `"complete_case"` (nothing is imputed: each candidate is counted over the samples present at all its loci; see [Complete-case counting](#complete-case-counting-missingcomplete_case)) |
+| `max_missing` | `drop_site`: threshold (default 0.1). `complete_case`: optional; loci with missing fraction > `max_missing` get no valid channel (default: keep all) |
 | `compact` | `True`: drop loci with no valid channel and renumber; `False`: keep every input site, so locus = input column |
 | `classes` | for `physicochemical`: `{symbol: 0 or 1}` covering the alphabet, or an iterable of the class-1 symbols |
 | `auto_k` | interaction order used by the `"auto"` rule |
@@ -75,6 +76,7 @@ Builds a filtered, reduced and bit-packed sample × locus matrix.
 | `missing_frac` | `float64 (L,)` |
 | `alphabet`, `reduction` (resolved), `missing`, `min_maf`, `compact`, `n_sites_input` | ingestion settings |
 | `bits` | the packed `hgsse._core.BitMatrix` |
+| `presence`, `n_present`, `complete_case` | `complete_case` only: packed `BitMatrix` with one column per locus (bit 1 = sample observed; `None` otherwise), `int64 (L,)` observed samples per locus (M otherwise), and a bool flag. `unpack_presence()` returns the dense `(M, L)` copy |
 | `words` | read-only `uint64 (n_cols, W64)` view of `bits` |
 | `n_valid_cols` | number of valid columns |
 
@@ -83,6 +85,41 @@ returns the column index. `column_label(col)` returns `"<orig_pos>:<label>"`.
 
 `hgsse.dataset.Alphabet(name, symbols, case_insensitive=False, aliases={})` defines a
 custom alphabet. `resolve_alphabet(x)` accepts any of the `alphabet=` forms.
+
+### Complete-case counting (`missing="complete_case"`)
+
+```python
+ds = hgsse.Dataset.from_numpy(msa, alphabet="protein", reduction="major_minor",
+                              missing="complete_case")
+res = hgsse.scan(ds, hgsse.Topology.window(3, 30), min_complete=50)
+res.hits.m_complete          # per-hit complete-sample counts
+```
+
+Missing entries are not imputed. Value bits are 0 where a sample is missing, and
+`ds.presence` marks the observed samples per locus (shared by its channels). Symbol
+frequencies, `col_freq`, the MAF filter, `major`, the tuner's MAF bins and the twins'
+matching use the observed samples of each locus. Every candidate's 2^k table is counted
+over its complete set (samples present at all k loci, `m_complete` of them), and g2, δ, z,
+exact p and the unidentifiable rule apply to that table. A candidate is a test iff
+`m_complete >= min_complete` (default 1) and the table is identifiable; otherwise it scores
+0 and counts in `n_unidentifiable`, so `n_evaluated + n_skipped_invalid == topology.count`
+still holds. With `strata`, each stratum uses its own complete set and a stratum is
+informative iff its complete count is at least `min_stratum_size`.
+
+- Every topology, `native` / binary reductions and `onehot` (no gap channel: missing
+  samples are simply absent from the table), k = 2..6, both CPU paths, histograms,
+  `local_null`, `max_log10_p_bonf`, `strata`, `twins`, `clump`, Parquet export.
+- CPU and metric g2 only. `device="cuda"` raises `NotImplementedError`;
+  `null="block_permute"` raises `ValueError` (permuting blocks would carry the presence
+  pattern along unpredictably).
+- On a dataset without missing entries the results equal those of `missing="error"`.
+- Cost: 2^k AND-popcounts per candidate instead of 2^(k−1); measured CPU throughput is
+  0.55–0.97 of an ordinary scan.
+
+`hgsse.complete_case` holds the helpers (`is_complete_case`, `annotate_columns`,
+`annotate_strata`, `describe`); `hgsse.reference.brute_force_scan_complete_case` and
+`brute_force_scan_stratified_complete_case` are the executable definitions. See
+[STATISTICS.md](STATISTICS.md#missing-data-and-complete-case-counting) for when it is valid.
 
 ---
 
@@ -147,7 +184,7 @@ hgsse.scan(ds, topology=None, *, metric=None, top_k=100, min_score=None, histogr
            null=None, n_permutations=5, null_permutations=None, null_seed=0,
            segment_length=None, annotate=True, exact_p=True, strata=None,
            min_stratum_size=None, strata_score="common", strata_tables=False,
-           max_log10_p_bonf=None) -> ScanResult
+           max_log10_p_bonf=None, min_complete=None) -> ScanResult
 ```
 
 Exhaustively scores every candidate of `topology` on dataset `ds`.
@@ -170,6 +207,7 @@ Exhaustively scores every candidate of `topology` on dataset `ds`.
 | `strata_score` | `"common"` (default): rank by `g2_common`; `"sum"`: rank by `−log10 p` of `g2_sum ~ χ²_{n_informative}` (`min_score` is then in those units) |
 | `strata_tables` | also annotate per-stratum tables and fits (default `False`) |
 | `max_log10_p_bonf` | retention by significance: keep hits whose asymptotic Bonferroni `log10 p` is at most this (e.g. `log10(0.05)`), still capped at `top_k` (check `truncated`). Converted to `min_score` by `hgsse.scan.min_score_for_bonferroni` over `topology.count(L, c)`, an upper bound on `n_evaluated`, so the cut is slightly stricter than the `log10_p_bonf` column. g2 only; with `strata`, `"common"` uses χ²₁ and `"sum"` its `−log10 p` score directly. Unadjusted p (not local-null). Exclusive with `min_score` |
+| `min_complete` | `complete_case` datasets, unstratified: a candidate with fewer complete samples is not a test (scores 0, counted in `n_unidentifiable`). Default 1. With `strata` use `min_stratum_size` instead |
 
 **Errors:**
 
@@ -178,6 +216,9 @@ Exhaustively scores every candidate of `topology` on dataset `ds`.
   `min_score`, or `null="block_permute"` on a single-block topology; `strata` with
   a metric other than g2, labels of the wrong length or with missing values, more than
   1024 strata, or `min_stratum_size` / `strata_score` without `strata`.
+- For `complete_case` datasets: `NotImplementedError` with `device="cuda"`; `ValueError`
+  for a metric other than g2, `null="block_permute"`, or `min_complete` together with
+  `strata`. `min_complete` on any other dataset is a `ValueError`.
 - `OverflowError` for rank spaces ≥ 2⁶³.
 - `NotImplementedError` for `device="cuda"` when the extension was built without CUDA.
 - `RuntimeError` if no CUDA device is present.
@@ -246,11 +287,13 @@ selected (see below).
 
 `scan_bits(bits, c, col_valid, topology, *, metric="g2", top_k=100, min_score=None,
 histogram=False, device="cpu", n_threads=None, path="fast", g2_bound_skip=True, strata=None,
-sample_strata=None, strata_score="common")`
+sample_strata=None, strata_score="common", presence=None, min_complete=None)`
 scans a packed `BitMatrix` directly and returns raw `HitArrays`. `strata` is the dict
 returned by `StrataSpec.resolve(ds)` (site-side local null); `sample_strata` is a built
 `hgsse.strata.SampleStrata` (sample-side strata; its stratum-sorted copy of the bits is
-scanned). `truncated` and `n_unidentifiable` are set as for `scan`.
+scanned). `presence` is a complete-case presence `BitMatrix` (`ds.presence`; with
+`sample_strata` it is stratum-sorted internally). `truncated` and `n_unidentifiable` are set
+as for `scan`.
 `hgsse.scan.min_score_for_bonferroni(max_log10_p_bonf, n_tests, *, metric="g2",
 strata_score=None)` is the conversion `scan(max_log10_p_bonf=...)` uses.
 
@@ -297,6 +340,8 @@ attributes (`hits.g2`) and items (`hits["g2"]`). `hits.column_names` lists them 
 | `twin_score`, `twin_g2`, `twin_z`, `twin_shift` | (n, n_twins) or (n, n_twins·blocks) | per-twin values (NaN or 0 where there is no twin) |
 | `twin_columns` | (n, n_twins·k) | twin columns, −1 where there is no twin |
 | `lambda_twin`, `log10_p_twin`, `log10_p_twin_bonf` | (n,) | pooled-twin λ (q = 0.95), χ²₁ p at g2/λ, and its Bonferroni |
+| `m_complete` | (n,) | `complete_case` only: samples present at all k loci (the table total) |
+| `strata_m_complete` | (n, n_strata) | `complete_case` with `strata_tables=True`: complete samples per stratum |
 
 **`hits.meta`** is a JSON-safe dict with these keys:
 
@@ -310,7 +355,8 @@ attributes (`hits.g2`) and items (`hits["g2"]`). `hits.column_names` lists them 
 - `dataset` (M, L, c, alphabet, reduction, missing policy, MAF median, missing rate, ...);
 - `versions`, `multiple_testing`, `scan_args`;
 - `local_null` and `permutation_null` when used;
-- `twins` (the `TwinResult.to_dict()` summary) after `twins()`.
+- `twins` (the `TwinResult.to_dict()` summary) after `twins()`;
+- `complete_case` (`min_complete`, `n_present` quantiles, ...) for `complete_case` datasets.
 
 **Export:**
 

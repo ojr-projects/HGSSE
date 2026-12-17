@@ -189,6 +189,12 @@ def ld_decay(ds, *, max_lag: int | None = None, n_anchors: int = 400, seed=0) ->
     col, ok = _locus_columns(ds)
     words = np.asarray(ds.words)[:, : (M + 63) // 64]
     p = np.asarray(ds.col_freq, dtype=np.float64)
+    pres = None
+    if getattr(ds, "presence", None) is not None:
+        # M7.3 complete-case data: r² over the samples present at both loci of each pair
+        pres = np.asarray(ds.presence.words)[:, : (M + 63) // 64]
+        npres = np.asarray(ds.n_present, dtype=np.float64)
+        bg = 1.0 / max(float(np.median(npres[npres > 0])) if np.any(npres > 0) else 1.0, 1.0)
     rng = np.random.default_rng(seed)
     cand = np.flatnonzero(ok)
     anchors = np.sort(rng.choice(cand, size=min(n_anchors, cand.size), replace=False))
@@ -201,9 +207,16 @@ def ld_decay(ds, *, max_lag: int | None = None, n_anchors: int = 400, seed=0) ->
             continue
         ca, cb = col[a], col[a + d]
         n11 = np.bitwise_count(words[ca] & words[cb]).sum(axis=1).astype(np.float64)
-        pa, pb = p[ca], p[cb]
+        if pres is None:
+            pa, pb = p[ca], p[cb]
+            D = n11 / M - pa * pb
+        else:
+            pab = pres[a] & pres[a + d]
+            nn = np.maximum(np.bitwise_count(pab).sum(axis=1).astype(np.float64), 1.0)
+            pa = np.bitwise_count(words[ca] & pab).sum(axis=1) / nn
+            pb = np.bitwise_count(words[cb] & pab).sum(axis=1) / nn
+            D = n11 / nn - pa * pb
         den = pa * (1 - pa) * pb * (1 - pb)
-        D = n11 / M - pa * pb
         r2 = np.where(den > 0, D * D / np.where(den > 0, den, 1.0), 0.0)
         r2m.append(float(r2.mean()))
         se.append(float(r2.std(ddof=1) / math.sqrt(r2.size)) if r2.size > 1 else np.nan)
@@ -293,7 +306,8 @@ def _throughput_cuda(k: int, M: int, metric: str, n_threads, histogram: bool,
 
 def throughput(k: int, *, M: int, metric: str = "g2", device: str = "cpu",
                n_threads: int | None = None, histogram: bool = True,
-               min_seconds: float = 0.05, target_seconds: float = 0.5) -> float:
+               min_seconds: float = 0.05, target_seconds: float = 0.5,
+               complete_case: bool = False) -> float:
     """Candidate evaluations per second for order ``k`` at sample size ``M`` on ``device``,
     measured with a window scan on random data (cached per (device, k, metric, M, threads,
     histogram)). Multiply by M for sample-tuples/s.
@@ -304,12 +318,17 @@ def throughput(k: int, *, M: int, metric: str = "g2", device: str = "cpu",
     short GPU scans are dominated by launch ramp-up and threshold settling and under-report
     the rate). The CUDA figure is the end-to-end rate of a large window scan; scans with
     narrow windows (few patterns per anchor) or very few candidates run slower.
+
+    ``complete_case=True`` (M7.3, CPU only) measures complete-case counting (a presence
+    matrix with 10 % missing entries) instead.
     """
     from ._native import core
     from .scan import scan_bits
     from .topology import Topology
 
     key = (device, int(k), metric, int(M), n_threads, bool(histogram))
+    if complete_case:
+        key = key + ("complete_case",)
     if key in _THROUGHPUT_CACHE:
         return _THROUGHPUT_CACHE[key]
     if device == "cuda":
@@ -325,10 +344,15 @@ def throughput(k: int, *, M: int, metric: str = "g2", device: str = "cpu",
     rate = None
     for _ in range(12):
         X = (rng.random((int(M), L)) < 0.3).astype(np.uint8)
+        cc_kw = {}
+        if complete_case:
+            P = (rng.random((int(M), L)) < 0.9).astype(np.uint8)
+            X &= P
+            cc_kw = dict(presence=core().BitMatrix(P))
         bits = core().BitMatrix(X)
         t0 = time.perf_counter()
         r = scan_bits(bits, 1, None, topo, metric=metric, top_k=10, histogram=histogram,
-                      device=device, n_threads=n_threads)
+                      device=device, n_threads=n_threads, **cc_kw)
         dt = time.perf_counter() - t0
         rate = r.n_evaluated / max(dt, 1e-9)
         if dt >= min_seconds or L * per_anchor > 5e7:
@@ -656,13 +680,27 @@ def auto_tune(ds, budget_minutes: float = 15.0, device: str = "cpu",
     summ["linkage_decay_length"] = ld["decay_length"]
     decay = int(ld["decay_length"])
 
+    cc = getattr(ds, "presence", None) is not None
+    M_pow = M
+    if cc:  # M7.3: complete-case data (CPU only); power from the per-locus present counts
+        npres = np.asarray(ds.n_present)[valid.reshape(ds.L, c).any(axis=1)]
+        M_pow = int(np.median(npres)) if npres.size else 0
+        summ["complete_case"] = True
+        summ["n_present_median"] = M_pow
+        notes.append("complete-case data: power uses the median per-locus present count "
+                     f"({M_pow}), an upper bound on a candidate's complete count; "
+                     "throughput is the complete-case CPU rate")
+        if device == "cuda":
+            notes.append("complete-case counting runs on the CPU only: rates and scans use "
+                         "device='cpu'")
+            device = "cpu"
     rates = {}
     for k in ks:
         if benchmark:
             rates[k] = throughput(k, M=M, metric=metric, device=device, n_threads=n_threads,
-                                  histogram=histogram)
+                                  histogram=histogram, complete_case=cc)
         else:
-            rates[k] = 2e7 * 1024.0 / max(M, 1)
+            rates[k] = (0.5 if cc else 1.0) * 2e7 * 1024.0 / max(M, 1)
 
     if split_shapes is not None:
         split_shapes = [tuple(int(b) for b in s) for s in split_shapes]
@@ -685,7 +723,7 @@ def auto_tune(ds, budget_minutes: float = 15.0, device: str = "cpu",
         except OverflowError:
             continue
         n_considered += 1
-        pw = power(M, maf, k, C, alpha=alpha, min_cell=min_cell)
+        pw = power(M_pow, maf, k, C, alpha=alpha, min_cell=min_cell)
         est = C / rates[k]
         if est > budget:
             continue
@@ -719,7 +757,7 @@ def auto_tune(ds, budget_minutes: float = 15.0, device: str = "cpu",
     if not front:
         notes.append("no configuration passes the power check within the budget; "
                      "consider a smaller k, a larger budget or require_power=False")
-    under_k = [k for k in ks if expected_min_cell(M, summ["maf_median"] or 0.0, k) < min_cell]
+    under_k = [k for k in ks if expected_min_cell(M_pow, summ["maf_median"] or 0.0, k) < min_cell]
     if under_k:
         notes.append(f"orders {under_k} are underpowered at the median MAF "
                      f"(expected minimum cell < {min_cell})")

@@ -17,6 +17,13 @@ Pipeline
    ``freq = ones / M`` (a 1e-12 tolerance absorbs float rounding at the boundaries).
 5. Compaction: ``compact=True`` drops loci with no valid channel; ``compact=False`` keeps all.
 6. Packing into a ``_core.BitMatrix`` with column ``= locus * c + channel``.
+
+``missing="complete_case"`` (M7.3, spec §16.5) keeps missing entries missing instead of
+imputing them: value bits are 0 where a sample is missing and a second ``BitMatrix``
+(:attr:`Dataset.presence`, one column per locus, shared by its channels) records which
+samples are observed. Channel frequencies (and so the MAF filter, ``col_freq``, MAF strata
+and the tuner) use the samples present at each locus; the scan then counts every candidate
+over the samples present at all of its loci (see :func:`hgsse.scan`).
 """
 
 from __future__ import annotations
@@ -41,7 +48,7 @@ REDUCTIONS = (
     "onehot",
     "auto",
 )
-MISSING_POLICIES = ("error", "major", "symbol", "drop_site")
+MISSING_POLICIES = ("error", "major", "symbol", "drop_site", "complete_case")
 
 # Comparison slack for the MAF filter so that e.g. 1/20 passes min_maf=0.05 regardless of
 # how the two doubles were rounded.
@@ -329,6 +336,10 @@ class Dataset:
     channel_labels : tuple[str, ...] (c,)  what bit 1 means for each channel
     major : int64 (L,)      major symbol code per locus (after missing handling)
     missing_frac : float64 (L,)  fraction of missing input entries per locus
+    presence : hgsse._core.BitMatrix | None  (``missing="complete_case"`` only) one column
+                            per locus, bit 1 = sample observed; value bits are 0 where it is 0
+    n_present : int64 (L,)  samples observed per locus (M for every other policy); the
+                            denominator of ``col_freq``
     alphabet, reduction, missing, min_maf, compact : the (resolved) ingestion settings
     bits : hgsse._core.BitMatrix  packed (n_cols, W64) words, shared zero-copy with _core
     """
@@ -350,6 +361,9 @@ class Dataset:
         min_maf: float,
         compact: bool,
         n_sites_input: int,
+        presence=None,
+        n_present: np.ndarray | None = None,
+        max_missing: float | None = None,
     ) -> None:
         self.bits = bits
         self.M = int(bits.M)
@@ -368,7 +382,12 @@ class Dataset:
         self.min_maf = min_maf
         self.compact = compact
         self.n_sites_input = n_sites_input
-        for a in (orig_pos, col_valid, col_freq, major, missing_frac):
+        self.presence = presence
+        self.max_missing = max_missing
+        if n_present is None:
+            n_present = np.full(self.L, self.M, dtype=np.int64)
+        self.n_present = np.asarray(n_present, dtype=np.int64)
+        for a in (orig_pos, col_valid, col_freq, major, missing_frac, self.n_present):
             a.setflags(write=False)
 
     # -- construction -------------------------------------------------------
@@ -383,7 +402,7 @@ class Dataset:
         compact: bool = True,
         *,
         classes=None,
-        max_missing: float = 0.1,
+        max_missing: float | None = None,
         auto_k: int | None = None,
     ) -> "Dataset":
         """Build a Dataset from a (M, N) array (spec §3.3).
@@ -397,12 +416,21 @@ class Dataset:
         alphabet : "binary" | "DNA" | "protein" | list of symbols | Alphabet
         reduction : one of ``REDUCTIONS``
         min_maf : channel valid iff ``min_maf <= freq <= 1 - min_maf``
-        missing : "error" | "major" | "symbol" | "drop_site"
+        missing : "error" | "major" | "symbol" | "drop_site" | "complete_case"
+            ``"complete_case"`` (M7.3): no imputation; value bits are 0 where missing and
+            :attr:`presence` records the observed samples per locus. Frequencies, the MAF
+            filter and ``col_freq`` use the samples present at each locus; scans count each
+            candidate over the samples present at all of its loci (CPU, metric g2; see
+            docs/STATISTICS.md for when this is valid). ``onehot`` has no gap channel in
+            this mode (indel co-occurrence is out of scope; use ``missing="symbol"``).
         compact : drop loci with no valid channel and renumber (default) or keep all
         classes : for ``physicochemical``: {symbol: 0|1} for every symbol, or the set of
             symbols forming class 1
         max_missing : for ``missing="drop_site"``: loci with missing fraction above this
             are dropped (all their channels invalid); the rest are imputed to the major
+            (default 0.1). For ``missing="complete_case"``: optional, same rule (loci with
+            missing fraction above it are dropped, nothing is imputed); default None keeps
+            every locus. Ignored by the other policies.
         auto_k : interaction order passed to the ``reduction="auto"`` rule
         """
         alpha = resolve_alphabet(alphabet)
@@ -412,7 +440,7 @@ class Dataset:
             raise ValueError(f"unknown missing policy {missing!r}; expected one of {MISSING_POLICIES}")
         if not (0.0 <= float(min_maf) <= 0.5):
             raise ValueError(f"min_maf must be in [0, 0.5], got {min_maf}")
-        if not (0.0 <= float(max_missing) <= 1.0):
+        if max_missing is not None and not (0.0 <= float(max_missing) <= 1.0):
             raise ValueError(f"max_missing must be in [0, 1], got {max_missing}")
         if classes is not None and reduction not in ("physicochemical", "auto"):
             raise ValueError("classes= is only used with reduction='physicochemical'")
@@ -435,6 +463,7 @@ class Dataset:
         major = _major(counts)
         dropped = np.zeros(N, dtype=bool)
         missing_symbol = False
+        complete_case = missing == "complete_case"
         if missing == "error":
             if n_missing.any():
                 site = int(np.flatnonzero(n_missing)[0])
@@ -451,9 +480,16 @@ class Dataset:
                 )
             missing_symbol = True
             codes = np.where(miss, np.int16(S), codes)
+        elif complete_case:
+            # No imputation: missing entries get the extra code S, which every channel map
+            # sends to 0 (a zero column appended below); presence is packed separately.
+            if max_missing is not None:
+                dropped = n_missing > float(max_missing) * M
+            codes = np.where(miss, np.int16(S), codes)
         else:  # "major" or "drop_site": impute to the site's major symbol
             if missing == "drop_site":
-                dropped = n_missing > max_missing * M
+                mm = 0.1 if max_missing is None else float(max_missing)
+                dropped = n_missing > mm * M
             if n_missing.any():
                 codes = np.where(miss, major[None, :].astype(np.int16), codes)
                 counts = counts.copy()
@@ -465,7 +501,15 @@ class Dataset:
         cmap, labels = _channel_map(reduction, alpha, major, missing_symbol, classes)
         c = cmap.shape[1]
         ones = np.einsum("ls,lcs->lc", counts_x, np.broadcast_to(cmap, (N, c, Sx)))
-        freq_all = ones / M  # (N, c)
+        n_present_all = np.full(N, M, dtype=np.int64)
+        if complete_case:
+            # frequencies over the samples present at each locus (0 if none is present)
+            n_present_all = (M - n_missing).astype(np.int64)
+            freq_all = ones / np.maximum(n_present_all, 1)[:, None]
+            cmap = np.concatenate([cmap, np.zeros(cmap.shape[:2] + (1,), np.uint8)], axis=2)
+            Sx = S + 1
+        else:
+            freq_all = ones / M  # (N, c)
         lo = float(min_maf) - _MAF_TOL
         hi = 1.0 - float(min_maf) + _MAF_TOL
         valid_all = (freq_all >= lo) & (freq_all <= hi)
@@ -490,6 +534,9 @@ class Dataset:
 
         bits = core().BitMatrix(dense)
         del dense
+        presence = None
+        if complete_case:
+            presence = core().BitMatrix(np.ascontiguousarray((~miss[:, loci]).astype(np.uint8)))
 
         return cls(
             bits=bits,
@@ -506,12 +553,26 @@ class Dataset:
             min_maf=float(min_maf),
             compact=bool(compact),
             n_sites_input=N,
+            presence=presence,
+            n_present=n_present_all[loci],
+            max_missing=None if max_missing is None else float(max_missing),
         )
 
     # -- helpers ------------------------------------------------------------
     def unpack(self) -> np.ndarray:
         """Dense (M, n_cols) uint8 0/1 copy of the packed matrix (for tests / oracles)."""
         return self.bits.unpack()
+
+    @property
+    def complete_case(self) -> bool:
+        """True for ``missing="complete_case"`` datasets (they carry :attr:`presence`)."""
+        return self.presence is not None
+
+    def unpack_presence(self) -> np.ndarray:
+        """Dense (M, L) uint8 presence matrix (all ones unless ``missing="complete_case"``)."""
+        if self.presence is None:
+            return np.ones((self.M, self.L), dtype=np.uint8)
+        return self.presence.unpack()
 
     @property
     def words(self) -> np.ndarray:

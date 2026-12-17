@@ -9,6 +9,7 @@
 #include <limits>
 #include <stdexcept>
 
+#include "core/complete_case.hpp"
 #include "core/counts.hpp"
 
 namespace hgsse {
@@ -55,6 +56,11 @@ struct ScanContext {
   std::size_t strat_per_region = 0;      // n_maf * n_span * kHistBins
   const SampleStrata* ss = nullptr;      // M6 sample strata (nullptr = off)
   std::vector<int> ss_active;            // strata counted by the scan (SampleStrata::active)
+  // M7.3 complete-case counting (nullptr = off). Without sample strata cc_layout is the
+  // one-range layout (words [0, used_words), size M, minimum min_complete) and ss_active
+  // lists its single range when it is active.
+  const BitMatrix* pres = nullptr;
+  SampleStrata cc_layout;
 };
 
 // Stratum (maf_bin, span_bin) offset into ThreadState::shist.
@@ -676,6 +682,408 @@ void run_simple(const ScanContext& cx, std::vector<ThreadState>& states, int nt)
   }
 }
 
+// ===========================================================================
+// M7.3 complete-case counting (spec §16.5). Separate code path: the scanners above are not
+// touched, and nothing here runs unless ScanSpec::presence is set. Unstratified scans use a
+// one-range layout (words [0, used_words), size M, minimum min_complete), so the
+// unstratified case is literally the one-stratum case. Both paths compute identical integer
+// tables (per stratum) and score them with the same functions (cc_score unstratified,
+// strata_score(StratSolver::solve(...)) with strata), so results are identical across
+// paths and thread counts.
+// ===========================================================================
+
+// acc[T] = popcount(buf_row[T] & v) over words [w0, w1), T < H (buf word-major, H per word).
+// Same reduction as StratPrefixKernel::range_counts.
+template <int H>
+inline void cc_range_counts(const std::uint64_t* __restrict buf, const std::uint64_t* __restrict v,
+                            std::size_t w0, std::size_t w1, std::uint64_t* acc) {
+#if HGSSE_AVX512_POPCNT
+  if constexpr (H >= 8) {
+    constexpr int R = H / 8;
+    __m512i a[R];
+    for (int r = 0; r < R; ++r) a[r] = _mm512_setzero_si512();
+    for (std::size_t w = w0; w < w1; ++w) {
+      const __m512i vw = _mm512_set1_epi64(static_cast<long long>(v[w]));
+      const std::uint64_t* row = buf + w * H;
+      for (int r = 0; r < R; ++r)
+        a[r] = _mm512_add_epi64(a[r], _mm512_popcnt_epi64(_mm512_and_si512(
+                                          _mm512_loadu_si512(row + 8 * r), vw)));
+    }
+    for (int r = 0; r < R; ++r) _mm512_storeu_si512(acc + 8 * r, a[r]);
+  } else {
+    constexpr int G = 8 / H;
+    alignas(64) long long idx_arr[8];
+    for (int l = 0; l < 8; ++l) idx_arr[l] = l / H;
+    const __m512i idx = _mm512_load_si512(idx_arr);
+    __m512i a = _mm512_setzero_si512();
+    for (std::size_t w = w0; w < w1; w += G) {
+      const std::size_t rem = w1 - w;
+      const unsigned mk = rem >= static_cast<std::size_t>(G) ? (1u << G) - 1 : (1u << rem) - 1;
+      const __m512i vv = _mm512_maskz_loadu_epi64(static_cast<__mmask8>(mk), v + w);
+      const __m512i vw = _mm512_permutexvar_epi64(idx, vv);
+      a = _mm512_add_epi64(a, _mm512_popcnt_epi64(_mm512_and_si512(
+                                  _mm512_loadu_si512(buf + w * H), vw)));
+    }
+    alignas(64) std::uint64_t t[8];
+    _mm512_store_si512(t, a);
+    for (int T = 0; T < H; ++T) {
+      std::uint64_t s = 0;
+      for (int g = 0; g < G; ++g) s += t[g * H + T];
+      acc[T] = s;
+    }
+  }
+#else
+  for (int T = 0; T < H; ++T) acc[T] = 0;
+  for (std::size_t w = w0; w < w1; ++w) {
+    const std::uint64_t vw = v[w];
+    const std::uint64_t* row = buf + w * H;
+    for (int T = 0; T < H; ++T) acc[T] += static_cast<std::uint64_t>(std::popcount(row[T] & vw));
+  }
+#endif
+}
+
+// Prefix kernel for complete-case counting. Buffer (word-major over the active ranges):
+//   row[T] = AND_{j in T} v_j AND AND_{j in prefix, j not in T} p_j   (T < H = 2^(K-1)),
+// i.e. the prefix AND-monomials restricted to the prefix's complete set (row[0] = AND of the
+// prefix presence columns). For a last site with presence p and value v:
+//   N(T) = popcount(row[T] & p),  N(T | last) = popcount(row[T] & v).
+// The presence half is shared by every channel of the last locus (pres_counts once per
+// last locus), so per candidate the cost is H popcount-reductions for c > 1 and 2H for c = 1.
+template <int K>
+class CCPrefixKernel {
+ public:
+  static constexpr int H = 1 << (K - 1);
+  static constexpr std::size_t kSlack = 8;
+
+  CCPrefixKernel(const SampleStrata& lay, const std::vector<int>& active)
+      : lay_(lay), active_(active) {
+    std::size_t nw = 0;
+    for (int h : active_)
+      nw = std::max(nw, static_cast<std::size_t>(lay.word_off[h] + lay.n_words[h]));
+    buf_.assign((nw + kSlack) * H, 0);
+    for (int j = 0; j < K - 1; ++j) cur_[j] = -1;
+  }
+
+  void set_prefix(const std::int64_t* col_ids, const std::uint64_t* const* vptr,
+                  const std::uint64_t* const* pptr) {
+    bool same = true;
+    for (int j = 0; j < K - 1; ++j) same = same && cur_[j] == col_ids[j];
+    if (same) return;
+    for (int j = 0; j < K - 1; ++j) cur_[j] = col_ids[j];
+    std::uint64_t* __restrict buf = buf_.data();
+    for (int h : active_) {
+      const std::size_t w0 = static_cast<std::size_t>(lay_.word_off[h]);
+      const std::size_t w1 = w0 + static_cast<std::size_t>(lay_.n_words[h]);
+      for (std::size_t w = w0; w < w1; ++w) {
+        std::uint64_t* row = buf + w * H;
+        row[0] = ~std::uint64_t{0};
+        for (int j = 0; j < K - 1; ++j) {
+          const std::uint64_t vw = vptr[j][w], pw = pptr[j][w];
+          const int lo = 1 << j;
+          for (int T = 0; T < lo; ++T) {
+            row[T | lo] = row[T] & vw;
+            row[T] &= pw;
+          }
+        }
+      }
+    }
+  }
+
+  // Presence half for a last locus: np[h * H + T] = N(T) for the active strata.
+  void pres_counts(const std::uint64_t* p, std::int64_t* np) const {
+    alignas(64) std::uint64_t acc[H < 8 ? 8 : H];
+    for (int h : active_) {
+      const std::size_t w0 = static_cast<std::size_t>(lay_.word_off[h]);
+      cc_range_counts<H>(buf_.data(), p, w0, w0 + static_cast<std::size_t>(lay_.n_words[h]), acc);
+      std::int64_t* o = np + static_cast<std::size_t>(h) * H;
+      for (int T = 0; T < H; ++T) o[T] = static_cast<std::int64_t>(acc[T]);
+    }
+  }
+
+  // Per-stratum complete-case cell tables (rows of 2^K) of the active strata for a last
+  // value column v with presence half np (from pres_counts); other rows untouched.
+  void cells(const std::uint64_t* v, const std::int64_t* np, std::int64_t* out) const {
+    alignas(64) std::uint64_t acc[H < 8 ? 8 : H];
+    for (int h : active_) {
+      const std::size_t w0 = static_cast<std::size_t>(lay_.word_off[h]);
+      cc_range_counts<H>(buf_.data(), v, w0, w0 + static_cast<std::size_t>(lay_.n_words[h]), acc);
+      std::int64_t* n = out + (static_cast<std::size_t>(h) << K);
+      const std::int64_t* p = np + static_cast<std::size_t>(h) * H;
+      for (int T = 0; T < H; ++T) {
+        n[T] = p[T];
+        n[H | T] = static_cast<std::int64_t>(acc[T]);
+      }
+      mobius_superset_k<K>(n);
+    }
+  }
+
+ private:
+  const SampleStrata& lay_;
+  const std::vector<int>& active_;
+  std::vector<std::uint64_t> buf_;
+  std::int64_t cur_[K > 1 ? K - 1 : 1];
+};
+
+template <int K>
+class CCFastScanner {
+ public:
+  CCFastScanner(const ScanContext& cx, ThreadState& st)
+      : cx_(cx), st_(st), strat_(cx.ss != nullptr), lay_(strat_ ? *cx.ss : cx.cc_layout),
+        kern_(lay_, cx.ss_active),
+        cells_(static_cast<std::size_t>(lay_.n_strata()) << K, 0),
+        np_(static_cast<std::size_t>(lay_.n_strata()) << (K - 1), 0) {
+    nqp_ = 1;
+    for (int j = 0; j < K - 1; ++j) nqp_ *= static_cast<std::uint64_t>(cx.c);
+    bound_ = cx.spec.g2_bound_skip && !cx.spec.histogram && !cx.spec.stratified_histogram;
+    // Bounds are functions of the integer table only (valid for any table total); the
+    // rounding margin uses the full M >= every complete count, so it stays conservative.
+    margin_ = 1e-11 * static_cast<double>(cx.M);
+  }
+
+  void anchor(std::int64_t a1) {
+    group_.clear();
+    cx_.topo.for_each_placement(cx_.lay, a1, [&](const Placement& pl) {
+      if (!group_.empty()) {
+        bool same = true;
+        for (int j = 0; j < K - 1; ++j) same = same && (pl.loci[j] == prefix_[j]);
+        if (!same) {
+          flush();
+          group_.clear();
+        }
+      }
+      if (group_.empty())
+        for (int j = 0; j < K - 1; ++j) prefix_[j] = pl.loci[j];
+      group_.push_back(Item{pl.base, pl.loci[K - 1]});
+    });
+    if (!group_.empty()) flush();
+  }
+
+ private:
+  struct Item {
+    std::uint64_t base;
+    std::int64_t last;
+  };
+
+  double cut() const {
+    const bool full = st_.top.full();
+    const bool use_min = cx_.spec.has_min_score;
+    if (!(full || use_min)) return -std::numeric_limits<double>::infinity();
+    return full ? (use_min ? std::max(st_.top.worst_score(), cx_.spec.min_score)
+                           : st_.top.worst_score())
+                : cx_.spec.min_score;
+  }
+
+  // Unstratified: score the single table (one-range layout, row 0).
+  void score_plain(std::uint64_t rank, const std::int64_t* loci, const std::int64_t* pcols) {
+    const std::int64_t* cells = cells_.data();
+    if (!table_informative(cells, K, lay_.min_stratum_size)) {
+      record_strat(st_, cx_, 0.0, 0.0, true, rank, loci, pcols);
+      return;
+    }
+    if (bound_ && (st_.top.full() || cx_.spec.has_min_score)) {
+      const double c0 = cut();
+      double U = g2_upper_bound(cells, K) * (1.0 + 1e-6) + 1e-9 + margin_;
+      if (!(U < c0)) U = g2_upper_bound_refined(cells, K) * (1.0 + 1e-6) + 1e-9 + margin_;
+      if (U < c0) {
+        ++st_.n_eval;
+        ++st_.n_bound;
+        return;
+      }
+    }
+    const Score s = metric_score(Metric::g2, cells, K);
+    record_strat(st_, cx_, s.score, s.hist_value, false, rank, loci, pcols);
+  }
+
+  double strat_score_bound(bool refined, int n_inf) const {
+    const double U = g2_stratified_upper_bound(cells_.data(), lay_.n_strata(), K,
+                                               lay_.min_stratum_size, refined) *
+                         (1.0 + 1e-6) + 1e-9 + margin_;
+    if (cx_.spec.strata_score == StrataScore::common) return U;
+    if (!(U < std::numeric_limits<double>::infinity())) return U;
+    const double lp = chi2_log10_sf(U, n_inf);
+    return (lp < 0.0 ? -lp : 0.0) * (1.0 + 1e-9) + 1e-9;
+  }
+
+  // With sample strata: identical logic to StratFastScanner (per-stratum tables are the
+  // complete-case ones; informative uses the complete counts).
+  void score_strata(std::uint64_t rank, const std::int64_t* loci, const std::int64_t* pcols) {
+    const int S = lay_.n_strata();
+    const std::int64_t mins = lay_.min_stratum_size;
+    const int n_inf = StratSolver::n_informative(cells_.data(), S, K, mins);
+    if (n_inf == 0) {
+      record_strat(st_, cx_, 0.0, 0.0, true, rank, loci, pcols);
+      return;
+    }
+    if (bound_) {
+      const bool gate = st_.top.full() || cx_.spec.has_min_score;
+      const double c0 = cut();
+      if (gate) {
+        double U = strat_score_bound(false, n_inf);
+        if (!(U < c0)) U = strat_score_bound(true, n_inf);
+        if (U < c0) {
+          ++st_.n_eval;
+          ++st_.n_bound;
+          return;
+        }
+      }
+      solver_.prepare(cells_.data(), S, K, mins);
+      if (cx_.spec.strata_score == StrataScore::sum_p) {
+        StratG2Result r;
+        r.g2_sum = solver_.g2_sum();
+        r.n_informative = n_inf;
+        const StratScore s = strata_score(r, StrataScore::sum_p);
+        record_strat(st_, cx_, s.score, 0.0, false, rank, loci, pcols);
+        return;
+      }
+      if (gate && solver_.common_bound() * (1.0 + 1e-6) + 1e-9 + margin_ < c0) {
+        ++st_.n_eval;
+        ++st_.n_bound;
+        return;
+      }
+      const StratScore s = strata_score(solver_.finish(), StrataScore::common);
+      record_strat(st_, cx_, s.score, s.hist_value, false, rank, loci, pcols);
+      return;
+    }
+    const StratScore s =
+        strata_score(solver_.solve(cells_.data(), S, K, mins), cx_.spec.strata_score);
+    record_strat(st_, cx_, s.score, s.hist_value, false, rank, loci, pcols);
+  }
+
+  void flush() {
+    const std::int64_t c = cx_.c;
+    const std::uint64_t nq = cx_.lay.nq;
+    const BitMatrix& pres = *cx_.pres;
+    std::int64_t pcols[K], loci[K];
+    const std::uint64_t* vptr[K];
+    const std::uint64_t* pptr[K];
+    for (int j = 0; j < K - 1; ++j) {
+      loci[j] = prefix_[j];
+      pptr[j] = pres.col(static_cast<std::size_t>(prefix_[j]));
+    }
+    const std::uint64_t gsize = group_.size();
+    for (std::uint64_t qp = 0; qp < nqp_; ++qp) {
+      std::uint64_t qq = qp;
+      bool ok = true;
+      for (int j = K - 2; j >= 0; --j) {
+        pcols[j] = prefix_[j] * c + static_cast<std::int64_t>(qq % static_cast<std::uint64_t>(c));
+        qq /= static_cast<std::uint64_t>(c);
+        ok = ok && cx_.valid[pcols[j]];
+      }
+      if (!ok) {
+        st_.n_skip += gsize * static_cast<std::uint64_t>(c);
+        continue;
+      }
+      for (int j = 0; j < K - 1; ++j) vptr[j] = cx_.bits.col(static_cast<std::size_t>(pcols[j]));
+      kern_.set_prefix(pcols, vptr, pptr);
+      const std::uint64_t rank_q0 = qp * static_cast<std::uint64_t>(c);
+      for (const Item& it : group_) {
+        loci[K - 1] = it.last;
+        const std::uint64_t rank_base = it.base * nq + rank_q0;
+        bool have_pres = false;
+        for (std::int64_t ch = 0; ch < c; ++ch) {
+          const std::int64_t col = it.last * c + ch;
+          if (!cx_.valid[col]) {
+            ++st_.n_skip;
+            continue;
+          }
+          if (!have_pres) {
+            kern_.pres_counts(pres.col(static_cast<std::size_t>(it.last)), np_.data());
+            have_pres = true;
+          }
+          pcols[K - 1] = col;
+          const std::uint64_t rank = rank_base + static_cast<std::uint64_t>(ch);
+          kern_.cells(cx_.bits.col(static_cast<std::size_t>(col)), np_.data(), cells_.data());
+          if (strat_) score_strata(rank, loci, pcols);
+          else score_plain(rank, loci, pcols);
+        }
+      }
+    }
+  }
+
+  const ScanContext& cx_;
+  ThreadState& st_;
+  const bool strat_;
+  const SampleStrata& lay_;
+  CCPrefixKernel<K> kern_;
+  std::vector<std::int64_t> cells_;  // [n_strata][2^K]; inactive rows stay zero
+  std::vector<std::int64_t> np_;     // [n_strata][2^(K-1)] presence half of the last locus
+  StratSolver solver_;
+  std::uint64_t nqp_ = 1;
+  bool bound_ = false;
+  double margin_ = 0.0;
+  std::int64_t prefix_[K] = {};
+  std::vector<Item> group_;
+};
+
+void simple_anchor_cc(const ScanContext& cx, ThreadState& st, std::int64_t a1,
+                      std::vector<std::int64_t>& cells, StratSolver& solver) {
+  const std::uint64_t nq = cx.lay.nq;
+  const std::uint64_t lo = static_cast<std::uint64_t>(a1) * cx.lay.per_anchor;
+  const std::uint64_t hi = lo + cx.lay.per_anchor;
+  const int k = cx.k;
+  const std::uint64_t c = static_cast<std::uint64_t>(cx.c);
+  const SampleStrata& lay = cx.ss ? *cx.ss : cx.cc_layout;
+  std::int64_t loci[kMaxK], cols[kMaxK];
+  for (std::uint64_t base = lo; base < hi; base += nq) {
+    if (!cx.topo.decode(cx.lay, base, loci, nullptr)) continue;
+    for (std::uint64_t q = 0; q < nq; ++q) {
+      std::uint64_t qq = q;
+      bool ok = true;
+      for (int j = k - 1; j >= 0; --j) {
+        cols[j] = loci[j] * cx.c + static_cast<std::int64_t>(qq % c);
+        qq /= c;
+        ok = ok && cx.valid[cols[j]];
+      }
+      if (!ok) {
+        ++st.n_skip;
+        continue;
+      }
+      cell_tables_stratified_cc(cx.bits, *cx.pres, cx.c, lay, cols, k, cells.data(), false);
+      if (cx.ss) {
+        const StratScore s = strata_score(
+            solver.solve(cells.data(), lay.n_strata(), k, lay.min_stratum_size),
+            cx.spec.strata_score);
+        record_strat(st, cx, s.score, s.hist_value, s.n_informative == 0, base + q, loci, cols);
+      } else {
+        bool inf = false;
+        const Score s = cc_score(cells.data(), k, lay.min_stratum_size, &inf);
+        record_strat(st, cx, s.score, s.hist_value, !inf, base + q, loci, cols);
+      }
+    }
+  }
+}
+
+template <int K>
+void run_fast_cc(const ScanContext& cx, std::vector<ThreadState>& states, int nt) {
+  const std::int64_t L = cx.lay.L;
+#pragma omp parallel num_threads(nt)
+  {
+    ThreadState& st = states[static_cast<std::size_t>(omp_get_thread_num())];
+    CCFastScanner<K> sc(cx, st);
+#pragma omp for schedule(dynamic, 1)
+    for (std::int64_t a1 = 0; a1 < L; ++a1) {
+      sc.anchor(a1);
+      flush_strat(cx, st, a1);
+    }
+  }
+}
+
+void run_simple_cc(const ScanContext& cx, std::vector<ThreadState>& states, int nt) {
+  const std::int64_t L = cx.lay.L;
+  const int S = cx.ss ? cx.ss->n_strata() : 1;
+#pragma omp parallel num_threads(nt)
+  {
+    ThreadState& st = states[static_cast<std::size_t>(omp_get_thread_num())];
+    std::vector<std::int64_t> cells(static_cast<std::size_t>(S) << cx.k, 0);
+    StratSolver solver;
+#pragma omp for schedule(dynamic, 1)
+    for (std::int64_t a1 = 0; a1 < L; ++a1) {
+      simple_anchor_cc(cx, st, a1, cells, solver);
+      flush_strat(cx, st, a1);
+    }
+  }
+}
+
 }  // namespace
 
 Score score_columns(const BitMatrix& bits, const std::int64_t* cols, int k, Metric metric,
@@ -730,7 +1138,7 @@ ScanResult scan_cpu(const BitMatrix& bits, std::int64_t c, const std::uint8_t* c
 
   ScanContext cx{bits, topo, spec, topo.layout(L, c), c, k, bits.used_words(),
                  static_cast<std::int64_t>(bits.M()), valid, colpop.data(), nullptr,
-                 nullptr, 0, nullptr, {}};
+                 nullptr, 0, nullptr, {}, nullptr, {}};
   if (spec.sample_strata) {
     if (spec.metric != Metric::g2)
       throw std::invalid_argument("sample strata need metric g2");
@@ -774,7 +1182,37 @@ ScanResult scan_cpu(const BitMatrix& bits, std::int64_t c, const std::uint8_t* c
   states.reserve(static_cast<std::size_t>(nt));
   for (int i = 0; i < nt; ++i) states.emplace_back(spec);
 
-  if (cx.lay.total > 0 && cx.ss) {
+  if (spec.presence) {  // M7.3 complete-case counting
+    if (spec.metric != Metric::g2)
+      throw std::invalid_argument("complete-case counting needs metric g2");
+    if (spec.min_complete < 0) throw std::invalid_argument("min_complete must be >= 0");
+    validate_presence(bits, *spec.presence, c);
+    cx.pres = spec.presence;
+    if (cx.ss) {
+      validate_strata(*spec.presence, *cx.ss);
+    } else {
+      cx.cc_layout.word_off = {0};
+      cx.cc_layout.n_words = {static_cast<std::int64_t>(bits.used_words())};
+      cx.cc_layout.size = {static_cast<std::int64_t>(bits.M())};
+      cx.cc_layout.min_stratum_size = spec.min_complete;
+      if (cx.cc_layout.active(0)) cx.ss_active.push_back(0);
+    }
+  }
+
+  if (cx.lay.total > 0 && cx.pres) {
+    if (spec.path == ScanPath::simple) {
+      run_simple_cc(cx, states, nt);
+    } else {
+      switch (k) {
+        case 2: run_fast_cc<2>(cx, states, nt); break;
+        case 3: run_fast_cc<3>(cx, states, nt); break;
+        case 4: run_fast_cc<4>(cx, states, nt); break;
+        case 5: run_fast_cc<5>(cx, states, nt); break;
+        case 6: run_fast_cc<6>(cx, states, nt); break;
+        default: throw std::invalid_argument("k must be in [2, 6]");
+      }
+    }
+  } else if (cx.lay.total > 0 && cx.ss) {
     if (spec.path == ScanPath::simple) {
       run_simple_strata(cx, states, nt);
     } else {
