@@ -361,11 +361,12 @@ selection.
   lists the engine commit of every JSON.
 - *HIVdb on the new twins defaults* (M7.6b item 6 gate): `validation/hivdb.py` still passes
   the hand-set short-sequence overrides; re-run its twins section on defaults.
-- *Twins at k = 4 under LD on the new defaults:* the M7.7 re-run of `validation/twins.py`
-  finds 7.99 twins per target where the old pool found about 1, but the EUR founders k = 4
-  default row now fails the Q1 gate (z_rank mean +0.25, 40 of 500 rejected; binomial range
-  16–35) while the deep-pool row on the same targets passes. Isolate whether pool rounds or
-  `widen="auto"` causes it (fits with M7.10).
+- *Twins at k = 4 under LD:* the M7.6b k = 4 bias (EUR z_rank +0.25, 40 of 500) is fixed in
+  M7.10 (`widen="auto"` widens only the shift range at k ≥ 4; EUR k = 4 +0.11, 26 rejected,
+  passes). Remaining: 10 % of k = 4 targets under LD are short of 8 twins again (Q5), dense
+  k = 4 window hits find 0.06–4.3 twins, and z_perm fails the k = 4 rows (z_rank is primary).
+  A residual +0.1 comes from MAF dispersion inside the absolute 0.1 tolerance; relative
+  matching removes it on EUR but costs twins. See the M7.10 progress log.
 - *Tuner pre-flight testable fraction* (§16.10, §17.1 item 3): `auto_tune` does not sample
   the unidentifiable fraction per order; power is still computed over all candidates.
 - *Relatedness on haplotype data:* `structure_report` without group labels does not flag the
@@ -377,8 +378,8 @@ selection.
   complete-case counting run on the CPU only; the tuner's GPU rate is measured on a wide
   window.
 - Out of scope for v1: lossless 4^k multi-allelic tables (D9); VCF / FASTA readers.
-- Next: M8 budget allocator (§17), M9 group contrast (§18), M7.10 LD-matched twins
-  investigation (§16.16).
+- Next: M8 budget allocator (§17), M9 group contrast (§18). M7.10 LD-matched twins (§16.16)
+  ended with a negative result; approach 3 (model-based local null) is not scheduled.
 
 ## 15. M6 — Sample-side deconfounder (owner decision, supersedes the "parked" status)
 
@@ -1356,3 +1357,94 @@ L = 20 000 returned only 1+3 and 3+1); "power uses all candidates" means
   (k = 3 and 4, 3 replicates each): all found significant at the plan level.
 - **Not done:** gate 4 (1000 Genomes slice, single ancestry and pooled with strata, two
   budgets with the marginal-return curve, in `validation/`) needs the real data.
+### M7.10 progress log
+
+Python only (`calibrate.py`, `validation/twins.py`, new `validation/twins_ld.py`,
+`validation/repro/repro_twins_k4_widen.py`); no engine change.
+
+**Task 1 — k = 4 regression of the M7.6b defaults.** One setting toggled at a time on the
+real EUR founders k = 4 null of `twins.py` Q1 (chr21 × chr22 2 + 2 tuples, 300 sets × 200
+targets; binomial 95 % range of 5 % rejections 8–23):
+
+| variant | z_rank mean | sd | rejected | twins found |
+|---|---|---|---|---|
+| M7.6b defaults (pool rounds + widen levels (2,1),(2,2),(4,4)) | +0.272 | 1.03 | 25 | 7.99 |
+| widen off | −0.010 | 1.01 | 17 | 2.75 |
+| exclude_targets=False | +0.275 | 1.00 | 28 | 8.00 |
+| max_shift=200 | +0.272 | 1.03 | 25 | 7.99 |
+| fixed pre-M7.6b pool, widen True | +0.136 | 1.01 | 17 | 1.94 |
+| fixed pool, widen off (pre-M7.6b defaults) | +0.002 | 1.00 | 17 | 1.12 |
+| deep pool (n_twins 64, first 8), widen True | +0.066 | 1.03 | 15 | 7.99 |
+| tolerance-only levels (1,2),(1,4) | +0.248 | 1.00 | 27 | 7.58 |
+| shift-only ×2, ×4, ×8 | +0.102 | 0.99 | 17 | 7.42 |
+| **shift-only ×2 … ×16 (M7.10 default)** | **+0.107** | 0.98 | 14 | 7.82 |
+| shift-only then tolerance (the k = 3 levels) | +0.162 | 0.98 | 19 | 8.00 |
+
+Cause: the widening levels relax the MAF tolerance for the targets short of twins, which are
+the sparse rare-site ones; their twins then come from more common sites, whose identifiable
+2^4 tables have smaller null g2 (synthetic: mean χ²₁ CDF of g2 0.80 at min MAF 0.01 vs 0.51
+at 0.3), so these targets rank high. Pool rounds, `exclude_targets` and `max_shift` are not
+the cause. The residual +0.1 is the same mechanism inside the absolute 0.1 tolerance
+(synthetic: maf_tol 0.02 / 0.05 / 0.10 → +0.03 / +0.14 / +0.23 with tolerance widening);
+`maf_match="rel"`, `maf_tol=0.3` with shift ×16 gives −0.00 on EUR (6.9 twins) and −0.12 on
+AFR, so it was not made the default.
+
+Fix: `widen="auto"` = `_AUTO_WIDEN` (shift ×2, ×4, ×8, ×16, tolerance unchanged) at k ≥ 4;
+at k = 3 the same plus tolerance ×2, ×4 as a last resort (`_AUTO_WIDEN_K3`; short sequences
+otherwise find 2.8–3.4 twins); k = 2 unchanged. `widen=True` keeps the M7.6b levels. New
+`tests/test_twins_k4_calibration.py` (slow; synthetic MAF classes 0.03 / 0.2 / 0.35 / 0.5,
+two LD chains, (2,2) cross targets): default 200 sets +0.003, sd 0.91, 4 % rejected, 7.94
+found; the M7.6b levels give +0.32 on the same design and the test asserts that they stay
+detectable. Twins full re-run: Q1 z_rank passes 19 of 20 gated rows (was 17; EUR k = 4
+default +0.106, 26 rejected; the remaining failure is EUR k = 2, conservative, 15 of 500),
+z_perm 13 (was 16; fails the k = 4 rows), z_paired 11. Trade-off: Q5 k = 4 under LD 7.79
+found, 10 % short (was 7.96, 1.5 %); Q3 dense k = 4 window hits find 0.06–4.3 twins per
+config (were 0.06–8); `twins.py` yeast padding raised from 130 to 500 loci so that ×16 shifts stay on
+one chromosome. Pre-existing test changed: `tests/test_twins_defaults.py::
+test_widen_default_depends_on_k` (asserts the new auto levels).
+
+**Task 2 — LD-matched twins (§16.16).** Opt-in `twin_background(..., ld_match=None | "r2" |
+"margins", ld_tol=None)`. Pairs are the site pairs inside a shifted unit (lags preserved);
+r from popcounts of the packed words, oriented to the minor allele. "r2": |mean r² twin −
+target| ≤ tol (default 0.05); "margins": every pair's |r twin − r target| ≤ tol (default
+0.1), which with the MAF match fixes the pairwise tables (the 2-way margins of a k = 3
+test). Not relaxed by widening. Results record `ld_target` / `ld_twin`. `ld_match=None` is
+bit-identical to before (checked in `twins_ld.py` G3; `tests/test_twins_ld_match.py`, 7
+tests). Never the default.
+
+Primary gate (`validation/twins_ld.py` G1/G1b; neutral coalescent `coalescent.py` generator,
+window(3, 30) k = 3 index hits, survivors of pooled twin rescaling, gate ≤ 5):
+
+| config | seed 0 (1461 hits) | seed 1 (1427) | seed 2 (1424) | seed 3 (1335) | short of 8 (seed 0) |
+|---|---|---|---|---|---|
+| off | 62 | 123 | 99 | 128 | 0 % |
+| r2, tol 0.05 | 14 | 92 | 25 | 40 | 0.8 % |
+| margins, tol 0.3 | 7 | 80 | 6 | 20 | 9.6 % |
+| margins, tol 0.2 | 4 | 86 | 10 | 19 | 36.8 % |
+| margins, tol 0.2, max_shift 1000 | 4 | 80 | 7 | 15 | 13.5 % |
+
+Tighter r² tolerances (0.02, 0.01) give 22 and 30 on seed 0 (fewer twins, larger λ);
+margins 0.1 leaves 95 % of hits short. Real EUR windows (G2, 2075 hits): off 388, r2 (0.05) 288,
+margins 0.3 215, margins 0.2 with max_shift 1000 208. Calibration with matching on (G3, 200 sets): EUR cross
+k = 3 off −0.13 / 5 rejected, r2 −0.16 / 7, margins −0.06 / 4 (range 4–16); simulated
+window targets off −0.03 / 12, r2 +0.14 / 15, margins +0.10 / 14. Power inside LD (G4, 60
+planted window tuples): z_rank off +4.97 / +7.64 at λ 0.2 / 0.35, margins (max_shift 1000)
++3.86 / +7.06, r2 +6.75 at 0.35; the pooled λq95 of 13–23 leaves no rescaled Bonferroni hit
+in any config. Cost (1461 targets): 0.28 s off, 0.7–1.0 s matched, 3.8–5.6 s with
+max_shift 1000.
+
+Approach 3 (written assessment only): a model-based local null would predict the variance of
+the k-way term from the tuple's lower-order margins. The G1 numbers argue against a cheap
+version: margins-matched twins already share the pairwise tables, yet 4–86 hits survive
+and the per-hit F survivors rise (15–29), so the pairwise tables do not determine the
+neutral k = 3 term; it depends on the local genealogy (which haplotypes share which
+branches). A useful model would need local genealogy inference (ARG / haplotype-copying
+fit per window) and is a separate project, not a twins option.
+
+**Verdict (stop rule).** Neither approach passes the primary gate robustly: approach 2 meets
+it on the gate sample (seed 0) but not on the three replicate seeds; approach 1 never does.
+Negative result recorded; `ld_match` stays as an opt-in diagnostic; the documentation keeps
+"twins are not a null inside LD" (STATISTICS.md twins Scope, `validation/results/
+twins_ld.md`).
+
+Tests: `scripts/test.sh` 1183 passed, 1 skipped (was 1174).

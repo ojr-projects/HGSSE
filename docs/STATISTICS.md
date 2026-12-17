@@ -269,7 +269,10 @@ found inside LD, and they do not fix pooled ancestry; sample strata do
 window hits survive pooled twin rescaling, against ≈ 0 expected, because twins match
 geometry and per-site MAF but not the LD pattern inside the tuple; on pooled human founders
 the pooled-twin λ_q95 is 19.2 at k = 2 without strata and 1.06 with super-population
-strata).
+strata). Matching the twins on the LD inside the tuple (`ld_match`, M7.10) lowers but does
+not remove this: on four neutral coalescent seeds 62–128 of 1 335–1 461 index hits survive
+without it, 14–92 with `ld_match="r2"` and 4–80 with `ld_match="margins"` (tolerance 0.2,
+`max_shift=1000`), against a gate of ≤ 5 (`validation/results/twins_ld.md`).
 
 The stratified local null above pools every candidate of a stratum. The matched local
 background works per target instead. For each **target** tuple (scan hits, or any list of
@@ -318,11 +321,37 @@ follows:
   every larger `n_twins`.
 
 Some targets have fewer than `n_twins` eligible twins. They keep what exists and are
-flagged as `shortfall`. With `widen=` the shift range and tolerance are widened step by
-step, and the level used is recorded as `widen_level`; the default `"auto"` widens at
-k ≥ 3 (levels `(2, 1), (2, 2), (4, 4)`), where the per-column MAF match leaves fewer
-eligible shifts, and not at k = 2. `shortfall="drop"` keeps
-incomplete targets out of the aggregate, and `shortfall="raise"` raises an error instead.
+flagged as `shortfall`. With `widen=` the shift range (and, if asked, the MAF tolerance) is
+widened step by step for those targets, and the level used is recorded as `widen_level`.
+The default `"auto"` widens only the **shift range** at k ≥ 4 (levels ×2, ×4, ×8, ×16 of
+`max_shift`, capped at L − 1), at k = 3 the same followed by two tolerance levels (×2, ×4)
+as a last resort for short sequences, and nothing at k = 2. `widen=True` keeps the M7.6b
+levels `(2, 1), (2, 2), (4, 4)`. **Why the tolerance is not relaxed at k ≥ 4** (M7.10,
+`validation/repro/repro_twins_k4_widen.py`): the targets that are short of twins are the
+sparse ones (rare sites, whose 2^4 tables are mostly unidentifiable). Relaxing their
+tolerance pairs them with twins on more common sites, and the null g2 of a sparse
+identifiable 2^4 table is larger (synthetic: the mean χ²₁ CDF of g2 is 0.80 at minimum MAF
+0.01 and 0.51 at 0.3), so these targets rank above their twins. On the real EUR k = 4 null
+of `validation/twins.py` Q1 this gave z_rank mean +0.27 (300 sets; widening off −0.01,
+the pool rounds, `exclude_targets` and `max_shift` without effect); shift-only widening gives
++0.11 with 7.8 twins found, and the k = 4 Q1 rows pass. The residual is the same mechanism
+inside the absolute 0.1 tolerance: tighter matching (`maf_match="rel"`, `maf_tol=0.3`)
+gives −0.00 on EUR and −0.12 on AFR but 6.9 twins instead of 7.8.
+`shortfall="drop"` keeps incomplete targets out of the aggregate, and `shortfall="raise"`
+raises an error instead.
+
+**Matching the LD inside the tuple** (`ld_match`, opt-in, M7.10). The site pairs inside a
+shifted unit keep their lags under every shift, so the twin's LD can be compared pair by
+pair with the target's: `ld_match="r2"` requires the mean pairwise r² within `ld_tol`
+(default 0.05); `ld_match="margins"` requires every pair's minor-allele-oriented
+correlation within `ld_tol` (default 0.1), which together with the per-site MAF match
+matches the pairwise tables, i.e. the (k−1)-way margins of a k = 3 test. `ld_tol` is not
+relaxed by widening. The result records `ld_target` and `ld_twin` (mean r²). It is a diagnostic, not a
+fix: on neutral coalescent windows it cuts the survivors of twin rescaling (Scope paragraph)
+but not to the expected ≈ 0, costs twins (`margins` at tolerance 0.2 leaves 37 % of k = 3
+window hits short of 8 at the default `max_shift`, 14 % at 1000) and 2–4× the time
+(`validation/results/twins_ld.md`). Pairwise LD does not determine the k = 3 term of a
+haplotype block; its null depends on the local genealogy.
 
 **Per target** the result reports:
 
@@ -345,13 +374,13 @@ F(1, n) has a heavy tail. **Twins can never certify a single extreme hit.**
    the background noise, with diminishing returns after that. `aggregate` reports three
    tests:
    - `z_rank` (**primary**; also `z`, `p`, `log10_p`): the sum of the targets' ranks
-     among their twins, a generalised sign test. On real nulls it is calibrated in 18 of
+     among their twins, a generalised sign test. On real nulls it is calibrated in 19 of
      20 gated rows (`validation/results/twins.md`, Q1), and its gain from 1 to 8 twins is
      1.57–1.75× on real single-ancestry data (1.28× for the paired z on synthetic data).
    - `z_perm` (secondary): a randomisation test. Under exchangeability of target and twins
      within each set, the target label is uniform among the n+1 members. The z uses that
      label's exact conditional mean (0) and variance, and `p_perm_mc` is its Monte Carlo
-     version. Calibrated in 16 of the 20 rows.
+     version. Calibrated in 13 of the 20 rows (it fails the k = 4 rows under LD).
    - `z_paired` (secondary): the mean contrast divided by its standard error. Calibrated
      in 11 of the 20 rows: right-skewed contrasts (a g2 target against the mean of a few
      g2 twins) bias it low.
@@ -428,15 +457,16 @@ lambda-style rescaling. The hits convenience adds the columns `lambda_twin`,
 - `maf_tol` and `maf_match`. All k columns must match at once, so the eligible fraction of
   shifts is roughly p^k, where p is the per-column match probability. The default absolute
   tolerance of 0.1 finds 7–8 twins for k = 3 and about 6.8 for k = 4 on a uniform MAF
-  spectrum. Use `maf_match="rel"` for spectra dominated by rare variants, and
-  `widen=True` (the default at k ≥ 3) to fill shortfalls. Inspect `shortfall`,
-  `widen_level` and `n_eligible`.
+  spectrum. Use `maf_match="rel"` for spectra dominated by rare variants; the default
+  `widen="auto"` fills shortfalls by widening the shift range. At k ≥ 4 do not relax the
+  tolerance to fill them (`widen=True`): it biases the aggregate test (see above). Inspect
+  `shortfall`, `widen_level` and `n_eligible`.
 - `exclude_targets`. This is restrictive for dense target sets: 50 000 targets × 4 loci in
   200 000 loci leave few eligible shifts. The default `"auto"` turns it off when targets
   cover 10 % of the valid loci or more.
 
 **Limits.** Twins match geometry, neighbourhood and marginal frequencies, not the LD
-pattern inside the tuple. A target in an unusual haplotype block can still differ from
+pattern inside the tuple (pairwise LD only with `ld_match`, which is not enough). A target in an unusual haplotype block can still differ from
 its twins for reasons unrelated to an interaction. Exchangeability of target and twins is
 an assumption, approximately met for targets placed independently of the data. The
 aggregate tests treat target sets as independent. Overlapping targets, or targets sharing

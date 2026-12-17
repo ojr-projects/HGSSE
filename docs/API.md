@@ -1006,7 +1006,8 @@ twin_background(ds, targets, n_twins=8, *, metric="g2", blocks=None, block_shift
                 exclude_unidentifiable=True, prefer="random", widen="auto", shortfall="keep",
                 alternative="greater", n_permutations=999, seed=0, selected=None,
                 units="columns", channels=None, n_threads=None, stacklevel=2, strata=None,
-                min_stratum_size=None, strata_score="common") -> TwinResult
+                min_stratum_size=None, strata_score="common", min_complete=None,
+                ld_match=None, ld_tol=None) -> TwinResult
 ```
 
 This function draws `n_twins` matched control tuples ("twins") per target, scores them with
@@ -1029,7 +1030,8 @@ only, on top of `annotate_columns`. It handles 50 000 targets × 8 twins at k = 
 | `exclude_targets` | `"auto"` (default): twin loci avoid every target's loci when the targets cover under 10 % of the valid loci (`params["target_locus_cover"]`), otherwise not; `True` / `False` force it. Resolved value in `params["exclude_targets"]` |
 | `exclude_unidentifiable` | replace unidentifiable twins with the next eligible shift (in rounds: the candidate pool doubles until `n_twins` identifiable twins are found or the eligible shifts run out); leave unidentifiable targets out of the aggregate |
 | `prefer` | `"random"` (hashed order; deterministic and nested in `n_twins` at the same widening level) or `"nearest"` |
-| `widen` | `"auto"` (default: `True` at k ≥ 3, none at k = 2), `None` / `False`, `True` (`((2, 1), (2, 2), (4, 4))`) or a list of `(shift_factor, tol_factor)` levels for targets that are short of twins |
+| `widen` | levels `(shift_factor, tol_factor)` for targets that are short of twins. `"auto"` (default): at k ≥ 4 the shift-only levels `((2, 1), (4, 1), (8, 1), (16, 1))`; at k = 3 the same followed by `(16, 2), (16, 4)` (a last resort for short sequences, where shifts are capped at `L − 1`); none at k = 2. `None` / `False`: none. `True`: `((2, 1), (2, 2), (4, 4))`, which relaxes the MAF tolerance and biases the aggregate test at k ≥ 4 (M7.10; STATISTICS.md) |
+| `ld_match`, `ld_tol` | opt-in matching on the LD inside the tuple (M7.10; default off): `"r2"` (mean pairwise r² within `ld_tol`, default 0.05) or `"margins"` (every within-unit pair's minor-allele-oriented correlation within `ld_tol`, default 0.1). Pairs are the site pairs inside each shifted unit; `ld_tol` is not widened. Adds `ld_target` / `ld_twin` (mean r²) to the result and `params["ld_pairs_per_target"]`. Not a null for hits inside LD (`validation/results/twins_ld.md`) |
 | `shortfall` | `"keep"` (flag it), `"drop"` (complete targets only in the aggregate) or `"raise"` |
 | `alternative`, `n_permutations` | aggregate p-value direction and Monte Carlo randomisation replicates |
 | `selected` | `True` if the targets were selected by the statistic on this data. It is detected for hit lists, triggers a `TwinSelectionWarning` and sets the aggregate p-values to None. Pass `False` only for independently chosen targets. For a plain array with `selected=None` the provenance cannot be detected: the p-values are reported with a `TwinTargetsWarning` saying they assume pre-specified targets (`params["targets_prespecified"] = "assumed"`) |
@@ -1043,7 +1045,8 @@ only, on top of `annotate_columns`. It handles 50 000 targets × 8 twins at k = 
   n_blocks), `twin_score`, `twin_g2`, `twin_z` (n, n_twins; NaN for missing);
 - twin availability: `n_found`, `shortfall`, `widen_level`, `used`; geometry per target:
   `n_eligible`, `min_shift_used`, `min_shift_level` (−1 when `min_shift` was given),
-  `max_shift_used`;
+  `max_shift_used`; with `ld_match`: `ld_target` (n,) and `ld_twin` (n, n_twins), mean
+  pairwise r² inside the shifted units (None otherwise);
 - per-target statistics: `twin_mean`, `twin_median`, `twin_sd`, `contrast`, `ratio`,
   `rank`, `emp_p` (≥ 1/(n+1)), `twin_lambda` (mean twin g2) and `log10_p_f` (F(1, n));
 - `aggregate`, a dict: the **primary** test `z_rank` (also as `z`, `p`, `log10_p`;
