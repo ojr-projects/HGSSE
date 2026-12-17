@@ -27,6 +27,9 @@
 #include "core/scan_cpu.hpp"
 #include "core/stats.hpp"
 #include "core/topology.hpp"
+#if HGSSE_HAS_CUDA
+#include "cuda/scan_cuda.hpp"
+#endif
 
 namespace nb = nanobind;
 using namespace nb::literals;
@@ -462,6 +465,102 @@ void bind_info(nb::module_& m) {
         "OpenMP's default maximum thread count.");
 }
 
+// ---------------------------------------------------------------------------
+// CUDA scan (M2/M3). cuda_device_count() exists in every build (0 without CUDA).
+// ---------------------------------------------------------------------------
+void bind_cuda(nb::module_& m) {
+#if HGSSE_HAS_CUDA
+  m.def("cuda_device_count", []() { return hgsse::cuda_device_count(); },
+        "Number of usable CUDA devices (0 if no driver / device).");
+  m.def("cuda_device_name", &hgsse::cuda_device_name, "device"_a = 0);
+  m.def("scan_cuda",
+        [](const BitMatrix& bm, std::int64_t c, std::optional<U8Vec> col_valid, const Topology& topo,
+           const std::string& metric, std::int64_t top_k, std::optional<double> min_score,
+           bool histogram, int device, int block_threads, std::int64_t capacity, double margin,
+           std::int64_t initial_batch, double target_launch_seconds, int host_threads,
+           int variant, bool debug_verify, bool debug_screen_all, bool debug_rows) {
+          hgsse::ScanSpec spec;
+          spec.metric = hgsse::parse_metric(metric);
+          spec.top_k = top_k;
+          spec.has_min_score = min_score.has_value();
+          spec.min_score = min_score.value_or(0.0);
+          spec.histogram = histogram;
+          spec.n_threads = host_threads;
+          hgsse::CudaScanOptions opt;
+          opt.device = device;
+          opt.block_threads = block_threads;
+          opt.capacity = capacity;
+          opt.margin = margin;
+          opt.initial_batch = initial_batch;
+          opt.target_launch_seconds = target_launch_seconds;
+          opt.host_threads = host_threads;
+          opt.variant = variant;
+          opt.debug_verify = debug_verify;
+          opt.debug_screen_all = debug_screen_all;
+          std::vector<double> rows;
+          if (debug_rows) {
+            opt.debug_verify = true;
+            opt.debug_rows = &rows;
+          }
+          const std::uint8_t* vp = valid_ptr(bm, col_valid);
+          hgsse::ScanResult res;
+          hgsse::CudaScanStats st;
+          {
+            nb::gil_scoped_release release;
+            res = hgsse::scan_cuda(bm, c, vp, topo, spec, opt, &st);
+          }
+          nb::dict d = hits_dict(res.hits, res.k);
+          d["k"] = res.k;
+          d["metric"] = std::string(hgsse::metric_name(res.metric));
+          d["n_evaluated"] = res.n_evaluated;
+          d["n_skipped_invalid"] = res.n_skipped_invalid;
+          if (histogram) {
+            auto* h = new std::int64_t[hgsse::kHistBins];
+            std::copy(res.histogram.begin(), res.histogram.end(), h);
+            d["histogram"] = owned_array<std::int64_t>(h, {static_cast<std::size_t>(hgsse::kHistBins)});
+          } else {
+            d["histogram"] = nb::none();
+          }
+          d["seconds"] = res.seconds;
+          d["n_threads"] = res.n_threads;
+          d["device"] = res.device;
+          d["path"] = res.path;
+          nb::dict s;
+          s["n_survivors"] = st.n_survivors;
+          s["n_overflow_rescored"] = st.n_overflow_rescored;
+          s["n_launches"] = st.n_launches;
+          s["n_overflows"] = st.n_overflows;
+          s["n_splits"] = st.n_splits;
+          s["n_verified"] = st.n_verified;
+          s["kernel_seconds"] = st.kernel_seconds;
+          s["rescore_seconds"] = st.rescore_seconds;
+          s["setup_seconds"] = st.setup_seconds;
+          s["histogram_exact"] = st.histogram_exact;
+          s["histogram_fraction"] = st.histogram_fraction;
+          s["device_name"] = st.device_name;
+          d["cuda_stats"] = s;
+          if (debug_rows) {
+            const std::size_t n = rows.size() / 7;
+            auto* r = new double[rows.size() + 1];
+            std::copy(rows.begin(), rows.end(), r);
+            d["debug_rows"] = owned_array<double>(r, {n, std::size_t{7}});
+          }
+          return d;
+        },
+        "bits"_a, "c"_a, "col_valid"_a.none(), "topology"_a, "metric"_a = "g2", "top_k"_a = 100,
+        "min_score"_a = nb::none(), "histogram"_a = false, "device"_a = 0,
+        "block_threads"_a = 256, "capacity"_a = 1 << 20, "margin"_a = 1e-3,
+        "initial_batch"_a = 0, "target_launch_seconds"_a = 0.15, "host_threads"_a = 0,
+        "variant"_a = 0, "debug_verify"_a = false, "debug_screen_all"_a = false,
+        "debug_rows"_a = false,
+        "Exhaustive GPU scan (spec 6): same hits and counters as scan_cpu; GPU options and\n"
+        "statistics in d['cuda_stats'].");
+#else
+  m.def("cuda_device_count", []() { return 0; },
+        "Number of usable CUDA devices (always 0: built without CUDA).");
+#endif
+}
+
 }  // namespace
 
 NB_MODULE(_core, m) {
@@ -471,4 +570,5 @@ NB_MODULE(_core, m) {
   bind_topology(m);
   bind_stats(m);
   bind_scan(m);        // M1 (CPU); M2 adds CUDA
+  bind_cuda(m);        // M2/M3 (GPU)
 }

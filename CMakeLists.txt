@@ -66,12 +66,21 @@ target_compile_options(hgsse_core PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:${HGSSE_CXX
 target_link_libraries(hgsse_core PUBLIC OpenMP::OpenMP_CXX)
 
 # ---------------------------------------------------------------------------
-# CUDA backend (src/cuda/). Empty for now; when kernels land, add them as a
-# separate static library here and link it into _core.
+# CUDA backend (src/cuda/): kernels (.cu, C++17) + host orchestration (.cpp, C++20,
+# OpenMP), linked into _core. The runtime is linked statically (no libcudart lookup
+# at import time). Device code is not built with fast-math: the screen's error bounds
+# and the bit-identical coinfo / parity values rely on IEEE operations.
 # ---------------------------------------------------------------------------
 if(HGSSE_WITH_CUDA)
-  # add_library(hgsse_cuda STATIC src/cuda/scan_cuda.cu)
-  # target_link_libraries(hgsse_cuda PUBLIC hgsse_core CUDA::cudart)
+  add_library(hgsse_cuda STATIC
+    src/cuda/kernels.cu
+    src/cuda/scan_cuda.cpp
+  )
+  set_target_properties(hgsse_cuda PROPERTIES CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON)
+  target_compile_options(hgsse_cuda PRIVATE
+    "$<$<COMPILE_LANGUAGE:CXX>:${HGSSE_CXX_FLAGS}>"
+    "$<$<COMPILE_LANGUAGE:CUDA>:-O3;-lineinfo>")
+  target_link_libraries(hgsse_cuda PUBLIC hgsse_core CUDA::cudart_static)
 endif()
 
 # ---------------------------------------------------------------------------
@@ -92,7 +101,7 @@ target_compile_options(_core PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:${HGSSE_CXX_FLAG
 target_link_libraries(_core PRIVATE hgsse_core)
 if(HGSSE_WITH_CUDA)
   target_compile_definitions(_core PRIVATE HGSSE_HAS_CUDA=1)
-  # target_link_libraries(_core PRIVATE hgsse_cuda)
+  target_link_libraries(_core PRIVATE hgsse_cuda)
 else()
   target_compile_definitions(_core PRIVATE HGSSE_HAS_CUDA=0)
 endif()

@@ -107,9 +107,11 @@ def scan_bits(bits, c: int, col_valid, topology, *, metric: str = "g2", top_k: i
 
     if metric not in METRICS:
         raise ValueError(f"unknown metric {metric!r}; expected one of {METRICS}")
+    if device == "cuda":  # GPU engine (M2/M3); identical hits and counters
+        from .scan_cuda import scan_bits_cuda
+        return scan_bits_cuda(bits, c, col_valid, topology, metric=metric, top_k=top_k,
+                              min_score=min_score, histogram=histogram, n_threads=n_threads)
     if device != "cpu":
-        if device == "cuda":
-            raise NotImplementedError("device='cuda' arrives with the GPU milestone (M2)")
         raise ValueError(f"unknown device {device!r}")
     if path not in ("fast", "simple"):
         raise ValueError("path must be 'fast' or 'simple'")
@@ -161,7 +163,7 @@ def scan(ds, topology=None, *, metric: str = "g2", top_k: int = 100,
         broken by ascending candidate rank
     histogram : also return the 482-bin histogram over all evaluated candidates
         (signed z = sign(delta) sqrt(g2) for g2, the score otherwise)
-    device : "cpu" (M1); "cuda" arrives in M2
+    device : "cpu" or "cuda" (GPU; same hits and counters, see :mod:`hgsse.scan_cuda`)
     n_threads : OpenMP threads (default: all)
     path : "fast" (default) or "simple" (reference-style cross-check path); identical results
     """
