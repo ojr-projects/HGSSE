@@ -145,7 +145,8 @@ hgsse.scan(ds, topology=None, *, metric=None, top_k=100, min_score=None, histogr
            device="cpu", n_threads=None, path="fast", profile=None, local_null=None,
            null=None, n_permutations=5, null_permutations=None, null_seed=0,
            segment_length=None, annotate=True, exact_p=True, strata=None,
-           min_stratum_size=None, strata_score="common", strata_tables=False) -> ScanResult
+           min_stratum_size=None, strata_score="common", strata_tables=False,
+           max_log10_p_bonf=None) -> ScanResult
 ```
 
 Exhaustively scores every candidate of `topology` on dataset `ds`.
@@ -154,7 +155,7 @@ Exhaustively scores every candidate of `topology` on dataset `ds`.
 |---|---|
 | `metric` | `"g2"` (default), `"coinfo"` or `"parity"`; aliases `"interaction_info"` = coinfo and `"walsh_parity"` = parity. Scan scores: g2 = G² (two-sided); coinfo = \|co-information\| in bits; parity = \|Walsh coefficient\| |
 | `top_k` | number of hits kept: the `top_k` highest scores (only those `>= min_score` if given), ties broken by ascending rank, sorted by (score desc, rank asc). Deterministic for any thread count and device. `0` keeps none (useful with `histogram=True`) |
-| `histogram` | also count every evaluated candidate in a 482-bin histogram (signed z for g2, else the score). Default `False`, or the profile's setting |
+| `histogram` | also count every evaluated candidate in a 582-bin histogram (signed z for g2, else the score; see `ScanResult.histogram`). Default `False`, or the profile's setting |
 | `device` | `"cpu"` or `"cuda"`; identical hits and counters (see below) |
 | `n_threads` | CPU threads (default all); with `"cuda"`, host threads that rescore GPU survivors |
 | `path` | CPU only: `"fast"` (default) or `"simple"` (slow cross-check path); identical results |
@@ -167,11 +168,13 @@ Exhaustively scores every candidate of `topology` on dataset `ds`.
 | `min_stratum_size` | strata with fewer samples contribute nothing (default 20; needs `strata`) |
 | `strata_score` | `"common"` (default): rank by `g2_common`; `"sum"`: rank by `−log10 p` of `g2_sum ~ χ²_{n_informative}` (`min_score` is then in those units) |
 | `strata_tables` | also annotate per-stratum tables and fits (default `False`) |
+| `max_log10_p_bonf` | retention by significance: keep hits whose asymptotic Bonferroni `log10 p` is at most this (e.g. `log10(0.05)`), still capped at `top_k` (check `truncated`). Converted to `min_score` by `hgsse.scan.min_score_for_bonferroni` over `topology.count(L, c)`, an upper bound on `n_evaluated`, so the cut is slightly stricter than the `log10_p_bonf` column. g2 only; with `strata`, `"common"` uses χ²₁ and `"sum"` its `−log10 p` score directly. Unadjusted p (not local-null). Exclusive with `min_score` |
 
 **Errors:**
 
 - `ValueError` for an unknown metric or device, a missing topology, `local_null` with a
-  metric other than g2, or `null="block_permute"` on a single-block topology; `strata` with
+  metric other than g2, `max_log10_p_bonf` with coinfo / parity or together with
+  `min_score`, or `null="block_permute"` on a single-block topology; `strata` with
   a metric other than g2, labels of the wrong length or with missing values, more than
   1024 strata, or `min_stratum_size` / `strata_score` without `strata`.
 - `NotImplementedError` for `strata` with `device="cuda"` (GPU port pending).
@@ -180,11 +183,12 @@ Exhaustively scores every candidate of `topology` on dataset `ds`.
 - `RuntimeError` if no CUDA device is present.
 
 **GPU specifics.** `device="cuda"` returns the same ranks, loci, columns, bit-identical
-scores, `n_evaluated` and `n_skipped_invalid` as the CPU. Two byproducts are approximate,
-because they come from float32 values. The g2 histogram (and hence `lambda_gc` and the
-stratum histograms of `local_null`) can differ from the CPU's when a candidate's z lies
-within about 10⁻⁴ of a bin edge. The coinfo and parity histograms and the unidentifiable
-counts are exact. The GPU supports at most 31 span edges in `local_null`. The bit matrix
+scores, `n_evaluated` and `n_skipped_invalid` as the CPU. One byproduct is approximate,
+because it comes from float32 values: the g2 histogram (and hence `lambda_gc`,
+`lambda_q95` and the stratum histograms of `local_null`) can differ from the CPU's when a
+candidate's z lies within about 10⁻⁴ of a bin edge (measured |Δz| − 10⁻⁶|z| ≤ 3·10⁻⁶ for
+M ≤ 5000 and ≤ 3·10⁻⁵ at M = 10⁶, including near-degenerate tables). The coinfo and parity
+histograms, `n_unidentifiable` and `truncated` are exact. The GPU supports at most 31 span edges in `local_null`. The bit matrix
 must fit in device memory, and L and M must be below 2³⁰.
 
 ### `ScanResult`
@@ -195,8 +199,13 @@ must fit in device memory, and L and M must be below 2³⁰.
 | `n_evaluated` | valid candidates scored; the multiple-testing count |
 | `n_skipped_invalid` | in-bounds candidates touching an invalid column |
 | `n_candidates` | property: the sum of the two |
-| `histogram` | `int64 (482,)` or `None`. Bin 0: v < −12; bin `1+i`: `−12 + 0.05 i <= v < −12 + 0.05 (i+1)`; bin 481: v ≥ 12. `hgsse.scan.HIST_EDGES` gives the 481 inner edges |
+| `n_unidentifiable` | property: evaluated g2 candidates with a zero cell of each sign (g2 = 0 by convention); with `strata`, candidates with no informative stratum. Counted in every g2 scan on both devices (0 for coinfo / parity) |
+| `n_testable` | property: `n_evaluated − n_unidentifiable`, the candidates that can reject (Bonferroni count of `log10_p_exact_testable_bonf`) |
+| `truncated` | more candidates qualified (score ≥ `min_score`, if set) than the `top_k` kept. Exact and identical on both devices (the engine keeps `top_k + 1` and the last is dropped). `None` from `scan_bits_cuda` called directly |
+| `histogram` | `int64 (582,)` or `None`, ascending in v. Bin 0: v ≤ −65536; bins 1–50: negative tail; bins 51–530: `−12 + 0.05 i <= v < −12 + 0.05 (i+1)` (bin `51+i`); bins 531–580: positive tail; bin 581: v ≥ 65536. Tail edges in \|v\|: 12, 14, 16, 20, 24, 28, 32, 40, …, 57344, 65536 (`n·2^p`, n = 4..7). `hgsse.scan.HIST_EDGES` gives the 581 inner edges (negative tail bins are closed on the right) |
 | `lambda_gc` | property: `median(g2)/0.4549` from the histogram, excluding unidentifiable tables; `None` without a g2 histogram; NaN if every table is unidentifiable |
+| `lambda_q95` | property: `Q95(g2)/3.841` from the histogram, same exclusions (the local null's default quantile; reads near 1 on calibrated nulls where sparse tables inflate the median) |
+| `lambda_gc_censored`, `lambda_q95_censored` | properties: the quantile lies in the overflow bin (\|z\| ≥ 65536), so the lambda is only a lower bound; `None` without a g2 histogram |
 | `metric`, `k`, `topology`, `device`, `path`, `n_threads` | settings used |
 | `seconds` | engine wall time |
 | `wall_seconds` | including the Python call, without annotation |
@@ -207,8 +216,8 @@ must fit in device memory, and L and M must be below 2³⁰.
 
 `extra` keys:
 
-- `n_unidentifiable`: g2 tables with a zero cell of each sign; counted only with a
-  histogram. With `strata`: candidates with no informative stratum, always counted.
+- `n_unidentifiable`: as the property (every g2 scan since M7.1; before, only with a
+  histogram).
 - `sample_strata`, `strata_score`: with `strata` (the `SampleStrata` used and the rule).
 - `n_bound_skipped`: CPU only; candidates whose full g2 solve was skipped because a bound
   proved they could not enter the top-K. This never changes results.
@@ -230,7 +239,9 @@ sample_strata=None, strata_score="common")`
 scans a packed `BitMatrix` directly and returns raw `HitArrays`. `strata` is the dict
 returned by `StrataSpec.resolve(ds)` (site-side local null); `sample_strata` is a built
 `hgsse.strata.SampleStrata` (sample-side strata; its stratum-sorted copy of the bits is
-scanned).
+scanned). `truncated` and `n_unidentifiable` are set as for `scan`.
+`hgsse.scan.min_score_for_bonferroni(max_log10_p_bonf, n_tests, *, metric="g2",
+strata_score=None)` is the conversion `scan(max_log10_p_bonf=...)` uses.
 
 `hgsse.scan_cuda.scan_bits_cuda(...)` and `scan_cuda(ds, topology, **kw)` expose
 GPU-specific options:
@@ -265,10 +276,11 @@ attributes (`hits.g2`) and items (`hits["g2"]`). `hits.column_names` lists them 
 | `coinfo`, `parity` | (n,) | co-information (bits, signed), Walsh coefficient (signed) |
 | `log10_p`, `log10_p_exact` | (n,) | asymptotic χ²₁ and exact conditional p (NaN if `exact_p=False`) |
 | `log10_p_bonf`, `log10_p_exact_bonf` | (n,) | Bonferroni over `n_evaluated` |
+| `log10_p_exact_testable_bonf` | (n,) | exact p, Bonferroni over `n_testable` (unidentifiable tables cannot reject) |
 | `log10_q_bh`, `bh_exact` | (n,) | BH over `n_evaluated` from the retained tail; `bh_exact` marks exact values (others are upper bounds) |
 | `orig_pos`, `channel`, `label` | (n, k) | input column, channel and `"orig_pos:label"` per site |
 | `log10_p_gc` | (n,) | genomic-control adjusted p (with a g2 histogram) |
-| `stratum_region`, `stratum_maf_bin`, `stratum_span_bin`, `stratum_level`, `stratum_n`, `lambda_local`, `log10_p_local`, `log10_p_local_bonf` | (n,) | local null; `stratum_level` 0–3 = region×MAF×span, MAF×span, MAF, global |
+| `stratum_region`, `stratum_maf_bin`, `stratum_span_bin`, `stratum_level`, `stratum_n`, `lambda_local`, `lambda_local_censored`, `log10_p_local`, `log10_p_local_bonf` | (n,) | local null; `stratum_level` 0–3 = region×MAF×span, MAF×span, MAF, global; `lambda_local` is unclamped (p-values use max(λ, 1) unless `allow_deflation`); `lambda_local_censored` marks lower bounds |
 | `efdr`, `efdr_censored`, `efdr_null_mean` | (n,) | permutation null |
 | `twin_n`, `twin_shortfall`, `twin_widen_level`, `twin_used`, `twin_mean`, `twin_median`, `twin_sd`, `twin_contrast`, `twin_ratio`, `twin_rank`, `twin_emp_p`, `twin_lambda`, `log10_p_twin_f` | (n,) | per-hit matched twins (after `twins()`) |
 | `twin_score`, `twin_g2`, `twin_z`, `twin_shift` | (n, n_twins) or (n, n_twins·blocks) | per-twin values (NaN or 0 where there is no twin) |
@@ -281,7 +293,9 @@ attributes (`hits.g2`) and items (`hits["g2"]`). `hits.column_names` lists them 
   `n_skipped_invalid`, `n_candidates`;
 - `topology` (builder, parameters, block sizes, gaps, pattern rows);
 - `device`, `path`, `n_threads`, `seconds`;
-- `lambda_gc` and `histogram` (482 counts, or null);
+- `lambda_gc`, `lambda_gc_censored`, `lambda_q95`, `lambda_q95_censored` and `histogram`
+  (582 counts, or null);
+- `n_unidentifiable`, `n_testable`, `truncated`;
 - `dataset` (M, L, c, alphabet, reduction, missing policy, MAF median, missing rate, ...);
 - `versions`, `multiple_testing`, `scan_args`;
 - `local_null` and `permutation_null` when used;
@@ -436,10 +450,10 @@ slower than this estimate on the GPU.
 
 | function or constant | meaning |
 |---|---|
-| `lambda_from_histogram(hist, quantile=0.5)` | `Q_q(g2)/Q_q(χ²₁)` from a signed-z histogram |
+| `lambda_from_histogram(hist, quantile=0.5, *, return_censored=False)` | `Q_q(g2)/Q_q(χ²₁)` from a signed-z histogram; with `return_censored`, `(lambda, censored)` (censored: the quantile is in the overflow bin, lambda is a lower bound) |
 | `gc_adjust_log10_p(g2, lam, *, clamp=True)` | χ²₁ tail at `g2/lam`; lam < 1 treated as 1 when `clamp` |
-| `hist_abs_z_quantile(hist, q)` | \|z\| quantile from a signed-z histogram |
-| `abs_z_counts(hist)` | fold a signed-z histogram into \|z\| counts |
+| `hist_abs_z_quantile(hist, q, *, return_censored=False)` | \|z\| quantile from a signed-z histogram (65536 and censored in the overflow bin) |
+| `abs_z_counts(hist)` | fold a signed-z histogram into 291 \|z\| counts (bins `[ABS_Z_LO[j], ABS_Z_HI[j])`) |
 | `remove_unidentifiable(hist, n)` | subtract unidentifiable counts from the z = 0 bin |
 | `CHI2_1_MEDIAN`, `ZERO_BIN` | constants: median of χ²₁, bin index of z = 0 |
 
@@ -464,16 +478,18 @@ StrataSpec(region_size=None, max_regions=200, maf_edges=(0.1, 0.2, 0.3, 0.4),
 
 **`LocalNull`** is built by `scan` and holds:
 
-- `hist` (regions, MAF bins, span bins, 482) and `unidentifiable`;
+- `hist` (regions, MAF bins, span bins, 582) and `unidentifiable`;
 - `region_size`, `maf_edges`, `span_edges`, `spec`;
-- `n_regions`, `n_maf_bins`, `n_span_bins`, `lambda_global`.
+- `n_regions`, `n_maf_bins`, `n_span_bins`, `lambda_global`, `lambda_global_censored`.
 
 | method | returns |
 |---|---|
 | `strata_of(loci, columns)` | stratum indices |
-| `assign(loci, columns)` | per candidate: region, maf_bin, span_bin, level, n, lam |
+| `assign(loci, columns)` | per candidate: region, maf_bin, span_bin, level, n, lam (unclamped), censored |
+| `stratum_table()` | per stratum: region, maf_bin, span_bin, n, `lambda` (unclamped), `lambda_censored`, `lambda_used` (clamped as for p-values), `lambda_q95`, `lambda_q95_censored` |
+| `stratum_lambdas(quantile=None)` | `(lambda, censored)` arrays per stratum at any quantile |
+| `clamp_lambda(lam)` | lambda as applied to p-values |
 | `adjust_log10_p(g2, lam)` | local-null p-values |
-| `stratum_table()` | flat per-stratum counts and lambdas |
 | `lambda_by_maf()`, `count_by_maf()` | summaries by MAF bin |
 | `describe()` | JSON summary |
 

@@ -82,8 +82,10 @@ Synthetic checks:
   interval is empty and there is no finite no-interaction fit with the observed margins.
   Such tables get `g2 = delta = z = 0` and the flag `unidentifiable = True`. They are not
   tests. They are excluded from `lambda_gc` and from the local null. On sparse data
-  (low MAF, strong LD, k ≥ 4) they can be the majority of candidates. They still count in
-  `n_evaluated`, which makes the Bonferroni correction slightly conservative.
+  (low MAF, strong LD, k ≥ 4) they can be the majority of candidates. Every g2 scan counts
+  them (`n_unidentifiable`, exact on both devices whatever the bound skipping or screening)
+  and reports `n_testable = n_evaluated − n_unidentifiable`. They still count in
+  `n_evaluated` for the asymptotic Bonferroni columns, which is slightly conservative.
 
 `g2` is two-sided and has no preferred direction. A large value says the k-way term is
 non-zero. It does not say the interaction is XOR-shaped, or what produces it.
@@ -151,6 +153,19 @@ monotone in G², so ranking by G² and filtering by exact p are different operat
   dependent, so Bonferroni is conservative. On LD-only synthetic nulls the number of
   datasets with any Bonferroni hit stays within the binomial bound for a 5 % family-wise
   rate (`test_null_fwer_bonferroni_comfortable`).
+- **Testable count** (`log10_p_exact_testable_bonf`): the exact p multiplied by
+  `n_testable`. An unidentifiable table has a one-point conditional support given its
+  (k−1)-margins, so its exact p is 1 and it can never reject; dropping it from the count is
+  valid (Tarone's argument). It is equally valid for the asymptotic p (such tables score 0),
+  but the asymptotic columns keep `n_evaluated` by choice. Full Tarone (counting only
+  candidates whose smallest attainable exact p is below the threshold) would recover more
+  at k ≥ 4 and is not implemented.
+- **Retention by significance** (`scan(max_log10_p_bonf=t)`): converted to the score
+  threshold at which the χ²₁ (g2, strata `"common"`) or χ²_{n_inf} (strata `"sum"`, whose
+  score is already `−log10 p`) Bonferroni p over `topology.count(L, c)` equals 10^t. That
+  count includes candidates with invalid columns, so it is an upper bound on `n_evaluated`
+  and the cut is slightly strict. The cap `top_k` still applies; `truncated` says whether it
+  bit (more candidates qualified than were kept).
 - **Benjamini–Hochberg on a retained tail** (`log10_q_bh`, `bh_exact`). The scan keeps only
   its top-K, so the other `n − K` p-values are known only by count. HGSSE applies the BH
   step-up formula to the retained p-values with the true total `n`. The result is always a
@@ -170,11 +185,22 @@ monotone in G², so ranking by G² and filtering by exact p are different operat
 
 With `histogram=True`, the scan records the signed z of every candidate.
 `lambda_gc = median(G²) / 0.4549`, where 0.4549 is the median of χ²₁. Unidentifiable tables
-are removed first, and the median is interpolated within its 0.05-wide bin. A value near 1
+are removed first, and the median is interpolated within its bin. A value near 1
 means the bulk of the candidates behaves like χ²₁. `log10_p_gc` is the χ²₁ tail at
 `G²/λ`, with λ < 1 treated as 1, as in genomic control. `lambda_gc` summarises the bulk.
 It says little about the extreme tail, and it does not separate sparse-cell inflation from
-structure.
+structure. `lambda_q95 = Q95(G²) / 3.841` is reported next to it (same exclusions): sparse
+cells inflate the median more than the tail, so on calibrated nulls at k = 3–5 the median
+reads 1.3–2.7 where `lambda_q95` reads 1.0–1.1; the local null uses the 95th percentile.
+
+**Histogram range and censoring.** The histogram has 480 bins of width 0.05 over
+|z| < 12 and 50 tail bins per sign (edges 12, 14, 16, 20, 24, 28, 32, 40, …, 65536, each
+14–25 % wider than the last), so quantiles stay estimable up to G² ≈ 4.3·10⁹ (interpolated
+linearly in |z| within a bin). Only a quantile in the overflow bin (|z| ≥ 65536) is
+unknown; its lambda is reported as the lower bound 65536²/Q_q(χ²₁) and flagged
+(`lambda_gc_censored`, `lambda_q95_censored`, per-stratum `lambda_censored`, per-hit
+`lambda_local_censored`). Before M7.1 the histogram ended at |z| = 12, and λ silently
+saturated at 316.5 (median) and 37.5 (q95).
 
 ### Local empirical null (`local_null=True`, "k-twins", site-side)
 
@@ -188,8 +214,11 @@ Candidates in the same stratum have the same geometry class, nearby loci and sim
 frequencies. They are matched controls that the scan evaluates anyway. For each stratum,
 `λ = Q_q(G²) / Q_q(χ²₁)` with default q = 0.95. If a stratum has fewer than `min_count`
 (1000) candidates, it is widened in the order region×MAF×span → MAF×span → MAF → global.
-Each hit gets `lambda_local` (clamped at ≥ 1 by default), `log10_p_local` (the χ²₁ tail at
-`G²/λ`) and its Bonferroni version.
+Each hit gets `lambda_local`, `log10_p_local` (the χ²₁ tail at `G²/λ`, with λ clamped at
+≥ 1 unless `allow_deflation`) and its Bonferroni version. `lambda_local` and the
+per-stratum `lambda` of `stratum_table()` are reported **unclamped**, so deflation is
+visible (e.g. odd orders among related samples), while `lambda_used` shows what the
+p-values applied; the clamp means the local null cannot correct deflation.
 
 **Why the 95th percentile and not the median.** Sparse-cell distortion of G² is not a pure
 change of scale. On synthetic LD nulls with k = 4–5 and M = 500, the median of G² is
@@ -219,7 +248,9 @@ Replicates are scanned like the observed data, and the result is an empirical FD
 for retained hits. With R replicates the estimate is coarse at the top: in pure-null data
 the top hit gets eFDR 0 with probability about 1/(R+1). Single-block topologies are
 rejected, because no sample permutation preserves a block's pairwise structure while
-breaking only its k-way structure.
+breaking only its k-way structure. The eFDR counts tail hits as independent: an LD cluster
+of retained hits (e.g. 33 EUR k = 2 hits from 2 locus pairs) counts as many discoveries in
+the observed list and in the permuted ones alike, so read it per cluster, not per hit.
 
 ### Matched local background (`twin_background`, "k-twins", target-side)
 

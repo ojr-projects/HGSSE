@@ -73,7 +73,7 @@ def brute_force_strata(ds, topo, strata):
     rs = strata["region_size"]
     n_reg = -(-ds.L // rs)
     nm, edges = strata["n_maf_bins"], np.asarray(strata["span_edges"], dtype=np.int64)
-    hist = np.zeros((n_reg, nm, edges.size + 1, 482), dtype=np.int64)
+    hist = np.zeros((n_reg, nm, edges.size + 1, R.HIST_NBINS), dtype=np.int64)
     unid = np.zeros(hist.shape[:3], dtype=np.int64)
     reg = loci[:, 0] // rs
     mb = strata["col_maf_bin"][cols].min(axis=1)
@@ -117,9 +117,13 @@ def test_stratified_off_is_unchanged():
                             "fast", True)
         np.testing.assert_array_equal(a.hits.score, d["score"])
         assert "strat_histogram" not in d
-    # without any histogram the unidentifiable counter is not maintained
-    assert a.extra["n_unidentifiable"] >= 0
-    assert scan_bits(ds.bits, 1, ds.col_valid, topo, top_k=3).extra["n_unidentifiable"] == 0
+    # M7.1: the unidentifiable counter is maintained in every g2 scan (before: only with a
+    # histogram), and it is the same with or without one / with or without bound skipping
+    n_u = a.extra["n_unidentifiable"]
+    assert n_u > 0
+    for kw in (dict(), dict(g2_bound_skip=False), dict(histogram=True), dict(path="simple")):
+        assert scan_bits(ds.bits, 1, ds.col_valid, topo, top_k=3, **kw).extra[
+            "n_unidentifiable"] == n_u
 
 
 def test_stratified_errors():
@@ -175,7 +179,7 @@ def test_lambda_from_histogram_matches_sample_median():
     rng = np.random.default_rng(1)
     for scale in (1.0, 1.3, 2.0):
         z = rng.standard_normal(200_000) * math.sqrt(scale)
-        h = np.zeros(482, dtype=np.int64)
+        h = np.zeros(R.HIST_NBINS, dtype=np.int64)
         np.add.at(h, [R.hist_bin(v) for v in z], 1)
         lam = float(cal.lambda_from_histogram(h))
         assert abs(lam - np.median(z ** 2) / cal.CHI2_1_MEDIAN) < 0.01
@@ -183,8 +187,8 @@ def test_lambda_from_histogram_matches_sample_median():
         lam95 = float(cal.lambda_from_histogram(h, quantile=0.95))
         assert abs(lam95 - scale) < 0.05
     folded = cal.abs_z_counts(h)
-    assert folded.sum() == h.sum() and folded.shape == (241,)
-    assert np.isnan(cal.lambda_from_histogram(np.zeros(482, dtype=np.int64)))
+    assert folded.sum() == h.sum() and folded.shape == (291,)
+    assert np.isnan(cal.lambda_from_histogram(np.zeros(R.HIST_NBINS, dtype=np.int64)))
 
 
 def test_gc_adjust():

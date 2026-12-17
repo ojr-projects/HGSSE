@@ -53,6 +53,10 @@ namespace hgsse {
 
 namespace {
 
+static_assert(cudak::kHistBins == kHistBins && cudak::kHistTail == kHistTail &&
+                  cudak::kHistInner == kHistInner,
+              "GPU and CPU histogram layouts must agree");
+
 using cudak::GroupChunk;
 using cudak::Params;
 using cudak::Segment;
@@ -458,30 +462,20 @@ class CudaScanner {
     // First launch: small enough that it cannot overflow while every candidate survives
     // (top-K not yet full), and big enough to fill the top-K; later launches grow towards
     // target_launch_seconds.
+    //
+    // Segments always span up to bs_ last-block anchors (one CUDA thread each). A batch of
+    // segments larger than the launch budget is launched in slices of its work items
+    // instead (M7.1): limiting the anchors per segment to budget / stride_B, as before, left
+    // most threads of every block idle whenever one anchor carries many candidates (large
+    // pattern tables), e.g. 1 of 256 threads busy per block for k = 5, W = 40 at small L.
     std::int64_t budget;
     if (opt_.initial_batch > 0) budget = opt_.initial_batch;
     else if (spec_.top_k == 0) budget = std::int64_t{1} << 24;
     else budget = std::clamp<std::int64_t>(64 * spec_.top_k, 1 << 14, std::max<std::int64_t>(cap_ / 2, 1 << 14));
     const std::int64_t max_segs = 1 << 20;
-    auto max_n = [&]() { return std::max<std::int64_t>(1, budget / std::max<std::int64_t>(stride_B_, 1)); };
-    Segment s;
-    bool more = gen.next(s, max_n());
-    while (more) {
-      segs_host_.clear();
-      std::int64_t est = 0;
-      while (more && est < budget && static_cast<std::int64_t>(segs_host_.size()) < max_segs) {
-        segs_host_.push_back(s);
-        est += static_cast<std::int64_t>(s.n) * stride_B_;
-        if (est < budget) more = gen.next(s, std::max<std::int64_t>(1, (budget - est) / std::max<std::int64_t>(stride_B_, 1)));
-        else more = gen.next(s, max_n());
-      }
-      segs_.upload(segs_host_.data(), segs_host_.size());
-      const auto tb = Clock::now();
-      const std::uint64_t ov0 = st_.n_overflows;
-      const std::uint64_t surv0 = st_.n_survivors;
-      process(0, static_cast<std::int64_t>(segs_host_.size()), 0, n_items_, true);
-      const double dt = seconds_since(tb);
-      // Next batch size: aim for target_launch_seconds, grow at most 4x, shrink on overflow
+    const std::int64_t sB = std::max<std::int64_t>(stride_B_, 1);
+    auto adapt = [&](std::int64_t est, double dt, std::uint64_t ov0, std::uint64_t surv0) {
+      // Next launch size: aim for target_launch_seconds, grow at most 4x, shrink on overflow
       // or when survivors crowd the buffer.
       const std::uint64_t surv = st_.n_survivors - surv0;
       if (st_.n_overflows > ov0) {
@@ -492,6 +486,36 @@ class CudaScanner {
         budget = static_cast<std::int64_t>(std::clamp(want, static_cast<double>(budget) / 2.0,
                                                       static_cast<double>(budget) * 4.0));
         budget = std::max<std::int64_t>(budget, 1 << 12);
+      }
+    };
+    Segment s;
+    bool more = gen.next(s, bs_);
+    while (more) {
+      segs_host_.clear();
+      std::int64_t est = 0;
+      while (more && est < budget && static_cast<std::int64_t>(segs_host_.size()) < max_segs) {
+        segs_host_.push_back(s);
+        est += static_cast<std::int64_t>(s.n) * sB;
+        more = gen.next(s, bs_);
+      }
+      segs_.upload(segs_host_.data(), segs_host_.size());
+      const std::int64_t nseg = static_cast<std::int64_t>(segs_host_.size());
+      // Item slices of about `budget` candidates (one slice when the batch fits).
+      std::int64_t i0 = 0;
+      while (i0 < n_items_) {
+        const double per_item = static_cast<double>(est) / static_cast<double>(n_items_);
+        const std::int64_t want = std::max<std::int64_t>(
+            1, static_cast<std::int64_t>(static_cast<double>(budget) / per_item));
+        // A remainder under half a slice joins this slice (no tiny tail launches).
+        const std::int64_t i1 = n_items_ - i0 < want + want / 2 ? n_items_ : i0 + want;
+        const auto tb = Clock::now();
+        const std::uint64_t ov0 = st_.n_overflows;
+        const std::uint64_t surv0 = st_.n_survivors;
+        // Strict ties only for a launch whose candidates all follow every kept hit in rank
+        // order: the first slice of a batch (later slices interleave with earlier ones).
+        process(0, nseg, i0, i1, i0 == 0);
+        adapt(static_cast<std::int64_t>(per_item * static_cast<double>(i1 - i0)), seconds_since(tb), ov0, surv0);
+        i0 = i1;
       }
     }
   }

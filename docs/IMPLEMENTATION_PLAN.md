@@ -284,9 +284,17 @@ docstrings are authoritative where this section is terse.
 - **G² form:** `2·Σ[c·ln(c/m) − c + m]` (termwise non-negative; zero cells contribute `m`).
 - **Sign classes:** `g2` uses `s_x = (−1)^(k − popcount x)` (all-ones cell is +1); `parity` uses
   `(−1)^(popcount x)`. These differ for odd k.
-- **Histogram:** 482 bins; `i = floor((v + 12.0) * 20.0)`; `i < 0` → bin 0, `i ≥ 480` → bin 481,
-  else bin `i + 1`. Value is signed z for `g2`, the score for other metrics (coarse for those;
-  known limitation).
+- **Histogram (M7.1 layout):** 582 bins, ascending in v. `i = floor((v + 12.0) * 20.0)` in
+  double; `0 ≤ i < 480` → bin `51 + i` (linear part, unchanged widths). Otherwise |v| ≥ 12
+  falls in tail bin `j = max(0, 4E + t − 14)`, where E is the binary exponent of |v| and t
+  its top two mantissa bits (edges 12, 14, then `n·2^p`, n = 4..7, p = 2..13, ending at
+  65536; exact, no libm): v > 0 → bin `531 + j` (bin 581 = overflow if j ≥ 50, i.e.
+  v ≥ 65536); v < 0 → bin `50 − j` (bin 0 = underflow if v ≤ −65536). NaN → bin 0.
+  Constants `kHistBins / kHistInner / kHistTail` (stats.hpp, kernels.hpp), `HIST_EDGES`
+  (scan.py), `reference.hist_bin` / `hist_edges`. Quantiles in the overflow bin are lower
+  bounds and are flagged `*_censored`. (Before M7.1: 482 bins, overflow at |v| ≥ 12, which
+  saturated λ at 316.5 / 37.5.) Value is signed z for `g2`, the score for other metrics
+  (coarse for those; known limitation).
 - **`reduction="auto"` hook:** `hgsse.tuner.choose_reduction(*, alphabet, counts, n_missing, M, k) -> str`.
 - **Planted XORs** modify one target site; LD neighbours of that site can carry a weaker echo of
   the signal, so "rank 1" gates must not also demand a clean null elsewhere.

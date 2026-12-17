@@ -34,9 +34,11 @@ See :class:`Topology`.  In short:
 
 Histogram (spec §6)
 -------------------
-See :func:`hist_bin`: 482 bins; bin 0 is ``v < -12``, bin ``1+i`` is
-``-12 + 0.05 i <= v < -12 + 0.05 (i+1)`` for ``i in 0..479``, bin 481 is
-``v >= 12``.  Bin computed as ``floor((v + 12.0) * 20.0)`` in double.
+See :func:`hist_bin`: 582 bins in ascending order of ``v``: underflow, 50 negative tail
+bins, 480 linear bins ``-12 + 0.05 i <= v < -12 + 0.05 (i+1)`` (``i = floor((v + 12.0) *
+20.0)`` in double), 50 positive tail bins with ``|v|`` edges
+:data:`HIST_TAIL_EDGES` (12, 14, 16, 20, 24, 28, 32, 40, ..., 65536) and overflow
+``v >= 65536``.  (Before M7.1: 482 bins, i.e. no tail bins.)
 """
 
 from __future__ import annotations
@@ -54,6 +56,7 @@ __all__ = [
     "G2Result", "g2", "g2_ipf", "coinfo", "parity", "parity_xor",
     "exact_log10_p", "asymptotic_log10_p", "metric_score", "hist_value",
     "HIST_LO", "HIST_HI", "HIST_WIDTH", "HIST_NBINS_INNER", "HIST_NBINS", "hist_bin",
+    "HIST_NBINS_TAIL", "HIST_TAIL_EDGES", "HIST_TAIL_MAX", "hist_edges",
     "Topology", "Candidate", "window", "split", "dilated", "from_patterns",
     "DEFAULT_MAX_PATTERN_ROWS", "Hit", "ScanResult", "brute_force_scan",
     # M6: sample-side stratified test (spec §15.1)
@@ -360,26 +363,54 @@ HIST_LO = -12.0
 HIST_HI = 12.0
 HIST_WIDTH = 0.05
 HIST_NBINS_INNER = 480
-HIST_NBINS = HIST_NBINS_INNER + 2  # + underflow (bin 0) + overflow (bin 481)
+HIST_NBINS_TAIL = 50
+#: Tail bin edges in ``|v|``: 12, 14, then ``n * 2**p`` for ``p = 2..13``, ``n = 4..7``, and
+#: 65536 (51 edges, 50 bins).
+HIST_TAIL_EDGES = tuple([12.0, 14.0] + [float(n * 2 ** p) for p in range(2, 14)
+                                        for n in range(4, 8)] + [65536.0])
+HIST_TAIL_MAX = HIST_TAIL_EDGES[-1]
+HIST_NBINS = HIST_NBINS_INNER + 2 * HIST_NBINS_TAIL + 2  # 582
+
+
+def _tail_index(a: float) -> int:
+    """Tail bin index ``j`` of ``|v| = a >= 12`` (``a`` in ``[e_j, e_{j+1})``), from the
+    binary exponent ``E`` and the top two mantissa bits ``t`` of ``a``: ``j = 4 E + t - 14``
+    (clamped at 0; ``j >= 50`` means ``a >= 65536``). Exact (no libm)."""
+    if math.isinf(a):
+        return HIST_NBINS_TAIL
+    m, e = math.frexp(a)            # a = m 2^e, m in [0.5, 1): E = e - 1, t = floor(8 m) - 4
+    return max(0, 4 * (e - 1) + int(m * 8.0) - 4 - 14)
 
 
 def hist_bin(v: float) -> int:
-    """Histogram bin of value ``v`` (482 bins).
+    """Histogram bin of value ``v`` (582 bins, ascending in ``v``).
 
-    ``i = floor((v + 12.0) * 20.0)`` computed in IEEE double (multiply by 20.0,
-    do not divide by 0.05).  ``i < 0`` → bin 0 (underflow, ``v < -12``);
-    ``i >= 480`` → bin 481 (overflow, ``v >= 12``); otherwise bin ``i + 1``.
-    NaN is not expected (scores are always finite); it is put in bin 0.
+    ``i = floor((v + 12.0) * 20.0)`` computed in IEEE double (multiply by 20.0, do not
+    divide by 0.05).  ``0 <= i < 480`` → bin ``51 + i`` (linear part, ``-12 <= v < 12``).
+    Otherwise ``|v|`` lies in a tail bin ``j`` (see :func:`_tail_index` and
+    :data:`HIST_TAIL_EDGES`): ``v > 0`` → bin ``531 + j``, or 581 (overflow) if
+    ``v >= 65536``; ``v < 0`` → bin ``50 - j``, or 0 (underflow) if ``v <= -65536``. The
+    negative tail bins are therefore ``-e_{j+1} < v <= -e_j`` (mirror images of the positive
+    ones in ``|v|``). NaN is not expected (scores are always finite); it is put in bin 0.
     """
     v = float(v)
     if not v == v:
         return 0
-    t = math.floor((v + 12.0) * 20.0)
-    if t < 0:
-        return 0
-    if t >= HIST_NBINS_INNER:
-        return HIST_NBINS - 1
-    return int(t) + 1
+    t = math.floor((v + 12.0) * 20.0) if math.isfinite(v) else (-1 if v < 0 else HIST_NBINS_INNER)
+    if 0 <= t < HIST_NBINS_INNER:
+        return int(t) + 1 + HIST_NBINS_TAIL
+    j = _tail_index(abs(v))
+    if v > 0:
+        return HIST_NBINS - 1 if j >= HIST_NBINS_TAIL else HIST_NBINS_INNER + HIST_NBINS_TAIL + 1 + j
+    return 0 if j >= HIST_NBINS_TAIL else HIST_NBINS_TAIL - j
+
+
+def hist_edges() -> np.ndarray:
+    """The 581 inner bin edges in ascending order (``histogram[1:-1]`` lies between
+    consecutive edges): ``-65536 .. -14, -12, -11.95, ..., 11.95, 12, 14, ..., 65536``."""
+    tail = np.asarray(HIST_TAIL_EDGES)
+    lin = HIST_LO + HIST_WIDTH * np.arange(HIST_NBINS_INNER + 1)
+    return np.concatenate([-tail[::-1][:-1], lin, tail[1:]])
 
 
 # ---------------------------------------------------------------------------
@@ -713,6 +744,8 @@ def brute_force_scan(X, topology: Topology, metric: str = "g2", top_k: int = 10,
     highest scores with ``score >= min_score``, sorted by (score desc, rank asc).
     Histogram (if requested): int64 array of :data:`HIST_NBINS` counts of
     :func:`hist_value` over all evaluated candidates, binned with :func:`hist_bin`.
+    ``extra["n_unidentifiable"]``: evaluated candidates with an unidentifiable table (g2
+    only, 0 otherwise; counted whether or not a histogram is requested).
     """
     if metric not in METRICS:
         raise ValueError(f"unknown metric {metric!r}")
@@ -727,7 +760,7 @@ def brute_force_scan(X, topology: Topology, metric: str = "g2", top_k: int = 10,
     weights = np.int64(1) << np.arange(k, dtype=np.int64)
     hist = np.zeros(HIST_NBINS, dtype=np.int64) if histogram else None
     scored: list[tuple[float, int, Candidate]] = []
-    n_eval = n_skip = 0
+    n_eval = n_skip = n_unid = 0
     for cand in topology.iter_candidates(L, c):
         cols = list(cand.columns)
         if not valid[cols].all():
@@ -738,6 +771,7 @@ def brute_force_scan(X, topology: Topology, metric: str = "g2", top_k: int = 10,
         if metric == "g2":
             r = g2(table)
             score, hv = r.g2, r.z
+            n_unid += bool(r.unidentifiable)
         else:
             score = metric_score(table, metric)
             hv = score
@@ -747,7 +781,8 @@ def brute_force_scan(X, topology: Topology, metric: str = "g2", top_k: int = 10,
             scored.append((score, cand.rank, cand))
     scored.sort(key=lambda t: (-t[0], t[1]))
     hits = [Hit(cd.rank, cd.loci, cd.columns, sc) for sc, _, cd in scored[:top_k]]
-    return ScanResult(hits, n_eval, n_skip, hist, metric)
+    return ScanResult(hits, n_eval, n_skip, hist, metric,
+                      extra={"n_unidentifiable": n_unid})
 
 
 # ---------------------------------------------------------------------------

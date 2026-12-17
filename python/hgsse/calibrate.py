@@ -17,10 +17,14 @@ Contents
 
 All p-values are carried as ``log10 p`` so values far below 1e-308 stay representable.
 
-Histogram conventions (spec §12): 482 bins, ``i = floor((v + 12) * 20)``, bin 0 underflow
-(``v < -12``), bin 481 overflow (``v >= 12``), else bin ``i + 1``. For metric ``g2`` the
-value is the signed score ``z = sign(delta) * sqrt(g2)``, so ``g2 = z**2`` and every
-quantile of g2 is the square of the same quantile of ``|z|``.
+Histogram conventions (spec §12, :func:`hgsse.reference.hist_bin`): 582 bins ascending in
+the value — underflow (``v <= -65536``), 50 negative tail bins, 480 linear bins of width
+0.05 over ``[-12, 12)``, 50 positive tail bins with ``|v|`` edges 12, 14, 16, 20, 24, 28,
+32, 40, ..., 65536, overflow (``v >= 65536``). For metric ``g2`` the value is the signed
+score ``z = sign(delta) * sqrt(g2)``, so ``g2 = z**2`` and every quantile of g2 is the
+square of the same quantile of ``|z|``. A quantile that falls in the overflow bin is only
+known to be ``>= 65536`` (g2 ``>= 4.3e9``): lambdas computed from it are lower bounds and
+are flagged ``censored``.
 """
 
 from __future__ import annotations
@@ -46,8 +50,19 @@ CHI2_1_MEDIAN = float(stats.chi2.ppf(0.5, 1))
 _LN10 = math.log(10.0)
 
 _N_INNER = 480
+_N_TAIL = 50
+_N_BINS = _N_INNER + 2 * _N_TAIL + 2   # 582
 _WIDTH = 0.05
 _HALF = _N_INNER // 2  # inner bin index (0-based) of [0, 0.05)
+#: Tail edges in |z| (12 .. 65536), as hgsse.reference.HIST_TAIL_EDGES.
+_TAIL_EDGES = np.array([12.0, 14.0] + [float(n * 2 ** p) for p in range(2, 14)
+                                       for n in range(4, 8)] + [65536.0])
+#: Lower / upper |z| edges of the folded bins of :func:`abs_z_counts` (the last bin,
+#: ``|z| >= 65536``, has no upper edge).
+ABS_Z_LO = np.concatenate([_WIDTH * np.arange(_HALF), _TAIL_EDGES])
+ABS_Z_HI = np.concatenate([_WIDTH * np.arange(1, _HALF + 1), _TAIL_EDGES[1:], [np.inf]])
+#: |z| above which a quantile is censored (overflow bin).
+HIST_Z_MAX = float(_TAIL_EDGES[-1])
 
 
 # ---------------------------------------------------------------------------
@@ -134,7 +149,7 @@ def bh_adjust(p) -> np.ndarray:
 # Histogram-based (global) empirical null
 # ---------------------------------------------------------------------------
 #: Histogram bin holding z = 0 (and every unidentifiable table).
-ZERO_BIN = _HALF + 1
+ZERO_BIN = _N_TAIL + _HALF + 1
 
 
 def remove_unidentifiable(hist, n_unidentifiable) -> np.ndarray:
@@ -149,58 +164,76 @@ def remove_unidentifiable(hist, n_unidentifiable) -> np.ndarray:
 
 
 def abs_z_counts(hist) -> np.ndarray:
-    """Fold signed-z histograms (last axis 482) into ``|z|`` counts: last axis 241 with
-    entry ``j < 240`` = ``|z| in [0.05 j, 0.05 (j + 1))`` and entry 240 = ``|z| >= 12``."""
+    """Fold signed-z histograms (last axis 582) into ``|z|`` counts: last axis 291 with
+    entry ``j`` = ``|z| in [ABS_Z_LO[j], ABS_Z_HI[j])``: entries 0..239 the linear bins
+    ``[0.05 j, 0.05 (j + 1))``, 240..289 the tail bins (12, 14, 16, 20, ..., 65536) and 290
+    ``|z| >= 65536`` (under- plus overflow)."""
     h = np.asarray(hist, dtype=np.int64)
-    if h.shape[-1] != _N_INNER + 2:
-        raise ValueError("expected 482-bin histograms on the last axis")
-    inner = h[..., 1:-1]
+    if h.shape[-1] != _N_BINS:
+        raise ValueError(f"expected {_N_BINS}-bin histograms on the last axis")
+    inner = h[..., 1 + _N_TAIL:1 + _N_TAIL + _N_INNER]
     pos = inner[..., _HALF:]                 # z in [0.05 j, 0.05 (j+1))
     neg = inner[..., :_HALF][..., ::-1]      # z in [-0.05 (j+1), -0.05 j)
-    out = np.empty(h.shape[:-1] + (_HALF + 1,), dtype=np.int64)
+    tpos = h[..., 1 + _N_TAIL + _N_INNER:-1]  # tail j: z in [e_j, e_{j+1})
+    tneg = h[..., 1:1 + _N_TAIL][..., ::-1]  # tail j: z in (-e_{j+1}, -e_j]
+    out = np.empty(h.shape[:-1] + (_HALF + _N_TAIL + 1,), dtype=np.int64)
     out[..., :_HALF] = pos + neg
-    out[..., _HALF] = h[..., 0] + h[..., -1]
+    out[..., _HALF:_HALF + _N_TAIL] = tpos + tneg
+    out[..., -1] = h[..., 0] + h[..., -1]
     return out
 
 
-def _quantile_from_abs_counts(a: np.ndarray, q: float) -> np.ndarray:
-    """|z| quantile(s) by linear interpolation inside the bin (last axis 241)."""
+def _quantile_from_abs_counts(a: np.ndarray, q: float):
+    """|z| quantile(s) by linear interpolation inside the bin (last axis 291). Returns
+    ``(values, censored)``; ``censored`` marks quantiles in the ``|z| >= 65536`` bin, whose
+    value is reported as 65536 (a lower bound). Empty histograms give NaN (not censored)."""
     a = np.asarray(a, dtype=np.float64)
     n = a.sum(axis=-1)
     cum = np.cumsum(a, axis=-1)
     target = q * n
-    flat_cum = cum.reshape(-1, a.shape[-1])
-    flat_a = a.reshape(-1, a.shape[-1])
+    nb = a.shape[-1]
+    flat_cum = cum.reshape(-1, nb)
+    flat_a = a.reshape(-1, nb)
     flat_t = np.atleast_1d(target).reshape(-1)
     out = np.full(flat_t.shape, np.nan)
+    cens = np.zeros(flat_t.shape, dtype=bool)
     for i in range(flat_t.shape[0]):
         if flat_cum[i, -1] <= 0:
             continue
         j = int(np.searchsorted(flat_cum[i], flat_t[i], side="left"))
-        if j >= _HALF:            # in the overflow bin: only a lower bound is known
-            out[i] = 12.0
+        if j >= nb - 1:           # in the overflow bin: only a lower bound is known
+            out[i] = HIST_Z_MAX
+            cens[i] = True
             continue
         before = flat_cum[i, j - 1] if j > 0 else 0.0
         frac = (flat_t[i] - before) / flat_a[i, j] if flat_a[i, j] > 0 else 0.0
-        out[i] = _WIDTH * (j + min(max(frac, 0.0), 1.0))
-    return out.reshape(np.shape(target))
+        lo, hi = ABS_Z_LO[j], ABS_Z_HI[j]
+        out[i] = lo + (hi - lo) * min(max(frac, 0.0), 1.0)
+    return out.reshape(np.shape(target)), cens.reshape(np.shape(target))
 
 
-def hist_abs_z_quantile(hist, q: float = 0.5):
-    """Quantile ``q`` of ``|z|`` from signed-z histogram(s) (interpolated in the bin)."""
+def hist_abs_z_quantile(hist, q: float = 0.5, *, return_censored: bool = False):
+    """Quantile ``q`` of ``|z|`` from signed-z histogram(s) (interpolated in the bin).
+    With ``return_censored``, returns ``(value, censored)``: ``censored`` is True where the
+    quantile lies in the overflow bin (value 65536 is then a lower bound)."""
     if not 0.0 < q < 1.0:
         raise ValueError("q must be in (0, 1)")
-    return _quantile_from_abs_counts(abs_z_counts(hist), q)
+    v, c = _quantile_from_abs_counts(abs_z_counts(hist), q)
+    return (v, c) if return_censored else v
 
 
-def lambda_from_histogram(hist, quantile: float = 0.5):
+def lambda_from_histogram(hist, quantile: float = 0.5, *, return_censored: bool = False):
     """Inflation factor from a signed-z (``g2``) histogram:
     ``lambda = Q_q(g2) / Q_q(χ²₁)``; at the default ``q = 0.5`` this is genomic control's
     ``median(g2) / 0.4549``. Higher ``q`` (e.g. 0.9, 0.99) measures inflation further into
-    the tail. The median of ``g2`` is the square of the median of ``|z|``, interpolated
-    linearly within its 0.05-wide bin. Returns NaN for an empty histogram."""
-    zq = hist_abs_z_quantile(hist, quantile)
-    return zq ** 2 / float(stats.chi2.ppf(quantile, 1))
+    the tail. The quantile of ``g2`` is the square of the quantile of ``|z|``, interpolated
+    linearly in ``|z|`` within its bin (0.05 wide below |z| = 12, 14–25 % wide in the tail
+    bins up to 65536). Returns NaN for an empty histogram. With ``return_censored`` returns
+    ``(lambda, censored)``; ``censored`` (the quantile lies at ``|z| >= 65536``) means the
+    value is only a lower bound."""
+    zq, cens = hist_abs_z_quantile(hist, quantile, return_censored=True)
+    lam = zq ** 2 / float(stats.chi2.ppf(quantile, 1))
+    return (lam, cens) if return_censored else lam
 
 
 def gc_adjust_log10_p(g2, lam: float, *, clamp: bool = True) -> np.ndarray:
@@ -331,7 +364,13 @@ class LocalNull:
     strong LD with unequal frequencies (structural zeros) they can be the majority at
     k >= 4.
 
-    Attributes: ``hist`` (n_regions, n_maf, n_span, 482) int64 (as counted by the engine),
+    **Clamp and censoring.** Stratum lambdas are kept unclamped (``stratum_table()``,
+    per-hit ``lambda_local``); p-values use ``max(lambda, 1)`` unless
+    ``spec.allow_deflation``, so deflation (lambda < 1) is visible but never makes a
+    p-value smaller. A lambda whose quantile lies in the overflow bin (``|z| >= 65536``) is
+    a lower bound and is flagged (``lambda_censored``, per-hit ``lambda_local_censored``).
+
+    Attributes: ``hist`` (n_regions, n_maf, n_span, 582) int64 (as counted by the engine),
     ``unidentifiable`` (n_regions, n_maf, n_span), ``region_size``, ``maf_edges``,
     ``span_edges``, ``spec`` (:class:`StrataSpec`).
     """
@@ -355,7 +394,10 @@ class LocalNull:
         lv = [a, a.sum(axis=0), a.sum(axis=(0, 2)), a.sum(axis=(0, 1, 2))]
         self._counts = [x.sum(axis=-1) for x in lv]
         chi_q = float(stats.chi2.ppf(q, 1))
-        self._lams = [_quantile_from_abs_counts(x, q) ** 2 / chi_q for x in lv]
+        self._levels = lv
+        qc = [_quantile_from_abs_counts(x, q) for x in lv]
+        self._lams = [v ** 2 / chi_q for v, _ in qc]
+        self._cens = [c for _, c in qc]
 
     # -- summaries -----------------------------------------------------------
     @property
@@ -374,13 +416,42 @@ class LocalNull:
     def lambda_global(self) -> float:
         return float(self._lams[3])
 
+    @property
+    def lambda_global_censored(self) -> bool:
+        """True if :attr:`lambda_global` is only a lower bound (its quantile lies in the
+        ``|z| >= 65536`` overflow bin)."""
+        return bool(self._cens[3])
+
+    def stratum_lambdas(self, quantile: float | None = None):
+        """Per-stratum ``(lambda, censored)`` arrays of shape (n_regions, n_maf, n_span) at
+        ``quantile`` (default ``spec.quantile``); lambda unclamped, NaN for empty strata."""
+        q = float(self.spec.quantile if quantile is None else quantile)
+        v, c = _quantile_from_abs_counts(self._levels[0], q)
+        return v ** 2 / float(stats.chi2.ppf(q, 1)), c
+
+    def clamp_lambda(self, lam) -> np.ndarray:
+        """Lambda as used for p-values: non-finite or non-positive → 1, and clamped to
+        >= 1 unless ``spec.allow_deflation``."""
+        lam = np.asarray(lam, dtype=np.float64)
+        lam = np.where(np.isfinite(lam) & (lam > 0), lam, 1.0)
+        return lam if self.spec.allow_deflation else np.maximum(lam, 1.0)
+
     def stratum_table(self) -> dict:
-        """Per (region, maf, span) stratum: counts and lambdas (NaN when empty), as flat
-        arrays ``region``, ``maf_bin``, ``span_bin``, ``n``, ``lambda``."""
+        """Per (region, maf, span) stratum, as flat arrays: ``region``, ``maf_bin``,
+        ``span_bin``, ``n`` (identifiable candidates), ``lambda`` (at ``spec.quantile``,
+        **unclamped**: values below 1 show deflation; NaN when empty), ``lambda_censored``
+        (lower bound: quantile in the overflow bin), ``lambda_used`` (as applied to p-values
+        of hits whose stratum level is region×MAF×span: clamped to >= 1 unless
+        ``spec.allow_deflation``), and ``lambda_q95`` / ``lambda_q95_censored`` (95th
+        percentile, whatever ``spec.quantile`` is)."""
         R, m, s = self.hist.shape[:3]
         r_i, m_i, s_i = np.meshgrid(np.arange(R), np.arange(m), np.arange(s), indexing="ij")
+        l95, c95 = self.stratum_lambdas(0.95)
         return dict(region=r_i.ravel(), maf_bin=m_i.ravel(), span_bin=s_i.ravel(),
-                    n=self._counts[0].ravel(), **{"lambda": self._lams[0].ravel()})
+                    n=self._counts[0].ravel(), **{"lambda": self._lams[0].ravel()},
+                    lambda_censored=np.asarray(self._cens[0]).ravel(),
+                    lambda_used=self.clamp_lambda(self._lams[0]).ravel(),
+                    lambda_q95=l95.ravel(), lambda_q95_censored=c95.ravel())
 
     def lambda_by_maf(self) -> np.ndarray:
         """Inflation factor per MAF bin (pooled over regions and spans)."""
@@ -404,10 +475,12 @@ class LocalNull:
         """Stratum, pooling level, stratum size and lambda of each candidate.
 
         ``level``: 0 = region×MAF×span, 1 = MAF×span, 2 = MAF, 3 = global (the first level
-        holding at least ``min_count`` candidates; global is used regardless)."""
+        holding at least ``min_count`` candidates; global is used regardless). ``lam`` is
+        unclamped; ``censored`` marks lambdas that are lower bounds (overflow bin)."""
         region, mb, sb = self.strata_of(loci, columns)
         n = region.shape[0]
         lam = np.full(n, np.nan)
+        cens = np.zeros(n, dtype=bool)
         cnt = np.zeros(n, dtype=np.int64)
         level = np.full(n, 3, dtype=np.int8)
         done = np.zeros(n, dtype=bool)
@@ -416,23 +489,22 @@ class LocalNull:
         for li in range(4):
             c_l = np.asarray(self._counts[li])[idx[li]] if li < 3 else np.full(n, int(self._counts[3]))
             l_l = np.asarray(self._lams[li])[idx[li]] if li < 3 else np.full(n, float(self._lams[3]))
+            z_l = np.asarray(self._cens[li])[idx[li]] if li < 3 else np.full(n, bool(self._cens[3]))
             ok = (~done) & ((c_l >= mc) | (li == 3)) & np.isfinite(l_l)
             if li == 3:
                 ok = ~done
             lam[ok] = l_l[ok]
+            cens[ok] = z_l[ok]
             cnt[ok] = c_l[ok]
             level[ok] = li
             done |= ok
-        return dict(region=region, maf_bin=mb, span_bin=sb, level=level, n=cnt, lam=lam)
+        return dict(region=region, maf_bin=mb, span_bin=sb, level=level, n=cnt, lam=lam,
+                    censored=cens)
 
     def adjust_log10_p(self, g2, lam) -> np.ndarray:
         """Local-null ``log10 p``: χ²₁ tail at ``g2 / lambda`` (lambda clamped to >= 1
         unless ``spec.allow_deflation``)."""
-        lam = np.asarray(lam, dtype=np.float64)
-        lam = np.where(np.isfinite(lam) & (lam > 0), lam, 1.0)
-        if not self.spec.allow_deflation:
-            lam = np.maximum(lam, 1.0)
-        return log10_p_chi2_1(np.asarray(g2, dtype=np.float64) / lam)
+        return log10_p_chi2_1(np.asarray(g2, dtype=np.float64) / self.clamp_lambda(lam))
 
     def describe(self) -> dict:
         """JSON-friendly summary (stored in Parquet metadata)."""
@@ -442,7 +514,10 @@ class LocalNull:
                     n_regions=self.n_regions, n_maf_bins=self.n_maf_bins,
                     n_span_bins=self.n_span_bins, maf_edges=list(self.maf_edges),
                     span_edges=list(self.span_edges), lambda_global=_jnum(self.lambda_global),
+                    lambda_global_censored=self.lambda_global_censored,
+                    n_censored_strata=int(np.count_nonzero(self._cens[0])),
                     lambda_by_maf=[_jnum(x) for x in lam_m],
+                    lambda_by_maf_censored=[bool(x) for x in np.ravel(self._cens[2])],
                     count_by_maf=[int(x) for x in self.count_by_maf()])
 
 

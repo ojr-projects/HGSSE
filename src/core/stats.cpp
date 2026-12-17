@@ -420,9 +420,16 @@ double asymptotic_log10_p(double g2_value) {
 int hist_bin(double v) noexcept {
   if (!(v == v)) return 0;
   const double t = std::floor((v + 12.0) * 20.0);
-  if (t < 0.0) return 0;
-  if (t >= static_cast<double>(kHistInner)) return kHistBins - 1;
-  return static_cast<int>(t) + 1;
+  if (t >= 0.0 && t < static_cast<double>(kHistInner)) return static_cast<int>(t) + 1 + kHistTail;
+  // Tail: |v| >= 12 (v >= 12 or v < -12).
+  const std::uint64_t u = std::bit_cast<std::uint64_t>(std::fabs(v));
+  const int E = static_cast<int>((u >> 52) & 0x7ff) - 1023;
+  const int top2 = static_cast<int>((u >> 50) & 3);
+  // 0 for |v| in [12, 14), >= kHistTail for |v| >= 65536; clamped at 0 for a v just below
+  // 12 whose (v + 12) * 20 rounds up to 480.
+  const int j = std::max(0, 4 * E + top2 - 14);
+  if (v > 0.0) return j >= kHistTail ? kHistBins - 1 : kHistInner + kHistTail + 1 + j;
+  return j >= kHistTail ? 0 : kHistTail - j;
 }
 
 Score metric_score(Metric m, const std::int64_t* cells, int k) {

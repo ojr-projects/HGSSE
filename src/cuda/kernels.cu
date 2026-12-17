@@ -53,13 +53,20 @@
 //    refined bound (a float Newton solve plus 2^k accurate logs).
 //
 // HISTOGRAM: parity and coinfo values are bit-identical to the CPU's, so their histograms
-// are exact. For g2 the histogram value is z' = sign(delta') sqrt(2 D') from the float solve
-// (|z' - z| is tiny but not zero), so the g2 histogram is approximate: a candidate whose z
-// lies within ~1e-4 of a bin edge may land in the neighbouring bin. Every candidate is
-// binned (no subsampling).
+// are exact (the bin function hist_bin_d is the CPU's hist_bin in IEEE double: no libm).
+// For g2 the histogram value is z' = sign(delta') sqrt(G'), from a float solve of its own
+// (g2_hist): Newton in u = ln(distance of delta from the nearer end of its feasible
+// interval), so a root that sits next to an end (near-degenerate tables: a zero or tiny
+// cell whose fitted value is ~0) is found to full relative precision, and G' is the deviance
+// at that delta in the phi form (no cancellation). |z' - z| is tiny but not zero, so the g2
+// histogram is approximate: a candidate whose z lies within ~1e-4 of a bin edge may land in
+// the neighbouring bin. Every candidate is binned (no subsampling).
+// (Before M7.1 the histogram used 2 D' of the screen's refined bound, whose 16-iteration
+// float Newton with an absolute step tolerance stopped far from a root next to an interval
+// end; the tilt then inflated 2 D' by orders of magnitude, e.g. z = 0.0134 binned as >= 12.)
 //
-// UNIDENTIFIABLE TABLES (g2 histogram kernels only, as on the CPU): tables with a zero cell
-// of each sign class are counted exactly (integer test on the exact table) in counters[3].
+// UNIDENTIFIABLE TABLES (every g2 kernel, as on the CPU): tables with a zero cell of each
+// sign class are counted exactly (integer test on the exact table) in counters[3].
 //
 // STRATIFIED HISTOGRAM (g2 only, template parameter STRAT): each candidate's histogram bin
 // is also counted in the histogram of its stratum (region of the first site's locus, MAF
@@ -266,6 +273,273 @@ __device__ float g2_refined(const int* c, float eps_abs, float* delta_out, float
   return tilt_bound<K>(c, b, lb, lc, Lm, eps_abs, D_out);
 }
 
+// hgsse::g2 (core/stats.cpp) replicated in double on the device: the same bracketed Newton
+// with bisection fallback, start, tolerance (1e-12 x interval width) and G2 form; CUDA's log
+// instead of fdlibm's (both < 1 ulp), so the result agrees with the CPU's to rounding.
+// Used by g2_hist only where the CPU's own solver is the limiting accuracy (see there).
+template <int K>
+__device__ __noinline__ void g2_double(const int* c, double* delta_out, double* G_out) {
+  constexpr int N = 1 << K;
+  double lo_min = 1e300, hi_min = 1e300;
+  for (int x = 0; x < N; ++x) {
+    const double cx = static_cast<double>(c[x]);
+    if (spos<K>(x)) hi_min = fmin(hi_min, cx);
+    else lo_min = fmin(lo_min, cx);
+  }
+  const double lo = -lo_min, hi = hi_min;
+  const double width = hi - lo;
+  const double tol = 1e-12 * width;
+  double a = lo, b = hi;
+  double d = (lo < 0.0 && 0.0 < hi) ? 0.0 : 0.5 * (lo + hi);
+  double result = d;
+  bool done = false;
+  for (int it = 0; it < 200; ++it) {
+    double f = 0.0, fp = 0.0;
+    for (int x = 0; x < N; ++x) {
+      const double m = spos<K>(x) ? static_cast<double>(c[x]) - d : static_cast<double>(c[x]) + d;
+      const double lm = log(m);
+      f += spos<K>(x) ? lm : -lm;
+      fp -= 1.0 / m;
+    }
+    if (f == 0.0) {
+      result = d;
+      done = true;
+      break;
+    }
+    if (f > 0.0) a = d;
+    else b = d;
+    double step = f / fp;
+    double d_new = d - step;
+    if (!(a < d_new && d_new < b)) {
+      d_new = 0.5 * (a + b);
+      step = d - d_new;
+    }
+    if (fabs(step) <= tol || (b - a) <= tol) {
+      result = d_new;
+      done = true;
+      break;
+    }
+    d = d_new;
+  }
+  if (!done) result = d;
+  d = result;
+  double sum = 0.0;
+  for (int x = 0; x < N; ++x) {
+    const double cx = static_cast<double>(c[x]);
+    const double m = spos<K>(x) ? cx - d : cx + d;
+    if (c[x] > 0) sum += cx * log(cx / m) - cx + m;
+    else sum += m;
+  }
+  *delta_out = d;
+  *G_out = fmax(0.0, 2.0 * sum);
+}
+
+// Histogram solve (histogram kernels only; see the header comment). Identifiable tables.
+// Let the "near" sign class be the one whose minimum cell cn bounds delta on the side of the
+// root (decided by the sign of f at the midpoint of the feasible interval). With e > 0 the
+// distance of delta from that end, every fitted cell is m_x = A_x + e (near class,
+// A_x = c_x - cn >= 0) or A_x - e (far class, A_x = c_x + cn), and F(e) = sum_far ln m -
+// sum_near ln m is decreasing with a single root. Phase 1: Newton (bracketed, bisection
+// fallback) in u = ln e from delta = 0, where the near cells with A_x = 0 contribute exactly
+// -u: F is nearly linear in u when the root is close to the end (any distance, even below the
+// float range), and smooth elsewhere; it uses intrinsic logs (hist_F_fast) and stops at a
+// relative step of 1e-3. Phase 2: two Newton steps in e itself with the accurate F, which
+// recover full float precision of e (quadratic convergence). The accurate F is summed over
+// the pairs (x, x ^ 1), which are of opposite classes, as ln(m_far / m_near) =
+// log1p((m_far - m_near) / m_near) with m_far - m_near = (A_far - A_near) - 2 e (log of the
+// ratio itself when it is far from 1): the terms are small near the null, so F is accurate to
+// a few ulps of its terms rather than of ln M. Returns the certified bound U' of the tilt of
+// b = m (as g2_refined; +inf if some m is not a positive float; 0 when !bound, i.e. the caller
+// does not need it), delta' and G' = 2 sum [c phi(-t) (c > 0), m (c = 0)],
+// t = ln(c / m) = log1p((c - m) / m), the deviance at delta'. (G' is first order in the
+// delta error, hence the care with F.) Accuracy against the CPU's z on adversarial tables
+// (tests/test_measurement.py): |dz| - 1e-6 |z| <= 3e-6 for M <= 5000, <= 3e-5 at M = 1e6.
+// ln(num / den) for positive num, den given diff = num - den: log1p(diff / den) when the ratio
+// is near 1 (no cancellation), else log(num / den) (log1p of an argument near -1 would lose
+// the relative precision of num / den).
+__device__ __forceinline__ float log_ratio(float num, float den, float diff) {
+  const float x = diff / den;
+  return fabsf(x) < 0.5f ? log1pf(x) : logf(num / den);
+}
+
+template <int K>
+__device__ __forceinline__ float hist_F(const int* c, bool near_pos, int cn, float e, float u,
+                                        float* S_out, int* n0_out) {
+  constexpr int N = 1 << K;
+  float F = 0.0f, S = 0.0f;
+  int n0 = 0;
+#pragma unroll
+  for (int x = 0; x < N; x += 2) {
+    const bool x_near = spos<K>(x) == near_pos;
+    const int An = x_near ? c[x] - cn : c[x + 1] - cn;
+    const int Af = x_near ? c[x + 1] + cn : c[x] + cn;
+    const float mf = static_cast<float>(Af) - e;
+    float term;
+    if (An == 0) {
+      ++n0;
+      term = e > 1e-20f ? log_ratio(mf, e, static_cast<float>(Af) - 2.0f * e) : logf(mf) - u;
+    } else {
+      const float mn = static_cast<float>(An) + e;
+      const float rn = 1.0f / mn;
+      const float xr = (static_cast<float>(Af - An) - 2.0f * e) * rn;  // m_far / m_near - 1
+      term = fabsf(xr) < 0.5f ? log1pf(xr) : logf(mf * rn);
+      S += e * rn;
+    }
+    S += e / mf;
+    F += term;
+  }
+  *S_out = S;
+  *n0_out = n0;
+  return F;
+}
+
+// F, S and n0 as hist_F with intrinsic log and reciprocal: the cheap first phase of g2_hist
+// (absolute error of F ~1e-6, removed by the accurate final Newton steps).
+template <int K>
+__device__ __forceinline__ float hist_F_fast(const int* c, bool near_pos, int cn, float e, float u,
+                                             float* S_out, int* n0_out) {
+  constexpr int N = 1 << K;
+  float F = 0.0f, S = 0.0f;
+  int n0 = 0;
+#pragma unroll
+  for (int x = 0; x < N; x += 2) {
+    const bool x_near = spos<K>(x) == near_pos;
+    const int An = x_near ? c[x] - cn : c[x + 1] - cn;
+    const int Af = x_near ? c[x + 1] + cn : c[x] + cn;
+    const float mf = static_cast<float>(Af) - e;
+    if (An == 0) {
+      ++n0;
+      F += __logf(mf) - u;
+    } else {
+      const float rn = __frcp_rn(static_cast<float>(An) + e);
+      F += __logf(mf * rn);
+      S += e * rn;
+    }
+    S += e * __frcp_rn(mf);
+  }
+  *S_out = S;
+  *n0_out = n0;
+  return F;
+}
+
+template <int K>
+__device__ float g2_hist(const int* c, float eps_abs, bool bound, float* delta_out, float* G_out) {
+  constexpr int N = 1 << K;
+  int mn = 0x7fffffff, mp = 0x7fffffff;
+#pragma unroll
+  for (int x = 0; x < N; ++x) {
+    if (spos<K>(x)) mp = min(mp, c[x]);
+    else mn = min(mn, c[x]);
+  }
+  const float half = 0.5f * static_cast<float>(mp + mn);  // half the interval width
+  float fmid = 0.0f;
+#pragma unroll
+  for (int x = 0; x < N; ++x) {
+    const float l = logf(static_cast<float>(c[x] - (spos<K>(x) ? mp : mn)) + half);
+    fmid += spos<K>(x) ? l : -l;
+  }
+  // f(mid) > 0: the root is above the midpoint (near class +, end hi = mp); else near class -
+  // (end lo = -mn).
+  const bool near_pos = fmid > 0.0f;
+  const int cn = near_pos ? mp : mn;
+  float ua = -2000.0f, ub = logf(half);
+  // Start at delta = 0 (e = cn) when it lies in the bracket, else at the midpoint.
+  float e = (cn > 0 && static_cast<float>(cn) < half) ? static_cast<float>(cn) : half;
+  float u = logf(e);
+  // Phase 1: bracketed Newton in u = ln e with the cheap F; a small step is taken as a Newton
+  // step in e itself (e += e F / F'), equal to first order and exact in e.
+  for (int it = 0; it < 64; ++it) {
+    float S;
+    int n0;
+    const float F = hist_F_fast<K>(c, near_pos, cn, e, u, &S, &n0);
+    if (F == 0.0f) break;
+    if (F > 0.0f) ua = u;
+    else ub = u;
+    const float st = F / (S + static_cast<float>(n0));
+    if (fabsf(st) <= 0.25f) {
+      e += e * st;
+      u += st;
+      if (fabsf(st) <= 1e-3f) break;
+      continue;
+    }
+    // (Converged test before the bracket test: u + st may round onto the end just set.)
+    float un = u + st;
+    if (!(ua < un && un < ub)) un = 0.5f * (ua + ub);
+    if (fabsf(un - u) <= 1e-3f * fmaxf(1.0f, fabsf(u))) {
+      u = un;
+      e = expf(u);
+      break;
+    }
+    u = un;
+    e = expf(u);
+  }
+  // Phase 2: two Newton steps in e with the accurate F (quadratic convergence from phase 1;
+  // full float precision of e).
+#pragma unroll 1
+  for (int it = 0; it < 2; ++it) {
+    if (!(e > 1e-20f)) break;
+    float S;
+    int n0;
+    const float F = hist_F<K>(c, near_pos, cn, e, u, &S, &n0);
+    const float st = F / (S + static_cast<float>(n0));
+    if (!(fabsf(st) <= 0.25f)) break;
+    e += e * st;
+    u += st;
+  }
+  const float dn = static_cast<float>(cn) - e;  // c - m on near cells (-dn on far cells)
+  *delta_out = near_pos ? dn : -dn;             // delta' = mp - e (near +) or e - mn (near -)
+  float G = 0.0f;
+  float b[N];
+  bool bok = true;
+#pragma unroll
+  for (int x = 0; x < N; ++x) {
+    const bool near = spos<K>(x) == near_pos;
+    const int A = near ? c[x] - cn : c[x] + cn;
+    const float m = near ? static_cast<float>(A) + e : static_cast<float>(A) - e;
+    b[x] = m;
+    bok = bok && m > 0.0f;
+    if (c[x] == 0) {
+      G += m;
+    } else {
+      float t;
+      if (near && A == 0 && !(e > 1e-20f)) t = logf(static_cast<float>(c[x])) - u;  // m ~ 0
+      else t = log_ratio(static_cast<float>(c[x]), m, near ? dn : -dn);
+      G += static_cast<float>(c[x]) * phi(-t);
+    }
+  }
+  *G_out = 2.0f * G;
+  // A non-empty cell whose fitted value e is tiny: G2 grows like 2 cn ln(cn / e), and the
+  // CPU resolves delta only to 1e-12 x the interval width (absolute), so its G2 (the reported
+  // score, which the histogram must match) is then set by that tolerance rather than by the
+  // true root. Replicate the CPU solve in double for these (rare) tables. The CPU's G2 there
+  // may also exceed the minimum deviance that the tilt bound certifies (the deviance along
+  // c - delta s is first order in the CPU's delta error), so no bound is given: U' = +inf
+  // keeps the candidate for the exact host rescoring.
+  const bool cpu_limited = cn > 0 && e < 1e-6f * static_cast<float>(cn) * static_cast<float>(mp + mn);
+  if (cpu_limited) {
+    double dd, GG;
+    int cc[N];  // private copy: passing c itself to the noinline call would pin the
+#pragma unroll  // caller's cell array to local memory on every path
+    for (int x = 0; x < N; ++x) cc[x] = c[x];
+    g2_double<K>(cc, &dd, &GG);
+    *delta_out = static_cast<float>(dd);
+    *G_out = static_cast<float>(GG);
+    return bound ? __int_as_float(0x7f800000) : 0.0f;  // (nothing else live across the call)
+  }
+  if (!bound) return 0.0f;
+  if (!bok) return __int_as_float(0x7f800000);  // no valid base table: keep the candidate
+  float lb[N], lc[N];
+  float Lm = 1.0f;
+#pragma unroll
+  for (int x = 0; x < N; ++x) {
+    lb[x] = logf(b[x]);
+    lc[x] = c[x] > 0 ? logf(static_cast<float>(c[x])) : 0.0f;
+    Lm = fmaxf(Lm, fmaxf(fabsf(lb[x]), fabsf(lc[x])));
+  }
+  float D;
+  return tilt_bound<K>(c, b, lb, lc, Lm, eps_abs, &D);
+}
+
 // Co-information |I| in bits, bit-identical to hgsse::coinfo (same operation order).
 template <int K>
 __device__ double coinfo_dev(const int* cells, const double* tab, double log2N, double Nd) {
@@ -293,13 +567,18 @@ __device__ double coinfo_dev(const int* cells, const double* tab, double log2N, 
   return fabs(total);
 }
 
-// hgsse::hist_bin in double (no contraction: (v + 12) * 20 is add-then-multiply).
+// hgsse::hist_bin in double (no contraction: (v + 12) * 20 is add-then-multiply; the tail
+// index comes from the IEEE bits of |v|, as on the CPU).
 __device__ __forceinline__ int hist_bin_d(double v) {
   if (!(v == v)) return 0;
   const double t = floor(__dmul_rn(__dadd_rn(v, 12.0), 20.0));
-  if (t < 0.0) return 0;
-  if (t >= 480.0) return kHistBins - 1;
-  return static_cast<int>(t) + 1;
+  if (t >= 0.0 && t < static_cast<double>(kHistInner)) return static_cast<int>(t) + 1 + kHistTail;
+  const unsigned long long u = static_cast<unsigned long long>(__double_as_longlong(fabs(v)));
+  const int E = static_cast<int>((u >> 52) & 0x7ffULL) - 1023;
+  const int top2 = static_cast<int>((u >> 50) & 3ULL);
+  const int j = max(0, 4 * E + top2 - 14);
+  if (v > 0.0) return j >= kHistTail ? kHistBins - 1 : kHistInner + kHistTail + 1 + j;
+  return j >= kHistTail ? 0 : kHistTail - j;
 }
 
 __device__ __forceinline__ bool exact_pass(const Params& p, double s) {
@@ -341,7 +620,8 @@ __global__ void __launch_bounds__(256) scan_kernel(const Params p) {
     for (int i = threadIdx.x; i < kHistBins; i += blockDim.x) sh_hist[i] = 0;
     __syncthreads();
   }
-  unsigned long long n_eval = 0, n_skip = 0, n_unid = 0;
+  unsigned long long n_eval = 0, n_skip = 0;
+  unsigned int n_unid = 0;  // per thread and launch: far below 2^32 (g2 only)
   const std::int64_t total_blocks = p.n_segs * p.n_items;
   const std::int64_t ncp = p.ncp;
   const int nw = p.nw;
@@ -493,20 +773,31 @@ __global__ void __launch_bounds__(256) scan_kernel(const Params p) {
           const bool unid = unidentifiable<K>(n);
           if (unid) {
             pass = exact_pass(p, 0.0);
+            ++n_unid;
             if (HIST) {
               hb = hist_bin_d(0.0);
               atomicAdd(&sh_hist[hb], 1u);
-              ++n_unid;
             }
-          } else if (HIST || p.debug) {
+          } else if (HIST) {
+            // The certified bound of the solve's tilt is needed only where the cheap bound
+            // does not already reject (as in the screen below).
+            const bool bound = p.debug || p.mode == kModeAll ||
+                               (p.mode == kModeThreshold && !(g2_cheap<K>(n, p.eps_abs) < p.thr_lo));
+            float delta, G;
+            const float U = g2_hist<K>(n, p.eps_abs, bound, &delta, &G);
+            const float z = delta != 0.0f ? copysignf(sqrtf(fmaxf(G, 0.0f)), delta) : 0.0f;
+            hb = hist_bin_d(static_cast<double>(z));
+            atomicAdd(&sh_hist[hb], 1u);
+            v1 = U;
+            if (p.debug) {
+              v0 = g2_cheap<K>(n, p.eps_abs);
+              v2 = G;
+              v3 = delta;
+            }
+            pass = p.mode == kModeAll || (p.mode == kModeThreshold && bound && !(U < p.thr_lo));
+          } else if (p.debug) {
             float delta, D;
             const float U = g2_refined<K>(n, p.eps_abs, &delta, &D);
-            if (HIST) {
-              const float G = 2.0f * D;
-              const float z = delta != 0.0f ? copysignf(sqrtf(fmaxf(G, 0.0f)), delta) : 0.0f;
-              hb = hist_bin_d(static_cast<double>(z));
-              atomicAdd(&sh_hist[hb], 1u);
-            }
             v1 = U;
             if (p.debug) {
               v0 = g2_cheap<K>(n, p.eps_abs);
@@ -551,12 +842,12 @@ __global__ void __launch_bounds__(256) scan_kernel(const Params p) {
   for (int o = 16; o > 0; o >>= 1) {
     n_eval += __shfl_down_sync(0xffffffffu, n_eval, o);
     n_skip += __shfl_down_sync(0xffffffffu, n_skip, o);
-    if constexpr (HIST && MET == kMetricG2) n_unid += __shfl_down_sync(0xffffffffu, n_unid, o);
+    if constexpr (MET == kMetricG2) n_unid += __shfl_down_sync(0xffffffffu, n_unid, o);  // < 2^32
   }
   if ((threadIdx.x & 31) == 0) {
     if (n_eval) atomicAdd(p.counters + 1, n_eval);
     if (n_skip) atomicAdd(p.counters + 2, n_skip);
-    if (n_unid) atomicAdd(p.counters + 3, n_unid);
+    if (n_unid) atomicAdd(p.counters + 3, static_cast<unsigned long long>(n_unid));
   }
   if (HIST) {
     __syncthreads();

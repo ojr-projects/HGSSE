@@ -20,12 +20,19 @@ import numpy as np
 from ._native import core
 from .topology import Topology
 
-__all__ = ["scan", "scan_bits", "ScanResult", "HitArrays", "METRICS", "HIST_EDGES"]
+__all__ = ["scan", "scan_bits", "ScanResult", "HitArrays", "METRICS", "HIST_EDGES",
+           "min_score_for_bonferroni"]
 
 METRICS = ("g2", "coinfo", "parity")
-#: Inner histogram bin edges (480 bins of width 0.05 over [-12, 12]); bin 0 is underflow
-#: (v < -12) and bin 481 overflow (v >= 12), so ``histogram[1:-1]`` pairs with these edges.
-HIST_EDGES = -12.0 + 0.05 * np.arange(481)
+#: Inner histogram bin edges, ascending (581 edges): the negative tail (-65536, -57344, ...,
+#: -16, -14), the 480 linear bins of width 0.05 over [-12, 12], and the positive tail
+#: (14, 16, 20, 24, 28, 32, 40, ..., 65536). Bin 0 is underflow (v <= -65536) and bin 581
+#: overflow (v >= 65536), so ``histogram[1:-1]`` pairs with these edges (the negative tail
+#: bins are closed on the right: -e_{j+1} < v <= -e_j). See :func:`hgsse.reference.hist_bin`.
+HIST_EDGES = np.concatenate([
+    -np.array([float(n * 2 ** p) for p in range(2, 14) for n in range(4, 8)] + [65536.0])[::-1],
+    [-14.0], -12.0 + 0.05 * np.arange(481), [14.0],
+    np.array([float(n * 2 ** p) for p in range(2, 14) for n in range(4, 8)] + [65536.0])])
 
 
 @dataclass
@@ -57,12 +64,22 @@ class ScanResult:
     hits : HitArrays            top-K hits
     n_evaluated : int           valid in-bounds candidates scored (Bonferroni count)
     n_skipped_invalid : int     in-bounds candidates touching an invalid column
-    histogram : ndarray | None  482-bin int64 histogram (signed z for g2, else the score)
+    n_unidentifiable : int      (property) evaluated g2 candidates whose table is
+                                unidentifiable (with sample strata: no informative
+                                stratum); counted in every g2 scan, 0 for other metrics
+    n_testable : int            (property) ``n_evaluated - n_unidentifiable``: candidates
+                                that can reject (Bonferroni count of the exact p-value)
+    truncated : bool | None     more candidates qualified (score >= min_score, if set) than
+                                ``top_k`` hits were kept; exact on both devices
+    histogram : ndarray | None  582-bin int64 histogram (signed z for g2, else the score)
     metric, k, topology, device, path, n_threads
     seconds : float             engine wall time; ``wall_seconds`` includes the Python call
     local_null : hgsse.calibrate.LocalNull | None        (scan(..., local_null=...))
     permutation_null : hgsse.calibrate.PermutationNull | None  (scan(..., null=...))
     lambda_gc : float | None    (property) median(g2)/0.4549 from the histogram (g2 only)
+    lambda_q95 : float | None   (property) Q95(g2)/3.841 from the histogram (g2 only)
+    lambda_gc_censored, lambda_q95_censored : bool | None  (properties) the lambda is only a
+                                lower bound (its quantile is in the |z| >= 65536 bin)
     dataset : hgsse.Dataset | None  the scanned dataset (set by :func:`scan`; used by
                                 :meth:`twins`)
 
@@ -86,22 +103,61 @@ class ScanResult:
     local_null: object = None
     permutation_null: object = None
     dataset: object = field(default=None, repr=False, compare=False)
+    truncated: bool | None = None
 
     @property
     def n_candidates(self) -> int:
         return self.n_evaluated + self.n_skipped_invalid
 
     @property
+    def n_unidentifiable(self) -> int:
+        """Evaluated candidates that are not tests: g2 tables with a zero cell of each sign
+        class (g2 = 0 by convention), or with sample strata candidates with no informative
+        stratum. Counted in every g2 scan on both devices (0 for coinfo / parity)."""
+        return int(self.extra.get("n_unidentifiable", 0))
+
+    @property
+    def n_testable(self) -> int:
+        """``n_evaluated - n_unidentifiable``: an unidentifiable table has a one-point
+        conditional support, so it cannot reject; Bonferroni over this count is valid for
+        the exact conditional p-value (``log10_p_exact_testable_bonf``)."""
+        return self.n_evaluated - self.n_unidentifiable
+
+    def _hist_lambda(self, quantile: float):
+        if self.metric != "g2" or self.histogram is None or self.n_evaluated == 0:
+            return None, None
+        from .calibrate import lambda_from_histogram, remove_unidentifiable
+        h = remove_unidentifiable(self.histogram, self.n_unidentifiable)
+        lam, cens = lambda_from_histogram(h, quantile, return_censored=True)
+        return float(lam), bool(cens)
+
+    @property
     def lambda_gc(self) -> float | None:
         """Genomic-control inflation ``median(g2) / 0.4549`` estimated from the signed-z
         histogram (interpolated inside the bin) over the *identifiable* candidates
-        (``extra["n_unidentifiable"]`` tables with g2 = 0 by convention are removed from
-        the z = 0 bin first); None without a g2 histogram."""
-        if self.metric != "g2" or self.histogram is None or self.n_evaluated == 0:
-            return None
-        from .calibrate import lambda_from_histogram, remove_unidentifiable
-        h = remove_unidentifiable(self.histogram, self.extra.get("n_unidentifiable", 0))
-        return float(lambda_from_histogram(h))
+        (``n_unidentifiable`` tables with g2 = 0 by convention are removed from the z = 0
+        bin first); None without a g2 histogram. A lower bound if
+        :attr:`lambda_gc_censored`."""
+        return self._hist_lambda(0.5)[0]
+
+    @property
+    def lambda_gc_censored(self) -> bool | None:
+        """True if the median lies in the histogram's overflow bin (``|z| >= 65536``):
+        :attr:`lambda_gc` is then only a lower bound. None without a g2 histogram."""
+        return self._hist_lambda(0.5)[1]
+
+    @property
+    def lambda_q95(self) -> float | None:
+        """Tail inflation ``Q95(g2) / 3.841`` from the histogram, identifiable candidates
+        only (as :attr:`lambda_gc`); the quantile the local null uses by default. Sparse
+        tables inflate the median more than the tail, so on a calibrated null this stays
+        near 1 where ``lambda_gc`` can read 1.3–2.7. None without a g2 histogram."""
+        return self._hist_lambda(0.95)[0]
+
+    @property
+    def lambda_q95_censored(self) -> bool | None:
+        """As :attr:`lambda_gc_censored`, for :attr:`lambda_q95`."""
+        return self._hist_lambda(0.95)[1]
 
     def twins(self, n_twins: int = 8, *, ds=None, **kwargs):
         """Matched local background for the hits ("k-twins", target-side): see
@@ -166,7 +222,7 @@ def scan_bits(bits, c: int, col_valid, topology, *, metric: str = "g2", top_k: i
     ``strata``: opt-in stratified histogram, a dict with ``region_size``, ``col_maf_bin``
     (uint8, n_cols), ``n_maf_bins``, ``span_edges`` (see
     :meth:`hgsse.calibrate.StrataSpec.resolve`); the result is in
-    ``extra["strat_histogram"]`` with shape (n_regions, n_maf_bins, n_span_bins, 482).
+    ``extra["strat_histogram"]`` with shape (n_regions, n_maf_bins, n_span_bins, 582).
     ``sample_strata`` (M6): a built :class:`hgsse.strata.SampleStrata` (sample-side strata);
     ``bits`` is then ignored in favour of its stratum-sorted copy (which must have been
     built from these bits) and ``strata_score`` is ``"common"`` or ``"sum"``; the
@@ -179,18 +235,23 @@ def scan_bits(bits, c: int, col_valid, topology, *, metric: str = "g2", top_k: i
         raise ValueError(f"unknown metric {metric!r}; expected one of {METRICS}")
     if sample_strata is not None:
         _check_sample_strata(sample_strata, metric, device, strata_score)
+    top_k = int(top_k)
+    if top_k < 0:
+        raise ValueError("top_k must be >= 0")
+    # ``truncated``: the engine keeps one hit more than asked; if it fills that slot, more
+    # candidates qualified than were kept. The extra hit is the (top_k + 1)-th of the exact
+    # top-K order, so dropping it leaves exactly the top_k hits (identical on both devices).
+    k_engine = top_k + 1 if top_k < _TOPK_TRUNCATION_LIMIT else top_k
     if device == "cuda":  # GPU engine; identical hits and counters
         from .scan_cuda import scan_bits_cuda
-        return scan_bits_cuda(bits, c, col_valid, topology, metric=metric, top_k=top_k,
-                              min_score=min_score, histogram=histogram, n_threads=n_threads,
-                              strata=strata)
+        return _drop_extra_hit(
+            scan_bits_cuda(bits, c, col_valid, topology, metric=metric, top_k=k_engine,
+                           min_score=min_score, histogram=histogram, n_threads=n_threads,
+                           strata=strata), top_k)
     if device != "cpu":
         raise ValueError(f"unknown device {device!r}")
     if path not in ("fast", "simple"):
         raise ValueError("path must be 'fast' or 'simple'")
-    top_k = int(top_k)
-    if top_k < 0:
-        raise ValueError("top_k must be >= 0")
     topo = _as_topology(topology)
     if col_valid is not None:
         col_valid = np.ascontiguousarray(np.asarray(col_valid) != 0, dtype=np.uint8)
@@ -202,12 +263,12 @@ def scan_bits(bits, c: int, col_valid, topology, *, metric: str = "g2", top_k: i
         bits = sample_strata.native.bits
         ss_kw = dict(sample_strata=sample_strata.native, strata_score=strata_score)
     t0 = time.perf_counter()
-    d = core().scan_cpu(bits, int(c), col_valid, topo.native, metric, top_k,
+    d = core().scan_cpu(bits, int(c), col_valid, topo.native, metric, k_engine,
                         None if min_score is None else float(min_score), bool(histogram),
                         nt, path, bool(g2_bound_skip), **_strata_kwargs(strata), **ss_kw)
     wall = time.perf_counter() - t0
     hits = HitArrays(d["rank"], d["loci"], d["columns"], d["score"])
-    return ScanResult(
+    return _drop_extra_hit(ScanResult(
         hits=hits,
         n_evaluated=int(d["n_evaluated"]),
         n_skipped_invalid=int(d["n_skipped_invalid"]),
@@ -227,7 +288,56 @@ def scan_bits(bits, c: int, col_valid, topology, *, metric: str = "g2", top_k: i
                   if "strat_histogram" in d else {}),
                **({"sample_strata": sample_strata, "strata_score": strata_score}
                   if sample_strata is not None else {})},
-    )
+    ), top_k)
+
+
+#: top_k at or above which no extra hit is requested (``truncated`` is then None).
+_TOPK_TRUNCATION_LIMIT = 1 << 62
+
+
+def _drop_extra_hit(res: ScanResult, top_k: int) -> ScanResult:
+    """Set ``res.truncated`` from a scan run with ``top_k + 1`` and keep the first top_k."""
+    if top_k >= _TOPK_TRUNCATION_LIMIT:
+        res.truncated = None
+        return res
+    h = res.hits
+    res.truncated = len(h) > top_k
+    if res.truncated:
+        res.hits = HitArrays(h.rank[:top_k].copy(), h.loci[:top_k].copy(),
+                             h.columns[:top_k].copy(), h.score[:top_k].copy())
+    return res
+
+
+def min_score_for_bonferroni(max_log10_p_bonf: float, n_tests: int, *, metric: str = "g2",
+                             strata_score: str | None = None) -> float:
+    """Scan score threshold equivalent to ``log10 p_bonf <= max_log10_p_bonf`` with the
+    asymptotic p-value and Bonferroni over ``n_tests``:
+
+    * ``g2`` (and sample strata with ``strata_score="common"``): the score is χ²₁-distributed
+      under the null, so ``min_score`` is the χ²₁ quantile at ``p = 10**(max_log10_p_bonf)
+      / n_tests`` (computed in log space, valid far below 1e-308), lowered by a relative
+      1e-12 so that boundary cases are kept;
+    * sample strata with ``strata_score="sum"``: the score is already ``-log10 p``
+      (χ²_{n_informative}), so ``min_score = log10(n_tests) - max_log10_p_bonf``;
+    * ``coinfo`` / ``parity`` have no p-value: ValueError.
+    """
+    from scipy import special
+
+    t = float(max_log10_p_bonf)
+    if not (t <= 0.0):
+        raise ValueError("max_log10_p_bonf must be <= 0 (a log10 p-value)")
+    if metric != "g2":
+        raise ValueError(f"max_log10_p_bonf needs a p-value; metric {metric!r} has none "
+                         "(use min_score)")
+    n = max(int(n_tests), 1)
+    lp = t - np.log10(n)                     # per-test log10 p threshold
+    if strata_score == "sum":
+        return float(-lp) * (1.0 - 1e-12)
+    if strata_score not in (None, "common"):
+        raise ValueError("strata_score must be 'common' or 'sum'")
+    # p = 2 Phi(-z): z = -ndtri(p / 2) = -ndtri_exp(ln p - ln 2)
+    z = -float(special.ndtri_exp(lp * np.log(10.0) - np.log(2.0)))
+    return max(z, 0.0) ** 2 * (1.0 - 1e-12)
 
 
 def _check_sample_strata(ss, metric: str, device: str, strata_score: str) -> None:
@@ -264,7 +374,7 @@ def scan(ds, topology=None, *, metric: str | None = None, top_k: int = 100,
          null_permutations: int | None = None, null_seed=0, segment_length: int | None = None,
          annotate: bool = True, exact_p: bool = True, strata=None,
          min_stratum_size: int | None = None, strata_score: str = "common",
-         strata_tables: bool = False) -> ScanResult:
+         strata_tables: bool = False, max_log10_p_bonf: float | None = None) -> ScanResult:
     """Exhaustive scan of every candidate of ``topology`` on dataset ``ds``.
 
     Parameters
@@ -276,7 +386,7 @@ def scan(ds, topology=None, *, metric: str | None = None, top_k: int = 100,
         (|Walsh coefficient|; fast screen, confounded by marginal bias)
     top_k : number of hits kept: the top_k highest scores (>= min_score if given), ties
         broken by ascending candidate rank
-    histogram : also return the 482-bin histogram over all evaluated candidates
+    histogram : also return the 582-bin histogram over all evaluated candidates
         (signed z = sign(delta) sqrt(g2) for g2, the score otherwise)
     device : "cpu" or "cuda" (GPU; same hits and counters, see :mod:`hgsse.scan_cuda`)
     n_threads : CPU threads (default: all); with ``device="cuda"`` the host threads that
@@ -307,6 +417,15 @@ def scan(ds, topology=None, *, metric: str | None = None, top_k: int = 100,
         :func:`hgsse.hits.annotate` for the output columns.
     min_stratum_size : strata with fewer samples contribute nothing (default 20)
     strata_tables : also annotate per-stratum tables, G² and deltas (off by default)
+    max_log10_p_bonf : retention by significance instead of a score: keep the hits whose
+        asymptotic Bonferroni ``log10 p`` is at most this value (e.g. ``0.0`` keeps every
+        candidate with ``p_bonf <= 1``, ``log10(0.05)`` the family-wise 5 % set), still
+        capped at ``top_k`` (check ``truncated``). Converted to ``min_score`` with
+        :func:`min_score_for_bonferroni` over ``topology.count(L, c)``, an upper bound on
+        ``n_evaluated`` (it includes candidates with invalid columns), so the cut is slightly
+        strict compared with the ``log10_p_bonf`` column. g2 only (with sample strata:
+        either score rule; unadjusted p-values, not the local-null ones). Exclusive with
+        ``min_score``.
 
     ``metric`` also accepts the blueprint aliases ``"interaction_info"`` (= ``"coinfo"``)
     and ``"walsh_parity"`` (= ``"parity"``). ``histogram`` defaults to False, or to the
@@ -358,6 +477,12 @@ def scan(ds, topology=None, *, metric: str | None = None, top_k: int = 100,
     elif min_stratum_size is not None or strata_score != "common":
         raise ValueError("min_stratum_size / strata_score need strata=...")
     topo = _as_topology(topology)
+    if max_log10_p_bonf is not None:
+        if min_score is not None:
+            raise ValueError("pass either min_score or max_log10_p_bonf, not both")
+        min_score = min_score_for_bonferroni(
+            max_log10_p_bonf, topo.count(ds.L, ds.c), metric=metric,
+            strata_score=strata_score if sample_ss is not None else None)
     if null is not None and topo.n_blocks < 2:
         raise ValueError("null='block_permute' is only accepted for multi-block (split) "
                          "topologies; see hgsse.calibrate.block_permute_null")
@@ -385,6 +510,8 @@ def scan(ds, topology=None, *, metric: str | None = None, top_k: int = 100,
         args = dict(metric=metric, top_k=int(top_k), min_score=min_score,
                     histogram=bool(histogram), device=device, path=path,
                     profile=None if prof is None else prof.name,
+                    **({"max_log10_p_bonf": float(max_log10_p_bonf)}
+                       if max_log10_p_bonf is not None else {}),
                     local_null=None if sspec is None else sspec.to_dict(),
                     null=null, n_permutations=int(n_permutations) if null else None)
         if sample_ss is not None:

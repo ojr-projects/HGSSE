@@ -12,11 +12,15 @@ rescored on the host with the CPU's double code and the exact top-K rule.
 
 Histogram: every candidate is binned (``extra["histogram_fraction"] == 1.0``). For
 ``coinfo`` and ``parity`` it equals the CPU histogram bin for bin
-(``extra["histogram_exact"]``); for ``g2`` the GPU bins a float32 z, so a candidate whose
-z lies within ~1e-4 of a bin edge (or with z ~ 0, where the sign of delta is fragile) can
-land in the neighbouring bin: the g2 histogram is approximate.
+(``extra["histogram_exact"]``); for ``g2`` the GPU bins a float32 z (its own solve,
+accurate also for near-degenerate tables whose fitted delta sits next to the end of its
+feasible interval), so a candidate whose z lies within ~1e-4 of a bin edge (or with z ~ 0,
+where the sign of delta is fragile) can land in the neighbouring bin: the g2 histogram is
+approximate.
 
-``extra["n_unidentifiable"]`` (g2 with a histogram) is exact and equal to the CPU's count.
+``extra["n_unidentifiable"]`` (every g2 scan) is exact and equal to the CPU's count.
+:func:`hgsse.scan.scan_bits` with ``device="cuda"`` also sets ``truncated`` (by asking
+this function for ``top_k + 1`` hits); calling it directly leaves ``truncated`` None.
 The stratified histogram of the local empirical null (``strata=``, g2 only) uses the same
 strata as the CPU; its counts per stratum are exact in total, and the bin within a stratum
 is approximate in the same way as the global g2 histogram.

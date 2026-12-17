@@ -188,7 +188,7 @@ def test_parquet_round_trip(tmp_path):
     assert math.isclose(meta["lambda_gc"], res.lambda_gc)
     assert meta["versions"]["hgsse"] == hgsse.__version__
     assert meta["local_null"]["region_size"] == res.local_null.region_size
-    assert len(meta["histogram"]) == 482
+    assert len(meta["histogram"]) == 582
     # the Arrow table carries the same metadata
     arrow = res.to_arrow()
     assert isinstance(arrow, pa.Table)

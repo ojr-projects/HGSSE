@@ -1,5 +1,5 @@
 # GPU throughput collapses for small L with large pattern tables (k = 5).
-import sys, time; sys.path.insert(0, "/home/oliver/code/HGSSE/python")
+import sys, time, pathlib; sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "python"))
 import numpy as np, hgsse
 rng = np.random.default_rng(0)
 for L, W in [(800, 40), (8000, 20), (80000, 10)]:

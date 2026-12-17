@@ -28,7 +28,9 @@ namespace cudak {
 
 constexpr int kMaxK = 6;
 constexpr int kMaxR = 16;
-constexpr int kHistBins = 482;
+constexpr int kHistInner = 480;  // histogram layout: see hgsse::hist_bin (core/stats.hpp)
+constexpr int kHistTail = 50;
+constexpr int kHistBins = kHistInner + 2 * kHistTail + 2;  // 582
 constexpr int kMaxSpanEdges = 31;  // stratified histogram: at most 32 span bins on the GPU
 
 enum : int { kMetricG2 = 0, kMetricCoinfo = 1, kMetricParity = 2 };
@@ -81,7 +83,7 @@ struct Params {
   const double* nlog2n = nullptr;  // coinfo: hgsse::nlog2n(n) for n = 0..M (host values)
   // outputs
   unsigned long long* counters = nullptr;  // [0] survivors appended, [1] evaluated, [2] skipped,
-                                           // [3] unidentifiable g2 tables (histogram kernels)
+                                           // [3] unidentifiable g2 tables (every g2 kernel)
   unsigned long long* surv_rank = nullptr;
   std::int64_t capacity = 0;
   std::int32_t* surv_cells = nullptr;      // debug: capacity x 64

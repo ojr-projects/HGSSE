@@ -39,7 +39,7 @@ struct ScanSpec {
 
   // Opt-in stratified histogram (M4 local empirical null, spec §8). Off by default; when
   // off nothing below is read and results are bit-identical to a scan without these
-  // fields. When on, every evaluated candidate is also counted in the 482-bin histogram
+  // fields. When on, every evaluated candidate is also counted in the kHistBins-bin histogram
   // (same value and binning as `histogram`) of its stratum
   //   (region, maf_bin, span_bin):
   //   region   = loci[0] / strat_region_size   (first-block anchor locus)
@@ -88,9 +88,11 @@ struct ScanResult {
   std::string device = "cpu";
   std::string path = "fast";
   std::uint64_t n_bound_skipped = 0;     // diagnostics: g2 solves avoided via the bound
-  // g2 only, counted only when a histogram (global or stratified) is requested:
-  // evaluated candidates whose table is unidentifiable (g2 = z = 0 by convention; they sit
-  // in the [0, 0.05) histogram bin). Calibration excludes them from lambda estimates.
+  // g2 only (0 for other metrics), counted in every scan (M7.1; exact under bound skipping
+  // and on the GPU under screening): evaluated candidates whose table is unidentifiable
+  // (g2 = z = 0 by convention; they sit in the [0, 0.05) histogram bin), or, with sample
+  // strata, that have no informative stratum. They cannot reject, so n_evaluated -
+  // n_unidentifiable is the testable count; calibration excludes them from lambda estimates.
   std::uint64_t n_unidentifiable = 0;
   // Stratified histogram (only when spec.stratified_histogram): row-major
   // [strat_n_regions][strat_n_maf_bins][strat_n_span_bins][kHistBins].

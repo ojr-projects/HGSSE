@@ -13,7 +13,8 @@
 //   * coinfo:  sum_{T != 0} (-1)^{|T|-1} H(T) in bits, plug-in entropies, 0 log 0 = 0.
 //   * parity:  (1/N) sum_x (-1)^popcount(x) c_x with N = sum_x c_x (= M for scan tables).
 //   * exact conditional two-sided log10 p (§4.5) and asymptotic chi^2_1 log10 p (§4.6).
-//   * histogram binning (482 bins over [-12, 12) in steps of 0.05 plus under/overflow).
+//   * histogram binning (582 bins: 480 linear bins over [-12, 12) in steps of 0.05, 50
+//     tail bins per side out to |v| = 65536, plus under/overflow; see hist_bin).
 #pragma once
 
 #include <cstdint>
@@ -71,9 +72,23 @@ double nlog2n(std::int64_t n) noexcept;
 double g2_upper_bound(const std::int64_t* cells, int k) noexcept;
 double g2_upper_bound_refined(const std::int64_t* cells, int k) noexcept;
 
-// Histogram (spec §6, §12).
-inline constexpr int kHistBins = 482;
+// Histogram (spec §6, §12; reference.hist_bin is the executable definition).
+// Bins in ascending order of v:
+//   0                         v <= -65536 (underflow) or NaN
+//   1 .. 50                   negative tail: |v| in [e_j, e_{j+1}), bin 50 - j
+//   51 .. 530                 linear: -12 + 0.05 i <= v < -12 + 0.05 (i + 1), bin 51 + i,
+//                             i = floor((v + 12.0) * 20.0) in double (as before M7.1)
+//   531 .. 580                positive tail: v in [e_j, e_{j+1}), bin 531 + j
+//   581                       v >= 65536 (overflow)
+// Tail edges e_j (j = 0..50): 12, 14, then n * 2^p for p = 2..13 and n = 4..7, ending at
+// e_50 = 2^16 = 65536 (12, 14, 16, 20, 24, 28, 32, 40, ...). The tail index is read from
+// the IEEE bits of |v| (binary exponent E and the top two mantissa bits t):
+// j = 4 E + t - 14, so binning uses no libm call and is exact on every device.
 inline constexpr int kHistInner = 480;
+inline constexpr int kHistTail = 50;
+inline constexpr int kHistBins = kHistInner + 2 * kHistTail + 2;  // 582
+inline constexpr double kHistLinearMax = 12.0;
+inline constexpr double kHistTailMax = 65536.0;
 int hist_bin(double v) noexcept;
 
 // Scan score and histogram value of a table: g2 -> (g2, z); coinfo -> (|I|, |I|);

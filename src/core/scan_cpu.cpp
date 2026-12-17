@@ -108,8 +108,8 @@ inline void record(ThreadState& st, const ScanContext& cx, double score, double 
                    const std::int64_t* cells = nullptr) {
   ++st.n_eval;
   if (cx.spec.histogram) ++st.hist[static_cast<std::size_t>(hist_bin(hv))];
+  // Every g2 scan counts unidentifiable tables (M7.1; before, only with a histogram).
   const bool unid = cells && score == 0.0 && cx.spec.metric == Metric::g2 &&
-                    (cx.spec.histogram || cx.spec.stratified_histogram) &&
                     unidentifiable_table(cells, cx.k);
   if (unid) ++st.n_unident;
   if (cx.spec.stratified_histogram) {
@@ -245,6 +245,12 @@ class FastScanner {
             continue;
           }
           kern_.cells(v, cx_.colpop[col], cells);
+          if (bound_ && unidentifiable_table(cells, K)) {
+            // g2 = z = 0 by convention (exactly what metric_score returns): record it before
+            // any bound so that n_unidentifiable is exact under bound skipping.
+            record(st_, cx_, 0.0, 0.0, rank, loci, pcols, cells);
+            continue;
+          }
           if (bound_) {
             const bool full = st_.top.full();
             const double thr = full ? st_.top.worst_score() : -1.0;

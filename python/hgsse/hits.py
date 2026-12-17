@@ -13,6 +13,8 @@ top-K arrays (``rank``, ``loci``, ``columns``, ``score``; :class:`Hits` subclass
 ``log10_p_exact``      exact conditional two-sided log10 p (spec §4.5)
 ``log10_p_bonf``       Bonferroni over ``n_evaluated`` (asymptotic p)
 ``log10_p_exact_bonf`` Bonferroni over ``n_evaluated`` (exact p)
+``log10_p_exact_testable_bonf``  Bonferroni over ``n_testable = n_evaluated -
+                       n_unidentifiable`` (exact p; unidentifiable tables cannot reject)
 ``log10_q_bh``         Benjamini–Hochberg over ``n_evaluated`` (asymptotic p; see
                        :func:`hgsse.calibrate.bh_log10_tail` — ``bh_exact`` marks values
                        that are exact rather than upper bounds)
@@ -20,8 +22,10 @@ top-K arrays (``rank``, ``loci``, ``columns``, ``score``; :class:`Hits` subclass
 ``channel``            (n, k) channel of each column; ``label`` (n, k) "orig_pos:label"
 ``log10_p_gc``         genomic-control adjusted log10 p (only with a histogram)
 local null columns     ``stratum_region``, ``stratum_maf_bin``, ``stratum_span_bin``,
-                       ``stratum_level``, ``stratum_n``, ``lambda_local``,
-                       ``log10_p_local``, ``log10_p_local_bonf`` (with ``local_null``)
+                       ``stratum_level``, ``stratum_n``, ``lambda_local`` (unclamped;
+                       p-values use max(lambda, 1)), ``lambda_local_censored`` (lower
+                       bound), ``log10_p_local``, ``log10_p_local_bonf`` (with
+                       ``local_null``)
 permutation columns    ``efdr``, ``efdr_censored``, ``efdr_null_mean`` (mean null count
                        ``>= score``) with ``null="block_permute"``
 twin columns           ``twin_*``, ``lambda_twin``, ``log10_p_twin``, ``log10_p_twin_bonf``,
@@ -64,9 +68,10 @@ There is no ``delta`` column with strata (the shift is per stratum; see
 ``strata_delta_*``).  ``Hits.meta["sample_strata"]`` records the strata names, sizes,
 ``min_stratum_size``, the score rule and ``n_unidentifiable``.
 
-Scan metadata (topology, metric, counts, dataset summary, lambda_gc, versions, nulls) is
-kept in ``Hits.meta`` and written to the Parquet/Arrow schema metadata under the key
-``hgsse`` (JSON).
+Scan metadata (topology, metric, counts incl. ``n_unidentifiable`` / ``n_testable`` /
+``truncated``, dataset summary, ``lambda_gc`` / ``lambda_q95`` with their ``*_censored``
+flags, versions, nulls) is kept in ``Hits.meta`` and written to the Parquet/Arrow schema
+metadata under the key ``hgsse`` (JSON).
 """
 
 from __future__ import annotations
@@ -336,6 +341,9 @@ def annotate(res, ds=None, *, exact: bool = True, local_null=None, permutation_n
     data["log10_p_exact"] = a["log10_p_exact"]
     data["log10_p_bonf"] = cal.bonferroni_log10(a["log10_p"], n_eval)
     data["log10_p_exact_bonf"] = cal.bonferroni_log10(a["log10_p_exact"], n_eval)
+    n_unid = int(extra.get("n_unidentifiable", 0))
+    n_testable = max(n_eval - n_unid, 0)
+    data["log10_p_exact_testable_bonf"] = cal.bonferroni_log10(a["log10_p_exact"], n_testable)
     prefix = res.metric == "g2" and (sample_ss is None or extra.get("strata_score") == "common")
     q, ex = cal.bh_log10_tail(a["log10_p"], max(n_eval, n), is_prefix=prefix)
     data["log10_q_bh"] = q
@@ -373,6 +381,7 @@ def annotate(res, ds=None, *, exact: bool = True, local_null=None, permutation_n
         data["stratum_level"] = asg["level"]
         data["stratum_n"] = asg["n"]
         data["lambda_local"] = asg["lam"]
+        data["lambda_local_censored"] = asg["censored"]
         lp = local_null.adjust_log10_p(a["g2"], asg["lam"])
         data["log10_p_local"] = lp
         data["log10_p_local_bonf"] = cal.bonferroni_log10(lp, n_eval)
@@ -393,11 +402,16 @@ def annotate(res, ds=None, *, exact: bool = True, local_null=None, permutation_n
         device=res.device, path=res.path, n_threads=int(res.n_threads),
         seconds=float(res.seconds),
         lambda_gc=lam,
+        lambda_gc_censored=getattr(res, "lambda_gc_censored", None),
+        lambda_q95=getattr(res, "lambda_q95", None),
+        lambda_q95_censored=getattr(res, "lambda_q95_censored", None),
+        n_unidentifiable=n_unid, n_testable=n_testable,
+        truncated=getattr(res, "truncated", None),
         histogram=None if res.histogram is None else np.asarray(res.histogram).tolist(),
         dataset=dataset_summary(ds) if ds is not None else None,
         versions=_versions(),
         multiple_testing=dict(
-            n_tests=n_eval,
+            n_tests=n_eval, n_testable=n_testable,
             bh="asymptotic p over the retained tail with the exact total count; "
                "bh_exact marks exact values, others are upper bounds"),
     )

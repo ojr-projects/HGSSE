@@ -356,7 +356,9 @@ def test_g2_histogram_statistically_matches_cpu():
     assert_same(a, b)
     moved = np.abs(a.histogram - b.histogram).sum() / 2
     assert moved / a.n_evaluated < 1e-4
-    centers = np.concatenate([[-12.0], -12 + 0.05 * (np.arange(480) + 0.5), [12.0]])
+    from hgsse.scan import HIST_EDGES
+    centers = np.concatenate([[HIST_EDGES[0]], 0.5 * (HIST_EDGES[1:] + HIST_EDGES[:-1]),
+                              [HIST_EDGES[-1]]])
     for h0, h1 in ((a.histogram, b.histogram),):
         m0 = (h0 * centers).sum() / h0.sum()
         m1 = (h1 * centers).sum() / h1.sum()
@@ -448,10 +450,13 @@ def test_n_unidentifiable_equals_cpu(k):
             assert a.extra["n_unidentifiable"] > 0.05 * a.n_evaluated
         # lambda_gc excludes them on both devices (GPU z is approximate: tiny tolerance)
         assert b.lambda_gc == pytest.approx(a.lambda_gc, rel=2e-3, nan_ok=True)
-    # As on the CPU, only counted when a histogram is requested.
-    b = gpu(ds.bits, 1, ds.col_valid, topo, "g2", top_k=10)
-    assert b.extra["n_unidentifiable"] == 0 == cpu(ds.bits, 1, ds.col_valid, topo, "g2",
-                                                     top_k=10).extra["n_unidentifiable"]
+    # M7.1: counted in every g2 scan (before: only with a histogram), identical on both
+    # devices with screening / bound skipping
+    for kw in ({}, SMALL):
+        b = gpu(ds.bits, 1, ds.col_valid, topo, "g2", top_k=10, **kw)
+        assert b.extra["n_unidentifiable"] == a.extra["n_unidentifiable"]
+    assert cpu(ds.bits, 1, ds.col_valid, topo, "g2",
+               top_k=10).extra["n_unidentifiable"] == a.extra["n_unidentifiable"]
 
 
 def _strata(ds, **kw):

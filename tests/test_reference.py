@@ -232,17 +232,34 @@ def test_ld_chain_triple_coinfo_nonzero_but_g2_null():
 # ---------------------------------------------------------------------------
 
 def test_hist_bin_edges():
-    assert R.HIST_NBINS == 482
-    assert R.hist_bin(-12.0001) == 0
+    # M7.1 layout: 50 tail bins per side (|v| edges 12, 14, 16, 20, ..., 65536) around the
+    # unchanged 480 linear bins; the linear bins moved up by 50 (bin 1 -> 51, etc.).
+    assert R.HIST_NBINS == 582
+    T = R.HIST_NBINS_TAIL
+    assert T == 50
     assert R.hist_bin(-1e300) == 0
-    assert R.hist_bin(-12.0) == 1
-    assert R.hist_bin(-11.951) == 1
-    assert R.hist_bin(0.0) == 241
-    assert R.hist_bin(0.04) == 241
-    assert R.hist_bin(-0.01) == 240
-    assert R.hist_bin(11.99) == 480
-    assert R.hist_bin(12.0) == 481
-    assert R.hist_bin(1e300) == 481
+    assert R.hist_bin(-65536.0) == 0
+    assert R.hist_bin(-65535.9) == 1
+    assert R.hist_bin(-14.0) == T - 1
+    assert R.hist_bin(-13.99) == T
+    assert R.hist_bin(-12.0001) == T
+    assert R.hist_bin(-12.0) == T + 1
+    assert R.hist_bin(-11.951) == T + 1
+    assert R.hist_bin(0.0) == T + 241
+    assert R.hist_bin(0.04) == T + 241
+    assert R.hist_bin(-0.01) == T + 240
+    assert R.hist_bin(11.99) == T + 480
+    assert R.hist_bin(12.0) == T + 481
+    assert R.hist_bin(13.99) == T + 481
+    assert R.hist_bin(14.0) == T + 482
+    assert R.hist_bin(65535.0) == R.HIST_NBINS - 2
+    assert R.hist_bin(65536.0) == R.HIST_NBINS - 1
+    assert R.hist_bin(1e300) == R.HIST_NBINS - 1
+    assert R.hist_bin(float("inf")) == R.HIST_NBINS - 1
+    assert R.hist_bin(float("-inf")) == 0
+    E = R.hist_edges()
+    assert E.shape == (R.HIST_NBINS - 1,) and np.all(np.diff(E) > 0)
+    assert tuple(E[-T - 1:]) == R.HIST_TAIL_EDGES
 
 
 # ---------------------------------------------------------------------------
@@ -433,7 +450,8 @@ def test_scan_g2_histogram_is_signed_z():
         h[R.hist_bin(R.g2(R.cell_table(X, cd.columns)).z)] += 1
     np.testing.assert_array_equal(h, res.histogram)
     # both signs present under the null
-    assert h[:241].sum() > 0 and h[241:].sum() > 0
+    zero = R.HIST_NBINS_TAIL + 241                 # bin of [0, 0.05)
+    assert h[:zero].sum() > 0 and h[zero:].sum() > 0
 
 
 def test_decoy_demonstration():

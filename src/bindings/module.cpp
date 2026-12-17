@@ -287,6 +287,8 @@ void bind_topology(nb::module_& m) {
 // ---------------------------------------------------------------------------
 void bind_stats(nb::module_& m) {
   m.attr("HIST_NBINS") = hgsse::kHistBins;
+  m.attr("HIST_NBINS_INNER") = hgsse::kHistInner;
+  m.attr("HIST_NBINS_TAIL") = hgsse::kHistTail;
   m.def("g2",
         [](I64Vec t) {
           const hgsse::G2Result r = hgsse::g2(t.data(), table_k(t));
@@ -463,7 +465,7 @@ void bind_scan(nb::module_& m) {
           d["n_evaluated"] = res.n_evaluated;
           d["n_skipped_invalid"] = res.n_skipped_invalid;
           d["n_bound_skipped"] = res.n_bound_skipped;
-          d["n_unidentifiable"] = res.n_unidentifiable;  // M4 (g2 with a histogram only)
+          d["n_unidentifiable"] = res.n_unidentifiable;  // g2: every scan (M7.1)
           if (histogram) {
             auto* h = new std::int64_t[hgsse::kHistBins];
             std::copy(res.histogram.begin(), res.histogram.end(), h);
@@ -488,7 +490,7 @@ void bind_scan(nb::module_& m) {
         "sample_strata: a StratifiedBits (M6 sample-side strata); bits must then be\n"
         "sample_strata.bits; strata_score 'common' | 'sum' (see ScanSpec).\n"
         "strat_region_size > 0 enables the stratified histogram (key 'strat_histogram',\n"
-        "shape (n_regions, n_maf_bins, n_span_bins, 482)); see ScanSpec in scan_cpu.hpp.");
+        "shape (n_regions, n_maf_bins, n_span_bins, HIST_NBINS)); see ScanSpec in scan_cpu.hpp.");
   m.def("rescore_rank",
         [](const BitMatrix& bm, std::int64_t c, std::optional<U8Vec> col_valid, const Topology& topo,
            const std::string& metric, std::uint64_t rank) -> nb::object {
@@ -858,7 +860,7 @@ void bind_cuda(nb::module_& m) {
           d["metric"] = std::string(hgsse::metric_name(res.metric));
           d["n_evaluated"] = res.n_evaluated;
           d["n_skipped_invalid"] = res.n_skipped_invalid;
-          d["n_unidentifiable"] = res.n_unidentifiable;  // g2 with a histogram only, as CPU
+          d["n_unidentifiable"] = res.n_unidentifiable;  // g2: every scan, as CPU (M7.1)
           if (histogram) {
             auto* h = new std::int64_t[hgsse::kHistBins];
             std::copy(res.histogram.begin(), res.histogram.end(), h);
