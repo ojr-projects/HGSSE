@@ -1825,3 +1825,77 @@ as 1/√R at every order.
 2. **Per-row multiplicities (§19.2).** Resample averaging is enough at k = 2–3 and not at
    k = 4.
 3. Restate HIVdb gate 3 without the absolute ≥ 6-twin criterion at k = 3.
+
+## 21. M10 — One twin search rule for every order (owner decision, 2026-12-18)
+
+### 21.1 Why
+
+The automatic twin search has grown one rule set per order: k = 2 widens shifts on short
+sequences only, k = 3 widens shifts and then loosens the frequency match, k ≥ 4 widens
+shifts only; a separate fallback lowers `min_shift` on short sequences. These are one
+trade-off (matched twins against enough twins) resolved three ways. The record so far:
+
+- every bias found came from loosening the frequency match (k = 4 on 1000 Genomes, §16.16
+  M7.10; k = 2 on HIVdb, §20.4);
+- no shift-only widening has produced a bias;
+- the rank statistic is valid with any number of twins per target.
+
+Owner decisions (2026-12-18): (1) the k = 2 tolerance tail of M7.6d becomes opt-in (M7.6e,
+done by a separate change); (2) build a single "nearest-first" search behind a switch and
+make it the default if it is not problematic.
+
+### 21.2 Design
+
+New keyword `twin_background(..., search="staged" | "nearest")`; `"staged"` is the current
+behaviour and stays the default until the gates below pass.
+
+With `search="nearest"`, the same rule at every k and every sequence length:
+
+1. **The match criterion is never relaxed.** Frequency tolerance, validity, exclusion and
+   identifiability are applied as given. Tolerance levels in an explicit `widen=` remain
+   possible and mark the result (`widen_tol_available`), as now.
+2. **One search.** For each target, eligible shifts are taken in order of distance, from
+   `min_shift` outward to the ends of the sequence, until `n_twins` are found. No
+   `max_shift` default, no widening levels, no short-sequence test. Ties in distance
+   (left / right) are broken by the seeded hash, so results stay deterministic.
+3. **`min_shift`.** Default `span + 1` (unchanged). Whether the short-sequence fallback of
+   M7.6c is still needed under this rule is a question for the build (gate 3); if it is, it
+   must be stated as one rule without reference to k.
+4. **Fewer than `n_twins` is a normal outcome.** Targets keep the twins they have; targets
+   with none are dropped and counted. One summary warning per call replaces the per-target
+   `TwinShortfallWarning` stream. The result reports the distribution of twins per target
+   and of twin distance.
+
+Known cost of nearness: nearer twins share more local structure with the target and with
+each other than random ones within a window. That is the intended "local background", but
+it can change the null if LD decays over the distances involved; gate 1 tests it.
+
+### 21.3 Gates (all with `search="nearest"`, pure defaults)
+
+1. **Synthetic null calibration**, the designs of `tests/test_twins_defaults.py`,
+   `test_twins_k4_calibration.py` and the M7.6c/d short-sequence designs, k = 2–4:
+   `z_rank` mean within ±0.15, 5% rejection inside the exact binomial 95% range, in every
+   design. Compare side by side with `"staged"`.
+2. **1000 Genomes** (`validation/twins.py`, Q1 rows): no fewer passing rows than
+   `"staged"` (19 of 20 on `z_rank`), and the k = 4 bias not larger than the current +0.1.
+3. **HIVdb null check** (`validation/hivdb_twins.py`, other model class): all 18 designs
+   inside the binomial range; twins found reported, not gated.
+4. **Power**: on planted synthetic signal, aggregate power not more than 10% (relative)
+   below `"staged"` at equal `n_twins`.
+5. No change of any result under `search="staged"` (digest tests).
+
+### 21.4 Switching the default
+
+If gates 1–5 pass: `search="nearest"` becomes the default, `"staged"` stays for one release
+as the reproduction path for the stored validation results, the full twins validation is
+re-run and `SUMMARY.md` regenerated, and the per-k constants are deleted with `"staged"`
+afterwards. If a gate fails, the failure and the design it failed on are recorded here and
+the default stays.
+
+### 21.5 Not addressed by this milestone
+
+- Data where matched twins do not exist (HIVdb k = 3: 3–9 eligible shifts per target). The
+  output there is "few twins, low power". HIVdb gate 3 (§20) is restated accordingly:
+  **defaults reproduce the hand-set overrides** (twins found, `z_rank`, pooled
+  `lambda_q95`) and the null check holds; the absolute ≥ 6-twin floor is dropped.
+- The sparse-table sensitivity of the statistic at k ≥ 4 (residual bias about +0.1).
