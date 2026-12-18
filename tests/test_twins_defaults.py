@@ -231,8 +231,13 @@ def test_short_sequence_defaults_produce_twins(L):
     for i in range(len(T)):                            # twins never share a target locus
         for j in range(tr.n_found[i]):
             assert not set((tr.twin_columns[i, j] // ds.c).tolist()) & set(T[i].tolist())
-    warned = any(issubclass(w.category, TwinShortfallWarning) for w in rec)
-    assert warned == (np.median(tr.n_eligible) < 16)
+    sw = [w for w in rec if issubclass(w.category, TwinShortfallWarning)]
+    # M7.12: one warning per call, only when the outcome is short (>= 10 % short or a target
+    # with none); the eligible-shift numbers are in params
+    assert len(sw) == int(tr.shortfall.mean() >= 0.1 or (tr.n_found == 0).any())
+    es = tr.params["eligible_shifts"]
+    assert es["median"] == np.median(tr.n_eligible) and es["threshold"] == 16
+    assert es["n_below_threshold"] == int((tr.n_eligible < 16).sum())
     d = tr.to_dict()
     assert "median_n_eligible" in d and "min_shift_level_counts" in d
     t = tr.target_table()
