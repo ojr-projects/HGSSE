@@ -377,6 +377,45 @@ gives −0.00 on EUR and −0.12 on AFR but 6.9 twins instead of 7.8.
 `shortfall="drop"` keeps incomplete targets out of the aggregate, and `shortfall="raise"`
 raises an error instead.
 
+**Nearest-first search** (`search="nearest"`, opt-in, M10, plan §21). The rules above
+(a `max_shift` default, widening levels that differ by k, a short-sequence `min_shift`
+fallback) resolve one trade-off, matched twins against enough twins, three ways. With
+`search="nearest"` the same rule holds at every k and sequence length: the match
+(`maf_tol`, validity, exclusion, identifiability, `ld_match`) is never relaxed
+automatically; each target's eligible shifts are taken in order of distance, from
+`min_shift` outward to the sequence ends, until `n_twins` are found (left / right ties broken
+by the seeded hash); there is no default `max_shift` and no automatic widening. The default
+`min_shift` is span + 1, and a target with fewer than `n_twins` twins there is searched
+again from 1 (overlapping shifts), keeping the search with more twins. That one fallback is
+needed: without it, targets spanning more than half of a short sequence have no shift at all
+(0 twins in every target of the span ≥ 60 % designs) and k = 2 targets on L = 100–300 with
+half the columns invalid lose half their twins (1.2–3.2 against 2.4–6.1 of 8, 39–57 % of
+targets with none). Fewer than `n_twins` twins is a normal outcome: targets keep what they
+have, targets with none are left out of the aggregate, and one `TwinShortfallWarning` per
+call summarises it; `params["twins_per_target"]` and `params["twin_distance"]` give the
+distributions. Because nothing is relaxed, nearest finds fewer twins than the staged search
+where the staged search loosens the frequency match (k = 3 on short sequences: 0.3–1.2 of 8
+against 4.5–7.5; k = 3 under slowly decaying LD: 3.8–6.7 against 7.3–8.0), and the same
+elsewhere. Synthetic gates (`validation/results/twins_nearest_synth.md`, 200 null target sets
+per design, 44 designs): nearest passes (z_rank mean within ±0.15, 5 % rejection inside the
+binomial range) wherever the staged search passes; both fail on the long k = 4 chain (z_rank
++0.21 nearest, +0.18 staged: the sparse-table bias below), on LD chains with ρ ≥ 0.9 at
+k = 2 (both conservative, z_rank about −0.45 to −0.53) and at ρ = 0.99, k = 3 (17 of 200
+rejections in both, range 4–16). Aggregate power on planted XORs at pre-specified targets is
+within 6 % of the staged search's at k = 2–4. Known cost of nearness on dense real data:
+the nearest shifts of a target with one-site blocks are its neighbours, which are often
+perfect-LD proxies, so ties between target and twin scores are frequent (11 % of
+comparisons at k = 2 on 1000 Genomes EUR cross tuples, 0.4 % with the staged search) and
+make the rank test slightly conservative; and with no `max_shift` a search may run across
+the boundary of concatenated chromosomes (set `max_shift` below the padding there).
+On the real nulls of `validation/twins.py` Q1 (1000 Genomes EUR / AFR founders, yeast,
+SELEX; `--search nearest`, `validation/results/twins_nearest.md`) all 20 gated z_rank rows
+pass with nearest (staged, same code: 19). The k = 4 bias is larger on EUR founders (+0.16
+against +0.11; AFR +0.07 against +0.05; one standard error is about 0.045), and the
+secondary `z_perm` is too narrow on the six yeast rows (sd 0.78–0.85: with `max_shift` 30
+the nearest markers of a segregant panel are near-copies of the target). Nearest therefore
+stays opt-in (M10 progress log in the plan).
+
 **Matching the LD inside the tuple** (`ld_match`, opt-in, M7.10). The site pairs inside a
 shifted unit keep their lags under every shift, so the twin's LD can be compared pair by
 pair with the target's: `ld_match="r2"` requires the mean pairwise r² within `ld_tol`

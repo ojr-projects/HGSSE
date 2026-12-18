@@ -6,6 +6,9 @@ Run from the repository root:
     .venv/bin/python validation/twins.py              # full  -> results/twins.{json,md}
     .venv/bin/python validation/twins.py --quick      # ~1-2 min -> results/twins.quick.*
     .venv/bin/python validation/twins.py --md-only    # re-render the .md from the .json
+    .venv/bin/python validation/twins.py --only q1 --search nearest
+        # M10 (plan §21.3 gate 2): every twin draw with search="nearest"
+        # -> results/twins_nearest.{json,md}; the stored default results are not touched
 
 Answers the six questions of docs/IMPLEMENTATION_PLAN.md §16.9:
   Q1 calibration of the aggregate tests (z_paired, z_perm, z_rank, rank uniformity) on real
@@ -170,10 +173,15 @@ def yeast_layout(d, step=YEAST_THIN, pad=PAD_Y):
 # =======================================================================================
 # Twin helpers
 # =======================================================================================
+SEARCH = "staged"          # --search: twin_background(search=) for every draw of tb()
+
+
 def tb(ds, targets, n_twins=8, **kw):
     """twin_background with the selection / plain-array warnings silenced (Q6 tests them
     explicitly)."""
     kw.setdefault("n_permutations", 0)
+    if SEARCH != "staged":
+        kw.setdefault("search", SEARCH)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", cal.TwinSelectionWarning)
         warnings.simplefilter("ignore", cal.TwinTargetsWarning)
@@ -1622,13 +1630,20 @@ def main(argv=None):
     ap.add_argument("--skip", default="", help="comma list of sections to skip")
     ap.add_argument("--md-only", action="store_true")
     ap.add_argument("--out", default=None)
+    ap.add_argument("--search", choices=("staged", "nearest"), default="staged",
+                    help="twin search of every tb() draw (M10); 'nearest' writes to "
+                         "results/twins_nearest[.quick].* unless --out is given")
     ap.add_argument("--previous", default=None,
                     help="JSON of an earlier run (e.g. the pre-M7.6b one); its key numbers are "
                          "stored as out['previous_run'] and compared in the write-up")
     args = ap.parse_args(argv)
+    global SEARCH
+    SEARCH = args.search
     q = args.quick
     args.top_k = args.top_k or (3000 if q else 20000)
-    stem = args.out or os.path.join(RESULTS, "twins" + (".quick" if q else ""))
+    stem = args.out or os.path.join(
+        RESULTS, "twins" + ("_nearest" if args.search == "nearest" else "")
+        + (".quick" if q else ""))
     if args.md_only:
         with open(stem + ".json") as f:
             out = json.load(f)
@@ -1682,6 +1697,7 @@ def main(argv=None):
 
 def _write(out, stem, args, timing, load_seconds, T0):
     hd_meta = dict(regime="twins", script="validation/twins.py", argv=sys.argv[1:],
+                   search=SEARCH,
                    quick=args.quick, device=args.device, threads=args.threads, seed=args.seed,
                    n_sets=100 if args.quick else args.n_sets,
                    n_targets=100 if args.quick else args.n_targets,
@@ -2425,6 +2441,14 @@ def write_md(out, path):
              f"read from `{os.path.basename(path).replace('.md', '.json')}`. Section run times "
              f"(s): {m['section_seconds']} (sum {round(sum(m['section_seconds'].values()), 1)}); data loading "
              f"{m['load_seconds']} s.\n")
+    if m.get("search") == "nearest":
+        s.append("\n**M10: every twin draw here uses `search=\"nearest\"`** (plan §21): no "
+                 "default `max_shift`, no widening, the match never relaxed, eligible shifts "
+                 "in order of distance from `min_shift` (span + 1, overlap fallback to 1) "
+                 "outward. Explicit settings of a row (yeast `max_shift` 30, SELEX "
+                 "`max_shift` = read length, `widen=True`) are honoured. The text on library "
+                 "defaults below describes the staged search; the side-by-side comparison "
+                 "with `\"staged\"` is in docs/IMPLEMENTATION_PLAN.md (M10 progress log).\n")
     s.append("\n**Statistics.** For a target set, `contrast` = target g2 − mean g2 of its twins; "
              "`z_paired` = mean contrast / its standard error; `z_perm` = randomisation test "
              "(target label exchangeable within each target-and-twins set); `z_rank` = sum of "

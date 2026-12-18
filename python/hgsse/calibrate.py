@@ -795,6 +795,12 @@ WIDEN_K2_TOLERANCE_TAIL = _AUTO_WIDEN_K2_SHIFT + ((16.0, 2.0), (16.0, 4.0))
 # M7.6c: "short sequence" for a target = both sequence ends within this many default shift
 # radii (max_shift before widening); long sequences never take the eligible-count fallback.
 _SHORT_SEQ_FACTOR = 4
+# M10 search="nearest", default min_shift: span + 1; a target with fewer than n_twins twins
+# there is searched again from 1 (one rule for every k and sequence length; plan §21.2 item 3).
+_NEAREST_OVERLAP_FALLBACK = True
+# M10: the one summary warning per call fires when at least this fraction of the targets is
+# short of n_twins, or when a target has no twin at all (it is left out of the aggregate).
+_NEAREST_WARN_SHORT = 0.10
 _SELECTION_NOTE = (
     "targets were selected by the statistic on the same data (scan hits): they beat their "
     "twins by construction, so the aggregate contrast is not a test. Use the twins only for "
@@ -1321,6 +1327,65 @@ def _twin_pool_rounds(loci, ch, tfeat, h, score_cols, metric, *, n_pool, n_twins
     return cc, ss, ok, nel, unid, sc
 
 
+
+def _nearest_pool_rounds(loci, ch, tfeat, h, score_cols, metric, *, r0, n_pool, n_twins,
+                         exclude_unidentifiable, **draw_kw):
+    """M10 ``search="nearest"``: the pool rounds of :func:`_twin_pool_rounds` with the
+    eligible shifts in order of distance (``prefer="nearest"`` keys: ``|shift|`` first, the
+    seeded hash breaks left / right ties), over a search radius that starts at ``r0`` and
+    doubles until every target has ``n_twins`` usable twins or its radius reaches its cap
+    (``draw_kw["max_shift"]``). Because the keys order shifts by distance, the eligible
+    shifts within a radius are the nearest ones overall: the result is the one a single
+    search over the whole cap would give (the radius only saves work on long sequences).
+
+    Returns ``(cols, shifts, ok, n_eligible, unidentifiable, scores, radius)`` reduced to the
+    kept twins (width ``n_twins``; ``ok`` marks them, a prefix of each row, and
+    ``unidentifiable`` is all False), ``n_eligible`` the eligible shifts within the final
+    radius, and ``radius`` (n,) the radius searched."""
+    m, k = loci.shape
+    cap = np.asarray(draw_kw["max_shift"], dtype=np.int64)
+    R = np.minimum(np.asarray(r0, dtype=np.int64), cap)
+    nb = len(draw_kw["blocks"])
+    cc = np.full((m, n_twins, k), -1, dtype=np.int64)
+    ss = np.zeros((m, n_twins, nb), dtype=np.int64)
+    ok = np.zeros((m, n_twins), dtype=bool)
+    nel = np.zeros(m, dtype=np.int64)
+    sc = {key: np.full((m, n_twins), np.nan) for key in ("score", "g2", "z")}
+    rows = np.arange(m)
+    while rows.size:
+        sub_kw = dict(draw_kw, min_shift=[u[rows] for u in draw_kw["min_shift"]],
+                      max_shift=R[rows], ld=_ld_rows(draw_kw.get("ld"), rows))
+        c2, s2, o2, n2, u2, sc2 = _twin_pool_rounds(
+            loci[rows], ch[rows], tfeat[rows], h[rows], score_cols, metric, n_pool=n_pool,
+            n_twins=n_twins, exclude_unidentifiable=exclude_unidentifiable, **sub_kw)
+        usable = o2 & ~u2 if exclude_unidentifiable else o2
+        keep = usable & (np.cumsum(usable, axis=1) <= n_twins)
+        order = np.argsort(~keep, axis=1, kind="stable")[:, :n_twins]
+        kp = np.take_along_axis(keep, order, 1)
+        done = (kp.sum(axis=1) >= n_twins) | (R[rows] >= cap[rows])
+        d, kd, od = rows[done], kp[done], order[done]
+        cc[d] = np.where(kd[:, :, None], np.take_along_axis(c2[done], od[:, :, None], 1), -1)
+        ss[d] = np.where(kd[:, :, None], np.take_along_axis(s2[done], od[:, :, None], 1), 0)
+        ok[d] = kd
+        nel[d] = n2[done]
+        for key in sc:
+            sc[key][d] = np.where(kd, np.take_along_axis(sc2[key][done], od, 1), np.nan)
+        rows = rows[~done]
+        R[rows] = np.minimum(2 * R[rows], cap[rows])
+    return cc, ss, ok, nel, np.zeros((m, n_twins), dtype=bool), sc, R
+
+
+def _quantile_summary(x) -> dict:
+    """mean, min, 10/25/50/75/90 % quantiles and max of a 1-D sample (empty: n = 0 only)."""
+    x = np.asarray(x, dtype=np.float64)
+    x = x[np.isfinite(x)]
+    out = dict(n=int(x.size))
+    if x.size:
+        q = np.quantile(x, (0.1, 0.25, 0.5, 0.75, 0.9))
+        out.update(mean=float(x.mean()), min=float(x.min()), q10=float(q[0]), q25=float(q[1]),
+                   median=float(q[2]), q75=float(q[3]), q90=float(q[4]), max=float(x.max()))
+    return out
+
 @dataclass
 class TwinResult:
     """Result of :func:`twin_background`: targets, their twins and the contrasts.
@@ -1526,7 +1591,8 @@ class TwinResult:
 
         lines = [
             f"k-twins: {len(self)} targets, n_twins={self.n_twins}, metric={self.metric}, "
-            f"block_shift={prm.get('block_shift')}, {shift_txt}, "
+            f"block_shift={prm.get('block_shift')}, "
+            f"{'search=nearest, ' if prm.get('search') == 'nearest' else ''}{shift_txt}, "
             f"maf {prm.get('maf_match')} tol {prm.get('maf_tol')}, "
             f"exclude_targets={prm.get('exclude_targets')}",
             f"  twins found: mean {f(float(np.mean(self.n_found)) if len(self) else None)}; "
@@ -1747,14 +1813,14 @@ def twin_background(ds, targets, n_twins: int = 8, *, metric: str = "g2", blocks
                     max_shift: int | None = None, exclusion: int = 1, maf_match: str = "abs",
                     maf_tol: float = 0.1, maf_edges: Sequence[float] = (0.1, 0.2, 0.3, 0.4),
                     exclude_targets="auto", exclude_unidentifiable: bool = True,
-                    prefer: str = "random", widen="auto", shortfall: str = "keep",
+                    prefer: str | None = None, widen="auto", shortfall: str = "keep",
                     alternative: str = "greater", n_permutations: int = 999, seed=0,
                     selected: bool | None = None, units: str = "columns", channels=None,
                     n_threads: int | None = None, stacklevel: int = 2, strata=None,
                     min_stratum_size: int | None = None,
                     strata_score: str = "common",
                     min_complete: int | None = None, ld_match: str | None = None,
-                    ld_tol: float | None = None) -> TwinResult:
+                    ld_tol: float | None = None, search: str = "staged") -> TwinResult:
     """Matched local background ("k-twins"): ``n_twins`` control tuples per target.
 
     For every target tuple (scan hits, or any list of locus/column tuples, e.g. a
@@ -1808,6 +1874,34 @@ def twin_background(ds, targets, n_twins: int = 8, *, metric: str = "g2", blocks
 
     Twin construction
     -----------------
+    search : ``"staged"`` (default; the rules below: ``max_shift`` default, widening levels
+        per k, the short-sequence ``min_shift`` fallback) or ``"nearest"`` (M10, plan §21:
+        one rule for every k and sequence length). With ``"nearest"`` the match criterion
+        (``maf_tol``, validity, exclusion, identifiability, ``ld_match``) is never relaxed
+        automatically, and each target's eligible shifts are taken in order of distance,
+        from ``min_shift`` outward to the sequence ends, until ``n_twins`` are found; ties
+        (left / right) are broken by the seeded hash, so results are deterministic. There is
+        no default ``max_shift``, no automatic widening and no short-sequence test. Default
+        ``min_shift``: block span + 1; a target with fewer than ``n_twins`` twins there is
+        searched again from 1 (overlapping shifts; ``exclusion`` keeps the loci distinct)
+        and the search with more twins is kept (``min_shift_level`` 0 or 2). Fewer than
+        ``n_twins`` twins is a normal outcome: targets keep the twins they have, targets
+        with none are left out of the aggregate, and one ``TwinShortfallWarning`` per call
+        summarises it (when at least 10 % of the targets are short or one has no twin).
+        ``params["twins_per_target"]`` and ``params["twin_distance"]`` hold the
+        distributions (mean, quantiles) of twins per target and of ``|shift|`` (largest
+        over blocks); ``max_shift_used`` is the search radius reached and ``n_eligible`` the
+        eligible shifts within it. Interactions: an explicit ``min_shift`` is the start
+        distance (no fallback); an explicit ``max_shift`` caps the distance; ``widen="auto"``
+        means no levels, explicit ``widen`` levels apply as written (shift factors multiply
+        an explicit ``max_shift``, tolerance factors relax ``maf_tol`` and are marked by
+        ``params["n_widen_tol"]``); ``prefer`` must be unset or ``"nearest"``
+        (``"random"`` raises). Every other option (blocks, strata, complete-case data,
+        units, ``ld_match``, ``exclude_targets``, ``shortfall``) works as for ``"staged"``.
+        Twins are nested in ``n_twins`` at the same ``min_shift_level`` (a larger
+        ``n_twins`` can send a target to the overlap fallback). Without ``max_shift`` the
+        search may cross the padding between concatenated chromosomes: set ``max_shift``
+        below the padding for such layouts.
     blocks : block sizes of the tuples (e.g. ``(2, 2)``; default one block of k sites).
         Inferred from the topology for hit lists.
     block_shift : ``"joint"`` (default; all blocks move by the same shift, the full offset
@@ -1844,7 +1938,8 @@ def twin_background(ds, targets, n_twins: int = 8, *, metric: str = "g2", blocks
         not a test) are replaced by the next eligible shift, and unidentifiable targets are
         left out of the aggregate (default True; otherwise the two sides would be treated
         differently and the contrast biased).
-    prefer : ``"random"`` (default; uniform among eligible shifts) or ``"nearest"``.
+    prefer : ``"random"`` (default with ``search="staged"``; uniform among eligible shifts)
+        or ``"nearest"`` (the default, and the only value, with ``search="nearest"``).
         Eligible shifts are taken in a key order hashed from ``seed``, the target's columns
         and the shift. Unidentifiable candidates are replaced in rounds (pool doubled until
         ``n_twins`` identifiable twins are found or the eligible shifts run out), so the
@@ -1950,8 +2045,16 @@ def twin_background(ds, targets, n_twins: int = 8, *, metric: str = "g2", blocks
         raise ValueError(f"unknown twin metric {metric!r}; expected one of {_TWIN_METRICS}")
     if block_shift not in ("joint", "independent"):
         raise ValueError("block_shift must be 'joint' or 'independent'")
+    if search not in ("staged", "nearest"):
+        raise ValueError("search must be 'staged' or 'nearest'")
+    if prefer is None:
+        prefer = "nearest" if search == "nearest" else "random"
     if prefer not in ("random", "nearest"):
         raise ValueError("prefer must be 'random' or 'nearest'")
+    nearest = search == "nearest"
+    if nearest and prefer != "nearest":
+        raise ValueError("search='nearest' takes eligible shifts in order of distance; "
+                         "prefer='random' contradicts it (leave prefer unset)")
     if shortfall not in ("keep", "drop", "raise"):
         raise ValueError("shortfall must be 'keep', 'drop' or 'raise'")
     if alternative not in ("greater", "less", "two-sided"):
@@ -2001,8 +2104,11 @@ def twin_background(ds, targets, n_twins: int = 8, *, metric: str = "g2", blocks
     if isinstance(widen, str):
         if widen != "auto":
             raise ValueError("widen must be 'auto', None, True or a sequence of levels")
-        widen = _AUTO_WIDEN if k >= 4 else _AUTO_WIDEN_K3 if k == 3 else _AUTO_WIDEN_K2
-        widen_short_only = k <= 2
+        if nearest:     # M10: one search over the whole range, no automatic levels
+            widen = None
+        else:
+            widen = _AUTO_WIDEN if k >= 4 else _AUTO_WIDEN_K3 if k == 3 else _AUTO_WIDEN_K2
+            widen_short_only = k <= 2
     if widen is True:
         widen = _DEFAULT_WIDEN
     levels = [(1.0, 1.0)] + [(float(a), float(b)) for a, b in (widen or ())]
@@ -2035,12 +2141,15 @@ def twin_background(ds, targets, n_twins: int = 8, *, metric: str = "g2", blocks
     nb = len(blocks)
     units_ = _shift_units(loci, blocks, block_shift) if n else []
     Lcap = max(1, L - 1)
-    if max_shift is None:   # max(200, 2 x span), capped at L - 1
-        span_t = (np.max(np.stack([u[1] for u in units_]), axis=0) if n
-                  else np.zeros(0, np.int64))
-        mx0 = np.minimum(np.maximum(200, 2 * span_t), Lcap).astype(np.int64)
-    else:
+    span_t = (np.max(np.stack([u[1] for u in units_]), axis=0) if n
+              else np.zeros(0, np.int64))
+    r_start = np.minimum(np.maximum(200, 2 * span_t), Lcap).astype(np.int64)
+    if max_shift is not None:
         mx0 = np.full(n, min(int(max_shift), Lcap), dtype=np.int64)
+    elif nearest:           # M10: no default max_shift, the search runs to the sequence ends
+        mx0 = np.full(n, Lcap, dtype=np.int64)
+    else:                   # max(200, 2 x span), capped at L - 1
+        mx0 = r_start
     need_geo = 2 * n_twins
     # M7.6c: a target is on a short sequence when both sequence ends lie within
     # _SHORT_SEQ_FACTOR default shift radii (mx0). Only there does the min_shift fallback
@@ -2086,7 +2195,10 @@ def twin_background(ds, targets, n_twins: int = 8, *, metric: str = "g2", blocks
         if ld_units is not None:
             ld_l = _ld_rows(dict(mode=ld_match, tol=ld_tol, table=ld_table,
                                  units=ld_units), todo)
-        if min_shift is None:
+        if min_shift is None and nearest:     # M10: span + 1 per shifted unit, fixed
+            msu = [np.asarray(u[1][todo] + 1, dtype=np.int64) for u in units_]
+            lev = np.zeros(todo.size, dtype=np.int8)
+        elif min_shift is None:
             def _count(sub, msu_sub, _todo=todo, _mx=mx_l, _m=matcher, _ld=ld_l):
                 r = _todo[sub]
                 return _draw_twins(
@@ -2099,12 +2211,37 @@ def twin_background(ds, targets, n_twins: int = 8, *, metric: str = "g2", blocks
         else:
             msu = [np.full(todo.size, int(min_shift), dtype=np.int64) for _ in units_]
             lev = np.full(todo.size, -1, dtype=np.int8)
-        cc, ss, ok, nel, unid, sc = _twin_pool_rounds(
-            loci[todo], ch[todo], tfeat[todo], h[todo], score_cols, metric,
-            blocks=blocks, block_shift=block_shift, min_shift=msu, max_shift=mx_l, L=L, c=c,
-            colok=colok, feat=feat, matcher=matcher, exclusion=exclusion, prefer=prefer,
-            n_pool=base_pool, n_twins=n_twins,
-            exclude_unidentifiable=exclude_unidentifiable, ld=ld_l)
+        draw_kw = dict(blocks=blocks, block_shift=block_shift, min_shift=msu, max_shift=mx_l,
+                       L=L, c=c, colok=colok, feat=feat, matcher=matcher, exclusion=exclusion,
+                       prefer=prefer, n_pool=base_pool, n_twins=n_twins,
+                       exclude_unidentifiable=exclude_unidentifiable, ld=ld_l)
+        if nearest:
+            cc, ss, ok, nel, unid, sc, mx_l = _nearest_pool_rounds(
+                loci[todo], ch[todo], tfeat[todo], h[todo], score_cols, metric,
+                r0=r_start[todo], **draw_kw)
+            if min_shift is None and _NEAREST_OVERLAP_FALLBACK:
+                # M10: a target short of twins at span + 1 is searched again from 1
+                # (overlapping shifts; exclusion keeps the loci distinct); the search with
+                # more twins is kept
+                sh = np.flatnonzero(ok.sum(axis=1) < n_twins)
+                if sh.size:
+                    msu1 = [np.ones(sh.size, dtype=np.int64) for _ in units_]
+                    kw1 = dict(draw_kw, min_shift=msu1, max_shift=mx0[todo][sh],
+                               ld=_ld_rows(ld_l, sh))
+                    c1, s1, o1, n1, _u1, sc1, r1 = _nearest_pool_rounds(
+                        loci[todo[sh]], ch[todo[sh]], tfeat[todo[sh]], h[todo[sh]],
+                        score_cols, metric, r0=r_start[todo[sh]], **kw1)
+                    bt = o1.sum(axis=1) > ok[sh].sum(axis=1)
+                    w = sh[bt]
+                    cc[w], ss[w], ok[w], nel[w], mx_l[w] = c1[bt], s1[bt], o1[bt], n1[bt], r1[bt]
+                    for key in sc:
+                        sc[key][w] = sc1[key][bt]
+                    for u in msu:
+                        u[w] = 1
+                    lev[w] = 2
+        else:
+            cc, ss, ok, nel, unid, sc = _twin_pool_rounds(
+                loci[todo], ch[todo], tfeat[todo], h[todo], score_cols, metric, **draw_kw)
         usable = ok & ~unid if exclude_unidentifiable else ok
         keep = usable & (np.cumsum(usable, axis=1) <= n_twins)
         order = np.argsort(~keep, axis=1, kind="stable")[:, :n_twins]
@@ -2126,7 +2263,21 @@ def twin_background(ds, targets, n_twins: int = 8, *, metric: str = "g2", blocks
         mx_used[upd] = mx_l[better]
         pending = pending[n_found[pending] < n_twins]
     short = n_found < n_twins
-    if n and float(np.median(n_elig)) < need_geo:
+    tw_dist = None
+    if nearest:
+        # M10: fewer than n_twins is a normal outcome; one summary warning per call
+        found = tw_cols[:, :, 0] >= 0
+        tw_dist = np.abs(tw_shift).max(axis=2)[found] if n else np.zeros(0, np.int64)
+        if n and (short.mean() >= _NEAREST_WARN_SHORT or (n_found == 0).any()):
+            q = np.quantile(n_found, (0.1, 0.5))
+            warnings.warn(
+                f"search='nearest': {int(short.sum())} of {n} targets have fewer than "
+                f"{n_twins} matched twins (twins per target: median {q[1]:g}, 10 % quantile "
+                f"{q[0]:g}; {int((n_found == 0).sum())} with none, left out of the "
+                "aggregate). The match criterion is never relaxed, so this is the number of "
+                "matched twins the data hold; see params['twins_per_target']",
+                TwinShortfallWarning, stacklevel=int(stacklevel))
+    elif n and float(np.median(n_elig)) < need_geo:
         warnings.warn(
             f"the median target has {float(np.median(n_elig)):g} eligible twin shifts, fewer "
             f"than 2 x n_twins = {need_geo} ({int(short.sum())} of {n} targets have fewer "
@@ -2213,7 +2364,12 @@ def twin_background(ds, targets, n_twins: int = 8, *, metric: str = "g2", blocks
                   targets_prespecified=prespecified, shortfall=shortfall,
                   alternative=alternative, n_permutations=int(n_permutations),
                   seed=_jseed(seed), units=units, ld_match=ld_match,
-                  ld_tol=None if ld_match is None else float(ld_tol))
+                  ld_tol=None if ld_match is None else float(ld_tol), search=search)
+    if nearest:
+        params["twins_per_target"] = dict(_quantile_summary(n_found),
+                                          n_short=int(short.sum()),
+                                          n_no_twins=int((n_found == 0).sum()))
+        params["twin_distance"] = _quantile_summary(tw_dist)
     if ld_units is not None:
         params["ld_pairs_per_target"] = int(sum(u["row"].shape[1] for u in ld_units
                                                 if u is not None))

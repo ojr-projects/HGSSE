@@ -1939,3 +1939,204 @@ item 1; `calibrate.py`).**
 
 Tests: `scripts/test.sh` 1248 passed, 1 skipped (unchanged count; the two M7.6d tests were
 rewritten in place).
+
+### M10 progress log
+
+**Nearest-first twin search behind `search="nearest"` (plan §21; `calibrate.py`).** The
+default stays `search="staged"`: bit-identical to before (the `_LONG_DIGESTS` tests and
+every existing twins test pass unchanged; `params` gains `search`, and `prefer` now
+defaults to None, resolved to `"random"` under `"staged"`).
+
+What `search="nearest"` does (one rule for every k and sequence length):
+
+- The match (`maf_tol`, validity, exclusion, identifiability, `ld_match`) is never relaxed
+  automatically: `widen="auto"` means no levels.
+- Eligible shifts are taken in order of distance (the existing `prefer="nearest"` key:
+  `|shift|` first, the seeded hash breaks left / right ties) from `min_shift` outward to the
+  sequence ends, until `n_twins` identifiable twins are found. No default `max_shift`, no
+  short-sequence test. Implementation: `_nearest_pool_rounds` runs the existing pool rounds
+  within a search radius that starts at `max(200, 2 span)` and doubles until the target is
+  complete or the radius reaches the sequence ends; because the keys order by distance, the
+  result equals a single search over the whole sequence (brute-force test).
+- Default `min_shift`: span + 1; a target with fewer than `n_twins` twins there is searched
+  again from 1 (overlapping shifts; `exclusion` keeps the loci distinct) and the search with
+  more twins is kept (`min_shift_level` 0 or 2). One rule, no reference to k (answer to
+  §21.2 item 3 below).
+- Fewer than `n_twins` is normal: targets keep their twins, targets with none are not used;
+  one `TwinShortfallWarning` per call, only when ≥ 10 % of the targets are short or one has
+  none. `params["twins_per_target"]` (mean, min, 10/25/50/75/90 % quantiles, max, `n_short`,
+  `n_no_twins`) and `params["twin_distance"]` (same quantiles of `|shift|`, largest over
+  blocks); `max_shift_used` is the radius reached, `n_eligible` the eligible shifts within it.
+
+Parameter interactions under `search="nearest"`: explicit `min_shift` = start distance, no
+fallback; explicit `max_shift` = hard cap on the distance; `widen="auto"` / None / False =
+no levels; explicit `widen` (True or levels) applies as written to targets short of twins
+(shift factors multiply an explicit `max_shift`, a no-op without one; tolerance factors relax
+`maf_tol` and are counted in `params["n_widen_tol"]`); `prefer` unset or `"nearest"`,
+`prefer="random"` raises ValueError. Blocks / `block_shift`, strata, complete-case data,
+`units` / onehot channels, `ld_match`, `exclude_targets` and `shortfall` work as under
+`"staged"` (tested); `Hits.twins`, `ScanResult.twins` and `structure_report(twin_kwargs=)`
+pass `search=` through. Nothing is unsupported.
+
+**Gate 1, synthetic null calibration** (`validation/repro/repro_twins_nearest.py`,
+results `validation/results/twins_nearest_synth.{json,md}`; 200 target sets per design,
+pure defaults except `search=`; criterion z_rank mean within ±0.15 and the 5 % rejections
+inside the exact binomial 95 % range, 4–16 of 200). Designs: `long` = the
+`test_null_p_rank_uniform_new_defaults` chain (M 600, L 3,000, 200 window targets);
+`slow-LD` = the same with ρ 0.9 / 0.97 / 0.99 (decay lengths ≈ 10 / 33 / 100 loci);
+`k4 test` = `test_twins_k4_calibration.py`; `short` = the M7.6c/d designs (half the
+columns invalid at random or in runs, 40 random tuples of valid columns); `span≥60%` =
+`test_twins_defaults._short` (HIVdb-like tuples spanning ≥ 60 % of L). Last column: nearest
+with `min_shift` fixed at span + 1 (no fallback): twins found (targets with none).
+
+| design | staged twins / 8 | z_rank | rej | gate | nearest twins / 8 | z_rank | rej | gate | median distance | fixed span + 1 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| long L3000 ρ 0.5 k = 2 | 8.00 | -0.04 | 14/200 | pass | 8.00 | -0.09 | 11/200 | pass | 15 | – |
+| long L3000 ρ 0.5 k = 3 | 8.00 | +0.09 | 10/200 | pass | 8.00 | +0.04 | 14/200 | pass | 31 | – |
+| long L3000 ρ 0.5 k = 4 | 7.95 | +0.18 | 17/200 | **FAIL** | 7.95 | +0.21 | 16/200 | **FAIL** | 79 | – |
+| slow-LD L3000 ρ 0.9 k = 2 | 8.00 | -0.52 | 0/200 | **FAIL** | 8.00 | -0.48 | 2/200 | **FAIL** | 15 | – |
+| slow-LD L3000 ρ 0.9 k = 3 | 8.00 | +0.09 | 7/200 | pass | 6.74 | +0.07 | 12/200 | pass | 60 | – |
+| slow-LD L3000 ρ 0.9 k = 4 | 2.28 | -0.01 | 4/200 | pass | 2.28 | -0.01 | 4/200 | pass | 502 | – |
+| slow-LD L3000 ρ 0.97 k = 2 | 8.00 | -0.53 | 0/200 | **FAIL** | 8.00 | -0.45 | 3/200 | **FAIL** | 15 | – |
+| slow-LD L3000 ρ 0.97 k = 3 | 7.53 | +0.15 | 11/200 | **FAIL** | 5.83 | +0.04 | 11/200 | pass | 87 | – |
+| slow-LD L3000 ρ 0.97 k = 4 | 0.46 | -0.03 | 6/185 | pass | 0.46 | -0.04 | 4/185 | pass | 332 | – |
+| slow-LD L3000 ρ 0.99 k = 2 | 8.00 | -0.53 | 0/200 | **FAIL** | 8.00 | -0.44 | 2/200 | **FAIL** | 15 | – |
+| slow-LD L3000 ρ 0.99 k = 3 | 7.30 | +0.19 | 17/200 | **FAIL** | 3.80 | +0.15 | 17/200 | **FAIL** | 52 | – |
+| slow-LD L3000 ρ 0.99 k = 4 | 0.36 | -0.03 | 5/177 | pass | 0.36 | -0.04 | 4/177 | pass | 270 | – |
+| k4 cross 2+2 (k4 test) | 7.94 | +0.00 | 8/200 | pass | 7.98 | -0.01 | 9/200 | pass | 78 | – |
+| short L100 random ρ 0.2 k = 2 | 2.40 | +0.10 | 9/200 | pass | 2.40 | +0.11 | 9/200 | pass | 21 | 1.18 (52%) |
+| short L100 random ρ 0.2 k = 3 | 4.61 | -0.04 | 4/200 | pass | 0.32 | -0.06 | 9/200 | pass | 17 | 0.08 (93%) |
+| short L100 runs ρ 0.2 k = 2 | 2.46 | +0.07 | 9/200 | pass | 2.46 | +0.08 | 10/200 | pass | 15 | 1.23 (57%) |
+| short L100 runs ρ 0.2 k = 3 | 5.14 | -0.11 | 11/200 | pass | 0.44 | +0.01 | 11/200 | pass | 6 | 0.10 (93%) |
+| short L200 random ρ 0.2 k = 2 | 4.71 | -0.12 | 6/200 | pass | 4.71 | -0.14 | 7/200 | pass | 40 | 2.37 (42%) |
+| short L200 random ρ 0.2 k = 3 | 6.95 | +0.00 | 6/200 | pass | 0.71 | +0.01 | 15/200 | pass | 31 | 0.17 (88%) |
+| short L200 runs ρ 0.2 k = 2 | 4.57 | +0.01 | 11/200 | pass | 4.57 | +0.01 | 14/200 | pass | 33 | 2.21 (45%) |
+| short L200 runs ρ 0.2 k = 3 | 6.91 | +0.01 | 7/200 | pass | 0.83 | -0.01 | 10/200 | pass | 22 | 0.20 (88%) |
+| short L300 random ρ 0.2 k = 2 | 6.11 | +0.10 | 11/200 | pass | 6.11 | +0.07 | 10/200 | pass | 55 | 3.21 (39%) |
+| short L300 random ρ 0.2 k = 3 | 7.50 | +0.02 | 10/200 | pass | 1.09 | -0.06 | 6/200 | pass | 48 | 0.27 (83%) |
+| short L300 runs ρ 0.2 k = 2 | 5.99 | -0.09 | 9/200 | pass | 5.99 | -0.10 | 9/200 | pass | 48 | 3.06 (40%) |
+| short L300 runs ρ 0.2 k = 3 | 7.51 | +0.12 | 16/200 | pass | 1.24 | +0.09 | 14/200 | pass | 36 | 0.28 (84%) |
+| short L100 random ρ 0.6 k = 2 | 2.41 | +0.04 | 9/200 | pass | 2.41 | +0.04 | 9/200 | pass | 21 | 1.19 (52%) |
+| short L100 random ρ 0.6 k = 3 | 4.49 | +0.12 | 14/200 | pass | 0.31 | +0.00 | 11/200 | pass | 17 | 0.08 (94%) |
+| short L100 runs ρ 0.6 k = 2 | 2.44 | -0.15 | 9/200 | pass | 2.44 | -0.15 | 9/200 | pass | 16 | 1.22 (57%) |
+| short L100 runs ρ 0.6 k = 3 | 5.00 | +0.02 | 8/200 | pass | 0.40 | +0.06 | 15/200 | pass | 5 | 0.08 (94%) |
+| short L200 random ρ 0.6 k = 2 | 4.69 | +0.00 | 6/200 | pass | 4.69 | -0.01 | 7/200 | pass | 40 | 2.36 (43%) |
+| short L200 random ρ 0.6 k = 3 | 6.92 | +0.03 | 10/200 | pass | 0.70 | -0.02 | 9/200 | pass | 32 | 0.17 (88%) |
+| short L200 runs ρ 0.6 k = 2 | 4.57 | -0.06 | 9/200 | pass | 4.57 | -0.08 | 9/200 | pass | 33 | 2.22 (45%) |
+| short L200 runs ρ 0.6 k = 3 | 6.90 | +0.02 | 8/200 | pass | 0.81 | +0.04 | 12/200 | pass | 21 | 0.18 (89%) |
+| short L300 random ρ 0.6 k = 2 | 6.09 | +0.04 | 11/200 | pass | 6.09 | +0.04 | 14/200 | pass | 55 | 3.18 (40%) |
+| short L300 random ρ 0.6 k = 3 | 7.50 | +0.04 | 8/200 | pass | 1.10 | +0.08 | 10/200 | pass | 49 | 0.27 (83%) |
+| short L300 runs ρ 0.6 k = 2 | 5.98 | -0.01 | 11/200 | pass | 5.98 | -0.02 | 11/200 | pass | 47 | 3.05 (40%) |
+| short L300 runs ρ 0.6 k = 3 | 7.51 | +0.07 | 11/200 | pass | 1.18 | +0.06 | 10/200 | pass | 33 | 0.26 (85%) |
+| short L200 random ρ 0.9 k = 2 | 4.70 | -0.04 | 8/200 | pass | 4.70 | -0.03 | 8/200 | pass | 40 | 2.37 (42%) |
+| short L200 random ρ 0.9 k = 3 | 6.78 | -0.04 | 6/200 | pass | 0.68 | -0.01 | 11/200 | pass | 31 | 0.16 (89%) |
+| short L200 runs ρ 0.9 k = 2 | 4.59 | -0.03 | 11/200 | pass | 4.59 | -0.02 | 11/200 | pass | 33 | 2.22 (45%) |
+| short L200 runs ρ 0.9 k = 3 | 6.64 | -0.01 | 11/200 | pass | 0.74 | -0.10 | 4/200 | pass | 20 | 0.15 (90%) |
+| span>=60% L100 k = 3 | 7.80 | +0.08 | 10/200 | pass | 2.01 | -0.03 | 5/200 | pass | 8 | 0.00 (100%) |
+| span>=60% L200 k = 3 | 7.95 | -0.05 | 11/200 | pass | 3.99 | -0.07 | 9/200 | pass | 15 | 0.00 (100%) |
+| span>=60% L300 k = 3 | 7.98 | +0.04 | 9/200 | pass | 5.33 | +0.06 | 11/200 | pass | 20 | 0.00 (100%) |
+
+- Nearest fails 5 of 44 designs, staged 6; every nearest failure is also a staged failure:
+  **long ρ 0.5 k = 4** (nearest +0.21, staged +0.18; rejections inside the range: the k ≥ 4
+  sparse-table bias, §21.5), **slow-LD k = 2 at ρ 0.9 / 0.97 / 0.99** (conservative in
+  both: z_rank −0.44 to −0.48 nearest, −0.52 to −0.53 staged, 0–3 rejections; not explained
+  here, not specific to nearness: nearest is closer to 0), **slow-LD ρ 0.99 k = 3** (17 of
+  200 rejections in both; mean +0.15 nearest, +0.19 staged). Staged alone fails slow-LD
+  ρ 0.97 k = 3 (+0.15). The known risk of nearness (nearer twins share more local
+  structure) did not show as a bias on these chains.
+- Twins found: equal to staged at k = 2 everywhere and at k = 3–4 on long sequences;
+  lower where staged loosens the frequency match (k = 3 `"auto"` tolerance levels): short
+  k = 3 0.31–1.24 of 8 against 4.49–7.51, span ≥ 60 % 2.0–5.3 against 7.8–8.0, slow-LD k = 3
+  3.8–6.7 against 7.3–8.0. That is the design (no relaxation), and it costs power there.
+
+**Gate 3 question (§21.2 item 3): is the short-sequence `min_shift` fallback still needed?
+Yes**, as one rule without k: "span + 1; a target with fewer than `n_twins` twins there is
+searched again from 1, keeping the search with more twins". Without it (last column): the
+span ≥ 60 % targets get no twin at all (100 % of targets), short k = 2 targets lose half
+their twins (1.18–3.21 against 2.40–6.11, 39–57 % of targets with none), short k = 3 keeps
+0.08–0.28 (83–94 % with none). Calibration was not the main issue: the fixed variant fails 3 of the 28 short designs
+(mean +0.15 / −0.18, or 3 of 185 rejections) and the 3 span designs for lack of any twin;
+the reason for the fallback is twin availability. The M7.6b geometric floor and the M7.6c eligible-count levels (quarter of the
+free room, `2 × n_twins`, short-sequence test) are not used by nearest.
+
+**Gate 2, 1000 Genomes / yeast / SELEX real nulls** (`validation/twins.py --only q1
+--search nearest`, new option; results `validation/results/twins_nearest.{json,md}`; the
+stored `twins.{json,md}` are untouched). Staged was re-run with the same code (output kept
+out of the repo); it reproduces the stored Q1 z_rank rows (identical except SELEX ATF7, within
+0.005). Data access: the script reads its configured external data read-only; the caches it
+needs (`human_ld_slice.npz`, `yeast_slice.npz`, `coalescent_OOA_{1500,5000}_s0.npz`) were
+copied from the main checkout into the worktree's (gitignored) `validation/cache/`.
+z_rank cells: twins found, mean, rejections of 500 (range 16–35).
+
+| row | staged | nearest | rank χ² p staged / nearest | ties staged / nearest |
+|---|---|---|---|---|
+| EUR k = 2 | 8.00, −0.125, 15 **FAIL** | 8.00, −0.042, 26 pass | 0.026 / 1e−77 | 0.004 / 0.112 |
+| EUR k = 3 | 8.00, −0.003, 24 pass | 8.00, +0.067, 30 pass | 0.86 / 2e−15 | 0 / 0 |
+| EUR k = 4 | 7.82, **+0.106**, 26 pass | 7.98, **+0.157**, 30 pass | 3e−5 / 8e−8 | 0 / 0 |
+| EUR k = 4 deep pool | 7.82, +0.170, 33 pass | 7.98, +0.143, 26 pass | 3e−9 / 9e−6 | 0 / 0 |
+| AFR k = 2 | 8.00, −0.006, 28 pass | 8.00, −0.034, 27 pass | 0.68 / 1e−20 | 0 / 0.035 |
+| AFR k = 3 | 8.00, −0.024, 24 pass | 8.00, −0.008, 22 pass | 0.93 / 0.073 | 0 / 0 |
+| AFR k = 4 | 8.00, +0.050, 33 pass | 8.00, +0.066, 33 pass | 0.41 / 0.12 | 0 / 0 |
+| AFR k = 4 deep pool | 8.00, +0.036, 27 pass | 8.00, +0.068, 34 pass | 0.57 / 0.085 | 0 / 0 |
+| yeast all k = 2 / 3 / 4 | −0.054 / −0.006 / −0.022, pass | −0.042 / −0.024 / +0.019, pass | ≤ 1e−4 / 0 | ≤ 0.003 / ≤ 0.011 |
+| yeast one per tetrad k = 2 / 3 / 4 | −0.031 / +0.039 / +0.026, pass | −0.048 / −0.032 / −0.023, pass | ≤ 0.06 / 0 | ≤ 0.004 / ≤ 0.037 |
+| SELEX BARHL2 k = 2 / 3 / 4 | +0.144 / −0.113 / −0.038, pass | +0.002 / −0.071 / +0.015, pass | | 0 / 0 |
+| SELEX ATF7 k = 2 / 3 / 4 | −0.029 / +0.006 / +0.082, pass | +0.086 / −0.029 / +0.015, pass | | 0 / 0 |
+
+- Passing gated z_rank rows: **nearest 20 of 20, staged 19 of 20** (EUR k = 2, 15
+  rejections, as stored). Criterion met.
+- **k = 4 bias: FAIL on the criterion as written.** EUR founders +0.157 against staged
+  +0.106 (AFR +0.066 against +0.050; deep pool EUR +0.143 against +0.170, AFR +0.068 against
+  +0.036). The EUR difference is about one standard error of a 500-set mean (≈ 0.045), so it
+  may be noise, but it is not "not larger". Diagnostics on the same EUR k = 4 design (500
+  sets): nearest with `max_shift=3200` (staged's widest radius) +0.151 (7.84 twins), with
+  `max_shift=200` +0.053 (3.65 twins); 1.4 % of nearest twins cross the 4,100-locus padding
+  to the other chromosome (no `max_shift` default), which is not what drives the bias.
+- Secondary findings: (1) **ties** — with one-site blocks the nearest shifts are the
+  target's neighbours, often perfect-LD proxies with identical columns: 11 % of target-twin
+  comparisons tied at EUR k = 2 (staged 0.4 %; 4.6 % with `exclusion=5`). Mid-ranks keep the
+  z_rank mean right and make it slightly conservative; the rank-uniformity χ² fails in most
+  nearest rows. (2) **yeast `z_perm` too narrow** under nearest (sd 0.78–0.85 in all six
+  yeast rows, 7–12 rejections, below the range; staged 0.92–0.99): with `max_shift` 30 the
+  nearest markers of a segregant panel are near-copies of the target. z_perm is secondary;
+  z_rank passes. (3) **runtime** — whole-sequence searches for sparse k = 4 targets: the EUR
+  k = 4 default row ~2× staged (463 s against 234 s), the deep pool (n_twins = 64) ~6.5×
+  (1,880 s against 287 s), both under CPU contention.
+
+**Gate 4, power** (same script; XORs planted at sparse pre-specified targets on a ρ 0.3
+chain, M 1,000, 400 sets, n_twins 8 for both; eps / targets per set chosen for an
+intermediate power): k = 2 (eps 0.03, 60 targets) staged 0.548, nearest 0.540 (relative loss
+1.4 %); k = 3 (eps 0.015, 250 targets) 0.503 / 0.475 (5.5 %); k = 4 (eps 0.03, 15 targets)
+0.670 / 0.655 (2.2 %). **Pass** (≤ 10 %). Twins found 8.00 in both; median twin distance 9–27
+(nearest) against 99 (staged).
+
+**Gate 5: pass.** `search="staged"` changes nothing: the `_LONG_DIGESTS` digests and all
+existing twins tests pass untouched; `test_staged_is_default_and_unchanged` compares the
+default call with an explicit `search="staged"`.
+
+**Gate 3 (HIVdb)**: not run here (other session).
+
+Tests: new `tests/test_twins_nearest.py` (9 tests, ~20 s): staged identity, determinism and
+seeded ties, brute-force distance order over the whole sequence (incl. the fallback), match
+never relaxed with variable twin counts (8 / some / none) and exactly one summary warning, no
+warning when every target (or all but under 10 %) is complete, parameter interactions,
+the overlap fallback at k = 2 and 3, every path (independent blocks, strata, `ld_match`,
+onehot, complete-case, `Hits.twins`), a 60-set null calibration. `validation/twins.py`:
+`--search {staged,nearest}` (nearest writes `results/twins_nearest[.quick].*` and notes it
+in the write-up). Docs: docstring, STATISTICS.md ("Nearest-first search"), API.md.
+
+**Recommendation on the default: do not switch yet.** For: one rule instead of three, calibration
+on synthetic nulls at least as good as staged (no nearest-only failure in 44 designs), all 20
+real z_rank rows pass (staged 19), power within 6 %. Against, each a reason to hold: (a) gate 2's
+k = 4 criterion fails on EUR (+0.157 against +0.106; possibly noise, needs a larger run or a
+second seed); (b) gate 3 (HIVdb) is outstanding; (c) "no default `max_shift`" lets twins
+cross segment boundaries of concatenated layouts (1.4 % of k = 4 twins in the 1000 Genomes
+layout) — before a switch the library needs either a boundary notion (`segments=`) or a
+documented requirement to set `max_shift`; (d) with one-site blocks on dense data the
+nearest twins are perfect-LD proxies of the target (ties, narrow z_perm on yeast); a
+`min_shift` or `exclusion` floor for one-site blocks would be worth measuring; (e) at k = 3
+on short sequences nearest returns 0.3–1.2 twins of 8 where staged returns 4.5–7.5 (by
+loosening the match). If (a) and (b) come back clean, switching is reasonable with (c)
+resolved first.
+
+Tests: `scripts/test.sh` 1257 passed, 1 skipped (was 1248; +9 new).
