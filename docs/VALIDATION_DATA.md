@@ -169,7 +169,107 @@ Path prefixes used below:
   higher-order epistasis. The library is incomplete (149,361 of 160,000), so the unselected
   set is not an exact null; measure it.
 
-## 6. What each open question should use
+## 7. Datasets gathered for the twins tolerance question (2026-12-18)
+
+Gathered to test whether loosening the twins' frequency match biases the aggregate test up or
+down by data type or by k (plan §21.6–21.7). Prefix `TW` = `/home/oliver/data/hgsse_twins_data`;
+`TW/MANIFEST.md` lists every file with its source URL, sha256, licence and citation. All
+downloaded 2026-12-18; original files unmodified (read gz/xz in place; extract nothing there).
+"Status" here: **used** = read by a committed script; **pending, separate session** = assigned
+to another session, not opened by `twins_external.py`.
+
+### 7.1 Nextstrain SARS-CoV-2 open global build — pending, separate session
+- `TW/nextstrain_sarscov2_open/{aligned.fasta.xz, metadata.tsv.xz, ncov_open_global_all-time.json}`
+  (Nextstrain `ncov/open/global`, GenBank-only; sequences public domain, workflow outputs
+  CC-BY 4.0).
+- 5,123 genomes × 29,903 nt (Wuhan-Hu-1 coordinates); slices spike RBD (669 nt) and ORF8
+  (366 nt); 67 % of genome positions constant; 56 Nextstrain clades, 462 Pango lineages,
+  99 countries; Auspice tree with 3,049 tips.
+- **Null offered:** simulation down the Nextstrain tree; clade / lineage strata. Real viral
+  phylogeny between HIVdb and simulated protein nulls.
+
+### 7.2 Pfam PF00018 SH3_1 — used (`validation/twins_external.py`)
+- `TW/pfam_sh3_1/{PF00018.full.sto.gz, PF00018.seed.sto.gz, PF00018.tree}` (Pfam 39.0, CC0).
+- Full: 232,414 rows (67,146 unique match-state rows), 48 match columns (Stockholm width
+  387); seed: 55 rows, 56 columns; seed Newick tree with branch lengths (55 tips).
+- **Null offered:** AliSim down a FastTree tree of a subsample of the full alignment; AliSim
+  down the published seed tree.
+
+### 7.3 Pfam PF00595 PDZ — used (`validation/twins_external.py`)
+- `TW/pfam_pdz/{PF00595.full.sto.gz, PF00595.seed.sto.gz, PF00595.tree}` (Pfam 39.0, CC0).
+- Full: 430,832 rows, 81 match columns (width 637), no column below 1 % MAF; seed: 44 rows,
+  110 columns; seed tree 44 tips.
+- **Null offered:** as 7.2.
+
+### 7.4 Pfam PF00397 WW — used (`validation/twins_external.py`)
+- `TW/pfam_ww/{PF00397.full.sto.gz, PF00397.seed.sto.gz, PF00397.tree}` (Pfam 39.0, CC0).
+- Full: 75,902 rows, 31 match columns (width 77); seed: 404 rows, 39 columns; seed tree 404
+  tips.
+- **Null offered:** as 7.2. Shortest domain with a usable seed tree.
+
+### 7.5 Pfam PF00096 zf-C2H2 — used (`validation/twins_external.py`)
+- `TW/pfam_zf_c2h2/{PF00096.full.sto.gz, PF00096.seed.sto.gz, PF00096.tree}` (Pfam 39.0, CC0).
+- Full: 2,914,606 rows (943,349 unique match-state rows; tandem repeats), 23 match columns
+  (width 106), 4 of 23 columns below 1 % MAF; seed: 151 rows, 31 columns; seed tree 151 tips.
+- **Null offered:** as 7.2.
+
+### 7.6 Pfam 39.0 seed-tree archive — used (indirectly, `validation/twins_external.py`)
+- `TW/pfam_seed_trees/{trees.tgz, Pfam.version.gz}` (CC0): Newick seed trees of all 53,275
+  Pfam-A families. The four trees of 7.2–7.5 were extracted from it into their directories.
+- **Null offered:** a published tree for any further Pfam family.
+
+### 7.7 avGFP random-mutagenesis library (Sarkisyan et al. 2016) — used (`validation/twins_external.py`)
+- `TW/avgfp_sarkisyan2016/{genotypes.tsv, amino_acid_genotypes_to_brightness.tsv,
+  nucleotide_genotypes_to_brightness.tsv, barcodes_to_brightness.tsv,
+  avGFP_reference_sequence.fa}` (figshare 10.6084/m9.figshare.3102154, CC-BY 4.0).
+- `genotypes.tsv`: 302,998 PacBio barcodes of the unselected library (254,275 distinct
+  amino-acid genotypes), mutations as `SK1M:SV148A` lists against the 238-residue reference;
+  every position > 96 % wild type (mutation frequency ≤ 0.04). Brightness tables: 54,025
+  amino-acid genotypes, bimodal `medianBrightness`.
+- **Null offered:** the unselected library as a near-null (residual per-clone mutation-count
+  dispersion and barcodes sharing a genotype); within-site permutation as an exact null;
+  bright subsets as a selection contrast.
+
+### 7.8 SARS-CoV-2 RBD deep mutational scan (Starr et al. 2020) — pending, separate session
+- `TW/sarscov2_rbd_dms_starr2020/{codon_variant_table.csv, variant_counts.csv, LICENSE.md}`
+  (jbloomlab/SARS-CoV-2-RBD_DMS, BSD-3-Clause).
+- 195,081 SARS-CoV-2 RBD barcoded variants (lib1, lib2) × 201 residues, every site 96–99.9 %
+  wild type; `variant_counts.csv` (1.3 GB) has 68 FACS-bin count columns per variant.
+- **Null offered:** two unselected pre-sort libraries (replicates); FACS bins as selection.
+
+### 7.9 MalariaGEN Pf7 pfcrt / csp / kelch13 — pending, separate session
+- `TW/malariagen_pf7_pfcrt_csp/Pf7_*.txt` (Zenodo 10.5281/zenodo.18711720, CC-BY 4.0).
+- `pfcrt` 12,389 single-haplotype rows × 424 aa (84 % constant), `csp` 11,260 × 121 aa
+  (72 % constant); 16,203 QC-pass samples, 10 populations, 33 countries, 29 years, F_WS.
+- **Null offered:** population / country / year strata; tree inference. Closest non-viral
+  counterpart to HIVdb (short, mostly invariant, drug selection).
+
+### 7.10 CRyPTIC M. tuberculosis release June 2022 — pending, separate session
+- `TW/cryptic_mtb_release2022/{GENOMES.csv.gz, MUTATIONS_GPI.csv.gz, MYKROBE_LINEAGE.csv.gz,
+  UKMYC_PHENOTYPES.csv.gz, ...}` (CC-BY 4.0). Long-format variant calls against H37Rv.
+- 15,228 GPI isolates; `rpoB` 1,172 aa (35 % constant), `katG` 740 aa (33 %); Mykrobe
+  lineages, 25 sites, 13-drug MICs.
+- **Null offered:** lineage / site strata; tree inference.
+
+### 7.11 PubMLST Neisseria 7-locus MLST — used (`validation/twins_external.py`)
+- `TW/pubmlst_neisseria_mlst/{abcZ,adk,aroE,fumC,gdh,pdhC,pgm}.fas, profiles.csv` (PubMLST
+  scheme 1, CC-BY 4.0).
+- 1,036–1,397 unique alleles per locus, 433–501 nt at the modal length (a few alleles with
+  indels at other lengths); 5–32 % constant positions; `profiles.csv` 18,487 STs with clonal
+  complexes. Unique allele types, not isolate-weighted; several Neisseria species share them.
+- **Null offered:** AliSim down a tree inferred per locus; clonal-complex strata via ST
+  profiles.
+
+### 7.12 1000 Genomes phase 3 chrMT — used (`validation/twins_external.py`)
+- `TW/1000g_phase3_chrmt/{ALL.chrMT.phase3_callmom-v0_4.20130502.genotypes.vcf.gz,
+  integrated_call_samples_v3.20130502.ALL.panel}` (open access).
+- 2,534 haploid samples in the VCF (2,503 of them in the 2,504-sample panel), 3,892 records
+  (121 with a multi-base REF), 16,569 nt; 76.5 % of positions constant, median MAF of the
+  variable ones 0.001; 5 super-populations, 26 populations.
+- **Null offered:** within-site permutation inside super-populations; simulation down an
+  inferred mtDNA tree (no recombination).
+
+## 8. What each open question should use
 
 | Question | Data |
 |---|---|
@@ -184,3 +284,4 @@ Path prefixes used below:
 | One-hot protein positive control | 5.2, 3.4 |
 | Hardest combined regime | 3.4 |
 | Is the k = 3 twins tolerance exception safe? (`validation/twins_k3_exception.py`) | short segments of 1.1 and 1.4, 1.3 permuted, 3.1 + 3.3 phylogeny nulls; surveyed and unable to test it: 2.1, 4.1, 5.1 |
+| Does the direction of the tolerance bias follow data type or k? (`validation/twins_external.py`, part 1) | 7.2–7.6, 7.11, 7.12; surveyed and unable to test it: 7.7 (avGFP, every MAF ≤ 0.04); part 2 (separate session): 7.1, 7.8–7.10 |

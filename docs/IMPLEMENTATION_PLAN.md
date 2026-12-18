@@ -2373,3 +2373,214 @@ fetched).** Each is short or mostly invariant, so k = 3 targets run out of match
    short, highly skewed residue frequencies, clonal lineages.
 8. Single-cell CRISPR lineage-tracing barcodes (GESTALT-type): short target arrays with
    sparse, unevenly frequent edits.
+
+### 21.7 Twins loosening on externally gathered datasets (part 1) (2026-12-18)
+
+**Question.** Loosening the twins' frequency (MAF) match biased the k = 2 aggregate test
+upward on HIVdb (§20.4), was calibrated at k = 3 on HIVdb, and lowered z_rank at both orders
+on the simulated protein phylogeny nulls (§21.6). Does the direction follow the data type or
+k? Twelve public datasets were gathered for this (`/home/oliver/data/hgsse_twins_data`,
+registry `docs/VALIDATION_DATA.md` §7). Part 1 covers seven of them: Pfam SH3_1, PDZ, WW and
+zf-C2H2 (full alignments and seeds with the published seed trees), the avGFP unselected
+mutagenesis library, PubMLST Neisseria MLST (7 loci) and 1000 Genomes phase 3 chrMT. Part 2
+(separate session) covers Nextstrain SARS-CoV-2, the SARS-CoV-2 RBD DMS, MalariaGEN Pf7 and
+CRyPTIC.
+
+Script `validation/twins_external.py` (not registered in `run_all.py` in this change);
+results `validation/results/twins_external.{json,md}` and `.quick.*`. Full run 10 min wall
+on 12 CPU workers with the tool caches present (survey 112 s, null 179 s, confirmation
+303 s); building the caches the first time (parsing, FastTree, IQ-TREE fits, AliSim) took
+about 8 min more. `--quick` ≈ 1 min, its JSON identical across runs.
+
+**Encodings and nulls** (details in `twins_external.md` §1). Every design uses 40 random
+pre-specified k-tuples of valid columns per set (identifiable, `selected=False`), 8 twins,
+everything else default.
+- *Pfam full*: match states only, exact duplicate rows removed, core columns (gap ≤ 30 %),
+  rows ≤ 10 % gaps, a seeded subsample of 4,000 rows; protein, `major_minor`,
+  `missing="major"`, `min_maf` 0.05 (L = 23–70). Null: AliSim `LG+C20+G4{α}` down a
+  FastTree tree of those rows with the real gap pattern, 3 replicates (as `msa_phylo.py`).
+- *Pfam seed*: all seed rows, columns with a consensus symbol (L = 23–77, 44–404 rows).
+  Null: AliSim down the **published Pfam seed tree** (α from the full alignment).
+- *avGFP*: 302,998 barcodes × 238 positions, 1 = any amino-acid change; `min_maf` 0.01
+  (every position has mutation frequency ≤ 0.04). Nulls: the library as a near-null
+  (mutations per clone have variance 5.2 against mean 3.9, 33,484 barcodes share a mutant
+  genotype) and a within-site permutation.
+- *MLST*: unique alleles of each locus at the modal length (1,031–1,390 × 433–501 nt); DNA,
+  `major_minor`, `min_maf` 0.05. Null: AliSim with `GTR+F+I+G4` fitted by IQ-TREE on the
+  FastTree topology.
+- *chrMT*: the 2,503 panel samples × 3,769 SNV columns in position order; `min_maf` 0.05
+  (79 valid columns), 0.01 (`_maf01`), or 0.05 with invalid loci dropped (`_compact`,
+  L = 79, as a user filtering SNPs first). Nulls: permutation within each site inside each
+  super-population; AliSim of variable sites with `GTR+F+G4+ASC` fitted on the FastTree
+  topology (AliSim's own `+ASC` aborts on these data in IQ-TREE 3.1.4, so the simulation is
+  conditioned on variability by rejection; the simulated spectrum is less skewed than the
+  real one: 4.5 % against 2.1 % of columns at MAF ≥ 0.05).
+- Real data (Pfam full, MLST, chrMT) were run as well and are reported in the JSON / md
+  without a gate.
+
+**Survey** (20 sets per design and k; effective = share of used targets with a twin outside
+`maf_tol` in some column; testable at ≥ 5 %):
+
+| design | null | L | valid | k = 2 tail: twins / 8, effective | k = 3 defaults: twins / 8, effective | can test |
+|---|---|---|---|---|---|---|
+| pfam_sh3_1_full_null | gated | 45 | 100 % | 7.89, 77 % | 7.54, 100 % | k = 2 and 3 |
+| pfam_sh3_1_full_real | real, not gated | 45 | 93 % | 7.84, 83 % | 7.48, 100 % | k = 2 and 3 |
+| pfam_sh3_1_seed_null | gated | 48 | 96 % | 7.88, 75 % | 7.38, 100 % | k = 2 and 3 |
+| pfam_pdz_full_null | gated | 70 | 99 % | 7.96, 43 % | 7.86, 96 % | k = 2 and 3 |
+| pfam_pdz_full_real | real, not gated | 70 | 99 % | 7.96, 48 % | 7.76, 97 % | k = 2 and 3 |
+| pfam_pdz_seed_null | gated | 77 | 96 % | 7.95, 41 % | 7.81, 90 % | k = 2 and 3 |
+| pfam_ww_full_null | gated | 28 | 94 % | 7.56, 88 % | 6.67, 100 % | k = 2 and 3 |
+| pfam_ww_full_real | real, not gated | 28 | 93 % | 7.58, 94 % | 6.63, 100 % | k = 2 and 3 |
+| pfam_ww_seed_null | gated | 30 | 98 % | 7.74, 95 % | 7.02, 99 % | k = 2 and 3 |
+| pfam_zf_c2h2_full_null | gated | 23 | 98 % | 7.53, 100 % | 6.06, 100 % | k = 2 and 3 |
+| pfam_zf_c2h2_full_real | real, not gated | 23 | 83 % | 7.11, 99 % | 4.38, 99 % | k = 2 and 3 |
+| pfam_zf_c2h2_seed_null | gated | 23 | 100 % | 7.44, 98 % | 6.46, 100 % | k = 2 and 3 |
+| avgfp_library | gated | 238 | 79 % | 8.00, 0 % | 7.97, 0 % | **cannot test** |
+| avgfp_permuted | gated | 238 | 79 % | 7.98, 0 % | 7.94, 0 % | **cannot test** |
+| mlst_abcZ_null | gated | 433 | 36 % | 7.93, 60 % | 6.17, 99 % | k = 2 and 3 |
+| mlst_abcZ_real | real, not gated | 433 | 22 % | 6.98, 85 % | 4.10, 98 % | k = 2 and 3 |
+| mlst_adk_null | gated | 465 | 25 % | 7.62, 55 % | 4.40, 94 % | k = 2 and 3 |
+| mlst_adk_real | real, not gated | 465 | 15 % | 6.41, 95 % | 2.73, 99 % | k = 2 and 3 |
+| mlst_aroE_null | gated | 490 | 49 % | 7.98, 28 % | 7.70, 98 % | k = 2 and 3 |
+| mlst_aroE_real | real, not gated | 490 | 40 % | 7.98, 43 % | 7.07, 99 % | k = 2 and 3 |
+| mlst_fumC_null | gated | 465 | 19 % | 6.68, 68 % | 2.98, 91 % | k = 2 and 3 |
+| mlst_fumC_real | real, not gated | 465 | 11 % | 4.56, 93 % | 0.72, 95 % | k = 2 and 3 |
+| mlst_gdh_null | gated | 501 | 34 % | 7.92, 49 % | 6.40, 99 % | k = 2 and 3 |
+| mlst_gdh_real | real, not gated | 501 | 24 % | 7.56, 77 % | 4.23, 98 % | k = 2 and 3 |
+| mlst_pdhC_null | gated | 480 | 30 % | 7.91, 53 % | 4.83, 97 % | k = 2 and 3 |
+| mlst_pdhC_real | real, not gated | 480 | 19 % | 6.92, 97 % | 2.44, 98 % | k = 2 and 3 |
+| mlst_pgm_null | gated | 450 | 34 % | 7.90, 68 % | 5.86, 100 % | k = 2 and 3 |
+| mlst_pgm_real | real, not gated | 450 | 20 % | 7.18, 99 % | 2.49, 97 % | k = 2 and 3 |
+| chrmt_perm_superpop | gated | 3,769 | 2 % | 0.78, 57 % | 0.01, 28 % | k = 2 and 3 (k = 3 degenerate: < 5 used targets / set) |
+| chrmt_phylo_null | gated | 3,769 | 4 % | 3.70, 64 % | 0.05, 48 % | k = 2 and 3 (k = 3 degenerate: < 5 used targets / set) |
+| chrmt_real | real, not gated | 3,769 | 2 % | 0.85, 62 % | 0.00, 5 % | k = 2 and 3 (k = 3 degenerate: < 5 used targets / set) |
+| chrmt_perm_superpop_maf01 | gated | 3,769 | 10 % | 7.82, 17 % | 0.45, 47 % | k = 2 and 3 |
+| chrmt_phylo_null_maf01 | gated | 3,769 | 21 % | 7.98, 5 % | 1.36, 58 % | k = 2 and 3 |
+| chrmt_real_maf01 | real, not gated | 3,769 | 10 % | 7.85, 16 % | 0.07, 50 % | k = 2 and 3 (k = 3 degenerate: < 5 used targets / set) |
+| chrmt_perm_superpop_compact | gated | 79 | 100 % | 7.95, 23 % | 7.87, 47 % | k = 2 and 3 |
+| chrmt_phylo_null_compact | gated | 170 | 100 % | 7.99, 11 % | 7.69, 52 % | k = 2 and 3 |
+| chrmt_real_compact | real, not gated | 79 | 100 % | 7.96, 24 % | 6.58, 90 % | k = 2 and 3 |
+
+avGFP cannot test it: every valid column has MAF 0.01–0.04, so all columns lie within
+`maf_tol` = 0.1 of one another and no target ever needs a tolerance level (0 % at both
+orders; the same reason as SELEX and the complete libraries in §21.6). On chrMT at
+`min_maf` 0.05 by position, k = 3 twins essentially do not exist (0.01–0.05 per target:
+three valid columns at the target's exact lags are rare when 2–4 % of loci are valid); those
+two gated k = 3 designs are reported as degenerate and left out of the verdict (reporting
+rule added after the first full run: fewer than 5 used targets per set in an arm, where
+p_rank cannot fall below 0.05 in most sets).
+
+**Null calibration** (gated designs; 200 sets, and 1,000 further disjoint sets where an arm
+failed, rule fixed in advance; the confirmation run replaces the 200-set row). Tight / loosened
+arm: k = 2 defaults (shift only) / `WIDEN_K2_TOLERANCE_TAIL`; k = 3 shift-only
+`((2,1),(4,1),(8,1),(16,1))` / defaults. Δz = mean over sets of z_rank(loosened) −
+z_rank(tight) on the same targets. Signed MAF diff = mean twin MAF − target MAF over all
+columns of the twins whose draw came from a tolerance level; last figure = share of their
+out-of-tolerance columns in which the twin is the more common one.
+
+| design | k | sets | twins / 8: tight / loosened | effective (loosened) | z_rank mean: tight / loosened | z_rank SD (loosened) | 5 % rej: tight / loosened [range] | gate: tight / loosened | Δz ± SE (paired) | signed MAF diff, all cols / out-of-tol cols twin higher |
+|---|---|---|---|---|---|---|---|---|---|---|
+| pfam_sh3_1_full_null | 2 | 200 | 4.73 / 7.89 | 76 % | +0.006 / +0.071 | 0.96 | 9/200 / 10/200 [4–16] | pass / pass | +0.065 ± 0.042 | +0.013 / 56 % |
+| pfam_sh3_1_full_null | 3 | 200 | 1.39 / 7.57 | 100 % | -0.036 / +0.006 | 0.97 | 9/200 / 9/200 [4–16] | pass / pass | +0.042 ± 0.063 | +0.006 / 52 % |
+| pfam_sh3_1_seed_null | 2 | 200 | 4.56 / 7.89 | 76 % | -0.046 / -0.010 | 1.07 | 6/200 / 14/200 [4–16] | pass / pass | +0.037 ± 0.044 | +0.016 / 57 % |
+| pfam_sh3_1_seed_null | 3 | 200 | 1.41 / 7.37 | 100 % | -0.066 / +0.059 | 0.99 | 6/200 / 11/200 [4–16] | pass / pass | +0.125 ± 0.064 | +0.006 / 52 % |
+| pfam_pdz_full_null | 2 | 1000 (confirm) | 6.13 / 7.95 | 47 % | +0.066 / +0.035 | 1.03 | 64/1000 / 65/1000 [37–64] | pass / **high** | -0.032 ± 0.015 | +0.012 / 56 % |
+| pfam_pdz_full_null | 3 | 200 | 2.45 / 7.81 | 97 % | +0.015 / +0.019 | 1.02 | 11/200 / 11/200 [4–16] | pass / pass | +0.003 ± 0.060 | +0.005 / 52 % |
+| pfam_pdz_seed_null | 2 | 1000 (confirm) | 6.41 / 7.95 | 41 % | +0.041 / +0.039 | 1.04 | 60/1000 / 59/1000 [37–64] | pass / pass | -0.001 ± 0.014 | +0.023 / 62 % |
+| pfam_pdz_seed_null | 3 | 200 | 3.11 / 7.79 | 90 % | -0.032 / +0.117 | 0.97 | 7/200 / 14/200 [4–16] | pass / pass | +0.149 ± 0.053 | +0.007 / 53 % |
+| pfam_ww_full_null | 2 | 200 | 3.63 / 7.57 | 89 % | +0.070 / -0.126 | 0.96 | 10/200 / 6/200 [4–16] | pass / pass | -0.196 ± 0.048 | +0.014 / 56 % |
+| pfam_ww_full_null | 3 | 1000 (confirm) | 1.09 / 6.57 | 100 % | -0.038 / -0.034 | 1.02 | 42/1000 / 42/1000 [37–64] | pass / pass | +0.005 ± 0.028 | +0.004 / 51 % |
+| pfam_ww_seed_null | 2 | 1000 (confirm) | 3.32 / 7.70 | 93 % | -0.038 / -0.213 | 1.04 | 51/1000 / 38/1000 [37–64] | pass / **low** | -0.175 ± 0.024 | +0.013 / 55 % |
+| pfam_ww_seed_null | 3 | 200 | 0.91 / 7.07 | 100 % | +0.019 / -0.090 | 1.04 | 7/200 / 11/200 [4–16] | pass / pass | -0.109 ± 0.072 | +0.002 / 51 % |
+| pfam_zf_c2h2_full_null | 2 | 1000 (confirm) | 2.01 / 7.47 | 100 % | +0.030 / -0.020 | 0.98 | 60/1000 / 41/1000 [37–64] | pass / pass | -0.050 ± 0.027 | +0.010 / 53 % |
+| pfam_zf_c2h2_full_null | 3 | 200 | 0.43 / 6.02 | 100 % | -0.112 / -0.022 | 1.11 | 6/200 / 15/200 [4–16] | pass / pass | +0.090 ± 0.082 | +0.001 / 50 % |
+| pfam_zf_c2h2_seed_null | 2 | 200 | 2.79 / 7.48 | 98 % | -0.009 / +0.061 | 1.04 | 10/200 / 11/200 [4–16] | pass / pass | +0.069 ± 0.051 | +0.014 / 55 % |
+| pfam_zf_c2h2_seed_null | 3 | 200 | 0.75 / 6.52 | 100 % | +0.000 / -0.058 | 1.02 | 9/200 / 9/200 [4–16] | pass / pass | -0.059 ± 0.073 | +0.000 / 50 % |
+| mlst_abcZ_null | 2 | 1000 (confirm) | 5.42 / 7.92 | 59 % | -0.067 / +0.087 | 1.04 | 44/1000 / 71/1000 [37–64] | pass / **high** | +0.155 ± 0.017 | -0.027 / 38 % |
+| mlst_abcZ_null | 3 | 200 | 0.90 / 6.19 | 99 % | -0.034 / -0.099 | 1.04 | 8/200 / 8/200 [4–16] | pass / pass | -0.066 ± 0.068 | -0.004 / 49 % |
+| mlst_adk_null | 2 | 1000 (confirm) | 5.20 / 7.58 | 56 % | +0.026 / +0.511 | 0.99 | 54/1000 / 132/1000 [37–64] | pass / **high** | +0.485 ± 0.019 | -0.034 / 34 % |
+| mlst_adk_null | 3 | 200 | 1.30 / 4.47 | 94 % | +0.074 / -0.008 | 1.02 | 7/200 / 10/200 [4–16] | pass / pass | -0.082 ± 0.062 | -0.008 / 46 % |
+| mlst_aroE_null | 2 | 1000 (confirm) | 6.87 / 7.98 | 31 % | -0.068 / +0.020 | 1.01 | 38/1000 / 52/1000 [37–64] | pass / pass | +0.088 ± 0.011 | -0.025 / 36 % |
+| mlst_aroE_null | 3 | 200 | 1.72 / 7.68 | 98 % | -0.053 / -0.052 | 1.05 | 8/200 / 8/200 [4–16] | pass / pass | +0.001 ± 0.064 | -0.012 / 46 % |
+| mlst_fumC_null | 2 | 1000 (confirm) | 3.96 / 6.59 | 68 % | +0.043 / +0.411 | 1.04 | 47/1000 / 109/1000 [37–64] | pass / **high** | +0.368 ± 0.020 | -0.032 / 36 % |
+| mlst_fumC_null | 3 | 200 | 0.69 / 2.86 | 92 % | -0.062 / -0.024 | 0.95 | 9/200 / 7/200 [4–16] | pass / pass | +0.038 ± 0.058 | -0.002 / 49 % |
+| mlst_gdh_null | 2 | 1000 (confirm) | 6.00 / 7.94 | 47 % | +0.100 / +0.413 | 0.99 | 60/1000 / 103/1000 [37–64] | pass / **high** | +0.313 ± 0.017 | -0.027 / 35 % |
+| mlst_gdh_null | 3 | 1000 (confirm) | 1.11 / 6.41 | 99 % | +0.026 / -0.072 | 0.99 | 53/1000 / 48/1000 [37–64] | pass / pass | -0.098 ± 0.030 | -0.003 / 49 % |
+| mlst_pdhC_null | 2 | 1000 (confirm) | 5.63 / 7.88 | 53 % | -0.079 / +0.123 | 0.99 | 38/1000 / 54/1000 [37–64] | pass / pass | +0.202 ± 0.016 | -0.032 / 34 % |
+| mlst_pdhC_null | 3 | 200 | 0.91 / 4.79 | 98 % | +0.016 / +0.047 | 1.03 | 7/200 / 11/200 [4–16] | pass / pass | +0.030 ± 0.069 | -0.003 / 49 % |
+| mlst_pgm_null | 2 | 200 | 4.99 / 7.92 | 69 % | -0.050 / -0.001 | 0.99 | 12/200 / 8/200 [4–16] | pass / pass | +0.049 ± 0.044 | -0.016 / 44 % |
+| mlst_pgm_null | 3 | 200 | 0.61 / 5.93 | 100 % | +0.049 / +0.052 | 0.94 | 13/200 / 6/200 [4–16] | pass / pass | +0.003 ± 0.071 | -0.005 / 49 % |
+| chrmt_perm_superpop | 2 | 200 | 0.31 / 0.79 | 61 % | +0.029 / -0.028 | 1.00 | 11/200 / 12/200 [4–16] | pass / pass | -0.057 ± 0.060 | -0.002 / 49 % |
+| chrmt_perm_superpop | 3 | 1000 (confirm) | 0.00 / 0.01 | 20 % | -0.005 / +0.014 | 1.01 | 0/110 / 1/303 [8–23] | degenerate (used 0.1 / 0.4) | +0.005 ± 0.033 | +0.003 / 54 % |
+| chrmt_phylo_null | 2 | 200 | 1.91 / 3.57 | 63 % | +0.047 / +0.026 | 1.04 | 12/200 / 9/200 [4–16] | pass / pass | -0.021 ± 0.049 | -0.001 / 50 % |
+| chrmt_phylo_null | 3 | 1000 (confirm) | 0.02 / 0.05 | 47 % | +0.007 / -0.010 | 1.02 | 7/518 / 22/797 [28–52] | degenerate (used 0.8 / 1.8) | +0.017 ± 0.028 | +0.001 / 50 % |
+| chrmt_perm_superpop_maf01 | 2 | 1000 (confirm) | 6.30 / 7.80 | 16 % | -0.007 / +0.285 | 1.02 | 55/1000 / 86/1000 [37–64] | pass / **high** | +0.292 ± 0.015 | -0.053 / 13 % |
+| chrmt_perm_superpop_maf01 | 3 | 200 | 0.27 / 0.45 | 46 % | -0.096 / -0.092 | 1.06 | 10/200 / 9/200 [4–16] | pass / pass | +0.004 ± 0.045 | +0.001 / 50 % |
+| chrmt_phylo_null_maf01 | 2 | 1000 (confirm) | 7.58 / 7.96 | 5 % | -0.017 / +0.164 | 1.06 | 61/1000 / 77/1000 [37–64] | pass / **high** | +0.182 ± 0.008 | -0.098 / 4 % |
+| chrmt_phylo_null_maf01 | 3 | 200 | 0.72 / 1.26 | 55 % | -0.049 / -0.112 | 1.01 | 9/200 / 15/200 [4–16] | pass / pass | -0.063 ± 0.045 | -0.000 / 50 % |
+| chrmt_perm_superpop_compact | 2 | 1000 (confirm) | 6.81 / 7.96 | 25 % | +0.098 / +0.429 | 0.99 | 55/1000 / 116/1000 [37–64] | pass / **high** | +0.331 ± 0.013 | -0.088 / 17 % |
+| chrmt_perm_superpop_compact | 3 | 1000 (confirm) | 5.40 / 7.85 | 47 % | +0.001 / +0.106 | 0.98 | 47/1000 / 53/1000 [37–64] | pass / pass | +0.106 ± 0.017 | -0.048 / 27 % |
+| chrmt_phylo_null_compact | 2 | 1000 (confirm) | 7.46 / 7.99 | 11 % | -0.004 / +0.317 | 0.94 | 40/1000 / 73/1000 [37–64] | pass / **high** | +0.321 ± 0.008 | -0.113 / 9 % |
+| chrmt_phylo_null_compact | 3 | 200 | 5.39 / 7.65 | 53 % | -0.018 / -0.026 | 1.08 | 11/200 / 11/200 [4–16] | pass / pass | -0.009 ± 0.034 | -0.033 / 31 % |
+
+200-set results replaced by the confirmation runs, for the record. k = 2 tail: high in PDZ
+full, MLST abcZ / adk / aroE / fumC / gdh / pdhC, chrMT perm `_maf01`, phylo `_maf01`, perm /
+phylo `_compact`; low in WW seed and zf-C2H2 full. k = 2 defaults: high in MLST adk (z
++0.153), chrMT phylo `_maf01` (19/200) and perm `_compact` (+0.223), low in PDZ seed
+(−0.164); all inside at 1,000 sets. k = 3 defaults: high in chrMT perm `_compact` (z +0.161,
+14/200; at 1,000 sets +0.106, 53/1,000, inside), low in MLST gdh and WW full.
+
+**Conclusion.**
+
+1. **k = 2 tolerance tail: up on rare-variant data, down or nowhere on deep protein
+   families.** In 20 gated k = 2 designs the defaults (shift only) pass every time. With the
+   tail the test goes **up** on MLST (6 of 7 loci beyond 2 SE, Δz +0.09 to +0.49; fails
+   anti-conservatively in abcZ, adk, fumC and gdh at 1,000 sets, 71–132 rejections against
+   at most 64) and on chrMT wherever twins exist (`_maf01` and `_compact`, both nulls:
+   Δz +0.18 to +0.33, all four fail high; the `_maf01` phylogeny null has an effective share
+   of only 5 %). It goes **down** on Pfam WW (full −0.20, seed −0.18, seed fails low 38/1,000)
+   and is ≈ 0 on SH3, PDZ and zf-C2H2 (−0.05 to +0.07). PDZ full fails high at 1,000 sets
+   with the tail (65/1,000 against a ceiling of 64) but the defaults sit at 64/1,000 on the
+   same targets and Δz is −0.03: not a tail effect. This is the first reproduction of the
+   HIVdb k = 2 upward bias on null data; it is not specific to HIV or to real selection.
+2. **k = 3 defaults: calibrated on every testable design, but not always shifted down.** In
+   19 non-degenerate gated k = 3 designs both arms pass (defaults z_rank −0.11 to +0.12).
+   The tolerance levels move z_rank by −0.11 to +0.15; beyond 2 SE: **up** in Pfam PDZ seed
+   (+0.149 ± 0.053, 200 sets) and chrMT `_compact` permutation (+0.106 ± 0.017, 1,000 sets;
+   high at 200 sets, inside at 1,000), **down** in MLST gdh (−0.098 ± 0.030). Twins found:
+   0.5–7.9 of 8 against 0.3–5.4 under shift-only.
+3. **Does any design contradict keeping the k = 3 exception?** Not under the gate: no
+   non-degenerate design has the k = 3 defaults anti-conservative after the confirmation
+   rule. Two designs come within the gate's margin from above (z +0.106 and +0.117 against
+   ±0.15), so §21.6's "the tolerance levels never move z_rank up at k = 3" no longer holds;
+   the exception still rests on empirical calibration only, and the closest call is the
+   rare-variant regime (mtDNA) that also breaks the k = 2 tail.
+4. **k = 2 opt-in: supported.** 8 of 20 gated k = 2 designs fail anti-conservatively with
+   the tail while the defaults pass on the same targets (7 if PDZ full, point 1, is set
+   aside), and 1 fails conservatively. Nothing here argues for making it default again.
+5. **Direction tracks the signed MAF difference, which follows the data's spectrum.** At
+   k = 2 Δz falls with the signed difference across the 20 designs (Spearman ρ −0.79): twins
+   taken at a tolerance level are **rarer** than their targets on MLST (−0.016 to −0.034;
+   34–44 % of out-of-tolerance columns with the twin more common) and chrMT (−0.05 to −0.11;
+   4–17 %), and there the test goes up; they are slightly **more common** on Pfam (+0.01 to
+   +0.02; 53–62 %), and there it goes down or nowhere. MLST and mtDNA have rare-variant
+   spectra (median MAF of variable columns 0.001–0.024), the Pfam domains common-variant ones
+   (0.19–0.34). At k = 3 the loosened twins' MAF errors are nearly symmetric (signed
+   difference −0.012 to +0.007, 46–53 % more common) on every design except chrMT `_compact`
+   (−0.048 / −0.033, 27–31 %), and the shifts are small with no consistent relation (ρ +0.37,
+   p 0.12); the largest k = 3 upward shift is on the design with the most one-sided
+   difference, as at k = 2. So the sign is not set by k as such; k matters through how
+   one-sided the loosened twins' frequency errors are, which on these data is much more
+   one-sided for the k = 2 tail than for the k = 3 levels. Why the two orders differ in that
+   respect is not established here.
+
+**Limits.** The nulls are model-based (sites independent given a tree, or permuted); their
+spectra follow the fitted model (Pfam nulls have no constant columns; the chrMT null is less
+skewed). MLST rows are unique allele types, not isolates. The Pfam full trees are FastTree
+trees of 4,000-row subsamples of very deep families. The degenerate-design rule was added
+after the first full run (it removes two chrMT k = 3 designs whose arms both read "low"). The
+binomial range admits one design in 20 outside by chance.
+
+**Not done in part 1.** Registration in `run_all.py` / `SUMMARY.md` (owned by another
+change). STATISTICS.md ("the direction follows the frequency spectrum, not k"; "never up")
+not yet updated with points 1, 3 and 5. Part 2 datasets (7.1, 7.8–7.10).
