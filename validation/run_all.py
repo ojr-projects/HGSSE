@@ -709,85 +709,87 @@ def ex_hivdb(d):
             "strongly co-selected mutations behave as redundant on the log-linear scale, which is "
             "not synergy. All terms are conditional on unmeasured covariates (drug regimen, subtype). "
             "Twins here used hand-set short-sequence overrides (written before M7.6b; see the "
-            "hivdb_twins row for the re-run on the M7.6c/M7.6d defaults). Write-up: `hivdb.md` §2–4.")
+            "hivdb_twins row for the re-run on the M7.6e defaults). Write-up: `hivdb.md` §2–4.")
     return dict(rows=rows, paragraph=para, sources=s.lines)
 
 
 def ex_hivdb_twins(d):
     s = Src("hivdb_twins.json")
     g3 = d["gates"]["gate3"]
-    cells = g3["cells"]
-    k2 = [c for c in cells if c["k"] == 2]
-    k3 = [c for c in cells if c["k"] == 3]
-    prev_cells = (d.get("previous_run") or {}).get("gate3_cells") or []
-    prev_k2 = [c for c in prev_cells if c["k"] == 2]
-    prev_k3 = [c for c in prev_cells if c["k"] == 3]
-    recs = d["records"]
-    def_k2 = [r for r in recs if r["k"] == 2 and r["strata"] == "unstratified"
-              and r["target_set"] == "scan_hits" and r["mode"] == "defaults"]
+    av = d["arm_verdicts"]
     nulls = d["null_calibration"]
-    null_k2 = [nr for nr in nulls if nr["k"] == 2]
-    null_k3 = [nr for nr in nulls if nr["k"] == 3]
-    out_b = [nr for nr in nulls if nr.get("outside_binom95")]
-    s.add("Gate 3 defaults vs overrides", "gates.gate3.cells[k=2,3]",
-          "defaults_n_found.mean, defaults_shortfall.mean, defaults_z_rank.mean, "
-          "defaults_lambda_q95.mean, overrides_*, defaults_n_bonf_twin.mean, cell_pass")
-    s.add("previous run defaults", "previous_run.gate3_cells[k=2,3]",
-          "defaults_n_found.mean, defaults_z_rank.mean")
-    s.add("tolerance tail at k=2", "records[k=2, strata='unstratified', target_set='scan_hits', "
-          "mode='defaults']", "n_widen_tol, frac_widen_tol")
-    s.add("null calibration", "null_calibration[k=2,3]",
-          "mean_n_found, widen_tol_frac, z_rank_mean, z_rank_sd, rej_5pct_rank_onesided, "
-          "binom95_count_range, outside_binom95, binom95_status")
+    def_null = [nr for nr in nulls if nr["arm"] == "defaults"]
+    def_k2 = [nr for nr in def_null if nr["k"] == 2]
+    def_k3 = [nr for nr in def_null if nr["k"] == 3]
+    prev = d.get("previous_run") or {}
+    recs = d["records"]
+    def_scan_k2 = [r for r in recs if r["k"] == 2 and r["strata"] == "unstratified"
+                   and r["target_set"] == "scan_hits" and r.get("arm", r.get("mode")) == "defaults"]
+    ms_def = [r for r in d.get("scan_hits_multiseed", []) if r["arm"] == "defaults"]
+    ms_k2 = [r for r in ms_def if r["k"] == 2]
+    ms_k3 = [r for r in ms_def if r["k"] == 3]
 
-    ms = [r["L"] for r in def_k2]
+    s.add("restated Gate 3 verdict", "gates.gate3",
+          "passed, defaults_errors, n_designs_inside, n_k2_inside, n_k3_inside")
+    s.add("per-arm calibration verdicts", "arm_verdicts[defaults, nearest, shift_only, overrides]",
+          "n_inside_total, all_18_calibrated, k2.n_inside, k2.mean_n_found_range, "
+          "k3.n_inside, k3.mean_n_found_range")
+    s.add("defaults null calibration", "null_calibration[arm='defaults', k=2,3]",
+          "mean_n_found, z_rank_mean, rej_5pct_rank_onesided, binom95_count_range, outside_binom95")
+    s.add("previous run defaults", "previous_run",
+          "null_inside_total, null_inside_k2, null_inside_k3")
+    s.add("informational scan hits", "scan_hits_multiseed[arm='defaults', k=2,3]",
+          "mean_n_found.mean, z_rank.mean, pooled_lambda_q95.mean")
+
+    arm_order = [a["key"] for a in d.get("arms", [])] or list(av.keys())
+    cal_all = [k for k in arm_order if av[k]["all_18_calibrated"]]
+    cal_k2 = [k for k in arm_order if av[k]["k2"]["calibrated"]]
+    cal_k3 = [k for k in arm_order if av[k]["k3"]["calibrated"]]
+    arm_txt = "; ".join(
+        f"{k}: {av[k]['n_inside_total']}/18 (k=2 {av[k]['k2']['n_inside']}/9 twins "
+        f"{rng(av[k]['k2']['mean_n_found_range'], 2)}/8, "
+        f"k=3 {av[k]['k3']['n_inside']}/9 twins {rng(av[k]['k3']['mean_n_found_range'], 2)}/8)"
+        for k in arm_order
+    )
+
+    prev_txt = (
+        f"prev M7.6d: {prev['null_inside_total']}/18 inside binom95 "
+        f"(k=2 {prev['null_inside_k2']}/9, k=3 {prev['null_inside_k3']}/9)"
+        if prev.get("null_inside_total") is not None else "n/a"
+    )
     rows = [
-        dict(design="unstratified scan hits on short proteins (PI / NRTI / NNRTI), k = 2–3",
-             M="1,867–2,272", L=rng(ms), orders="2–3",
-             before=f"prev defaults: k = 2 {rng([c['defaults_n_found']['mean'] for c in prev_k2])}/8; "
-                    f"k = 3 {rng([c['defaults_n_found']['mean'] for c in prev_k3])}/8",
-             treatment="M7.6c eligible-shift fallback + M7.6d k = 2 tolerance tail",
-             after=f"k = 2 {rng([c['defaults_n_found']['mean'] for c in k2])}/8 "
-                   f"(ov {rng([c['overrides_n_found']['mean'] for c in k2])}); "
-                   f"k = 3 {rng([c['defaults_n_found']['mean'] for c in k3])}/8 "
-                   f"(ov {rng([c['overrides_n_found']['mean'] for c in k3])})",
-             hits="Bonf twin hits k = 2: "
-                  + slash(g(round(c["defaults_n_bonf_twin"]["mean"])) for c in k2)
-                  + "; k = 3: " + slash(g(round(c["defaults_n_bonf_twin"]["mean"])) for c in k3),
-             testable="shortfall k = 2 " + rng([c["defaults_shortfall"]["mean"] for c in k2])
-                      + "; k = 3 " + rng([c["defaults_shortfall"]["mean"] for c in k3]),
-             gate="Gate 3: found ≥ 6.0, shortfall ≤ 0.30, z_rank & λ_q95 match overrides (all 6 cells)",
+        dict(design="random pre-specified targets (18 short-sequence null designs, 250 sets; pure defaults)",
+             M="1,867–2,272", L=rng([r["L"] for r in def_scan_k2]), orders="2–3",
+             before=prev_txt,
+             treatment="M7.6e pure defaults (search='staged', shift-only at k = 2)",
+             after=f"{g3['n_designs_inside']}/18 inside binom95 (k=2 {g3['n_k2_inside']}/9, "
+                   f"k=3 {g3['n_k3_inside']}/9)",
+             hits=f"5% rej k=2 {rng([nr['rej_5pct_rank_onesided'] for nr in def_k2])}; "
+                  f"k=3 {rng([nr['rej_5pct_rank_onesided'] for nr in def_k3])}",
+             testable=f"found k=2 {rng([nr['mean_n_found'] for nr in def_k2])}/8; "
+                      f"k=3 {rng([nr['mean_n_found'] for nr in def_k3])}/8",
+             gate="restated Gate 3 (plan §21.5): pure defaults run without error and 5% rej in "
+                  "binom95 across all 18 designs",
              ok=g3["passed"]),
-        dict(design="random pre-specified targets (18 short-sequence null designs, 250 sets)",
-             M="1,867–2,272", L=rng(ms), orders="2–3",
-             before="k = 2 z_rank " + rng([nr["z_rank_mean"] for nr in null_k2])
-                    + " (5% rej " + rng([nr["rej_5pct_rank_onesided"] for nr in null_k2]) + ")",
-             treatment="pure defaults (selected=False)",
-             after="k = 3 z_rank " + rng([nr["z_rank_mean"] for nr in null_k3])
-                   + " (5% rej " + rng([nr["rej_5pct_rank_onesided"] for nr in null_k3]) + ")",
-             hits=f"{len(out_b)}/18 designs outside binom95 [6, 20] (all k = 2, anti-conservative)",
-             testable="found k = 2 " + rng([nr["mean_n_found"] for nr in null_k2])
-                      + "; k = 3 " + rng([nr["mean_n_found"] for nr in null_k3]),
-             gate="null 5% rejection in exact binomial 95% range [6, 20] across all 18 designs",
-             ok=len(out_b) == 0),
     ]
-    para = (f"Under M7.6c/M7.6d defaults, pure defaults match hand-set overrides across all 6 Gate 3 "
-            f"cells on twin counts, z_rank and pooled λ_q95: k = 2 passes all 3 cells (found "
-            f"{slash(g(c['defaults_n_found']['mean']) for c in k2)} of 8, shortfall "
-            f"{slash(g(c['defaults_shortfall']['mean']) for c in k2)}, z_rank "
-            f"{slash(g(c['defaults_z_rank']['mean']) for c in k2)} vs overrides "
-            f"{slash(g(c['overrides_z_rank']['mean']) for c in k2)}; "
-            f"{slash(pct(r['frac_widen_tol'], 1) for r in def_k2)} use the k = 2 tolerance tail). "
-            f"Gate 3 still fails overall because k = 3 fails availability in all 3 datasets (found "
-            f"{slash(g(c['defaults_n_found']['mean']) for c in k3)}, shortfall "
-            f"{slash(g(c['defaults_shortfall']['mean']) for c in k3)}): 47–67 % constant/filtered "
-            f"positions leave even hand-set overrides at the same counts. On random pre-specified "
-            f"targets (250 sets per design), k = 3 is calibrated in 9/9 designs (z_rank mean "
-            f"{rng([nr['z_rank_mean'] for nr in null_k3])}, 5% rej "
-            f"{rng([nr['rej_5pct_rank_onesided'] for nr in null_k3])}), whereas at k = 2 "
-            f"({rng([nr['widen_tol_frac'] for nr in null_k2])} tolerance tail) z_rank shifts positive "
-            f"({rng([nr['z_rank_mean'] for nr in null_k2])}) and {len(out_b)}/9 k = 2 designs exceed "
-            f"their binomial 95% range [6, 20] (up to 45/250 = 18.0% on PI random_50_unstratified). "
+    para = (f"Under M7.6e defaults (`search='staged'`, shift-only widening at k = 2), restated Gate 3 "
+            f"{'PASSES' if g3['passed'] else 'FAILS'}: {g3['n_designs_inside']}/18 designs lie inside "
+            f"their exact binomial 95% range (k = 2: {g3['n_k2_inside']}/9, z_rank mean "
+            f"{rng([nr['z_rank_mean'] for nr in def_k2])}, found "
+            f"{rng([nr['mean_n_found'] for nr in def_k2])}/8; k = 3: {g3['n_k3_inside']}/9, z_rank mean "
+            f"{rng([nr['z_rank_mean'] for nr in def_k3])}, found "
+            f"{rng([nr['mean_n_found'] for nr in def_k3])}/8; {g3['defaults_errors']} errors), vs "
+            f"{prev.get('null_inside_total', 'n/a')}/18 under the superseded M7.6d k = 2 tolerance tail. "
+            f"Calibrated arms: 18/18 = {', '.join(cal_all) if cal_all else 'none'}; "
+            f"k = 2 (9/9) = {', '.join(cal_k2) if cal_k2 else 'none'}; "
+            f"k = 3 (9/9) = {', '.join(cal_k3) if cal_k3 else 'none'} ({arm_txt}). "
+            f"On unstratified scan hits (informational, no gate), pure defaults find "
+            f"{slash(g(r['mean_n_found']['mean']) for r in ms_k2)}/8 twins at k = 2 (z_rank "
+            f"{slash(g(r['z_rank']['mean']) for r in ms_k2)}, λ_q95 "
+            f"{slash(g(r['pooled_lambda_q95']['mean']) for r in ms_k2)}) and "
+            f"{slash(g(r['mean_n_found']['mean']) for r in ms_k3)}/8 at k = 3 (z_rank "
+            f"{slash(g(r['z_rank']['mean']) for r in ms_k3)}, λ_q95 "
+            f"{slash(g(r['pooled_lambda_q95']['mean']) for r in ms_k3)}). "
             "Write-up: `hivdb_twins.md` §1–5.")
     return dict(rows=rows, paragraph=para, sources=s.lines)
 

@@ -2144,3 +2144,35 @@ loosening the match). If (a) and (b) come back clean, switching is reasonable wi
 resolved first.
 
 Tests: `scripts/test.sh` 1257 passed, 1 skipped (was 1248; +9 new).
+
+### M10 gate 3: HIVdb null check, four arms (2026-12-18)
+
+`validation/hivdb_twins.py` was revised and re-run in a separate session with another model
+class and reviewed here (writes confined to `validation/results/`, quick run exits 0 and
+reproduces the stored quick JSON with 0 differences, summary regenerates identically).
+18 null designs, 250 random pre-specified target sets each (`hivdb_twins.md` §2–3).
+
+| arm | k = 2 designs in range | k = 3 designs in range | k = 2 twins of 8 | k = 3 twins of 8 | k = 3 targets with no twin |
+|---|---|---|---|---|---|
+| defaults (`search="staged"`, after M7.6e) | 9 / 9 | 9 / 9 | 4.05–4.81 | 3.80–6.56 | 0.8–8.2% |
+| `search="nearest"` | 9 / 9 | 9 / 9 | 4.05–4.81 | 0.51–0.84 | 52–65% |
+| staged, shift-only widening at every k | 9 / 9 | 9 / 9 | 4.05–4.81 | 0.51–0.84 | 52–65% |
+| hand-set overrides (loosen the match) | 4 / 9 (5 high) | 9 / 9 | 7.69–7.76 | 3.80–6.56 | 0.8–8.2% |
+
+- **Restated gate 3 (§21.5): PASS.** Pure defaults are inside the binomial range in all 18
+  designs and run without any override.
+- M10 gate 3 for `search="nearest"`: PASS on calibration (18 / 18).
+- On these short sequences nearest-first and shift-only are the same search (the whole
+  sequence is in range either way); no tied comparisons were seen.
+- The k = 3 tolerance levels of the staged default are what keep twins at k = 3 here
+  (90–99% of targets use them) and they are calibrated in 9 / 9 designs. The same loosening
+  is anti-conservative at k = 2 (§20.4) and at k = 4 (§16.16). The k = 3 exception is
+  therefore empirical, not a principle; a uniform "never loosen" rule costs about 4 twins
+  per target at k = 3 on this data and leaves more than half the targets without a twin.
+
+**Decision on the default (M10, §21.4): stays `"staged"`.** `search="nearest"` passes the
+synthetic, power, HIVdb and row-count gates but fails the k = 4 bias criterion on the 1000
+Genomes European sample (+0.157 against +0.106), needs a declared distance cap to avoid
+crossing chromosome boundaries, picks perfect-LD copies as twins of single sites on dense
+data, costs 2–6.5× the run time, and gives up the calibrated k = 3 twins on short
+sequences. It remains available behind the switch.
