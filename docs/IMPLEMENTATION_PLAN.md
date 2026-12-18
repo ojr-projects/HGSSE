@@ -2840,3 +2840,175 @@ VALIDATION_DATA.md §7 (part 2 statuses, datasets that could not test the questi
 `validation/run_all.py` (two regimes registered, summary text) and `SUMMARY.md` (regenerated,
 21 regimes). Docstring and code comments in `python/hgsse/calibrate.py` are not changed here;
 sentences that are now incomplete are listed in the change report.
+
+### Twins unification investigation (owner request, 2026-12-18)
+
+**Result: the order-specific twin rules are not symptoms of one cause.** H1 (supply decays
+as q^k) is supported; H2 (one sparseness scalar) is refuted; H3 (rank on an exact
+conditional pivot) is supported only for the sparse-table part of the bias: it removes the
+k = 4 bias and the loosening shifts on cross-chromosome / permutation / synthetic nulls, and
+none of the k = 2 tail, phylogeny or chrMT shifts; the H4 prototype (one rule: pivot +
+twins nearest in a sparseness scalar, no MAF tolerance) is refuted. No library code, default
+or test changed.
+
+**What was tested and how it differs from M7.10 / M7.12.** M7.12 screened 28 MAF-*match*
+windows (per column, one tuple MAF-product window), ranking on g2; M7.10 matched twins on
+within-tuple LD (mean r², pairwise margins) for window hits. Here the match is left alone
+and the *statistic that is ranked* changes: given all (k−1)-way margins a 2^k table is
+fixed up to an integer u times the parity pattern, P(u) ∝ 1 / ∏ (c − u s)!
+(`reference.exact_log10_p`), so each tuple's k-way term has an exact conditional null that
+does not depend on its margins under sample independence. Targets are ranked among the same
+twins on that null's p-value instead of g2 (conditioning on the full lower-order table
+rather than matching it). Separately, the prototype replaces the per-column MAF match by
+one tuple-level scalar, n_eff = 1 / Σ 1/m_c (m = the fitted no-k-way table; Σ 1/m is the
+Wald variance of the interaction), with no tolerance and no levels.
+
+Script `validation/twins_unify.py` (results `validation/results/twins_unify.{json,md}`,
+`.quick.*`; not registered in `run_all.py`). Full run 434 s on 6 workers (one native thread
+each); `--quick` 15 s, its design numbers identical across runs. Everything is computed in
+the script from `TwinResult.twin_columns` and the native cell tables; the library is called
+with public keywords only. Designs (reusing the loaders and seeds of the source scripts, 200
+sets each; EUR k = 4 500): `repro_twins_nearest` d_long ρ 0.5, d_short L 200, d_span L 200,
+the k = 4 cross design of `test_twins_k4_calibration`; new i.i.d. rare-spectrum data (MAF
+log-uniform 0.01–0.5, L 200, half the columns invalid); `twins.py` Q1 1000G EUR k = 2–4 and
+AFR k = 4 cross rows (same seeds and targets); `twins_k3_exception` 1000G EUR and coalescent
+segments of 100 SNPs, HGDP permuted `drop_site` 0.3, phylogeny nulls 3uyi and 4cmq;
+`twins_external` chrMT compact permuted within super-population, MLST adk and fumC
+phylogeny nulls (FastTree / IQ-TREE / AliSim rebuilt into the worktree's cache with 6
+threads); pooled 1000G founders (ungated). Sources: (a) = per-tuple null exact up to
+sparseness / discreteness (synthetic, cross-chromosome tuples in one ancestry,
+permutations); (b) = sample-side dependence present (phylogeny, super-population structure).
+Reproduction checks: the library's own z_rank equals the script's g2 rank on every set
+(max |Δ| 0); EUR k = 4 defaults +0.106, 26 / 500 and syn long ρ 0.5 k = 4 +0.176 as stored;
+chrMT compact k = 2 defaults +0.223 at 200 sets as stored.
+
+Gates (fixed in the script's docstring before the runs): z_rank mean within ±0.15 and
+5 % rejections inside the exact binomial 95 % range; twins per valid identifiable target;
+power on the M10 gate-4 planted-XOR designs (≥ 0.9 × defaults). **Amendment before the full
+run, after a 20-set pilot:** the two-sided mid-p is not a pivot for ranking when tables are
+very sparse (EUR k = 4: −0.46 with the default twins, +0.89 with the prototype's, while the
+randomised p gave −0.02 / +0.01), so the primary pivot was changed to the "fuzzy" rank
+(target rank averaged over the randomisation of the exact p, closed form, deterministic);
+the mid-p, randomised p ("rand") and standardised score stayed in the output. The verdicts on
+the randomised pivot below are therefore secondary.
+
+**H1 (supply) — supported.** Joint shifts span+1 .. max(200, 2 span): the measured share
+of shifts whose k columns are all valid and MAF-matched equals the product of the per-column
+pass rates (median ratio 1.00 over 40 design-k rows, 10–90 % 0.74–1.58). Examples: d_long
+q = 0.44, k = 2 / 3 / 4: 0.196 / 0.083 / 0.037 (q^k 0.196 / 0.084 / 0.037); 1000G EUR cross
+0.147 / 0.084 / 0.021; MLST adk 0.032 / 0.006. On short or filtered data validity decays
+the same way as the MAF match (MLST adk: all k columns valid 0.089 → 0.029 from k = 2 to 3),
+so the decay is not specific to frequency matching and no matching rule removes it.
+
+**H2 (one nuisance scalar) — refuted.** (i) On i.i.d. null tuples with a wide spectrum
+(30,000 per k), at equal log n_eff the mean null g2 differs between orders by 0.42 on
+average and by up to 1.56 (sparsest bin: k = 2 / 3 / 4 mean g2 0.44 / 0.71 / 2.00,
+P(g2 > 3.84) 0.020 / 0.088 / 0.175). No candidate collapses the curves (gap in mean g2:
+n_eff 0.42, smallest fitted cell 0.35, exact-null sd 0.40, expected all-minor cell 0.37,
+smallest MAF 0.29). Overall P(g2 > 3.84) 0.046 / 0.052 / 0.099 at k = 2 / 3 / 4; on the
+mid-p 0.044 / 0.028 / 0.022. Sparse g2 is deflated at k = 2 and inflated at k = 4, which is
+why the same loosening moves z_rank in opposite directions at different k. (ii) Per
+target–twin pair, "twin g2 above target" against the signed Δ log n_eff has slopes of both
+signs on (a) data (loosened-arm twins), even within one order: k = 3 EUR cross
+−0.021 ± 0.001, i.i.d. rare +0.011 ± 0.002; k = 4 EUR / coalescent cross +0.048 / +0.066,
+synthetic k = 4 cross / short chain −0.025 / −0.047: no single slope. On the fuzzy pivot the
+loosened-arm slopes on (a) data are ≈ 0 (|slope| ≤ 0.011). On (b) data both Δ log n_eff and
+ΔMAF predict on g2 and pivot alike (MLST adk k = 2 ΔMAF slope +0.61, R² 0.035). (The d_long
+k = 2 rows are window pairs in LD: exchangeable, but the tested 2-way term is the LD itself,
+so they are not a per-tuple null and are left out here.)
+
+**H3 (pivot) — supported for (a), not for (b).** Uniform loosening at every k (shift-only
+×2..×16 → plus tolerance ×2, ×4), same targets, Δz paired:
+
+| design | k | src | Δz on g2 | Δz on fuzzy pivot |
+|---|---|---|---|---|
+| synthetic k = 4 cross (`test_twins_k4_calibration`) | 4 | a | +0.121 ± 0.007 | −0.000 ± 0.004 |
+| 1000G EUR cross | 4 | a | +0.056 ± 0.008 | +0.002 ± 0.004 |
+| i.i.d. rare spectrum, L 200 | 2 | a | −0.079 ± 0.038 | +0.002 ± 0.037 |
+| HGDP permuted drop 0.3 | 3 | a | −0.068 ± 0.020 | −0.019 ± 0.018 |
+| phylogeny nulls 3uyi / 4cmq | 2 | b | −0.225 / −0.134 | −0.226 / −0.140 |
+| phylogeny nulls 3uyi / 4cmq | 3 | b | −0.237 / −0.162 | −0.228 / −0.179 |
+| phylogeny null 4cmq | 4 | b | −0.160 ± 0.070 | −0.168 ± 0.068 |
+| chrMT compact permuted | 2 / 3 / 4 | b | +0.319 / +0.097 / −0.145 | +0.324 / +0.079 / −0.084 |
+| MLST adk / fumC nulls | 2 | b | +0.405 / +0.265 | +0.402 / +0.266 |
+
+All 4 (a) rows with a g2 shift beyond 2 SE are removed (within 2 SE of 0 and at most half);
+0 of 10 (b) rows are. The EUR k = 4 default offset: g2 +0.106 (26 / 500) → fuzzy −0.036 →
+randomised −0.022 (23 / 500, inside 16–35); with `widen=True` g2 +0.249 (40 / 500) → fuzzy
+−0.017, randomised −0.003 (20 / 500). AFR k = 4 +0.090 (19 / 200, high) → randomised +0.009.
+So the M7.10 k = 4 mechanism (sparse 2^4 tables) is per-tuple sparseness (a); the k = 2 tail
+bias on MLST and chrMT, and the downward shifts on phylogeny nulls, are (b): they come from
+how structure-induced association depends on column frequency, which no per-tuple null
+sees. The k = 3 levels move z_rank mostly through (b) on these designs.
+Pivot properties: the mid-p is biased on sparse tables (EUR k = 4 −0.455, 9 / 500); the
+fuzzy rank has the right mean but is under-dispersed where tables are discrete (z_rank SD
+0.57–0.89 at k ≥ 3 on sparse designs; EUR k = 4 2 / 500 rejections, low), i.e.
+conservative; the randomised p is calibrated (above) but makes the outcome depend on a
+seeded random draw. On dense tables all three give g2's rank (phylogeny rows within 0.005).
+
+**H4 (one rule) — refuted for the prototype.** Prototype: fuzzy pivot; every shift
+1 ≤ |s| ≤ max(200, 2 span) with valid columns, avoiding target loci, identifiable; the 8
+nearest in log n_eff. Gated designs per family (A = defaults on g2; P = prototype on the
+fuzzy / randomised pivot; S = the library's shift-only levels at every k on the randomised
+pivot; twins per valid identifiable target):
+
+| family | k | designs | pass A / P fuzzy / P rand / S rand | twins / 8: A / P / S |
+|---|---|---|---|---|
+| synthetic (a) | 2 / 3 / 4 | 4 / 4 / 5 | 3 / 4 / 4 / 4; 4 / 4 / 4 / 4; 2 / 4 / 4 / 4 | 4.7–8.0 / 7.9–8.0 / 4.7–8.0; 5.5–8.0 / 5.9–8.0 / 0.7–8.0; 0.0–8.0 / 0.6–8.0 / 0.0–8.0 |
+| 1000G / coalescent / HGDP (a) | 2 / 3 / 4 | 4 / 4 / 4 | 3 / 4 / 4 / 3; 3 / 4 / 4 / 4; 3 / 0 / 4 / 4 | 7.4–8.0 / 8.0 / 8.0; 7.8–8.0 / 7.8–8.0 / 3.9–8.0; 0.2–8.0 / 5.6–8.0 / 0.2–8.0 |
+| phylogeny nulls (b) | 2 / 3 / 4 | 2 / 2 / 2 | 2 / 1 / 1 / 2; 0 / 1 / 1 / 2; 2 / 1 / 1 / 2 | 6.1–6.4 / 8.0 / 6.1–6.4; 7.8–7.9 / 7.8–7.9 / 2.6–3.0; 0.8–1.0 / 7.6–7.7 / 0.8–1.0 |
+| chrMT permuted (b) | 2 / 3 / 4 | 1 / 1 / 1 | 0 / 0 / 0 / 0; 0 / 1 / 1 / 1; 1 / 1 / 1 / 1 | 6.9 / 8.0 / 6.9; 7.9 / 7.9 / 5.4; 1.5 / 6.0 / 1.5 |
+| MLST nulls (b) | 2 / 3 | 2 / 2 | 2 / 0 / 0 / 2; 2 / 2 / 2 / 2 | 3.4–5.1 / 6.2–7.6 / 3.4–5.1; 2.6–4.4 / 2.6–4.5 / 0.5–1.2 |
+| all gated | | 38 | 27 / 27 / 31 / 35 | |
+
+The prototype fails where the defaults pass in 7 designs on the fuzzy pivot (three of them
+"low" from the fuzzy rank's under-dispersion at k = 4: EUR cross, EUR and coalescent segments) and in 4 on the randomised pivot:
+MLST adk / fumC k = 2 (+0.34 / +0.31 against defaults +0.10 / +0.09), phylogeny 3uyi k = 2
+(−0.165) and 4cmq k = 4 (−0.18). Without a MAF match the (b) bias returns: the per-column
+MAF match carries information about structure that n_eff does not. Its supply is much
+better (phylogeny k = 4 7.6 against 0.8–1.0 twins; MLST k = 2 6.2–7.6 against 3.4–5.1), and
+power is unchanged (planted XOR, 400 sets: k = 2 / 3 / 4 defaults g2 0.548 / 0.503 / 0.670,
+prototype fuzzy 0.538 / 0.555 / 0.678, defaults on the randomised pivot 0.548 / 0.538 /
+0.675). Ranking the prototype's twins on g2 instead is badly biased (EUR k = 4 −1.58), which
+is H2's failure in another form. The tolerance ladder at every k on the randomised pivot
+fails 5 designs where the defaults pass (the k = 2 MLST / phylogeny rows and 4cmq k = 4).
+Shift-only levels at every k on the randomised pivot (S) is the one variant with no
+calibration failure where the defaults pass (0 of 38, and passes 8 that the defaults fail,
+including AFR cross k = 4, d_long k = 4 and the 3uyi / 4cmq k = 3 phylogeny rows), but it loses the
+k = 3 twins that the tolerance exception exists for (11 designs below defaults − 0.5, e.g.
+MLST k = 3 0.5–1.2 against 2.6–4.4, phylogeny k = 3 2.6–3.0 against 7.8–7.9), so it fails the
+supply part of the gate. This last comparison was not pre-specified as the H4 prototype.
+
+**Established.** (1) Twin supply decays as ∏ q_j over the k constrained columns, for
+validity as for the MAF match (H1). (2) Null g2 depends on the margins differently at each
+k at equal sparseness; no tuple-level scalar removes the k dependence (H2). (3) The k = 4
+residual bias (+0.106 EUR, +0.090 AFR) and the M7.10 widen=True bias (+0.25 EUR, +0.33
+synthetic) are per-tuple sparseness: an exact conditional pivot removes them on the same
+twins (randomised: −0.022 / +0.009 / −0.003 / +0.024, rejections in range). (4) The k = 2
+tail's upward bias on MLST and chrMT, and the downward loosening shifts on phylogeny nulls,
+are not sparseness: the pivot leaves them unchanged to within 0.02 (chrMT k = 4: −0.145 →
+−0.084). So the k = 2 opt-in and
+the "k ≥ 4 never loosens" rule have different causes.
+**Suggested, not established.** A library change would be one statistic change, not a rule
+deletion: rank on the randomised exact conditional p (seeded per target–twin pair) with
+shift-only levels at every k. It would delete the k = 2 short-sequence gating and the
+staged per-k level tables, and the k = 3 tolerance levels would have to go too (one rule)
+at the cost of k = 3 supply; it would add the exact conditional p per twin (the native
+`exact_log10_p` exists; support ≤ smallest cell + 1 points) and a seeded randomisation. The
+"cleanest engine" reading the owner asked for argues against a randomised test statistic;
+the deterministic fuzzy rank is conservative on sparse tables (2 / 500 at EUR k = 4), i.e.
+loses power exactly where it would matter. Neither was tested on stratified twins
+(`strata=`: g2_common would need the stratified exact null, `exact_log10_p_stratified`
+exists) or complete-case data.
+**Not known.** Whether the HIVdb k = 2 tail bias (§20.4) is (a) or (b) (HIVdb not loaded,
+as instructed); whether the pivot changes HIVdb's 18 null designs, GB1, SELEX, the HGDP
+strata rows of `twins.py`, and the pathogen designs (SARS-CoV-2, Pf7, CRyPTIC: rare-variant
+k = 3, where (a) may matter); whether (b) can be predicted from data (e.g. a pooled surface
+of structure-induced inflation against MAF): the pooled-surface variant of the request was
+not tested, because H2 failed and the (b) part is data-specific. Any library change would
+need these re-validated, plus the full `twins.py` Q1–Q6, `twins_k3_exception.py`,
+`twins_external*.py` and the M10 synthetic gates.
+
+Tests: `tests/test_twins*.py` 85 passed (no library file changed). The worktree build used
+`HGSSE_CUDA=OFF scripts/build.sh` against the main checkout's virtualenv (unchanged), and the
+gitignored caches were copied into the worktree's `validation/cache/`.
