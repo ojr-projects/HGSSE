@@ -175,10 +175,12 @@ Gathered to test whether loosening the twins' frequency match biases the aggrega
 down by data type or by k (plan §21.6–21.7). Prefix `TW` = `/home/oliver/data/hgsse_twins_data`;
 `TW/MANIFEST.md` lists every file with its source URL, sha256, licence and citation. All
 downloaded 2026-12-18; original files unmodified (read gz/xz in place; extract nothing there).
-"Status" here: **used** = read by a committed script; **pending, separate session** = assigned
-to another session, not opened by `twins_external.py`.
+"Status" here: **used** = read by a committed script (part 1: `validation/twins_external.py`;
+part 2: `validation/twins_external_pathogen.py`, run in a separate session). Results and the
+consolidated reading: plan §21.7 and §21.8, STATISTICS.md ("The k = 3 tolerance exception is
+empirical"), `validation/results/twins_external{,_pathogen}.md`.
 
-### 7.1 Nextstrain SARS-CoV-2 open global build — pending, separate session
+### 7.1 Nextstrain SARS-CoV-2 open global build — used (`validation/twins_external_pathogen.py`)
 - `TW/nextstrain_sarscov2_open/{aligned.fasta.xz, metadata.tsv.xz, ncov_open_global_all-time.json}`
   (Nextstrain `ncov/open/global`, GenBank-only; sequences public domain, workflow outputs
   CC-BY 4.0).
@@ -187,6 +189,10 @@ to another session, not opened by `twins_external.py`.
   99 countries; Auspice tree with 3,049 tips.
 - **Null offered:** simulation down the Nextstrain tree; clade / lineage strata. Real viral
   phylogeny between HIVdb and simulated protein nulls.
+- **Used as:** RBD nt and aa (permutation globally and within clade, simulation down the
+  Nextstrain tree; k = 2 tail and k = 3 levels both testable, k = 3 twins scarce: 0.01–0.86
+  of 8). **ORF8 could not test the question:** its 5 valid columns have MAF 0.013–0.045, all
+  within `maf_tol` of one another, so no target ever needs a tolerance level.
 
 ### 7.2 Pfam PF00018 SH3_1 — used (`validation/twins_external.py`)
 - `TW/pfam_sh3_1/{PF00018.full.sto.gz, PF00018.seed.sto.gz, PF00018.tree}` (Pfam 39.0, CC0).
@@ -230,26 +236,38 @@ to another session, not opened by `twins_external.py`.
   dispersion and barcodes sharing a genotype); within-site permutation as an exact null;
   bright subsets as a selection contrast.
 
-### 7.8 SARS-CoV-2 RBD deep mutational scan (Starr et al. 2020) — pending, separate session
+### 7.8 SARS-CoV-2 RBD deep mutational scan (Starr et al. 2020) — surveyed, cannot test (`validation/twins_external_pathogen.py`)
 - `TW/sarscov2_rbd_dms_starr2020/{codon_variant_table.csv, variant_counts.csv, LICENSE.md}`
   (jbloomlab/SARS-CoV-2-RBD_DMS, BSD-3-Clause).
 - 195,081 SARS-CoV-2 RBD barcoded variants (lib1, lib2) × 201 residues, every site 96–99.9 %
   wild type; `variant_counts.csv` (1.3 GB) has 68 FACS-bin count columns per variant.
 - **Null offered:** two unselected pre-sort libraries (replicates); FACS bins as selection.
+- **Could not test the question** (lib1, lib2, lib1 permuted, selected bin 4): every valid
+  column has MAF 0.005–0.042, so all columns lie within `maf_tol` = 0.1 of one another and the
+  tolerance levels are never used (0 % at both orders; the same reason as avGFP, 7.7).
 
-### 7.9 MalariaGEN Pf7 pfcrt / csp / kelch13 — pending, separate session
+### 7.9 MalariaGEN Pf7 pfcrt / csp / kelch13 — used (`validation/twins_external_pathogen.py`; csp and pfcrt)
 - `TW/malariagen_pf7_pfcrt_csp/Pf7_*.txt` (Zenodo 10.5281/zenodo.18711720, CC-BY 4.0).
 - `pfcrt` 12,389 single-haplotype rows × 424 aa (84 % constant), `csp` 11,260 × 121 aa
   (72 % constant); 16,203 QC-pass samples, 10 populations, 33 countries, 29 years, F_WS.
 - **Null offered:** population / country / year strata; tree inference. Closest non-viral
   counterpart to HIVdb (short, mostly invariant, drug selection).
+- **Used as:** csp aa / nt and pfcrt aa / nt, permutation globally and within population.
+  k = 2 testable everywhere; at k = 3 pfcrt has almost no twins (≤ 0.02 of 8 per target), so
+  the pfcrt k = 3 designs either could not test it (within population, real) or are
+  degenerate (fewer than 5 used targets per set). kelch13 was not used.
 
-### 7.10 CRyPTIC M. tuberculosis release June 2022 — pending, separate session
+### 7.10 CRyPTIC M. tuberculosis release June 2022 — used (`validation/twins_external_pathogen.py`; rpoB at k = 2 only)
 - `TW/cryptic_mtb_release2022/{GENOMES.csv.gz, MUTATIONS_GPI.csv.gz, MYKROBE_LINEAGE.csv.gz,
   UKMYC_PHENOTYPES.csv.gz, ...}` (CC-BY 4.0). Long-format variant calls against H37Rv.
 - 15,228 GPI isolates; `rpoB` 1,172 aa (35 % constant), `katG` 740 aa (33 %); Mykrobe
   lineages, 25 sites, 13-drug MICs.
 - **Null offered:** lineage / site strata; tree inference.
+- **Used as:** rpoB binary (any change), permutation globally, within lineage, within site;
+  k = 2 only. **Could not test:** rpoB at k = 3 (no k = 3 twins: 0.00 of 8 per target) and
+  katG at both orders (11 valid columns at `min_maf` 0.001, three quarters with MAF ≤ 0.003, so
+  few targets have twins and none needs a tolerance level; at `min_maf` 0.005 only 2 valid
+  columns remain).
 
 ### 7.11 PubMLST Neisseria 7-locus MLST — used (`validation/twins_external.py`)
 - `TW/pubmlst_neisseria_mlst/{abcZ,adk,aroE,fumC,gdh,pdhC,pgm}.fas, profiles.csv` (PubMLST
@@ -284,4 +302,4 @@ to another session, not opened by `twins_external.py`.
 | One-hot protein positive control | 5.2, 3.4 |
 | Hardest combined regime | 3.4 |
 | Is the k = 3 twins tolerance exception safe? (`validation/twins_k3_exception.py`) | short segments of 1.1 and 1.4, 1.3 permuted, 3.1 + 3.3 phylogeny nulls; surveyed and unable to test it: 2.1, 4.1, 5.1 |
-| Does the direction of the tolerance bias follow data type or k? (`validation/twins_external.py`, part 1) | 7.2–7.6, 7.11, 7.12; surveyed and unable to test it: 7.7 (avGFP, every MAF ≤ 0.04); part 2 (separate session): 7.1, 7.8–7.10 |
+| Does the direction of the tolerance bias follow data type or k? (`validation/twins_external.py`, part 1; `validation/twins_external_pathogen.py`, part 2; plan §21.8) | 7.2–7.6, 7.11, 7.12, 7.1 (RBD), 7.9 (csp, pfcrt), 7.10 (rpoB, k = 2); surveyed and unable to test it: 7.7 (avGFP, every MAF ≤ 0.04), 7.8 (RBD DMS, every MAF ≤ 0.042), 7.1 ORF8 (MAF span 0.031), 7.10 katG (too few twins, no tolerance use) |

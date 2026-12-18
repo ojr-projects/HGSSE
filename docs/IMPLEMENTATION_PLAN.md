@@ -318,86 +318,75 @@ docstrings are authoritative where this section is terse.
 - **`reduction="auto"`:** strictly biallelic data always gets `major_minor` (lossless there).
 - **Tuner** takes the Pareto front within each topology family.
 
-## 14. Status (end of M7; rewritten at M7.7, 2026-12-17)
+## 14. Status (end of M7; rewritten at M7.7, 2026-12-17; refreshed 2026-12-18)
 
 **Done.**
 - M0–M5: scaffold, ingestion, pure-Python oracle, synthetic generators, topology, counting,
   statistics, OpenMP CPU scan, CUDA scan for k = 2..6 with the CPU-identity gate, calibration
   (asymptotic / exact p, Bonferroni, BH on the retained tail, λ_gc, stratified local null,
   block-permutation null), tuner, annotated hits, Parquet, README / STATISTICS / API docs.
-- M6 (§15): sample strata (`strata=`, `g2_common` / `g2_sum`) on CPU and CUDA with identical
-  hits; strata helpers (labels, groups, PCs, clades), `structure_report`, twins with strata,
-  two-stage rescoring hook.
-- M7.1 measurement fixes (582-bin histogram, censoring flags, GPU histogram and throughput
-  defects); M7.2 / M7.2b sample hygiene helpers, `hits.clump`, remainder warnings; M7.3
-  complete-case counting (oracle + CPU); M7.4 / M7.4b alphabet and duplicate-row pre-flight
-  reports, `hits.verify`, complement de-duplication; M7.6 / M7.6b k-twins on real data and the
-  new twins defaults (`z_rank` primary, pool in rounds, `widen` / `exclude_targets` auto,
-  `max_shift` default, short-sequence `min_shift` fallback); M7.8 the six new-regime scripts;
-  M7.9 `device="auto"` (default of `scan` and `auto_tune`).
-- M7.7: `validation/run_all.py` runs every validation script (quick or full, device passed
-  where accepted, run log with exit code / wall time / result files, optional diff against
-  the committed JSON) and generates `validation/results/SUMMARY.md` from the JSON files
-  (`--summary-only`). Fourteen regimes are summarised there with the recommended treatment
-  per regime and what the engine can and cannot claim.
-- M7.5 (this pass): README and STATISTICS point to SUMMARY.md; STATISTICS has a "Scope: what
-  belongs at the endpoint" section (§19.1); VALIDATION_DATA statuses are current.
-- M8 (§17): `hgsse.allocate` / `Plan.run` / `marginal_return` with the joint weighted
-  Bonferroni threshold, power over testable candidates and the mode-aware cost model; gates
-  1–3 on synthetic data, gate 4 on the 1000 Genomes founders (`validation/allocator.py`,
-  fifteenth regime of SUMMARY.md).
+- M6 (§15): sample strata on CPU and CUDA with identical hits; strata helpers,
+  `structure_report`, twins with strata, two-stage rescoring hook.
+- M7.1–M7.9 (§16): measurement fixes, sample hygiene, complete-case counting, alphabet and
+  duplicate pre-flight reports, k-twins on real data and their defaults, the M7.8 regime
+  scripts, `device="auto"`. M7.6c–e (§20, §21): short-sequence twins (eligible-shift
+  fallback; k = 2 tolerance tail made opt-in again after HIVdb). M7.10 (§16.16): LD-matched
+  twins (`ld_match`, a diagnostic; negative as a fix), shift-only widening at k ≥ 4.
+- M7.7 / M7.5: `validation/run_all.py` and the generated `validation/results/SUMMARY.md`,
+  now **21 regimes** (`twins_external` and `twins_external_pathogen` added 2026-12-18);
+  README / STATISTICS point to it; VALIDATION_DATA statuses current.
+- M8 (§17): `hgsse.allocate` / `Plan.run` / `marginal_return`, gates 1–4.
+- M9 / M9b (§18, §20): group contrast (`contrast=`) on CPU and CUDA, `carried_by`; real-data
+  gates on GB1 and SELEX (restated gate 2 passes); resample averaging measured (§20.4).
+- M10 (§21): `search="nearest"` behind a switch; default stays `"staged"` (k = 4 EUR
+  criterion, boundary crossing, perfect-LD twins, run time). HIVdb gate 3 restated and
+  passed on pure defaults (`validation/hivdb_twins.py`).
+- M7.11: tuner pre-flight testable fraction (`hgsse.tuner.testable_fraction`; `auto_tune`
+  counts estimated testable candidates by default).
+- M7.12: `TwinShortfallWarning` only on short outcomes; one frequency-match rule for every
+  k investigated, none passed (no library change); direction of the tolerance shift
+  measured.
+- Twins loosening evidence (§21.6–21.8): k = 3 tolerance exception kept with its datasets
+  recorded; external datasets part 1 (Pfam, avGFP, MLST, chrMT) and part 2 (SARS-CoV-2,
+  RBD DMS, Pf7, CRyPTIC); consolidated in §21.8 and STATISTICS.md.
+- Stale full results re-run on the current engine (2026-12-18; eight regimes, all exit 0).
 
 **What the validation established** (numbers in `validation/results/SUMMARY.md`): g2 is
 calibrated in the tail on exact real nulls at k = 2–4 (k = 5 and sparse tables need the exact
 p); strata fix ancestry at every order; complete-case fixes gap artefacts; de-duplication is
 the only fix for relatedness and PCR duplicates; within-LD window terms and alignment
 phylogeny have no adequate null in the engine; on selected libraries g2 measures the
-selection.
+selection; loosening the twins' frequency match moves the aggregate test in a direction set
+by the data (§21.8).
 
 **Open.**
-- *Stale full results: done (2026-12-18).* `human_ld`, `coalescent`, `yeast`, `msa_phylo`,
-  `selex`, `epistasis`, `hivdb` and `selex_replicates` were re-run in full on the current
-  engine (all exit 0; SUMMARY.md regenerated, no result file carries a stale mark).
-- *HIVdb twins on defaults: done* (`validation/hivdb_twins.py`, restated gate 3 passes, §21).
-  `validation/hivdb.py` itself still passes hand-set overrides in its twins section.
-- *Twins at k = 4 under LD:* the M7.6b k = 4 bias (EUR z_rank +0.25, 40 of 500) is fixed in
-  M7.10 (`widen="auto"` widens only the shift range at k ≥ 4; EUR k = 4 +0.11, 26 rejected,
-  passes). Remaining: 10 % of k = 4 targets under LD are short of 8 twins again (Q5), dense
-  k = 4 window hits find 0.06–4.3 twins, and z_perm fails the k = 4 rows (z_rank is primary).
-  A residual +0.1 comes from MAF dispersion inside the absolute 0.1 tolerance; relative
-  matching removes it on EUR but costs twins. See the M7.10 progress log. **M7.12**
-  (2026-12-18) searched for one frequency-match rule, the same at every k, that removes the
-  offset without the twin loss: 28 rules screened, 12 run on every Q1 row, the 44 synthetic
-  designs and the 30 `twins_k3_exception.py` designs; **none passed the gate**. Closest:
-  `|ΔMAF| ≤ min(0.1, max(0.07, 0.7 MAF))` (EUR k = 4 +0.003, ≤ 0.46 twins lost, three
-  designs fixed where the default fails), which misses on one short synthetic k = 3 design
-  (3 of 200 rejections, range 4–16; passes on 1,000 further sets). Not a library option; the
-  default is unchanged; owner decision open (M7.12 progress log).
-- *Tuner pre-flight testable fraction* (§16.10, §17.1 item 3): **done in M7.11**
-  (2026-12-18). `hgsse.tuner.testable_fraction` (the allocator's power sample, now one
-  shared implementation) estimates the testable fraction and count per configuration with
-  a Wilson interval; `auto_tune` computes power over the estimated testable count by
-  default (`count="testable"`), reports `testable_by_order` and warns below 10 %. See the
-  M7.11 progress log at the end of this file.
-- *Relatedness on haplotype data:* `structure_report` without group labels does not flag the
-  1000 Genomes offspring (IBS on single haplotypes shows no tail), so the pooled ALL report
-  now leads with strata; pass family labels or drop offspring.
-- coinfo on the GPU is FP64-bound; k ≥ 5 kernels are register-limited (k = 6 spills); g2
-  with histogram is 3.6× / 5.3× slower than top-K at k = 4 / 5 on the GPU; histogram mode with
-  > 64 counted strata falls back to the CPU; `null="block_permute"` replicates and
-  complete-case counting run on the CPU only; the tuner's GPU rate is measured on a wide
-  window.
+- *Owner decision (§21.8):* whether to add the M7.12 near-miss rule
+  `|ΔMAF| ≤ min(0.1, max(0.07, 0.7 MAF))` as a non-default `maf_match` option and test it on
+  the external datasets.
+- *Twins at k = 4 under dense LD:* 10 % of k = 4 targets are short of 8 twins (Q5), dense
+  k = 4 window hits find 0.06–4.3 twins, z_perm fails the k = 4 rows; residual k = 4 bias
+  about +0.1 on EUR (M7.10, M7.12).
+- *`validation/hivdb.py` twins section* still passes the hand-set overrides
+  (`min_shift=1, max_shift=L, exclude_targets=False, widen=True`), which loosen the match;
+  `hivdb_twins.py` holds the defaults result.
+- *M8 cost model on the CPU at long windows:* the affine cost per (device, k) overestimates
+  long k = 3 CPU windows 2.5–4× (prefix reuse), so CPU plans at large budgets underspend
+  (gate 4: 2 of 31 plan totals outside 2×); a prefix-aware cost term would fix it. The
+  plan's split `gap_min` comes from the pooled LD decay even under strata.
+- *Contrast:* GPU only 1.6–2.7× the CPU (every survivor of the `g2_sum` screen is rescored
+  on the host); exact p only for two groups without strata; contrast histogram CPU-only and
+  two-group only.
+- *Per-row multiplicities (§19.2):* deferred; resample averaging suffices at k = 2–3, not at
+  k = 4 (§20.4).
+- *Relatedness on haplotype data:* `structure_report` without labels does not flag the 1000
+  Genomes offspring; pass family labels or drop offspring.
+- *Deferred GPU items:* coinfo FP64-bound; k ≥ 5 kernels register-limited (k = 6 spills);
+  g2 with histogram 3.6× / 5.3× slower than top-K at k = 4 / 5; histogram with > 64 counted
+  strata, `null="block_permute"` and complete-case counting on the CPU only; tuner GPU rate
+  measured on a wide window. Also deferred: per-anchor-region top-K (§16.8).
 - Out of scope for v1: lossless 4^k multi-allelic tables (D9); VCF / FASTA readers.
-- *M8 cost model on the CPU at long windows:* the affine cost per (device, k) is fitted on
-  benchmark windows of about 0.1 s and overestimates long k = 3 windows on the CPU 2.5–4×
-  (time per candidate falls with the window length: prefix reuse; worst with sample strata),
-  so CPU plans at large budgets underspend (M8 gate 4: 2 of 31 plan totals outside 2×).
-  `bench_seconds=1.0` mitigates it; a prefix-aware cost term (candidates and (k − 1)-prefixes
-  per configuration) would fix it. The plan's split `gap_min` comes from the LD decay of the
-  pooled data even when strata are used (pooled founders: 2,000 loci, the cap).
-- Next: M9 group contrast (§18). M8 (§17) is complete, gate 4 included. M7.10 LD-matched
-  twins (§16.16) ended with a negative result; approach 3 (model-based local null) is not
-  scheduled.
+- Not scheduled: M7.10 approach 3 (model-based local null); switching the default to
+  `search="nearest"` (needs a segment boundary notion first, §21 M10 log).
 
 ## 15. M6 — Sample-side deconfounder (owner decision, supersedes the "parked" status)
 
@@ -2346,14 +2335,17 @@ defaults 17/200, z +0.10) and 4cmq (18/200) did not repeat at 1,000 sets.
 **Result.** No dataset contradicts the exception in the direction that matters: in 11 gated
 designs where the k = 3 tolerance levels are used, the defaults never fail
 anti-conservatively, and the tolerance levels move z_rank by −0.25 to 0.00 against
-shift-only on the same targets (never up). They are not neutral either: on the 3uyi
+shift-only on the same targets (never up; *superseded 2026-12-18: on the Pfam PDZ seed and
+chrMT compact nulls the k = 3 levels moved z_rank up beyond 2 SE, inside the gate; see
+§21.8*). They are not neutral either: on the 3uyi
 phylogeny null they make the aggregate conservative beyond the gate (36 of 1,000; shift-only
 47), and on three of four phylogeny nulls they lower z_rank by 0.10–0.25. The k = 2 tail
 behaves the same way on the same nulls (conservative in 3 of 4, Δz −0.07 to −0.19) and is
 barely used on the segment and permutation designs (0–2 % except HGDP drop 0.1, 66 %, where
 it passes). So the anti-conservative k = 2 bias of HIVdb is not reproduced on any dataset
 here; the asymmetry k = 2 bad / k = 3 good rests on HIVdb (k = 2) and 1000 Genomes EUR
-(k = 4) alone, and on these data the sign of the bias follows the dataset (its frequency
+(k = 4) alone (*superseded 2026-12-18: the k = 2 upward bias was reproduced on MLST and
+chrMT nulls, §21.7–21.8*), and on these data the sign of the bias follows the dataset (its frequency
 spectrum and table sparsity), not k. Twins gained by the exception: 7.8–8.0 of 8 against
 2.6–7.8 under shift-only (HGDP drop 0.1: 3.0 against 0.9).
 
@@ -2590,7 +2582,8 @@ binomial range admits one design in 20 outside by chance.
 
 **Not done in part 1.** Registration in `run_all.py` / `SUMMARY.md` (owned by another
 change). STATISTICS.md ("the direction follows the frequency spectrum, not k"; "never up")
-not yet updated with points 1, 3 and 5. Part 2 datasets (7.1, 7.8–7.10).
+not yet updated with points 1, 3 and 5. Part 2 datasets (7.1, 7.8–7.10). *All three done
+2026-12-18; see §21.8.*
 ### M7.12 progress log (twins shortfall warning, k = 4 match investigation, tolerance direction; 2026-12-18)
 
 Python only. Owner decisions unchanged: `search="staged"` stays the default, the k = 2
@@ -2741,3 +2734,105 @@ tolerance factor, unused by the library's modes) and the private screening hook
 (shortfall warning; M7.12 paragraph under "Why the tolerance is not relaxed at k ≥ 4"; "What
 sets the direction of the shift" after the k = 3 evidence table), API.md (`min_shift`,
 `shortfall` rows), §14 bullet.
+
+### 21.8 Twins loosening: consolidated evidence (2026-12-18)
+
+Documentation only (no library or script change except `validation/run_all.py`, which now
+registers `twins_external` and `twins_external_pathogen`: 21 regimes). Every number below is
+read from the stored results: `validation/results/{hivdb_twins, twins_k3_exception,
+twins_external, twins_external_pathogen, twins_maf_match}.{json,md}`; plan §20.4 for the
+M7.6d HIVdb run and the M7.6c/d synthetic designs. Part 2 (`validation/twins_external_pathogen.py`,
+commit cad2e80) was written and run in a separate session; it has no section of its own in
+this plan, so its results are recorded here.
+
+Definitions. k = 2 "loosened" = the opt-in `WIDEN_K2_TOLERANCE_TAIL` against the k = 2
+defaults (shift range only); k = 3 "defaults" = `widen="auto"` with its two tolerance levels
+against shift-only `((2,1),(4,1),(8,1),(16,1))`; both on the same targets. Δz = z_rank(loosened)
+− z_rank(tight), paired per set (± SE) where the script records it, otherwise the difference
+of the arm means. Gate: z_rank mean within ±0.15 and 5 % rejections inside the exact binomial
+95 % range. Share exercising = share of used targets with a twin outside `maf_tol` (HIVdb:
+share of targets at a tolerance level). Signed MAF diff = mean (twin − target) MAF over the
+columns of twins drawn at a tolerance level. "Degenerate" = an arm uses fewer than 5 targets
+per set (rule of `twins_external.py`; `twins_external_pathogen.py` does not apply it).
+
+| data type / dataset family | source script | null construction | k = 2 loosened (tail) | k = 3 defaults: gate, Δz | share exercising k = 2 / k = 3 | signed MAF diff k = 2 / k = 3 |
+|---|---|---|---|---|---|---|
+| HIVdb PI / NRTI / NNRTI | `hivdb_twins.py` (§20.4, M10 gate 3) | random pre-specified tuples on the real alignments, 250 sets × 9 designs per k | **up**: M7.6d tail run z_rank +0.14 to +0.66, 5 of 9 above the range; hand-set overrides arm (`widen=True`, `min_shift=1`, `max_shift=L`, `exclude_targets=False`) +0.14 to +0.67, 5 of 9 above | 9 / 9 pass (z −0.08 to +0.12); arm means −0.04 to +0.13 | 62–80 % / 90–99 % (at a tol level) | not recorded |
+| synthetic short LD chains (M7.6c designs, span ≥ 60 %) | `repro_twins_nearest.py`, `tests/test_twins_defaults.py` | synthetic chains, half the columns invalid, L = 100–300 | **neutral**: z_rank −0.12 to +0.09 on 12 designs (M7.6d); 240-set test +0.05, 5.0 % at 76 % use | 17 / 17 pass (z −0.11 to +0.12); Δz not measured | 76 % / 65–100 % | not recorded |
+| 1000 Genomes EUR / AFR founders, chr21 × chr22 segments of 100 / 300 SNPs | `twins_k3_exception.py` | cross-chromosome tuples in one ancestry | **neutral** (barely used): arm means −0.00 to +0.01 | 3 / 3 pass; Δz −0.02 to 0.00 | 0–1 % / 7–59 % | – / −0.010 to +0.000 |
+| neutral coalescent (OOA EUR) segments | same | cross-segment tuples | **neutral** (barely used): +0.00 | 2 / 2 pass; Δz −0.10, −0.02 | 0–1 % / 22–80 % | – / +0.006, +0.013 |
+| HGDP chr21 carriers, `drop_site` 0.1 / 0.3 | same | within-site permutation | **neutral**: arm means −0.003, +0.004 | 2 / 2 pass; Δz −0.06, −0.07 (0.3: −0.068 ± 0.020) | 66 %, 2 % / 16–92 % | −0.027 (drop 0.1) / −0.002, −0.048 |
+| fold-switch MSAs 3uyi / 4aal / 1miq / 4cmq | same | AliSim down IQ-TREE trees | **down**: 3 of 4 below the range at 1,000 sets, arm means −0.07 to −0.19 (paired, 200 sets: −0.13 to −0.23); 1miq −0.02 | 3 / 4 pass (3uyi low, −0.243, 36 / 1,000); Δz −0.25 to 0.00 | 12–47 % / 65–96 % | +0.028 to +0.046 / +0.009 to +0.016 |
+| Pfam SH3_1 / PDZ / WW / zf-C2H2, full and seed | `twins_external.py` | AliSim `LG+C20+G4` down a FastTree tree (full) or the published seed tree (seed) | **down** on WW (−0.196 ± 0.048 full, −0.175 ± 0.024 seed, seed below the range); **neutral** on SH3, PDZ, zf (−0.05 to +0.07; PDZ full 65 / 1,000 against a ceiling of 64, but defaults 64 and Δz −0.03) | 8 / 8 pass (z −0.09 to +0.12); Δz −0.11 to +0.15, **up** in PDZ seed +0.149 ± 0.053 | 41–100 % / 90–100 % | +0.010 to +0.023 / +0.000 to +0.007 |
+| Neisseria MLST, 7 loci | same | AliSim `GTR+F+I+G4` fitted on FastTree topology | **up**: Δz +0.05 to +0.49 (6 of 7 beyond 2 SE); abcZ, adk, fumC, gdh above the range at 1,000 sets (71–132 rejections) | 7 / 7 pass (z −0.10 to +0.05); Δz −0.10 to +0.04, down in gdh −0.098 ± 0.030 | 31–69 % / 92–100 % | −0.016 to −0.034 / −0.002 to −0.012 |
+| 1000 Genomes phase 3 chrMT | same | permutation within super-population; AliSim `GTR+F+G4+ASC` (variable sites) | **up** where twins exist (`min_maf` 0.01 and compact: Δz +0.18 to +0.33, all four above the range; the `_maf01` phylogeny null at 5 % use); at `min_maf` 0.05 by position −0.06, −0.02 (0.3–3.6 twins) | 4 / 4 non-degenerate pass (z −0.11 to +0.11); Δz −0.06 to +0.11, **up** in compact permutation +0.106 ± 0.017; 2 degenerate | 5–63 % / 46–55 % | −0.053 to −0.113 where up, −0.001 / −0.002 at 0.05 / ≈ 0 except compact −0.048, −0.033 |
+| SARS-CoV-2 RBD nt / aa (Nextstrain) | `twins_external_pathogen.py` | permutation globally / within clade; simulation down the Nextstrain tree | **within** 6 / 6: Δz −0.07 to +0.11 (aa phylogeny +0.112 ± 0.046) | 4 / 5 within (nt phylogeny low: degenerate, shift-only also low); Δz −0.09 to +0.12 | 82–98 % / 62–91 % | −0.004 to −0.000 / −0.002 to +0.003 |
+| *P. falciparum* csp / pfcrt nt / aa (MalariaGEN Pf7) | same | permutation globally / within population | **within** 7 / 7: Δz −0.14 to +0.08 (csp nt within population −0.135 ± 0.057) | 5 / 6 within (pfcrt aa global low: degenerate, shift-only also low); Δz −0.16 to −0.02 | 68–93 % / 23–97 % | −0.005 to +0.003 / −0.001 to +0.009 |
+| *M. tuberculosis* rpoB (CRyPTIC) | same | permutation globally / within lineage / within site | **within** 3 / 3: Δz −0.11 to +0.10 (global +0.103 ± 0.038, site −0.111 ± 0.038) | cannot test (no k = 3 twins) | 28–31 % / – | −0.001 to +0.001 / – |
+| cannot test: avGFP library, SARS-CoV-2 RBD DMS libraries, SARS-CoV-2 ORF8, *M. tuberculosis* katG; yeast, SELEX background, complete libraries (§21.6) | `twins_external{,_pathogen}.py`, `twins_k3_exception.py` | – | every valid column within `maf_tol` of every other (MAF ≤ 0.04; ORF8 span 0.031; frequencies near 0.25 / 0.5), or too few twins (katG) | – | 0 % | – |
+
+Twins found, for scale: k = 3 defaults against shift-only 6.0–7.9 against 0.4–3.1 (Pfam),
+2.9–7.7 against 0.6–1.7 (MLST), 0.01–0.86 against 0.00–0.11 (pathogen); k = 2 tail 0.2–5.3 of
+8 on the pathogen designs. The k = 4 counterpart (not part of the table): the same loosening
+gave z_rank +0.27 on the 1000 Genomes EUR k = 4 null (M7.10), which is why `"auto"` never
+loosens at k ≥ 4.
+
+**Conclusions.**
+
+1. *Established.* The k = 3 defaults have no anti-conservative failure in 68 gated null
+   designs over 11 data families (table, STATISTICS.md). Failures are conservative: the 3uyi
+   phylogeny null, and two pathogen designs that are degenerate (shift-only fails low there
+   too). The k = 3 exception stays as decided (§21.6), with this table as its record.
+2. *Established.* The k = 3 levels move z_rank both ways: down on three fold-switch phylogeny
+   nulls (−0.10 to −0.25) and MLST gdh (−0.098 ± 0.030), up inside the gate on Pfam PDZ seed
+   (+0.149 ± 0.053) and chrMT compact permutation (+0.106 ± 0.017); on HIVdb the arm means
+   differ by −0.04 to +0.13. "Never up" (§21.6) is superseded.
+3. *Established.* The k = 2 tail is anti-conservative on HIVdb, Neisseria MLST and
+   mitochondrial genomes, conservative on Pfam WW and the fold-switch phylogeny nulls,
+   neutral on Pfam SH3 / PDZ / zf-C2H2 and the human / coalescent / HGDP designs, and inside
+   the range on all 16 gated pathogen designs, where twins are scarce and its frequency
+   errors are near zero. It stays opt-in; the k = 2 defaults pass in every gated design of
+   these scripts.
+4. *Established as a correlation.* The direction of the shift follows the signed MAF
+   difference of the loosened twins: k = 2 in `twins_external`, Spearman −0.79 over 20
+   designs (rarer twins → up: MLST, chrMT; commoner → down or none: Pfam); M7.12 Task C on
+   the `twins_k3_exception` designs (commoner twins on the phylogeny nulls → down; Δz against
+   the share of twins scoring above their target −0.52, p 0.04). In `twins_external_pathogen`
+   the differences are −0.005 to +0.009 and the shifts small; the sign agrees in 14 of 27
+   rows (Spearman −0.15, p 0.47), as expected when there is almost no difference to follow.
+   At k = 3 the errors are nearly symmetric on every family except chrMT compact, and there
+   is no clear relation (Spearman +0.37, p 0.12).
+5. *Proposed reading, not established:* sign of the shift = sign(ΔMAF) × sign(d null g2 /
+   d MAF) in that dataset, so the direction is a property of the data, not of k. Not tested
+   directly for HIVdb k = 2 or EUR k = 4 (no ΔMAF recorded there).
+6. *Not known:* why the loosened twins' frequency errors are much more one-sided for the k = 2
+   tail than for the k = 3 levels on the same data (MLST: −0.016 to −0.034 against −0.002 to
+   −0.012; chrMT compact: −0.088 / −0.113 against −0.048 / −0.033); how much of each shift
+   comes from which targets get twins at all rather than from the twins' g2; whether any
+   dataset makes the k = 3 levels fail anti-conservatively (closest: z_rank +0.117 and +0.106
+   against the 0.15 limit). The pathogen k = 3 evidence is thin: 10 of 11 comparisons are
+   degenerate by the `twins_external` rule; the defaults arm alone uses 12–54 targets per set
+   (of 100) in 7 designs, all inside the range.
+
+**Open owner decision.** Whether to add the M7.12 near-miss rule
+`|ΔMAF| ≤ min(0.1, max(0.07, 0.7 MAF))` (the default window narrowed for columns below MAF
+0.14; failed the M7.12 gate on one short synthetic k = 3 row, 3 of 200 rejections against a
+floor of 4, passing on 1,000 further sets) as a non-default `maf_match` option, and test it
+as a further arm on `twins_external.py` and `twins_external_pathogen.py` (and the k = 2 tail
+on MLST / chrMT, where the loosened twins are rarer than their targets). Nothing is built
+until the owner decides.
+
+**Corrections to §21.6** (marked in place, not rewritten): "the tolerance levels move z_rank
+by −0.25 to 0.00 against shift-only on the same targets (never up)" holds for the §21.6
+designs only; with `twins_external` the k = 3 range is −0.25 to +0.15 (point 2). "The
+asymmetry k = 2 bad / k = 3 good rests on HIVdb (k = 2) and 1000 Genomes EUR (k = 4) alone":
+the k = 2 upward bias is now reproduced on MLST and chrMT nulls (point 3). The decision of
+§21.6 is unchanged.
+
+**Documents changed with this entry.** STATISTICS.md (twins section: one account of what is
+established, proposed and unknown; the k = 3 evidence table extended with the Pfam, MLST,
+chrMT and pathogen rows; the k = 2 tail paragraph), API.md (`widen` row), §14 (status),
+VALIDATION_DATA.md §7 (part 2 statuses, datasets that could not test the question),
+`validation/run_all.py` (two regimes registered, summary text) and `SUMMARY.md` (regenerated,
+21 regimes). Docstring and code comments in `python/hgsse/calibrate.py` are not changed here;
+sentences that are now incomplete are listed in the change report.

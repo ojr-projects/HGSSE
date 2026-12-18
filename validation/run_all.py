@@ -60,6 +60,10 @@ SCRIPTS = [
     ("twins", "Matched local background (k-twins)", "1000G / yeast / SELEX / MSA / HGDP"),
     ("twins_k3_exception", "k = 3 twins tolerance exception",
      "1000G / coalescent segments, MSA phylogeny nulls, HGDP permuted; stored HIVdb"),
+    ("twins_external", "Twins loosening, external data (part 1)",
+     "Pfam SH3 / PDZ / WW / zf-C2H2, avGFP library, Neisseria MLST, 1000G chrMT"),
+    ("twins_external_pathogen", "Twins loosening, pathogen data (part 2)",
+     "SARS-CoV-2 (Nextstrain, RBD DMS), MalariaGEN Pf7 csp / pfcrt, CRyPTIC M. tuberculosis"),
     ("allocator", "Budget allocator (M8 plans)", "1000 Genomes founders, single ancestry and pooled"),
 ]
 NAMES = [s[0] for s in SCRIPTS]
@@ -842,8 +846,210 @@ def ex_twins_k3_exception(d):
             f"by {rng(dz3, 2)} at k = 3 (downward on the protein phylogeny nulls) and the k = 2 "
             f"tail by {rng(dz2, 2)} (fails, conservatively, in {', '.join(f2t) or 'none'}). "
             "The anti-conservative k = 2 bias of HIVdb is not reproduced on these data, and the "
-            "k = 3 exception is not neutral: it is calibrated or conservative here. "
+            "k = 3 exception is not neutral: it is calibrated or conservative here (on other "
+            "data it has also moved z_rank up, inside the gate: `twins_external` row). "
             "Write-up: `twins_k3_exception.md`.")
+    return dict(rows=rows, paragraph=para, sources=s.lines)
+
+
+def _sig(x, se):
+    return se is not None and x is not None and abs(x) > 2 * se
+
+
+def ex_twins_external(d):
+    s = Src("twins_external.json")
+    meta = d["meta"]
+    tmin = meta["testable_min_effective_share"]
+    min_used = 5  # the script's MIN_USED reporting rule (degenerate designs)
+    loose_of = {int(k): next(a[0] for a in v if a[2]) for k, v in meta["arms"].items()}
+    tight_of = {int(k): next(a[0] for a in v if not a[2]) for k, v in meta["arms"].items()}
+    conf = {(r["design"], r["k"]): r for r in d.get("confirm", [])}
+    fin = [conf.get((r["design"], r["k"]), r) for r in d.get("null", []) if r.get("gated")]
+    surv = d.get("survey", [])
+    s.add("survey", "survey[]", "design, gated, k, testable, arms.<survey_arm>.eff")
+    s.add("null calibration (200 sets)", "null[gated]", "arms.{defaults, k2_tail, shift_only}."
+          "{z_mean, rej, binom95, gate, status, eff, found, used, signed_maf_diff_all}, "
+          "dz_paired, dz_paired_se")
+    s.add("confirmation (1,000 sets)", "confirm[]", "same keys; replaces the null[] record")
+    s.add("arms / gate", "meta", "arms, testable_min_effective_share, n_sets, n_confirm")
+
+    def split(k):
+        deg, use = [], []
+        for r in fin:
+            if r["k"] != k:
+                continue
+            if any(a.get("used", 0) < min_used for a in r["arms"].values()):
+                deg.append(r["design"])
+            elif r["arms"][loose_of[k]].get("eff", 0) >= tmin:
+                use.append(r)
+        return use, deg
+
+    def fam(r):
+        return r["design"].split("_")[0]
+
+    out = {}
+    for k in (2, 3):
+        use, deg = split(k)
+        lo, ti = loose_of[k], tight_of[k]
+        out[k] = dict(
+            use=use, deg=deg,
+            tfail=[r["design"] for r in use if not r["arms"][ti]["gate"]],
+            lfail=[f"{r['design']} ({r['arms'][lo]['status']})" for r in use
+                   if not r["arms"][lo]["gate"]],
+            anti=[r["design"] for r in use if not r["arms"][lo]["gate"]
+                  and r["arms"][ti]["gate"] and r["arms"][lo]["status"] == "high"],
+            up=[f"{r['design']} {r['dz_paired']:+.3f} ± {r['dz_paired_se']:.3f}" for r in use
+                if _sig(r["dz_paired"], r["dz_paired_se"]) and r["dz_paired"] > 0],
+            down=[f"{r['design']} {r['dz_paired']:+.3f} ± {r['dz_paired_se']:.3f}" for r in use
+                  if _sig(r["dz_paired"], r["dz_paired_se"]) and r["dz_paired"] < 0])
+
+    def fam_txt(k):
+        lo = loose_of[k]
+        parts = []
+        for f, name in (("pfam", "Pfam"), ("mlst", "MLST"), ("chrmt", "chrMT")):
+            rs = [r for r in out[k]["use"] if fam(r) == f]
+            if not rs:
+                continue
+            parts.append(f"{name} Δz {rng([r['dz_paired'] for r in rs], 2)}, signed MAF diff (all cols) "
+                         f"{rng([r['arms'][lo]['signed_maf_diff_all'] for r in rs], 2)}")
+        return "; ".join(parts)
+
+    o2, o3 = out[2], out[3]
+    rows = [
+        dict(design="random pre-specified k = 2 targets, gated nulls where the tail is used "
+                    "(200 sets; 1,000 where an arm failed)",
+             M=rng([r["M"] for r in o2["use"]]), L=rng([r["L_data"] for r in o2["use"]]),
+             orders="2", before="—", treatment="k = 2 defaults (shift range only)",
+             after=f"{len(o2['use']) - len(o2['tfail'])}/{len(o2['use'])} pass",
+             hits="—",
+             testable=f"twins {rng([r['arms'][tight_of[2]]['found'] for r in o2['use']], 3)}/8",
+             gate="k = 2 defaults calibrated on every testable gated null",
+             ok=not o2["tfail"]),
+        dict(design="same targets, opt-in tolerance tail",
+             M="″", L="″", orders="2", before="defaults (row above)",
+             treatment="`WIDEN_K2_TOLERANCE_TAIL` (opt-in)",
+             after=f"{len(o2['use']) - len(o2['lfail'])}/{len(o2['use'])} pass; "
+                   f"anti-conservative {len(o2['anti'])}",
+             hits=f"Δz_rank (tail − defaults) {rng([r['dz_paired'] for r in o2['use']], 2)}",
+             testable=f"twins {rng([r['arms'][loose_of[2]]['found'] for r in o2['use']], 3)}/8",
+             gate="k = 2 tolerance tail calibrated on every testable gated null (expected to fail)",
+             ok=not o2["lfail"]),
+        dict(design="random pre-specified k = 3 targets, gated nulls where the tolerance levels "
+                    "are used (degenerate designs left out)",
+             M=rng([r["M"] for r in o3["use"]]), L=rng([r["L_data"] for r in o3["use"]]),
+             orders="3", before=f"shift-only: {len(o3['use']) - len(o3['tfail'])}/"
+                                f"{len(o3['use'])} pass",
+             treatment="k = 3 defaults (tolerance ×2, ×4 last resort)",
+             after=f"{len(o3['use']) - len(o3['lfail'])}/{len(o3['use'])} pass",
+             hits=f"Δz_rank (defaults − shift-only) {rng([r['dz_paired'] for r in o3['use']], 2)}; "
+                  f"beyond 2 SE up {len(o3['up'])}, down {len(o3['down'])}",
+             testable=f"twins {rng([r['arms'][loose_of[3]]['found'] for r in o3['use']], 3)}/8 vs "
+                      f"{rng([r['arms'][tight_of[3]]['found'] for r in o3['use']], 3)}/8",
+             gate="no anti-conservative k = 3 failure where shift-only passes",
+             ok=not o3["anti"]),
+    ]
+    cannot = sorted({r["design"] for r in surv if r.get("gated") and not r.get("testable")})
+    para = (f"Plan §21.7 and §21.8. Pfam domain alignments (full and seed, AliSim phylogeny "
+            f"nulls), Neisseria MLST loci (AliSim nulls), 1000 Genomes chrMT (permutation within "
+            f"super-population and AliSim nulls) and the avGFP mutagenesis library; "
+            f"{meta['n_targets']} random pre-specified targets per set, {meta['n_twins']} twins, "
+            f"{meta['n_sets']} sets ({meta['n_confirm']:,} further sets where an arm failed). "
+            f"Gated designs that cannot test the loosening: {', '.join(cannot) or 'none'} "
+            f"(every column within `maf_tol` of every other). "
+            f"**k = 2:** the defaults pass in {len(o2['use']) - len(o2['tfail'])} of "
+            f"{len(o2['use'])} testable gated designs; with the opt-in tail "
+            f"{len(o2['lfail'])} fail ({', '.join(o2['lfail']) or 'none'}), "
+            f"{len(o2['anti'])} of them anti-conservatively while the defaults pass. "
+            f"Beyond 2 SE the tail moves z_rank up in {len(o2['up'])} designs and down in "
+            f"{len(o2['down'])}; by family: {fam_txt(2)}. **k = 3:** the defaults pass in "
+            f"{len(o3['use']) - len(o3['lfail'])} of {len(o3['use'])} testable gated designs "
+            f"(degenerate, fewer than {min_used} used targets per set in an arm, left out: "
+            f"{', '.join(o3['deg']) or 'none'}); anti-conservative failures "
+            f"{len(o3['anti'])}. The tolerance levels move z_rank beyond 2 SE up in "
+            f"{'; '.join(o3['up']) or 'none'} and down in {'; '.join(o3['down']) or 'none'}; "
+            f"by family: {fam_txt(3)}. So the k = 3 levels have moved z_rank up as well as down, "
+            "inside the gate; the k = 2 tail goes up where the loosened twins are rarer than "
+            "their targets (MLST, chrMT) and down or nowhere where they are commoner (Pfam). "
+            "Write-up: `twins_external.md`.")
+    return dict(rows=rows, paragraph=para, sources=s.lines)
+
+
+def ex_twins_external_pathogen(d):
+    s = Src("twins_external_pathogen.json")
+    cfg = d["config"]
+    con = d["conclusions"]
+    dec = [r for r in d["decisive"] if r.get("gated") and r.get("testable_at_k")]
+    s.add("survey", "survey[]", "design, gated, k2/k3.{found, eff, testable, reason}")
+    s.add("decisive calibration (250 sets; 1,000 where an arm failed)",
+          "decisive[gated, testable_at_k]",
+          "arms.{defaults, k2_tail, shift_only}.{z_mean, rej, binom95, status, found, used}, "
+          "shift.{z_shift, z_shift_se}, direction.mean_signed_maf_diff_tol")
+    s.add("verdicts", "conclusions.q6a_k3_defaults, q6b_k2_tail, q6c_direction, q6d_untestable",
+          "n_tested, high, low, within; overall / k2 / k3 spearman_r, n_match")
+    k2 = [r for r in dec if r["k"] == 2]
+    k3 = [r for r in dec if r["k"] == 3]
+    q6a, q6b = con["q6a_k3_defaults"], con["q6b_k2_tail"]
+    bs = q6b["by_status"]
+
+    def sh(r):
+        return r["shift"]["z_shift"], r["shift"]["z_shift_se"]
+    up2 = [r["design"] for r in k2 if _sig(*sh(r)) and sh(r)[0] > 0]
+    dn2 = [r["design"] for r in k2 if _sig(*sh(r)) and sh(r)[0] < 0]
+    sig3 = [r["design"] for r in k3 if _sig(*sh(r))]
+    deg3 = [r["design"] for r in k3 if any(a.get("used", 0) < 5 for a in r["arms"].values())]
+    smd = [r["direction"]["mean_signed_maf_diff_tol"] for r in dec
+           if r["direction"].get("mean_signed_maf_diff_tol") is not None]
+    rows = [
+        dict(design="random pre-specified k = 2 targets, gated nulls where the tail is used "
+                    "(SARS-CoV-2 RBD, Pf7 csp / pfcrt, M. tuberculosis rpoB)",
+             M=rng([r["M"] for r in k2]), L=rng([r["L"] for r in k2]), orders="2",
+             before=f"defaults: {sum(r['arms']['defaults']['gate'] for r in k2)}/{len(k2)} within",
+             treatment="`WIDEN_K2_TOLERANCE_TAIL` (opt-in)",
+             after=f"{len(bs['within'])}/{q6b['n_tested']} within (high {len(bs['high'])}, "
+                   f"low {len(bs['low'])})",
+             hits=f"Δz_rank (tail − defaults) {rng([sh(r)[0] for r in k2], 2)}; beyond 2 SE "
+                  f"up {len(up2)}, down {len(dn2)}",
+             testable=f"twins {rng([r['arms']['defaults']['found'] for r in k2], 3)} → "
+                      f"{rng([r['arms']['k2_tail']['found'] for r in k2], 3)}/8",
+             gate="k = 2 tail inside the binomial range on every tested gated null",
+             ok=not bs["high"] and not bs["low"]),
+        dict(design="random pre-specified k = 3 targets, gated nulls where the levels are used",
+             M=rng([r["M"] for r in k3]), L=rng([r["L"] for r in k3]), orders="3",
+             before=f"shift-only: {sum(r['arms']['shift_only']['gate'] for r in k3)}/{len(k3)} within",
+             treatment="k = 3 defaults (tolerance ×2, ×4 last resort)",
+             after=f"{len(q6a['within'])}/{q6a['n_tested']} within (high {len(q6a['high'])}, "
+                   f"low {len(q6a['low'])})",
+             hits=f"Δz_rank (defaults − shift-only) {rng([sh(r)[0] for r in k3], 2)}; beyond "
+                  f"2 SE {len(sig3)}",
+             testable=f"twins {rng([r['arms']['shift_only']['found'] for r in k3], 3)} → "
+                      f"{rng([r['arms']['defaults']['found'] for r in k3], 3)}/8",
+             gate="no anti-conservative k = 3 defaults on a tested gated null",
+             ok=not q6a["any_high"]),
+    ]
+    neither = [f"{u['design']} ({u['k2_reason']})" for u in con["q6d_untestable"]["neither"]]
+    k3only = [u["design"] for u in con["q6d_untestable"]["k3_only"]]
+    ov, c2, c3 = (con["q6c_direction"][x] for x in ("overall", "k2", "k3"))
+    para = (f"Plan §21.8. Nextstrain SARS-CoV-2 (RBD nt / aa, ORF8; permutation globally and "
+            f"within clade, phylogeny simulation), the SARS-CoV-2 RBD DMS libraries, MalariaGEN "
+            f"Pf7 csp / pfcrt (permutation globally and within population) and CRyPTIC M. "
+            f"tuberculosis rpoB / katG (permutation globally, within lineage, within site); "
+            f"{cfg['n_sets']} target sets per design ({cfg['n_confirm']:,} further sets where an "
+            f"arm left the range). **k = 2 tail:** {len(bs['within'])} of {q6b['n_tested']} "
+            f"tested gated designs inside the range (high {len(bs['high'])}, low "
+            f"{len(bs['low'])}); beyond 2 SE up in {', '.join(up2) or 'none'}, down in "
+            f"{', '.join(dn2) or 'none'}. **k = 3 defaults:** high in "
+            f"{len(q6a['high'])} of {q6a['n_tested']}, low in "
+            f"{', '.join(q6a['low']) or 'none'}; twins are scarce at k = 3 here "
+            f"({rng([r['arms']['defaults']['found'] for r in k3], 2)} of 8 per target), and "
+            f"{len(deg3)} of the {len(k3)} k = 3 comparisons have fewer than 5 used targets per "
+            f"set in an arm (the `twins_external` degenerate rule, not applied by this script), "
+            f"including both low ones. **Direction:** the loosened twins' signed MAF difference is "
+            f"{rng(smd, 2)} (near zero) and the shifts are small; the sign of the shift agrees "
+            f"with the sign of the difference in {ov['n_match']} of {ov['n']} rows (Spearman "
+            f"{ov['spearman_r']:+.2f}, p {ov['spearman_p']:.2f}; k = 2 {c2['spearman_r']:+.2f}, "
+            f"k = 3 {c3['spearman_r']:+.2f}). Cannot test at either order: "
+            f"{'; '.join(neither) or 'none'}; at k = 3 only: {', '.join(k3only) or 'none'} "
+            "(too few used targets). Write-up: `twins_external_pathogen.md`.")
     return dict(rows=rows, paragraph=para, sources=s.lines)
 
 
@@ -1339,7 +1545,8 @@ EXTRACTORS = dict(human_ld=ex_human_ld, human_strata=ex_human_strata, coalescent
                   selex=ex_selex, selex_replicates=ex_selex_replicates,
                   selex_contrast=ex_selex_contrast, epistasis=ex_epistasis, gb1=ex_gb1,
                   gb1_contrast=ex_gb1_contrast, twins=ex_twins,
-                  twins_k3_exception=ex_twins_k3_exception, allocator=ex_allocator)
+                  twins_k3_exception=ex_twins_k3_exception, twins_external=ex_twins_external,
+                  twins_external_pathogen=ex_twins_external_pathogen, allocator=ex_allocator)
 
 
 # =======================================================================================
@@ -1365,6 +1572,12 @@ CLAIMS = """
   nulls in most regimes and gains power with more twins (Q4a gains in the twins row). Exceptions are listed in the twins row: at k = 2 on EUR the test is
   conservative, and at k = 4 under LD more targets are short of twins since the M7.10 fix of
   the k = 4 bias.
+- Under the default twin search the frequency match is loosened automatically only at
+  k = 3, as a last resort; no gated null design has made the k = 3 defaults
+  anti-conservative (`twins_k3_exception`, `twins_external`, `twins_external_pathogen`,
+  HIVdb). The support is empirical (plan §21.6, §21.8): the loosening has moved z_rank
+  down (protein phylogeny nulls) and, inside the gate, up (Pfam PDZ seed, chrMT), and its
+  direction depends on the data.
 
 **Cannot claim.**
 - A significant k-way term is a property of the joint distribution of the sampled rows, on
@@ -1387,10 +1600,17 @@ CLAIMS = """
 - Relatedness cannot be expressed as strata (families are far below `min_stratum_size`);
   the engine's `structure_report` flags it from labels or IBS, but only de-duplication
   fixes it.
-- The tuner does not yet sample the unidentifiable (untestable) fraction before a scan
-  (plan §16.10, §17.1 item 3): none of the JSON files carries a pre-flight estimate. The
-  testable fractions in the table are measured by the scans themselves; at k ≥ 4 on dense
-  LD most candidates are not tests at all, and they still count in `n_evaluated`.
+- The opt-in k = 2 tolerance tail (`WIDEN_K2_TOLERANCE_TAIL`) does not give a valid
+  aggregate p: it was anti-conservative on HIVdb, Neisseria MLST and mitochondrial
+  genomes (rare-variant spectra, loosened twins rarer than their targets), conservative
+  on Pfam WW and protein phylogeny nulls, and inside the range on the pathogen designs.
+  With it, use the twins only for lambda-style rescaling.
+- `auto_tune` (since M7.11) and the allocator (since M8) estimate the testable
+  (identifiable) fraction before a scan (one implementation, public as
+  `hgsse.tuner.testable_fraction`; plan M7.11 progress log), but no
+  validation script records that estimate except the allocator's plans (`testable_est`).
+  The testable fractions in the table are measured by the scans themselves; at k ≥ 4 on
+  dense LD most candidates are not tests at all, and they still count in `n_evaluated`.
 - Each real-data configuration is one realisation; Bonferroni counts are single draws, not
   FWER estimates.
 """
@@ -1485,7 +1705,7 @@ def build_summary(quick=False):
            "`≥` = lower bound (histogram overflow or the 20,000-hit retention cap). Bonferroni "
            "hits are asymptotic at 0.05 over `n_evaluated` unless stated. Values separated by "
            "`/` are per order in the order listed. *Testable* = share of candidates whose table "
-           "is identifiable (measured by the scan; no tuner pre-flight estimate exists). "
+           "is identifiable (measured by the scan, not the M7.11 pre-flight estimate). "
            "*Gate*: the check that decides whether the treatment is adequate in that regime; "
            "`FAIL (expected)` rows document a limitation the regime was designed to expose.\n"]
     meta, missing, errors, regs = [], [], [], []
@@ -1501,7 +1721,8 @@ def build_summary(quick=False):
             continue
         m = d["meta"] if isinstance(d.get("meta"), dict) else d
         prov = m.get("provenance") if isinstance(m.get("provenance"), dict) else {}
-        meta.append((name, m.get("device"), m.get("quick"), prov.get("git_head") or m.get("git_commit")))
+        meta.append((name, m.get("device"), m.get("quick"),
+                     prov.get("git_head") or prov.get("git_commit") or m.get("git_commit")))
         regs.append((name, label, kind, res))
     # table
     out.append("\n## Cross-regime table\n\n")
