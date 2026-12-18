@@ -183,3 +183,4 @@ Path prefixes used below:
 | PCR jackpots vs binding couplings | 4.1 replicates and cycles |
 | One-hot protein positive control | 5.2, 3.4 |
 | Hardest combined regime | 3.4 |
+| Is the k = 3 twins tolerance exception safe? (`validation/twins_k3_exception.py`) | short segments of 1.1 and 1.4, 1.3 permuted, 3.1 + 3.3 phylogeny nulls; surveyed and unable to test it: 2.1, 4.1, 5.1 |

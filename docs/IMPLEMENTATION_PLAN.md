@@ -2176,3 +2176,127 @@ Genomes European sample (+0.157 against +0.106), needs a declared distance cap t
 crossing chromosome boundaries, picks perfect-LD copies as twins of single sites on dense
 data, costs 2–6.5× the run time, and gives up the calibrated k = 3 twins on short
 sequences. It remains available behind the switch.
+
+### 21.6 Owner decision: the k = 3 tolerance exception stays (2026-12-18)
+
+**Decision.** Under `search="staged"`, `widen="auto"` keeps the two MAF-tolerance levels
+`(16, 2), (16, 4)` at k = 3 (`_AUTO_WIDEN_K3`), on condition that the datasets supporting
+it are recorded with it. The exception is **empirical**: the same loosening was
+anti-conservative at k = 2 (HIVdb, §20.4) and at k = 4 (1000 Genomes EUR, §16.16 / M7.10),
+and no argument explains why k = 3 should be safe. Recorded in STATISTICS.md ("The k = 3
+tolerance exception is empirical", with the table below), pointed to from the
+`twin_background` docstring and API.md. Script: `validation/twins_k3_exception.py`
+(registered in `run_all.py`; results `validation/results/twins_k3_exception.{json,md}`; full
+run ≈ 10 min on 16 CPU workers, `--quick` ≈ 1 min, quick output deterministic).
+
+**Evidence (task 1).** Every k = 3 null calibration under defaults, with the share of used
+targets that have at least one twin outside `maf_tol` ("loosened"; HIVdb: share of targets
+at a tolerance level, the only figure its JSON records). Gate: z_rank mean within ±0.15 and
+5 % rejections inside the exact binomial 95 % range.
+
+| null data | designs × sets | loosened | twins / 8 (shift-only) | z_rank mean | passed |
+|---|---|---|---|---|---|
+| synthetic LD chains, L = 100–300, half the columns invalid (M7.6c designs, `repro_twins_nearest.py` staged arm, reproduced exactly) | 14 × 200 | 99–100 % | 4.5–7.5 | −0.11 to +0.12 | 14 / 14 |
+| synthetic triples spanning ≥ 60 % of L = 100–300 | 3 × 200 | 65–99 % | 7.8–8.0 | −0.05 to +0.08 | 3 / 3 |
+| HIVdb PI / NRTI / NNRTI random pre-specified triples (stored `hivdb_twins.json`, commit cef68d9) | 9 × 250 | 90–99 % at a tol level | 3.8–6.6 (0.5–0.8) | −0.08 to +0.12 | 9 / 9 |
+| 1000 Genomes EUR / AFR founders, chr21 × chr22 segments of 100 / 300 SNPs (new) | 3 × 200 (EUR 100: 1,000) | 7–59 % | 7.9–8.0 (5.4–7.8) | −0.11 to −0.04 | 3 / 3 |
+| neutral coalescent OOA EUR, chrA × chrB segments of 100 / 300 SNPs (new) | 2 × 200 | 22–80 % | 7.8–8.0 (3.9–7.3) | −0.08 to +0.05 | 2 / 2 |
+| HGDP chr21 carriers permuted within sites, `missing="drop_site"` 0.1 / 0.3 (new) | 2 × 200 | 16–92 % | 3.0–8.0 (0.9–7.3) | −0.06 to +0.00 | 2 / 2 |
+| AliSim phylogeny nulls of the four cleaned MSAs, L = 67–183 (new) | 4 × 200 (two re-run with 1,000) | 65–96 % | 7.8–8.0 (2.6–5.1) | −0.24 to +0.05 | 3 / 4 |
+| `twins.py` Q1 coalescent windows (re-run, identical) | 1 × 250 | 5 % | 8.0 | −0.03 | 1 / 1 |
+
+Stored "k = 3 passes" that do **not** exercise the exception (loosened share 0–0.2 %, re-run
+with the stored seeds; z_rank reproduced to 1e−6 except SELEX ATF7, 0.006 / 1 rejection
+apart, as in the M10 log): `twins.py` Q1 1000 Genomes EUR / AFR cross-chromosome, all
+founders ± super-population strata, EUR windows, yeast (all, one per tetrad), SELEX
+BARHL2 / ATF7 background reads; the synthetic long chain (0 %); the slowly decaying
+synthetic chains ρ 0.9 / 0.97 / 0.99 (18–53 % of targets at a tolerance level, but ≤ 0.8 %
+of the used ones: the targets there are unidentifiable ones left out of the aggregate, so
+`params["n_widen_tol"]` overstates use; their failures at ρ 0.97 / 0.99, +0.15 / +0.19, are
+not caused by the tolerance).
+
+**Which registry data can test it (task 2a; HIVdb and GB1 excluded).** Random pre-specified
+k = 3 targets under pure defaults, 20 sets each (`twins_k3_exception.md` §2):
+
+| data | L | valid | loosened | twins / 8 | can test |
+|---|---|---|---|---|---|
+| 1000 Genomes EUR / AFR founders, chr21 × chr22 segments 100 SNPs | 200 | 99–100 % | 54–56 % | 7.8–8.0 | yes |
+| same, 300 SNPs | 600 | 100 % | EUR 7 %, AFR 3 % | 8.0 | EUR yes, AFR no |
+| coalescent OOA EUR segments 100 / 300 SNPs | 200 / 600 | 100 % | 81 % / 24 % | 7.9–8.0 | yes |
+| HGDP chr21 carriers permuted, `drop_site` 0.1 / 0.3 | 2,000 | 7 % / 32 % | 93 % / 17 % | 3.1 / 8.0 | yes |
+| cleaned MSAs, phylogeny nulls (4 families) | 67–183 | 97–100 % | 65–96 % | 7.8–8.0 | yes |
+| cleaned MSAs, real (not a null) | 67–183 | 86–100 % | 68–100 % | 7.6–8.0 | yes, not gated |
+| raw gapped a3m (5,000 rows; not a null) | 329–1,369 | 91–95 % | 3–37 % | 8.0 | three of four, survey only |
+| yeast BY×RM cross-chromosome (Q1 layout, pure defaults) | 3,204 | 100 % | 0 % | 8.0 | no |
+| HT-SELEX background reads ALX3 / ATF7 / BARHL2 (onehot) | 20 / 30 / 40 | 100 % | 0 % | 8.0 | no |
+| CH65 / eqFP611 / Tetrahymena complete libraries (resampled) | 16 / 13 / 8 | 100 % | 0 % | 4.4 / 3.1 / 0.9 | no |
+
+Yeast, SELEX and the complete libraries cannot test it: every column has a frequency near
+0.5 (cross), 0.25 (random reads, onehot) or exactly 0.5 / 0.25 (complete libraries), so the
+base tolerance already matches every column and the tolerance levels add nothing; on the
+libraries the shortfall is pure geometry (L = 8–16). The 1000 Genomes slice is filtered at
+MAF 0.05 already, so its segments are short by geometry (padding), not by filtering.
+
+**Null calibration where it can be tested (task 2b).** 200 sets per design and order
+(1,000 further, disjoint sets where an arm failed; rule fixed before the runs), the arms on
+the same targets: k = 3 defaults against shift-only `((2,1),(4,1),(8,1),(16,1))`; k = 2
+defaults against `WIDEN_K2_TOLERANCE_TAIL`. Nulls as in `twins.py` Q1: cross-chromosome
+tuples in one ancestry (1000 Genomes founders, coalescent), phylogeny nulls (sites
+independent given the tree), within-site permutation (HGDP). The cleaned real MSAs are not
+nulls (phylogeny, contacts) and are reported without a gate.
+
+| design | k = 3 defaults: z_rank, rej | k = 3 shift-only | Δz | k = 2 defaults | k = 2 tail (loosened share) |
+|---|---|---|---|---|---|
+| 1000G EUR seg 100 (1,000 sets) | −0.036, 49/1000 | −0.020, 50/998 | −0.02 | +0.056, 11/200 | +0.061, 12/200 (1 %) |
+| 1000G EUR seg 300 | −0.106, 7/200 | −0.102, 8/200 | −0.00 | −0.097, 7/200 | −0.098, 7/200 (0 %) |
+| 1000G AFR seg 100 | −0.048, 9/200 | −0.037, 12/200 | −0.01 | −0.072, 12/200 | −0.072, 12/200 (0 %) |
+| coalescent seg 100 | −0.083, 9/200 | +0.019, 6/200 | −0.10 | −0.112, 13/200 | −0.110, 13/200 (1 %) |
+| coalescent seg 300 | +0.052, 13/200 | +0.076, 16/200 | −0.02 | −0.097, 7/200 | −0.097, 7/200 (0 %) |
+| HGDP permuted drop 0.1 | +0.002, 10/200 | +0.060, 16/200 | −0.06 | −0.049, 7/200 | −0.052, 12/200 (66 %) |
+| HGDP permuted drop 0.3 | −0.058, 8/200 | +0.010, 8/200 | −0.07 | −0.008, 8/200 | −0.004, 9/200 (2 %) |
+| phylogeny null 3uyi (1,000 sets) | **−0.243, 36/1000 (low)** | +0.003, 47/1000 | −0.25 | −0.028, 50/1000 | **−0.222, 32/1000 (low; 40 %)** |
+| phylogeny null 4aal (k = 2: 1,000) | −0.049, 12/200 | +0.134, 14/200 | −0.18 | −0.036, 44/1000 | **−0.102, 34/1000 (low; 47 %)** |
+| phylogeny null 1miq | +0.047, 15/200 | +0.049, 12/200 | −0.00 | +0.056, 12/200 | +0.034, 11/200 (12 %) |
+| phylogeny null 4cmq (1,000 sets) | −0.064, 48/1000 | +0.040, 49/1000 | −0.10 | −0.076, 44/1000 | **−0.185, 34/1000 (low; 47 %)** |
+| real MSA 3uyi / 4aal / 1miq / 4cmq (not gated) | −0.418 / −0.085 / −0.056 / −0.096 | +0.039 / +0.041 / −0.078 / −0.076 | −0.46 to +0.02 | | |
+
+(Binomial ranges: 4–16 of 200, 37–64 of 1,000.) The 200-set failures of EUR seg 100 (k = 3
+defaults 17/200, z +0.10) and 4cmq (18/200) did not repeat at 1,000 sets.
+
+**Result.** No dataset contradicts the exception in the direction that matters: in 11 gated
+designs where the k = 3 tolerance levels are used, the defaults never fail
+anti-conservatively, and the tolerance levels move z_rank by −0.25 to 0.00 against
+shift-only on the same targets (never up). They are not neutral either: on the 3uyi
+phylogeny null they make the aggregate conservative beyond the gate (36 of 1,000; shift-only
+47), and on three of four phylogeny nulls they lower z_rank by 0.10–0.25. The k = 2 tail
+behaves the same way on the same nulls (conservative in 3 of 4, Δz −0.07 to −0.19) and is
+barely used on the segment and permutation designs (0–2 % except HGDP drop 0.1, 66 %, where
+it passes). So the anti-conservative k = 2 bias of HIVdb is not reproduced on any dataset
+here; the asymmetry k = 2 bad / k = 3 good rests on HIVdb (k = 2) and 1000 Genomes EUR
+(k = 4) alone, and on these data the sign of the bias follows the dataset (its frequency
+spectrum and table sparsity), not k. Twins gained by the exception: 7.8–8.0 of 8 against
+2.6–7.8 under shift-only (HGDP drop 0.1: 3.0 against 0.9).
+
+**Other public data that would test it (task 2d; suggestions for the owner, nothing
+fetched).** Each is short or mostly invariant, so k = 3 targets run out of matched shifts:
+1. Other viral drug-resistance or surveillance alignments with HIVdb's shape (most columns
+   invariant, short genes): HCV NS3 / NS5A resistance sets, influenza neuraminidase /
+   haemagglutinin from the NCBI Influenza Virus Resource, SARS-CoV-2 spike RBD. They would
+   also show whether the HIVdb k = 2 bias is specific to HIV.
+2. Pfam alignments of short domains (zinc finger, WW, SH3, PDZ; 30–100 columns) with
+   AliSim phylogeny nulls, as done here for the fold-switch families: more short MSAs with
+   different conservation profiles, the setting where the conservative k = 3 shift showed.
+3. Mitochondrial genomes (e.g. 1000 Genomes chrMT, HmtDB): 16.5 kb with few polymorphic
+   sites, no recombination and haplogroup structure; heavy filtering plus total LD, the
+   regime the segments here lack.
+4. Random-mutagenesis genotype libraries with uneven per-site mutation rates (avGFP,
+   Sarkisyan et al. 2016; TEM-1 β-lactamase libraries): short (≈ 240–290 residues), wide
+   MAF spectrum of rare variants, and the unselected library is a near-null.
+5. Bacterial MLST / cgMLST loci (PubMLST): seven ≈ 450 bp housekeeping fragments, low
+   diversity, clonal structure; cross-locus tuples within one clonal complex as the null.
+6. Plasmodium falciparum resistance genes (pfcrt, pfmdr1, kelch13; MalariaGEN Pf7):
+   short genes, few common polymorphisms, strong geographic structure.
+7. Antibody repertoire CDR3 / V-region alignments (AIRR-seq, Observed Antibody Space):
+   short, highly skewed residue frequencies, clonal lineages.
+8. Single-cell CRISPR lineage-tracing barcodes (GESTALT-type): short target arrays with
+   sparse, unevenly frequent edits.

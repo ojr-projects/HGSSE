@@ -772,8 +772,13 @@ _DEFAULT_WIDEN = ((2.0, 1.0), (2.0, 2.0), (4.0, 4.0))          # widen=True (opt
 # Relaxing the tolerance for the targets that are short of twins (sparse, rare-site tuples)
 # compares them with less sparse twins, and the null g2 of sparse k >= 4 tables depends
 # strongly on the site frequencies: z_rank +0.25 on real EUR k = 4 nulls (twins.md Q1).
-# At k = 3 (8-cell tables, little sparse-table inflation) two tolerance levels follow as a last
-# resort, for short sequences where the shift range is capped at L - 1 (HIVdb-like windows).
+# At k = 3 two tolerance levels follow as a last resort for every target still short after
+# x16 (in practice short sequences, where the shift range is capped at L - 1). This exception
+# is empirical (owner decision 2026-12-18, plan §21.6): the same loosening was
+# anti-conservative at k = 2 (HIVdb) and k = 4 (1000 Genomes EUR), and nothing explains why
+# k = 3 is safe; it stays because the k = 3 nulls that use it pass, or fail only on the
+# conservative side (one protein phylogeny null; evidence table in
+# STATISTICS.md, validation/results/twins_k3_exception.md).
 _AUTO_WIDEN = ((2.0, 1.0), (4.0, 1.0), (8.0, 1.0), (16.0, 1.0))
 _AUTO_WIDEN_K3 = _AUTO_WIDEN + ((16.0, 2.0), (16.0, 4.0))
 # widen="auto" at k = 2 (M7.6c): shift range only, applied only to short-sequence targets
@@ -1948,9 +1953,13 @@ def twin_background(ds, targets, n_twins: int = 8, *, metric: str = "g2", blocks
         ``widen_level``) and deterministic.
     widen : ``"auto"`` (default: at k >= 4 the shift-only levels
         ``((2, 1), (4, 1), (8, 1), (16, 1))``; at k = 3 the same followed by ``(16, 2)``,
-        ``(16, 4)`` as a last resort for short sequences, where the shift range is capped at
-        ``L - 1``; at k = 2 ``((2, 1), (4, 1))``, shift range only and only for targets on a
-        short sequence whose unwidened range does not reach both ends,
+        ``(16, 4)`` as a last resort for targets still short of twins (in practice short
+        sequences, where the shift range is capped at ``L - 1``); this k = 3 exception is
+        empirical, not derived (the same loosening was anti-conservative at k = 2 and k = 4;
+        evidence table in STATISTICS.md, "The k = 3 tolerance exception is empirical", and
+        ``validation/results/twins_k3_exception.md``, plan §21.6); at k = 2
+        ``((2, 1), (4, 1))``, shift range only and only for targets on a short sequence
+        whose unwidened range does not reach both ends,
         ``params["widen_scope"] = "short_sequence"``; long-sequence k = 2 targets are never
         widened), None / False (none), True
         (``((2, 1), (2, 2), (4, 4))``) or a sequence of ``(shift_factor, tol_factor)``

@@ -342,12 +342,49 @@ flagged as `shortfall`. With `widen=` the shift range (and, if asked, the MAF to
 widened step by step for those targets, and the level used is recorded as `widen_level`.
 The default `"auto"` widens only the **shift range** at k ≥ 4 (levels ×2, ×4, ×8, ×16 of
 `max_shift`, capped at L − 1), at k = 3 the same followed by two tolerance levels (×2, ×4)
-as a last resort for short sequences, and at k = 2 the shift range only (×2, ×4; M7.6c),
+as a last resort for every target still short of twins after ×16 (in practice short
+sequences, sequences with many invalid columns, short segments), and at k = 2 the shift range only (×2, ×4; M7.6c),
 and only for targets on a short sequence (both ends within 4 × `max_shift`) whose range
 does not yet reach both ends; longer k = 2 sequences are never widened. An explicit
 sequence of levels applies as written to every target that is short of twins, at any k and
 on any sequence length (`params["widen_scope"] = "all"`). `widen=True` keeps the M7.6b
 levels `(2, 1), (2, 2), (4, 4)`.
+
+**The k = 3 tolerance exception is empirical** (owner decision 2026-12-18, plan §21.6).
+The same loosening of the frequency match was anti-conservative at k = 2 (HIVdb, plan
+§20.4: z_rank mean up to +0.66) and at k = 4 (1000 Genomes EUR, M7.10: +0.27). There is no
+argument for why k = 3 should be safe where k = 2 and k = 4 are not; the exception stays
+because every null calibration that exercised it passed except one, which failed on the
+conservative side. The direction of the bias follows the data's frequency spectrum, not k:
+on the protein phylogeny nulls the loosening lowers z_rank at both k = 2 and k = 3. Evidence
+(`validation/twins_k3_exception.py`, `validation/results/twins_k3_exception.md` §1 and §3;
+gate per design: z_rank mean within ±0.15 and 5 % rejections inside the exact binomial 95 %
+range; "loosened" = share of the used targets with at least one twin whose MAF differs from
+the target's by more than `maf_tol` in some column; HIVdb records only the share of targets
+at a tolerance level):
+
+| null data | designs × sets | loosened | twins / 8 (shift-only) | z_rank mean | passed |
+|---|---|---|---|---|---|
+| synthetic LD chains, L = 100–300, half the columns invalid (M7.6c designs) | 14 × 200 | 99–100 % | 4.5–7.5 | −0.11 to +0.12 | 14 / 14 |
+| synthetic triples spanning ≥ 60 % of L = 100–300 | 3 × 200 | 65–99 % | 7.8–8.0 | −0.05 to +0.08 | 3 / 3 |
+| HIVdb PI / NRTI / NNRTI, random pre-specified triples (stored `hivdb_twins.json`) | 9 × 250 | 90–99 % at a tol level | 3.8–6.6 (0.5–0.8) | −0.08 to +0.12 | 9 / 9 |
+| 1000 Genomes EUR / AFR founders, chr21 × chr22 segments of 100 / 300 SNPs | 3 × 200 (EUR 100: 1,000) | 7–59 % | 7.9–8.0 (5.4–7.8) | −0.11 to −0.04 | 3 / 3 |
+| neutral coalescent (OOA, EUR), segments of 100 / 300 SNPs | 2 × 200 | 22–80 % | 7.8–8.0 (3.9–7.3) | −0.08 to +0.05 | 2 / 2 |
+| HGDP chr21 carriers, permuted within sites, `drop_site` 0.1 / 0.3 | 2 × 200 | 16–92 % | 3.0–8.0 (0.9–7.3) | −0.06 to +0.00 | 2 / 2 |
+| AliSim phylogeny nulls of the four cleaned MSAs, L = 67–183 | 4 × 200 (two: 1,000) | 65–96 % | 7.8–8.0 (2.6–5.1) | −0.24 to +0.05 | 3 / 4 |
+| `twins.py` Q1 coalescent windows (the only Q1 row ≥ 5 %) | 1 × 250 | 5 % | 8.0 | −0.03 | 1 / 1 |
+
+The failure is the 3uyi phylogeny null: z_rank −0.243, 36 of 1,000 sets rejected (range
+37–64), where shift-only on the same targets gives +0.003 and 47. Across the gated designs
+the tolerance levels move z_rank by −0.25 to 0.00 against shift-only; none moved it up. Not
+evidence for the exception, because the loosening is not used there (under 1 % of used
+targets): the other `twins.py` Q1 rows (1000 Genomes cross-chromosome and window tuples,
+yeast, SELEX background reads), the synthetic long chain, and the slowly decaying synthetic
+LD chains (18–53 % of targets sit at a tolerance level, but these are unidentifiable targets
+left out of the aggregate; the two failures there, ρ 0.97 / 0.99, are not caused by the
+tolerance). Data that cannot exercise it at all (survey, same write-up §2): yeast, SELEX
+background reads and the complete combinatorial libraries (frequencies near 0.25 / 0.5
+everywhere, so the base tolerance already matches every column).
 
 **k = 2 tolerance tail (opt-in).** `widen=hgsse.calibrate.WIDEN_K2_TOLERANCE_TAIL`
 = `((2, 1), (4, 1), (16, 2), (16, 4))` follows the shift-only levels with two tolerance
