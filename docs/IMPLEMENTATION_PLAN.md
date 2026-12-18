@@ -360,9 +360,6 @@ selection; loosening the twins' frequency match moves the aggregate test in a di
 by the data (§21.8).
 
 **Open.**
-- *Owner decision (§21.8):* whether to add the M7.12 near-miss rule
-  `|ΔMAF| ≤ min(0.1, max(0.07, 0.7 MAF))` as a non-default `maf_match` option and test it on
-  the external datasets.
 - *Twins at k = 4 under dense LD:* 10 % of k = 4 targets are short of 8 twins (Q5), dense
   k = 4 window hits find 0.06–4.3 twins, z_perm fails the k = 4 rows; residual k = 4 bias
   about +0.1 on EUR (M7.10, M7.12).
@@ -2814,13 +2811,20 @@ loosens at k ≥ 4.
    degenerate by the `twins_external` rule; the defaults arm alone uses 12–54 targets per set
    (of 100) in 7 designs, all inside the range.
 
-**Open owner decision.** Whether to add the M7.12 near-miss rule
+**Owner decision (2026-12-18): the M7.12 near-miss rule is not adopted.** The rule
 `|ΔMAF| ≤ min(0.1, max(0.07, 0.7 MAF))` (the default window narrowed for columns below MAF
-0.14; failed the M7.12 gate on one short synthetic k = 3 row, 3 of 200 rejections against a
-floor of 4, passing on 1,000 further sets) as a non-default `maf_match` option, and test it
-as a further arm on `twins_external.py` and `twins_external_pathogen.py` (and the k = 2 tail
-on MLST / chrMT, where the loosened twins are rarer than their targets). Nothing is built
-until the owner decides.
+0.14) was screened and stays out of the library, including as a non-default `maf_match`
+option. Reasons: the gain is confined to four rows (EUR k = 4 bias +0.106 → +0.003, the
+synthetic long ρ 0.5 k = 4 chain, the 3uyi and 4cmq k = 3 phylogeny nulls); it failed the
+M7.12 gate on one short synthetic k = 3 row (3 of 200 rejections against a floor of 4,
+passing on 1,000 further sets); its constants were chosen from 28 candidates on the suites
+that score it; and it would add a rule without removing one. The owner's direction is the
+cleanest engine that keeps the most detection power: optional frequency-match tunings are
+left for end users to explore later, and are not tested on the external datasets now. The
+residual k = 4 bias of about +0.1 under dense LD is a known limitation (§14). The screen
+can be repeated without a library change with `validation/repro/repro_twins_maf_match.py`.
+The k = 3 tolerance exception (§21.6) remains the only order-specific rule in the default
+search.
 
 **Corrections to §21.6** (marked in place, not rewritten): "the tolerance levels move z_rank
 by −0.25 to 0.00 against shift-only on the same targets (never up)" holds for the §21.6

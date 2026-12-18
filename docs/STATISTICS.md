@@ -545,7 +545,9 @@ row; it also passes three designs where the default fails (the synthetic k = 4 c
 3uyi and 4cmq k = 3 phylogeny nulls). It
 fails the gate on one row: a short synthetic k = 3 design has 3 of 200 rejections (range
 4–16; default 4); on 1,000 further sets both pass (50 and 56 of 1,000). It is not a library
-option (the gate was not met); the rule and every number are in the script. The default is
+option: the gate was not met, and the owner decided (2026-12-18, plan §21.8) not to add it
+even as a non-default option, so the residual k = 4 offset of about +0.1 under dense LD is a
+known limitation. The rule and every number are in the script. The default is
 unchanged.
 `shortfall="drop"` keeps incomplete targets out of the aggregate, and `shortfall="raise"`
 raises an error instead.
