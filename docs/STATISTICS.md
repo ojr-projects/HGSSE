@@ -317,9 +317,10 @@ follows:
   relaxing the MAF tolerance (hand-set with `widen=True`: 7.4–8.0); z_rank mean within
   ±0.13 and 5 % rejection 1.5–7.5 % in all 24 designs (two LD levels; one design at 1.5 %,
   just under the binomial band, i.e. conservative), although most twins overlap their
-  target's span. Since M7.6d the k = 2 default adds the tolerance tail on short sequences
-  (below): 7.5–8.0 of 8 twins (91–99 % with ≥ 6), z_rank mean −0.12 to +0.09 and 5 %
-  rejection 3.0–7.5 % in the same 12 k = 2 designs (200 null sets each).
+  target's span. The opt-in k = 2 tolerance tail (below) finds 7.5–8.0 of 8 twins in the
+  same 12 k = 2 synthetic designs (91–99 % with ≥ 6; z_rank mean −0.12 to +0.09, 5 %
+  rejection 3.0–7.5 %), but its aggregate was anti-conservative on real data, so it is
+  not the default (M7.6e).
 - **Frequency-matched.** Each twin column's MAF is within `maf_tol` of the corresponding
   target column's (absolute, relative, or the same MAF bin). The channel is preserved, and
   invalid columns are never used.
@@ -341,17 +342,28 @@ flagged as `shortfall`. With `widen=` the shift range (and, if asked, the MAF to
 widened step by step for those targets, and the level used is recorded as `widen_level`.
 The default `"auto"` widens only the **shift range** at k ≥ 4 (levels ×2, ×4, ×8, ×16 of
 `max_shift`, capped at L − 1), at k = 3 the same followed by two tolerance levels (×2, ×4)
-as a last resort for short sequences, and at k = 2 only for targets on a short sequence
-(both ends within 4 × `max_shift`; longer k = 2 sequences are never widened, as before):
-the shift range (×2, ×4; M7.6c) for targets whose range does not yet reach both ends, then
-the two tolerance levels (×2, ×4 of `maf_tol`, shift range ×16; M7.6d) as a last resort for
-every short-sequence target. With half the columns invalid, the shift range alone leaves
-k = 2 targets on L = 100–300 with 2.4–6.1 of 8 twins; the tolerance tail brings this to
-7.5–8.0 and stays calibrated (above), and at k = 2 the sparse-table argument against
-relaxing the tolerance (below) applies least. `params["n_widen_tol"]` counts the targets
-whose twins came from a tolerance level (`widen_tol_available`, `widen_tol_scope` say
-whether and where the tail applies). `widen=True` keeps the M7.6b
-levels `(2, 1), (2, 2), (4, 4)`. **Why the tolerance is not relaxed at k ≥ 4** (M7.10,
+as a last resort for short sequences, and at k = 2 the shift range only (×2, ×4; M7.6c),
+and only for targets on a short sequence (both ends within 4 × `max_shift`) whose range
+does not yet reach both ends; longer k = 2 sequences are never widened. An explicit
+sequence of levels applies as written to every target that is short of twins, at any k and
+on any sequence length (`params["widen_scope"] = "all"`). `widen=True` keeps the M7.6b
+levels `(2, 1), (2, 2), (4, 4)`.
+
+**k = 2 tolerance tail (opt-in).** `widen=hgsse.calibrate.WIDEN_K2_TOLERANCE_TAIL`
+= `((2, 1), (4, 1), (16, 2), (16, 4))` follows the shift-only levels with two tolerance
+levels (×2, ×4 of `maf_tol`). With half the columns invalid, the shift range alone leaves
+k = 2 targets on L = 100–300 with 2.4–6.1 of 8 twins; the tail brings this to 7.5–8.0 and
+looked calibrated on synthetic LD chains (above). M7.6d made it the k = 2 default on short
+sequences; M7.6e made it opt-in again, because on real short-sequence data (HIVdb, 250
+random pre-specified target sets per design, plan §20.4) it made the k = 2 aggregate
+anti-conservative: z_rank mean +0.14 to +0.66 and 5 % rejection 4.4–18.0 %, 5 of 9 designs
+above the binomial range (without it: mean −0.09 to +0.13, rejection 1.6–8.0 %, with 2.8–3.2
+twins); the synthetic calibration did not show this. With the tail, read the twins for
+lambda-style rescaling (pooled lambda, `log10_p_twin`), not for the aggregate p.
+`params["n_widen_tol"]` counts the targets whose twins came from a tolerance level;
+`widen_tol_available` and `widen_tol_scope` say whether and where a tolerance level applies.
+
+**Why the tolerance is not relaxed at k ≥ 4** (M7.10,
 `validation/repro/repro_twins_k4_widen.py`): the targets that are short of twins are the
 sparse ones (rare sites, whose 2^4 tables are mostly unidentifiable). Relaxing their
 tolerance pairs them with twins on more common sites, and the null g2 of a sparse

@@ -1825,3 +1825,44 @@ as 1/√R at every order.
 2. **Per-row multiplicities (§19.2).** Resample averaging is enough at k = 2–3 and not at
    k = 4.
 3. Restate HIVdb gate 3 without the absolute ≥ 6-twin criterion at k = 3.
+
+### M7.6e progress log
+
+**k = 2 twins tolerance tail is opt-in (owner decision 2026-12-18, option (a) of §20.5
+item 1; `calibrate.py`).**
+
+- `widen="auto"` at k = 2 is back to the M7.6c levels `((2, 1), (4, 1))`: shift range only,
+  short-sequence targets whose unwidened range does not reach both ends; long-sequence k = 2
+  targets are never widened. k ≥ 3 unchanged. Bit-identity checked against commit 9cad459's
+  `calibrate.py` (same build): twin columns, shifts, `n_found`, `widen_level`, `n_eligible`,
+  `min_shift_*`, `max_shift_used` and the aggregate identical in 60 designs (k = 2, 3, 4;
+  L = 100, 200, 300, 600, 1,500; half the columns invalid at random / in runs; default and
+  `maf_tol=0.03`). The M7.6d per-level gate code stays (no tolerance level reaches it under
+  `"auto"` now); the M7.6d params `widen_tol_available`, `widen_tol_scope`, `n_widen_tol`
+  stay and read `False`, `"none"`, 0 under the k = 2 default.
+- The tail is public: `hgsse.calibrate.WIDEN_K2_TOLERANCE_TAIL = ((2, 1), (4, 1), (16, 2),
+  (16, 4))` (in `__all__`). Passed as `widen=`, like any explicit sequence, it applies as
+  written to every target that is short of twins, at any k and sequence length
+  (`params["widen_scope"] = "all"`, `widen_tol_scope = "all"`), not only to short-sequence
+  targets. Docstring, STATISTICS.md and API.md: the tolerance levels gave an
+  anti-conservative aggregate p on real short-sequence data (HIVdb, §20.4) and are opt-in for
+  that reason; with them, read the twins for lambda-style rescaling, not the aggregate p.
+- Tests (`tests/test_twins_defaults.py`): `test_k2_short_sequence_tolerance_tail` now
+  asserts that the defaults use no tolerance level (`n_widen_tol` 0, `widen_level` ≤ 2) and
+  that the opt-in finds ≥ 7 twins on average and uses the tolerance levels; also that the
+  explicit levels widen long-sequence k = 2 targets, which `"auto"` never does. Twins / 8 at
+  L = 100, 200, 300 × random / runs (40 pairs each): defaults 2.95 / 2.52, 4.32 / 3.55,
+  6.05 / 6.30; opt-in 7.70 / 7.12, 7.90 / 7.80, 7.85 / 7.85.
+  `test_k2_short_sequence_tolerance_tail_null_calibrated` asserts the calibration of the
+  defaults (240 sets: z_rank mean +0.06, sd 1.07, 5 % rejection 7.1 %, no target at a
+  tolerance level) and records the opt-in on the same sets without asserting its p
+  (z_rank +0.05, 5 % rejection 5.0 %, 76 % of targets at a tolerance level: the synthetic
+  chains do not reproduce the HIVdb bias). Restored M7.6c assertions in
+  `test_widen_default_depends_on_k` and `test_k2_shift_only_widening_on_short_sequences`
+  (no k = 2 tolerance level under `"auto"`).
+- Not changed: `validation/hivdb_twins.py` and `validation/run_all.py` still label their
+  defaults rows "M7.6d k = 2 tolerance tail"; their stored results describe the M7.6d
+  defaults until the next re-run.
+
+Tests: `scripts/test.sh` 1248 passed, 1 skipped (unchanged count; the two M7.6d tests were
+rewritten in place).

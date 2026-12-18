@@ -42,7 +42,8 @@ __all__ = [
     "abs_z_counts", "hist_abs_z_quantile", "lambda_from_histogram", "gc_adjust_log10_p",
     "remove_unidentifiable",
     "StrataSpec", "LocalNull", "PermutationNull", "block_permute_null",
-    "default_segment_length", "twin_background", "TwinResult", "TwinSelectionWarning",
+    "default_segment_length", "twin_background", "WIDEN_K2_TOLERANCE_TAIL", "TwinResult",
+    "TwinSelectionWarning",
     "TwinTargetsWarning", "TwinShortfallWarning",
     "structure_report", "StructureReport", "sample_candidates", "relatedness_check",
 ]
@@ -775,13 +776,22 @@ _DEFAULT_WIDEN = ((2.0, 1.0), (2.0, 2.0), (4.0, 4.0))          # widen=True (opt
 # resort, for short sequences where the shift range is capped at L - 1 (HIVdb-like windows).
 _AUTO_WIDEN = ((2.0, 1.0), (4.0, 1.0), (8.0, 1.0), (16.0, 1.0))
 _AUTO_WIDEN_K3 = _AUTO_WIDEN + ((16.0, 2.0), (16.0, 4.0))
-# widen="auto" at k = 2 (M7.6c): applied only to targets on short sequences; long-sequence
-# k = 2 targets are never widened, as before. The shift-only levels apply to short-sequence
-# targets whose unwidened range does not reach both ends; M7.6d (owner decision §20.3): the
-# two tolerance levels follow as a last resort for every short-sequence target (as at
-# k = 3; with half the columns invalid the shift range alone caps k = 2 at 2.4-6.1 twins of 8).
+# widen="auto" at k = 2 (M7.6c): shift range only, applied only to short-sequence targets
+# whose unwidened range does not reach both ends; long-sequence k = 2 targets are never
+# widened. M7.6d added two tolerance levels here; M7.6e (owner decision 2026-12-18, plan
+# §20.4-20.5) took them out again: on real short-sequence data (HIVdb) they made the k = 2
+# aggregate anti-conservative (z_rank mean +0.14 to +0.66, 5 % rejection up to 18 %).
 _AUTO_WIDEN_K2_SHIFT = ((2.0, 1.0), (4.0, 1.0))
-_AUTO_WIDEN_K2 = _AUTO_WIDEN_K2_SHIFT + ((16.0, 2.0), (16.0, 4.0))
+_AUTO_WIDEN_K2 = _AUTO_WIDEN_K2_SHIFT
+#: Opt-in ``widen=`` levels for k = 2 twins on short sequences (M7.6d, opt-in since M7.6e):
+#: the ``"auto"`` shift-only levels ``(2, 1), (4, 1)`` followed by two MAF-tolerance levels
+#: ``(16, 2), (16, 4)``. On short sequences with many invalid columns they find 7.5-8 twins
+#: of 8 where the shift range alone finds 2-6, but on real short-sequence data (HIVdb,
+#: plan §20.4) the aggregate p of pre-specified k = 2 targets was anti-conservative with
+#: them. Use them for lambda-style rescaling (pooled lambda, ``log10_p_twin``), not for the
+#: aggregate p. Passed explicitly they apply to every target that is short of twins (as any
+#: explicit sequence, ``params["widen_scope"] = "all"``), not only to short-sequence ones.
+WIDEN_K2_TOLERANCE_TAIL = _AUTO_WIDEN_K2_SHIFT + ((16.0, 2.0), (16.0, 4.0))
 # M7.6c: "short sequence" for a target = both sequence ends within this many default shift
 # radii (max_shift before widening); long sequences never take the eligible-count fallback.
 _SHORT_SEQ_FACTOR = 4
@@ -1844,16 +1854,24 @@ def twin_background(ds, targets, n_twins: int = 8, *, metric: str = "g2", blocks
     widen : ``"auto"`` (default: at k >= 4 the shift-only levels
         ``((2, 1), (4, 1), (8, 1), (16, 1))``; at k = 3 the same followed by ``(16, 2)``,
         ``(16, 4)`` as a last resort for short sequences, where the shift range is capped at
-        ``L - 1``; at k = 2 ``((2, 1), (4, 1), (16, 2), (16, 4))`` and only for targets on a
-        short sequence, ``params["widen_scope"] = "short_sequence"``: the shift-only levels
-        for targets whose unwidened range does not reach both ends, then the two tolerance
-        levels as a last resort for every short-sequence target (M7.6d; long-sequence k = 2
-        targets are never widened). ``params["widen_tol_available"]``,
-        ``params["widen_tol_scope"]`` and ``params["n_widen_tol"]`` (targets whose kept draw
-        came from a tolerance level) record the tolerance tail), None / False (none),
-        True
+        ``L - 1``; at k = 2 ``((2, 1), (4, 1))``, shift range only and only for targets on a
+        short sequence whose unwidened range does not reach both ends,
+        ``params["widen_scope"] = "short_sequence"``; long-sequence k = 2 targets are never
+        widened), None / False (none), True
         (``((2, 1), (2, 2), (4, 4))``) or a sequence of ``(shift_factor, tol_factor)``
-        levels. Targets with fewer than ``n_twins`` twins are redrawn at the next level
+        levels. An explicit sequence applies as written to every target that is short of
+        twins, at any k and on any sequence length (``params["widen_scope"] = "all"``).
+        **k = 2 tolerance tail (opt-in):** ``widen=hgsse.calibrate.WIDEN_K2_TOLERANCE_TAIL``
+        (``((2, 1), (4, 1), (16, 2), (16, 4))``) adds two MAF-tolerance levels and finds
+        7.5-8 twins of 8 on short sequences with many invalid columns (the shift range alone:
+        2-6). It is not the default because on real short-sequence data (HIVdb, plan §20.4)
+        it made the aggregate p of pre-specified k = 2 targets anti-conservative (z_rank mean
+        +0.14 to +0.66, 5 % rejection up to 18 %); with it, read the twins for lambda-style
+        rescaling (pooled lambda, ``log10_p_twin``), not the aggregate p.
+        ``params["widen_tol_available"]``, ``params["widen_tol_scope"]`` (``"all"`` or
+        ``"none"``) and ``params["n_widen_tol"]`` (targets whose kept draw came from a
+        tolerance level) record whether a tolerance level was available and used.
+        Targets with fewer than ``n_twins`` twins are redrawn at the next level
         (``max_shift`` and ``maf_tol`` multiplied; in ``"bin"`` mode a tol factor of 2 allows
         adjacent bins); the level used is ``widen_level``. At k >= 4 the default never
         relaxes the MAF tolerance: the targets that are short of twins are the sparse ones
@@ -2031,8 +2049,10 @@ def twin_background(ds, targets, n_twins: int = 8, *, metric: str = "g2", blocks
              else np.zeros(0, np.int64))
     short_seq = reach <= _SHORT_SEQ_FACTOR * mx0
     # k = 2 "auto": per-level gates. Shift-only levels: short-sequence targets whose unwidened
-    # range does not reach both ends (a wider range adds nothing otherwise); tolerance levels
-    # (M7.6d): every short-sequence target. Long sequences: never widened.
+    # range does not reach both ends (a wider range adds nothing otherwise). A tolerance level
+    # would gate on every short-sequence target (M7.6d), but since M7.6e the k = 2 "auto"
+    # levels have none (the tail is opt-in via explicit levels, which are not gated).
+    # Long sequences: never widened.
     widen_gates = None
     if widen_short_only and n:
         shift_gate = short_seq & (mx0 < reach)
