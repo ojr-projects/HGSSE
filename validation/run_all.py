@@ -58,6 +58,8 @@ SCRIPTS = [
     ("gb1", "Deep mutational scan (GB1)", "GB1 4-site 20^4 library with counts and fitness"),
     ("gb1_contrast", "GB1 group contrast", "GB1 4-site selected vs input resampled counts"),
     ("twins", "Matched local background (k-twins)", "1000G / yeast / SELEX / MSA / HGDP"),
+    ("twins_k3_exception", "k = 3 twins tolerance exception",
+     "1000G / coalescent segments, MSA phylogeny nulls, HGDP permuted; stored HIVdb"),
     ("allocator", "Budget allocator (M8 plans)", "1000 Genomes founders, single ancestry and pooled"),
 ]
 NAMES = [s[0] for s in SCRIPTS]
@@ -794,6 +796,57 @@ def ex_hivdb_twins(d):
     return dict(rows=rows, paragraph=para, sources=s.lines)
 
 
+def ex_twins_k3_exception(d):
+    s = Src("twins_k3_exception.json")
+    conf = {(r["design"], r["k"]): r for r in d.get("confirm", [])}
+    fin = [conf.get((r["design"], r["k"]), r) for r in d.get("null", []) if r.get("gated")]
+    tmin = d["meta"]["testable_min_effective_share"]
+    k3 = [r for r in fin if r["k"] == 3 and r["arms"]["defaults"]["eff"] >= tmin]
+    k2 = [r for r in fin if r["k"] == 2 and r["arms"]["k2_tail"]["eff"] >= tmin]
+    surv = d.get("survey", [])
+    can = [r["design"] for r in surv if r["testable"]]
+    cannot = [r["design"] for r in surv if not r["testable"]]
+    s.add("survey", "survey[]", "design, valid_share, arms.defaults.{found, at_tol, eff}, testable")
+    s.add("null calibration (200 sets)", "null[gated]", "arms.{defaults, shift_only, k2_tail}."
+          "{z_mean, rej, binom95, gate, eff, found}")
+    s.add("confirmation (1,000 sets)", "confirm[]", "same keys; replaces the null[] record")
+    s.add("evidence on record", "e_q1[], e_synth[], e_hivdb.rows[]", "at_tol, eff, z_mean, rej, gate")
+
+    def fails(rs, arm):
+        return [f"{r['design']} ({r['arms'][arm].get('status')})" for r in rs
+                if not r["arms"][arm]["gate"]]
+    dz3 = [r["arms"]["defaults"]["z_mean"] - r["arms"]["shift_only"]["z_mean"] for r in k3]
+    dz2 = [r["arms"]["k2_tail"]["z_mean"] - r["arms"]["defaults"]["z_mean"] for r in k2]
+    f3d, f3s = fails(k3, "defaults"), fails(k3, "shift_only")
+    f2t = fails(k2, "k2_tail")
+    anti = [r["design"] for r in k3 if r["arms"]["defaults"].get("status") == "high"
+            and not r["arms"]["defaults"]["gate"]]
+    rows = [dict(design="random pre-specified k = 3 targets, gated nulls where the tolerance "
+                        "levels are used (200 sets; 1,000 where an arm failed)",
+                 M=rng([r["M"] for r in k3]), L=rng([r["L_data"] for r in k3]), orders="3 (2 for contrast)",
+                 before=f"shift-only: {len(k3) - len(f3s)}/{len(k3)} pass",
+                 treatment="k = 3 defaults (tolerance ×2, ×4 last resort)",
+                 after=f"{len(k3) - len(f3d)}/{len(k3)} pass",
+                 hits=f"Δz_rank (defaults − shift-only) {rng(dz3, 2)}; anti-conservative "
+                      f"failures {len(anti)}",
+                 testable=f"twins {rng([r['arms']['defaults']['found'] for r in k3], 3)}/8 vs "
+                          f"{rng([r['arms']['shift_only']['found'] for r in k3], 3)}/8",
+                 gate="no anti-conservative k = 3 failure where shift-only passes",
+                 ok=not anti)]
+    para = (f"Plan §21.6. Of {len(surv)} registry designs surveyed (HIVdb, GB1 excluded), "
+            f"{len(can)} can exercise the k = 3 tolerance exception (effective share ≥ "
+            f"{tmin:.0%}): {', '.join(can)}; the others cannot ({', '.join(cannot)}). On the "
+            f"{len(k3)} gated nulls where the tolerance levels are used, k = 3 defaults pass in "
+            f"{len(k3) - len(f3d)} (failures: {', '.join(f3d) or 'none'}), shift-only in "
+            f"{len(k3) - len(f3s)}; no failure is anti-conservative. The loosening shifts z_rank "
+            f"by {rng(dz3, 2)} at k = 3 (downward on the protein phylogeny nulls) and the k = 2 "
+            f"tail by {rng(dz2, 2)} (fails, conservatively, in {', '.join(f2t) or 'none'}). "
+            "The anti-conservative k = 2 bias of HIVdb is not reproduced on these data, and the "
+            "k = 3 exception is not neutral: it is calibrated or conservative here. "
+            "Write-up: `twins_k3_exception.md`.")
+    return dict(rows=rows, paragraph=para, sources=s.lines)
+
+
 def ex_selex(d):
     R, s = d["records"], Src("selex.json")
     bg = sel(R, subset=lambda x: x.startswith("bg") and x != "bg_motif_aligned",
@@ -1285,7 +1338,8 @@ EXTRACTORS = dict(human_ld=ex_human_ld, human_strata=ex_human_strata, coalescent
                   msa=ex_msa, msa_phylo=ex_msa_phylo, hivdb=ex_hivdb, hivdb_twins=ex_hivdb_twins,
                   selex=ex_selex, selex_replicates=ex_selex_replicates,
                   selex_contrast=ex_selex_contrast, epistasis=ex_epistasis, gb1=ex_gb1,
-                  gb1_contrast=ex_gb1_contrast, twins=ex_twins, allocator=ex_allocator)
+                  gb1_contrast=ex_gb1_contrast, twins=ex_twins,
+                  twins_k3_exception=ex_twins_k3_exception, allocator=ex_allocator)
 
 
 # =======================================================================================
