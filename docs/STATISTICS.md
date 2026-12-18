@@ -176,8 +176,29 @@ monotone in G², so ranking by G² and filtering by exact p are different operat
   scans, and for the exact p-value, every value is only an upper bound. BH controls FDR
   under independence or positive dependence (PRDS). Overlapping candidate tuples are
   plausibly positively dependent, but this has not been proven for this setting.
-- The tuner reports the Bonferroni z threshold `z_C` for C candidates and a detectable
-  parity strength `ε ≈ z_C / √M` (balanced cells) as a rough power guide.
+- The tuner reports the Bonferroni z threshold `z_N` and a detectable parity strength
+  `ε ≈ z_N / √M` (balanced cells) as a rough power guide. Since M7.11 `N` is, by default
+  (`count="testable"`), the **estimated testable count**, not the candidate count: a
+  pre-flight (`hgsse.tuner.testable_fraction`) scores a seeded random sample of
+  candidates of each configuration (2,000 by default; all of them when there are fewer),
+  in the scan's mode (complete-case counting, sample strata), and applies the scan's
+  unidentifiability rule. The testable share `x / n` of the sample gives
+  `N̂ = C · x / n_in` (`C` in-bounds candidates, `n_in` drawn) with a 95 % Wilson interval,
+  and the fraction `n_testable / n_evaluated` with its own Wilson interval. This matches
+  the scan's `log10_p_exact_testable_bonf` and the allocator's default `count="testable"`;
+  `count="evaluated"` uses the estimated `n_evaluated` (the count of `log10_p_bonf` /
+  `log10_p_exact_bonf`, which the scan keeps for the asymptotic columns), and
+  `count="candidates"` the pre-M7.11 rule. Counting testable candidates is selection-safe
+  for the exact conditional p: whether a table is identifiable depends only on its
+  (k − 1)-way margins, never on the tested term. The caveat recorded for the allocator
+  applies here too: a k-scan's testable count depends on (k − 1)-way margins, which for a
+  (k − 1)-tuple are its whole table, so across orders the counts are not strictly
+  ancillary for lower-order tests; `count="evaluated"` is the data-free alternative. When
+  the estimated testable fraction at an order is below 10 % (`testable_warn`), the tuner
+  warns that most candidates at that order are not tests. On 39 synthetic designs (k = 2–5,
+  dense LD, rare sites, short sequences, strata, complete-case, window / split / dilated)
+  the interval covered the fraction the full scan measured in all 39 (19 with a fraction
+  strictly between 0.01 and 0.99; largest error 0.020; `bench/preflight_testable.py`).
 
 ## Empirical nulls
 
@@ -1004,7 +1025,9 @@ with M = 500 and MAF 0.05–0.5, asymptotic p-values reject **7.1 %** of random 
 nominal 5 % for k = 4, and **12.1 %** for k = 5. The exact conditional p-value controls
 this conservatively, and the local null with the 95th-percentile λ lands near nominal. The
 tuner's power check flags profiles whose expected smallest cell `M · MAF^k` at the median
-MAF is below 5. For sparse settings, prefer `log10_p_exact_bonf` or `log10_p_local_bonf`
+MAF is below 5, and its pre-flight reports, per order, the estimated share of candidates
+whose table is identifiable at all (a warning below 10 %; at k ≥ 4 on dense LD or rare
+sites most candidates are not tests) and the median smallest cell of the testable tables. For sparse settings, prefer `log10_p_exact_bonf` or `log10_p_local_bonf`
 over `log10_p_bonf`.
 
 ### Population structure

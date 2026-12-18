@@ -12,6 +12,10 @@ Pieces
   length (first lag whose smoothed mean r² is within 2 SE of the 1/M background).
 * :func:`power` — Bonferroni z threshold, detectable parity strength ε ≈ z_C/√M, expected
   minimum cell ``M·Π min(f, 1−f)`` at the median and 10th-percentile MAF.
+* :func:`testable_fraction` — pre-flight estimate (M7.11) of the testable (identifiable)
+  fraction and count of a configuration from seeded random candidates, with a Wilson
+  interval and the cell profile of the testable tables (the same computation as the
+  allocator's power sample). ``auto_tune`` uses it for the Bonferroni count of its power.
 * :func:`throughput` — cached micro-benchmark of the actual device per (k, metric, M).
 * :func:`auto_tune` → :class:`Portfolio` of named :class:`Profile` s (Pareto front over
   order k, span reach and detectable ε, within the time budget and passing the power check).
@@ -23,6 +27,7 @@ import json
 import math
 import time
 import warnings
+import zlib
 from dataclasses import asdict, dataclass, field
 from typing import Sequence
 
@@ -32,6 +37,8 @@ from scipy import stats
 __all__ = [
     "choose_reduction", "expected_min_cell", "ld_decay", "power", "throughput",
     "Profile", "Portfolio", "auto_tune", "PowerWarning", "DEFAULT_MIN_CELL",
+    "testable_fraction", "TestableEstimate", "wilson_interval", "DEFAULT_PREFLIGHT_SAMPLES",
+    "DEFAULT_TESTABLE_WARN",
 ]
 
 DEFAULT_MIN_CELL = 5.0
@@ -79,6 +86,260 @@ def power(M: int, maf_values, k: int, n_tests: int, *, alpha: float = 0.05,
                 min_cell_median=mc_med, min_cell_p10=mc_p10,
                 underpowered=bool(not mc_med >= min_cell),
                 underpowered_p10=bool(not mc_p10 >= min_cell))
+
+
+# ---------------------------------------------------------------------------
+# Pre-flight testable fraction (M7.11; shared with the M8 allocator's power sample)
+# ---------------------------------------------------------------------------
+#: Default number of random candidates per configuration of the pre-flight estimate.
+DEFAULT_PREFLIGHT_SAMPLES = 2000
+#: auto_tune warns (PowerWarning) when the estimated testable fraction of an order's
+#: profile is below this.
+DEFAULT_TESTABLE_WARN = 0.10
+
+
+def _seed_ints(seed) -> list:
+    out = []
+
+    def walk(x):
+        if isinstance(x, (tuple, list)):
+            for y in x:
+                walk(y)
+        elif x is None:
+            out.append(0)
+        else:
+            out.append(int(x) & 0xFFFFFFFF)
+    walk(seed)
+    return out or [0]
+
+
+def _draw_candidates(topo, L: int, c: int, col_valid, n: int, rng, candidates: int,
+                     rank_space: int):
+    """Up to ``n`` uniform random valid candidates (columns) of ``topo``: all of them when
+    there are at most ``n`` in-bounds candidates, else rejection sampling of ranks (holes
+    and invalid columns rejected; with replacement). Returns (cols, n_in_bounds_drawn,
+    n_valid_drawn)."""
+    cv = np.ones(L * c, bool) if col_valid is None else np.asarray(col_valid) != 0
+    k = topo.k
+    if candidates <= n:
+        _, _, cols = topo.enumerate(L, c)
+        ok = cv[cols].all(axis=1)
+        return np.ascontiguousarray(cols[ok]), int(cols.shape[0]), int(ok.sum())
+    cl = []
+    n_in = n_valid = 0
+    tries = 0
+    while len(cl) < n and tries < 200 * n:
+        for r in rng.integers(0, rank_space, size=2 * n):
+            tries += 1
+            d = topo.decode(int(r), L, c)
+            if d is None:
+                continue
+            n_in += 1
+            cc = d[1]
+            if not cv[list(cc)].all():
+                continue
+            n_valid += 1
+            cl.append(cc)
+            if len(cl) >= n:
+                break
+    return np.asarray(cl, dtype=np.int64).reshape(-1, k), n_in, n_valid
+
+
+def _score_tables(ds, cols, ss, n_threads, *, tables: bool = True) -> dict:
+    """g2, unidentifiable and (``tables``) the Woolf variance of θ̂ and the smallest pooled
+    cell for candidate columns, in the scan's mode (sample strata / complete-case)."""
+    from . import complete_case as _cc
+    cols = np.ascontiguousarray(np.asarray(cols, dtype=np.int64))
+    nt = None if n_threads is None else int(n_threads)
+    pooled = _cc.annotate_columns(ds, cols, exact=False, n_threads=nt)
+    out = {}
+    if ss is None:
+        out["g2"] = np.asarray(pooled["g2"], dtype=np.float64)
+        out["unid"] = np.asarray(pooled["unidentifiable"]).astype(bool)
+        if tables:
+            t = np.asarray(pooled["table"], dtype=np.float64)
+            out["V"] = np.sum(1.0 / (t + 0.5), axis=1)
+    else:
+        sa = _cc.annotate_strata(ss, ds, cols, exact=False, n_threads=nt)
+        out["g2"] = np.asarray(sa["g2_common"], dtype=np.float64)
+        inf = np.asarray(sa["strata_informative"]).astype(bool)
+        out["unid"] = ~inf.any(axis=1)
+        if tables:
+            st = np.asarray(sa["strata_table"], dtype=np.float64)
+            Vs = np.sum(1.0 / (st + 0.5), axis=2)
+            info = np.where(inf, 1.0 / Vs, 0.0).sum(axis=1)
+            out["V"] = np.where(info > 0, 1.0 / np.maximum(info, 1e-300), np.inf)
+    if tables:
+        out["min_cell"] = np.asarray(pooled["table"]).min(axis=1).astype(np.float64)
+    return out
+
+
+def wilson_interval(x: int, n: int, confidence: float = 0.95) -> tuple[float, float]:
+    """Wilson score interval for a binomial proportion ``x / n`` ((0, 1) when n = 0)."""
+    if n <= 0:
+        return 0.0, 1.0
+    z = float(stats.norm.isf((1.0 - confidence) / 2.0))
+    p = x / n
+    den = 1.0 + z * z / n
+    mid = (p + z * z / (2 * n)) / den
+    half = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / den
+    lo = 0.0 if x <= 0 else max(0.0, mid - half)
+    hi = 1.0 if x >= n else min(1.0, mid + half)
+    return lo, hi
+
+
+def _sample_testable(ds, topo, ss, n: int, rng, candidates: int, rank_space: int,
+                     n_threads, confidence: float = 0.95) -> dict:
+    """The one pre-flight sample behind :func:`testable_fraction` and the allocator's power
+    sample: draw ``n`` uniform random in-bounds candidates (all of them when there are at
+    most ``n``), score them in the scan's mode and summarise.
+
+    Keys: ``valid_fraction`` (valid / in-bounds drawn), ``testable_fraction`` (testable /
+    valid drawn: the estimate of ``scan().n_testable / n_evaluated``) with its Wilson
+    interval ``testable_fraction_lo`` / ``_hi``, ``N`` (estimated ``n_testable`` =
+    candidates · testable / in-bounds drawn) with ``N_lo`` / ``N_hi`` (Wilson interval of the
+    testable share of in-bounds candidates, times ``candidates``), ``N_eval`` (estimated
+    ``n_evaluated``), ``exact`` (enumerated: the numbers are exact), ``V_med`` / ``V_p90``
+    (Woolf variance of θ̂ of the testable tables), ``min_cell_median`` / ``min_cell_p10``
+    (smallest pooled cell of the testable tables), ``lambda_q95``, ``n`` (valid drawn),
+    ``n_in``, ``n_testable_drawn``, ``draw_seconds_per_candidate``, ``seconds``.
+    """
+    t0 = time.perf_counter()
+    L, c = int(ds.L), int(ds.c)
+    cols, n_in, n_valid = _draw_candidates(topo, L, c, ds.col_valid, n, rng, candidates,
+                                           rank_space)
+    draw_seconds = time.perf_counter() - t0
+    exact = candidates <= n
+    f_valid = n_valid / n_in if n_in else 0.0
+    n_test = 0
+    if cols.shape[0] == 0:
+        out = dict(valid_fraction=f_valid, testable_fraction=0.0, N=0.0, N_eval=0.0,
+                   V_med=np.inf, V_p90=np.inf, min_cell_median=0.0, min_cell_p10=0.0,
+                   lambda_q95=float("nan"), n=0)
+    else:
+        sc = _score_tables(ds, cols, ss, n_threads)
+        ok = ~sc["unid"] & np.isfinite(sc["V"])
+        n_test = int(ok.sum())
+        f_test = float(ok.mean())
+        if ok.any():
+            V = sc["V"][ok]
+            mc = sc["min_cell"][ok]
+            g = sc["g2"][ok]
+            out = dict(V_med=float(np.median(V)), V_p90=float(np.quantile(V, 0.9)),
+                       min_cell_median=float(np.median(mc)),
+                       min_cell_p10=float(np.quantile(mc, 0.1)),
+                       lambda_q95=float(np.quantile(g, 0.95) / stats.chi2.ppf(0.95, 1)))
+        else:
+            out = dict(V_med=np.inf, V_p90=np.inf, min_cell_median=0.0, min_cell_p10=0.0,
+                       lambda_q95=float("nan"))
+        N = candidates * f_valid * f_test
+        if exact:
+            N = float(n_test)
+        N_eval = float(cols.shape[0]) if exact else candidates * f_valid
+        out.update(valid_fraction=f_valid, testable_fraction=f_test, N=float(N),
+                   N_eval=N_eval, n=int(cols.shape[0]))
+    if exact:
+        lo = hi = out["testable_fraction"]
+        out.update(N_lo=out["N"], N_hi=out["N"])
+    else:
+        lo, hi = wilson_interval(n_test, int(cols.shape[0]), confidence)
+        a, b = wilson_interval(n_test, n_in, confidence)
+        out.update(N_lo=float(candidates * a), N_hi=float(candidates * b))
+    out.update(testable_fraction_lo=float(lo), testable_fraction_hi=float(hi),
+               exact=bool(exact), n_in=int(n_in), n_testable_drawn=n_test,
+               confidence=float(confidence))
+    out["draw_seconds_per_candidate"] = (draw_seconds / cols.shape[0]
+                                         if cols.shape[0] and not exact else 0.0)
+    out["seconds"] = time.perf_counter() - t0
+    return out
+
+
+@dataclass
+class TestableEstimate:
+    """Pre-flight estimate of the testable (identifiable) candidates of one configuration
+    (:func:`testable_fraction`). ``fraction`` estimates ``scan().n_testable /
+    scan().n_evaluated`` (``fraction_lo`` / ``fraction_hi``: Wilson interval at
+    ``confidence``); ``n_testable`` estimates ``scan().n_testable`` (``n_testable_lo`` /
+    ``n_testable_hi``); ``n_evaluated`` estimates ``scan().n_evaluated``. ``exact``: the
+    configuration has at most ``n_samples`` candidates and all were scored. Power
+    summaries over the sampled testable tables: ``min_cell_median`` / ``min_cell_p10``
+    (smallest pooled cell), ``var_theta_median`` / ``var_theta_p90`` (Woolf variance of
+    the k-way log contrast θ̂, ``Σ 1/(n_c + ½)``; with strata the inverse of the summed
+    informative-stratum information). ``seconds``: cost of the estimate."""
+
+    __test__ = False  # not a pytest class
+
+    k: int
+    topology: str
+    n_candidates: int
+    n_samples: int
+    exact: bool
+    valid_fraction: float
+    fraction: float
+    fraction_lo: float
+    fraction_hi: float
+    n_evaluated: float
+    n_testable: float
+    n_testable_lo: float
+    n_testable_hi: float
+    min_cell_median: float
+    min_cell_p10: float
+    var_theta_median: float
+    var_theta_p90: float
+    confidence: float
+    seconds: float
+    strata: int | None = None
+    complete_case: bool = False
+
+    def to_dict(self) -> dict:
+        return _finite(asdict(self))
+
+    @classmethod
+    def _from_sample(cls, ps: dict, topo, candidates: int, S, cc: bool) -> "TestableEstimate":
+        return cls(k=int(topo.k), topology=repr(topo), n_candidates=int(candidates),
+                   n_samples=int(ps["n"]), exact=bool(ps["exact"]),
+                   valid_fraction=float(ps["valid_fraction"]),
+                   fraction=float(ps["testable_fraction"]),
+                   fraction_lo=float(ps["testable_fraction_lo"]),
+                   fraction_hi=float(ps["testable_fraction_hi"]),
+                   n_evaluated=float(ps["N_eval"]), n_testable=float(ps["N"]),
+                   n_testable_lo=float(ps["N_lo"]), n_testable_hi=float(ps["N_hi"]),
+                   min_cell_median=float(ps["min_cell_median"]),
+                   min_cell_p10=float(ps["min_cell_p10"]),
+                   var_theta_median=float(ps["V_med"]), var_theta_p90=float(ps["V_p90"]),
+                   confidence=float(ps["confidence"]), seconds=float(ps["seconds"]),
+                   strata=S, complete_case=bool(cc))
+
+
+def testable_fraction(ds, topology, *, strata=None, min_stratum_size: int | None = None,
+                      n_samples: int = DEFAULT_PREFLIGHT_SAMPLES, seed=0,
+                      confidence: float = 0.95, n_threads: int | None = 4) -> TestableEstimate:
+    """Pre-flight estimate of the testable fraction of ``topology`` on ``ds`` (M7.11).
+
+    Draws ``n_samples`` uniform random in-bounds candidates (rejection sampling of ranks,
+    seeded: the same ``seed`` gives the same estimate; all candidates when there are at
+    most ``n_samples``), drops those touching an invalid column, and scores their tables
+    in the scan's mode — complete-case counting when ``ds`` is complete-case data, sample
+    ``strata`` (labels, a :class:`hgsse.strata.SampleStrata` or a helper result, as
+    ``scan(strata=...)``) when given — with the same unidentifiability rule the scan uses
+    for ``n_unidentifiable``. Identifiability depends only on the (k − 1)-way margins, so
+    the estimate is selection-safe. ``n_threads`` (default 4: small batches) is passed to
+    the scoring call. The allocator's power sample (:func:`hgsse.allocate`) is the same
+    computation.
+    """
+    L, c = int(ds.L), int(ds.c)
+    C = topology.count(L, c)
+    rs = topology.rank_space_size(L, c)
+    ss = None
+    if strata is not None:
+        from .calibrate import _resolve_sample_strata
+        ss = _resolve_sample_strata(ds, strata, min_stratum_size, n_threads)
+    rng = np.random.default_rng(np.random.SeedSequence(_seed_ints((seed, topology.k))))
+    ps = _sample_testable(ds, topology, ss, int(n_samples), rng, C, rs, n_threads,
+                          confidence)
+    return TestableEstimate._from_sample(ps, topology, C,
+                                         None if ss is None else int(ss.n_counted),
+                                         getattr(ds, "presence", None) is not None)
 
 
 # ---------------------------------------------------------------------------
@@ -373,7 +634,15 @@ _PROFILE_FIELDS = ("name", "family", "k", "params", "metric", "histogram", "redu
                    "candidates", "rank_space", "span_reach", "z_threshold", "eps_detectable",
                    "maf_median", "maf_p10", "min_cell_median", "min_cell_p10", "underpowered",
                    "underpowered_p10", "est_seconds", "alpha", "L", "c", "M", "device",
-                   "device_reason")
+                   "device_reason", "count", "n_tests", "n_testable", "n_testable_lo",
+                   "n_testable_hi", "testable_fraction", "testable_fraction_lo",
+                   "testable_fraction_hi", "n_preflight", "min_cell_sampled_median",
+                   "min_cell_sampled_p10")
+_PROFILE_NAN_FIELDS = ("z_threshold", "eps_detectable", "maf_median", "maf_p10",
+                       "min_cell_median", "min_cell_p10", "est_seconds", "n_tests",
+                       "n_testable", "n_testable_lo", "n_testable_hi", "testable_fraction",
+                       "testable_fraction_lo", "testable_fraction_hi",
+                       "min_cell_sampled_median", "min_cell_sampled_p10")
 
 
 @dataclass
@@ -381,8 +650,14 @@ class Profile:
     """One scan configuration. ``params`` are the keyword arguments of the
     ``Topology.<family>`` builder. ``candidates`` is ``Topology.count(L, c)`` — exactly
     ``scan().n_evaluated + scan().n_skipped_invalid`` (in-bounds candidates; holes of the
-    rank space excluded, ``rank_space`` includes them). The Bonferroni threshold uses
-    ``candidates`` (an upper bound on ``n_evaluated``, so it is conservative).
+    rank space excluded, ``rank_space`` includes them). The Bonferroni threshold
+    ``z_threshold`` and ``eps_detectable`` use ``n_tests``: the pre-flight estimate of the
+    testable count (``count="testable"``, default; ``n_testable`` with its interval
+    ``n_testable_lo`` / ``_hi``, and ``testable_fraction`` = estimated ``n_testable /
+    n_evaluated`` with its interval), the estimated ``n_evaluated``
+    (``count="evaluated"``) or ``candidates`` (``count="candidates"``: no pre-flight, the
+    rule before M7.11). ``min_cell_sampled_*``: smallest cell of the sampled testable
+    tables (median, 10th percentile); ``n_preflight``: candidates scored by the pre-flight.
     ``device`` is the device the profile was calibrated for (``est_seconds`` is on it);
     ``hgsse.scan(ds, profile=p)`` with the default ``device="auto"`` runs it there (an
     explicit ``device=`` overrides it). None (profiles from older JSON): the auto rule."""
@@ -412,6 +687,17 @@ class Profile:
     M: int = 0
     device: str | None = None
     device_reason: str | None = None
+    count: str | None = None
+    n_tests: float = float("nan")
+    n_testable: float = float("nan")
+    n_testable_lo: float = float("nan")
+    n_testable_hi: float = float("nan")
+    testable_fraction: float = float("nan")
+    testable_fraction_lo: float = float("nan")
+    testable_fraction_hi: float = float("nan")
+    n_preflight: int = 0
+    min_cell_sampled_median: float = float("nan")
+    min_cell_sampled_p10: float = float("nan")
 
     def topology(self):
         from .topology import Topology
@@ -431,8 +717,7 @@ class Profile:
     @classmethod
     def from_dict(cls, d: dict) -> "Profile":
         kw = {k: d[k] for k in _PROFILE_FIELDS if k in d}
-        for f in ("z_threshold", "eps_detectable", "maf_median", "maf_p10", "min_cell_median",
-                  "min_cell_p10", "est_seconds"):
+        for f in _PROFILE_NAN_FIELDS:
             if f in kw and kw[f] is None:
                 kw[f] = float("nan")
         return cls(**kw)
@@ -452,7 +737,12 @@ class Profile:
 class Portfolio:
     """Output of :func:`auto_tune`: ``dataset_summary``, ``ld`` (decay curve),
     ``throughput`` (evaluations/s per k), and named ``profiles``. ``portfolio[name]``
-    returns a :class:`Profile`, accepted by ``hgsse.scan(ds, profile=...)``."""
+    returns a :class:`Profile`, accepted by ``hgsse.scan(ds, profile=...)``.
+    ``testable_by_order`` (M7.11): per order k, the pre-flight of the order's largest
+    affordable configuration (``config``, ``n_candidates``, ``n_testable`` with
+    ``n_testable_lo`` / ``_hi``, ``fraction`` with ``fraction_lo`` / ``_hi``,
+    ``min_cell_median``, ...); ``count``: the Bonferroni count of the power figures;
+    ``preflight_seconds``: total cost of the pre-flight samples."""
 
     dataset_summary: dict
     ld: dict
@@ -465,6 +755,9 @@ class Portfolio:
     notes: list = field(default_factory=list)
     tune_seconds: float = 0.0
     throughput_by_device: dict = field(default_factory=dict)
+    testable_by_order: dict = field(default_factory=dict)
+    count: str = "candidates"
+    preflight_seconds: float = 0.0
 
     @property
     def names(self) -> list[str]:
@@ -494,7 +787,9 @@ class Portfolio:
                     n_considered=self.n_considered, notes=list(self.notes),
                     tune_seconds=self.tune_seconds,
                     throughput_by_device={d: {str(k): v for k, v in r.items()}
-                                          for d, r in self.throughput_by_device.items()})
+                                          for d, r in self.throughput_by_device.items()},
+                    testable_by_order={str(k): v for k, v in self.testable_by_order.items()},
+                    count=self.count, preflight_seconds=self.preflight_seconds)
 
     def to_json(self, **kwargs) -> str:
         kwargs.setdefault("indent", 2)
@@ -510,7 +805,11 @@ class Portfolio:
                    n_considered=d.get("n_considered", 0), notes=d.get("notes", []),
                    tune_seconds=d.get("tune_seconds", 0.0),
                    throughput_by_device={dv: {int(k): v for k, v in r.items()} for dv, r in
-                                         d.get("throughput_by_device", {}).items()})
+                                         d.get("throughput_by_device", {}).items()},
+                   testable_by_order={int(k): v for k, v in
+                                      d.get("testable_by_order", {}).items()},
+                   count=d.get("count", "candidates"),
+                   preflight_seconds=d.get("preflight_seconds", 0.0))
 
     def summary(self) -> str:
         ds = self.dataset_summary
@@ -529,14 +828,29 @@ class Portfolio:
               [f"  throughput on {dv} (evals/s): " + ", ".join(
                   f"k={k}: {v:.3g}" for k, v in sorted(r.items()))
                for dv, r in self.throughput_by_device.items()]),
+        ]
+        if self.testable_by_order:
+            lines.append(f"  testable candidates per order (pre-flight, "
+                         f"{self.preflight_seconds:.2f} s; power counts {self.count}):")
+            for k, r in sorted(self.testable_by_order.items()):
+                ci = (" (exact)" if r.get("exact") else
+                      f" [{_fmt(r['n_testable_lo'])}, {_fmt(r['n_testable_hi'])}]")
+                lines.append(
+                    f"    k={k}: {r['n_candidates']:,d} candidates, testable "
+                    f"{_fmt(r['n_testable'])}{ci}, fraction {r['fraction']:.3f} "
+                    f"[{r['fraction_lo']:.3f}, {r['fraction_hi']:.3f}], median smallest "
+                    f"testable cell {r['min_cell_median']:.3g} ({r['config']})")
+        lines += [
             f"  {len(self.profiles)} profiles (Pareto front of {self.n_considered} "
             f"configurations considered):",
-            f"    {'name':34s} {'k':>2s} {'candidates':>14s} {'reach':>6s} {'z_C':>6s} "
+            f"    {'name':34s} {'k':>2s} {'candidates':>14s} {'testable':>10s} {'frac':>5s} "
+            f"{'reach':>6s} {'z_C':>6s} "
             f"{'eps':>6s} {'mincell':>8s} {'p10cell':>8s} {'est s':>8s} {'device':>6s}",
         ]
         for p in self.profiles:
             lines.append(
-                f"    {p.name:34s} {p.k:2d} {p.candidates:14,d} {p.span_reach:6d} "
+                f"    {p.name:34s} {p.k:2d} {p.candidates:14,d} {_fmt(p.n_testable):>10s} "
+                f"{p.testable_fraction:5.2f} {p.span_reach:6d} "
                 f"{p.z_threshold:6.2f} {p.eps_detectable:6.3f} {p.min_cell_median:8.1f} "
                 f"{p.min_cell_p10:8.1f}{'*' if p.underpowered_p10 else ' '}"
                 f"{p.est_seconds:8.3g} {p.device or '-':>6s}")
@@ -548,6 +862,13 @@ class Portfolio:
 
     def print_summary(self) -> None:
         print(self.summary())
+
+
+def _fmt(x) -> str:
+    """Compact count: 1.23e+09 above 10^7, else with thousands separators; '-' for NaN."""
+    if x is None or not math.isfinite(float(x)):
+        return "-"
+    return f"{x:.3g}" if abs(x) >= 1e7 else f"{int(round(x)):,d}"
 
 
 def _finite(x):
@@ -652,7 +973,10 @@ def auto_tune(ds, budget_minutes: float = 15.0, device: str = "auto",
               benchmark: bool = True, seed=0, gpu_budget_minutes: float | None = None,
               histogram: bool = True, require_power: bool = True,
               split_shapes: Sequence[Sequence[int]] | None = None,
-              duplicates: bool = True) -> Portfolio:
+              duplicates: bool = True, count: str = "testable",
+              n_preflight: int = DEFAULT_PREFLIGHT_SAMPLES,
+              testable_warn: float = DEFAULT_TESTABLE_WARN, strata=None,
+              min_stratum_size: int | None = None) -> Portfolio:
     """Pre-flight auto-tuner (spec §7).
 
     1. Dataset summary (M, L, c, valid columns, MAF distribution of valid columns, missing).
@@ -687,6 +1011,24 @@ def auto_tune(ds, budget_minutes: float = 15.0, device: str = "auto",
 
     ``gpu_budget_minutes`` is accepted as an alias of ``budget_minutes``.
 
+    Pre-flight testable fraction (M7.11): for the deepest affordable configuration of every
+    (family, k, block shape) — the candidates for the front — :func:`testable_fraction`
+    scores ``n_preflight`` seeded random candidates (complete-case and ``strata`` as the
+    scan would count them) and estimates ``n_testable`` with a Wilson interval. The
+    Bonferroni count of the power figures (``z_threshold``, ``eps_detectable``) is
+    ``count``: ``"testable"`` (default; the estimated ``n_testable``, the count of the
+    scan's ``log10_p_exact_testable_bonf`` and of the allocator's default
+    ``count="testable"``), ``"evaluated"`` (estimated ``n_evaluated``, the count of the
+    scan's ``log10_p_bonf`` / ``log10_p_exact_bonf``) or ``"candidates"``
+    (``Topology.count``, no pre-flight: the rule before M7.11). ``n_preflight=0`` also
+    skips the pre-flight (then ``count`` falls back to ``"candidates"``). Per order the
+    largest such configuration goes into ``Portfolio.testable_by_order``; an order whose
+    estimated testable fraction is below ``testable_warn`` (default 0.10) gets a note and a
+    :class:`PowerWarning` ("most candidates at k = 5 are not tests"). ``strata`` /
+    ``min_stratum_size`` only change the pre-flight (an unidentifiable candidate is one
+    with no informative stratum); throughput is measured unstratified (the allocator
+    prices strata).
+
     Pre-flight lines in ``dataset_summary`` (and ``notes`` when they warn): the alphabet
     report (:meth:`hgsse.Dataset.alphabet_report`) and, with ``duplicates`` (default), the
     exact duplicate-row fraction (:meth:`hgsse.Dataset.duplicate_report`; one pass over the
@@ -703,6 +1045,11 @@ def auto_tune(ds, budget_minutes: float = 15.0, device: str = "auto",
     t_start = time.perf_counter()
     if device not in DEVICES:
         raise ValueError(f"unknown device {device!r}; expected one of {DEVICES}")
+    if count not in ("testable", "evaluated", "candidates"):
+        raise ValueError("count must be 'testable', 'evaluated' or 'candidates'")
+    n_preflight = int(n_preflight)
+    if n_preflight <= 0:
+        count = "candidates"
     if gpu_budget_minutes is not None:
         budget_minutes = gpu_budget_minutes
     budget = float(budget_minutes) * 60.0
@@ -849,6 +1196,54 @@ def auto_tune(ds, budget_minutes: float = 15.0, device: str = "auto",
         cur = best.get(key)
         if cur is None or (p.span_reach, p.candidates) > (cur.span_reach, cur.candidates):
             best[key] = p
+
+    # M7.11 pre-flight: testable fraction of each candidate for the front; power over the
+    # Bonferroni count ``count`` (selection by depth above does not depend on it)
+    testable_by_order: dict = {}
+    preflight_seconds = 0.0
+    ss = None
+    if strata is not None and count != "candidates":
+        from .calibrate import _resolve_sample_strata
+        ss = _resolve_sample_strata(ds, strata, min_stratum_size, n_threads)
+    for p in best.values():
+        p.count = count
+        if count == "candidates":
+            p.n_tests = float(p.candidates)
+            continue
+        topo = p.topology()
+        rng = np.random.default_rng(np.random.SeedSequence(
+            _seed_ints((seed, p.k, zlib.crc32(p.name.encode())))))
+        ps = _sample_testable(ds, topo, ss, n_preflight, rng, p.candidates, p.rank_space,
+                              4 if n_threads is None else n_threads)
+        preflight_seconds += ps["seconds"]
+        est = TestableEstimate._from_sample(ps, topo, p.candidates,
+                                            None if ss is None else int(ss.n_counted), cc)
+        p.n_testable, p.n_testable_lo, p.n_testable_hi = (est.n_testable, est.n_testable_lo,
+                                                          est.n_testable_hi)
+        p.testable_fraction = est.fraction
+        p.testable_fraction_lo, p.testable_fraction_hi = est.fraction_lo, est.fraction_hi
+        p.n_preflight = est.n_samples
+        p.min_cell_sampled_median = est.min_cell_median
+        p.min_cell_sampled_p10 = est.min_cell_p10
+        p.n_tests = float(max(est.n_testable if count == "testable" else est.n_evaluated,
+                              1.0))
+        pw = power(M_pow, maf, p.k, int(math.ceil(p.n_tests)), alpha=alpha,
+                   min_cell=min_cell)
+        p.z_threshold, p.eps_detectable = pw["z_threshold"], pw["eps_detectable"]
+        row = testable_by_order.get(p.k)
+        if row is None or p.candidates > row["n_candidates"]:
+            d = est.to_dict()
+            d.update(config=p.name)
+            d.pop("topology", None)
+            testable_by_order[p.k] = d
+    for k, r in sorted(testable_by_order.items()):
+        if r["fraction"] < testable_warn:
+            msg = (f"most candidates at k = {k} are not tests: estimated testable fraction "
+                   f"{r['fraction']:.3f} ({100 * r['confidence']:.0f}% CI "
+                   f"{r['fraction_lo']:.3f}-{r['fraction_hi']:.3f}; {r['config']}) is below "
+                   f"{testable_warn:g}")
+            notes.append("testable: " + msg)
+            warnings.warn(msg, PowerWarning, stacklevel=2)
     # M8 (spec §17.1 item 6): dominance is judged within (family, block shape): 2+2, 1+3
     # and 3+1 splits look for different interactions and no longer eliminate one another
     front = []
@@ -879,4 +1274,5 @@ def auto_tune(ds, budget_minutes: float = 15.0, device: str = "auto",
                      device=requested, metric=metric, throughput=rates,
                      n_considered=n_considered, notes=notes,
                      tune_seconds=time.perf_counter() - t_start,
-                     throughput_by_device=by_dev)
+                     throughput_by_device=by_dev, testable_by_order=testable_by_order,
+                     count=count, preflight_seconds=preflight_seconds)

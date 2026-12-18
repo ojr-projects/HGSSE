@@ -708,10 +708,11 @@ hgsse.auto_tune(ds, budget_minutes=15.0, device="auto", ks=(2, 3, 4, 5, 6), *, m
                 alpha=0.05, min_cell=5.0, families=("window", "split", "dilated"),
                 max_lag=None, n_threads=None, benchmark=True, seed=0,
                 gpu_budget_minutes=None, histogram=True, require_power=True,
-                split_shapes=None, duplicates=True) -> Portfolio
+                split_shapes=None, duplicates=True, count="testable", n_preflight=2000,
+                testable_warn=0.10, strata=None, min_stratum_size=None) -> Portfolio
 ```
 
-The tuner works in five steps:
+The tuner works in six steps:
 
 1. **Summarise the dataset** (with the pre-flight alphabet report and, unless
    `duplicates=False`, the duplicate-row line `ds.duplicate_report()`; their warnings
@@ -736,8 +737,22 @@ The tuner works in five steps:
 5. **Select profiles.** Keep configurations within `budget_minutes` that pass the power
    check (expected smallest cell `M·MAF^k` at the median MAF ≥ `min_cell`;
    `require_power=False` keeps the others, flagged). For each family, k and block shape,
-   keep the deepest. Then return the Pareto front over (k ↑, span reach ↑, detectable
-   ε ↓), computed within each family and block shape.
+   keep the deepest.
+6. **Pre-flight the testable fraction (M7.11)** of each of those deepest configurations
+   (`testable_fraction` below, `n_preflight` candidates each, seeded by `seed`) and
+   recompute `z_threshold` and `eps_detectable` over the Bonferroni count `count`:
+   `"testable"` (default: the estimated `n_testable`, the count of the scan's
+   `log10_p_exact_testable_bonf` and the allocator's default), `"evaluated"` (the estimated
+   `n_evaluated`, the count of `log10_p_bonf` / `log10_p_exact_bonf`) or `"candidates"`
+   (`Topology.count`, no pre-flight: the rule before M7.11; `n_preflight=0` does the same).
+   Then return the Pareto front over (k ↑, span reach ↑, detectable ε ↓), computed within
+   each family and block shape. Per order, the largest of these configurations is
+   reported in `Portfolio.testable_by_order`; an order whose estimated testable fraction
+   is below `testable_warn` gets a note and a `PowerWarning` ("most candidates at k = 5
+   are not tests: ..."). `strata=` (as `scan(strata=...)`) changes only the pre-flight
+   (a candidate with no informative stratum is not a test); complete-case datasets are
+   pre-flighted with complete-case counting. The pre-flight costs about 0.05–0.5 s per
+   configuration (`Portfolio.preflight_seconds`).
 
 Since M8 the front is shape-aware: 2+2, 1+3 and 3+1 splits look for different
 interactions, so they no longer eliminate one another (before, 1+3 and 3+1 always
@@ -757,7 +772,12 @@ slower than this estimate on the GPU.
 `budget_seconds`, `device` (the requested one: `"auto"`, `"cpu"` or `"cuda"`), `metric`,
 `throughput` (per k, on the requested device; the CPU under `"auto"`),
 `throughput_by_device` (`{"cpu": {k: rate}, "cuda": {k: rate}}`, what was measured),
-`n_considered`, `notes`, `tune_seconds`.
+`n_considered`, `notes`, `tune_seconds`, `count` (the Bonferroni count of the power
+figures), `preflight_seconds`, `testable_by_order` (`{k: dict}` with `config` (profile
+name), `n_candidates`, `n_samples`, `exact`, `valid_fraction`, `fraction`, `fraction_lo`,
+`fraction_hi`, `n_evaluated`, `n_testable`, `n_testable_lo`, `n_testable_hi`,
+`min_cell_median`, `min_cell_p10`, `var_theta_median`, `var_theta_p90`, `confidence`,
+`seconds`, `strata`, `complete_case`; the fields of `TestableEstimate`).
 
 | method | effect |
 |---|---|
@@ -777,8 +797,13 @@ slower than this estimate on the GPU.
 | `candidates` | `Topology.count(L, c)` |
 | `rank_space` | rank-space size, holes included |
 | `span_reach` | longest span the topology can reach |
-| `z_threshold` | two-sided Bonferroni z for `candidates` tests |
+| `count`, `n_tests` | Bonferroni count rule (`"testable"`, `"evaluated"`, `"candidates"`) and the count used |
+| `z_threshold` | two-sided Bonferroni z for `n_tests` tests |
 | `eps_detectable` | `z_threshold / √M` |
+| `n_testable`, `n_testable_lo`, `n_testable_hi` | pre-flight estimate of `scan().n_testable` and its 95 % interval |
+| `testable_fraction`, `testable_fraction_lo`, `testable_fraction_hi` | estimate of `n_testable / n_evaluated` and its 95 % Wilson interval |
+| `n_preflight` | candidates scored by the pre-flight (0: none) |
+| `min_cell_sampled_median`, `min_cell_sampled_p10` | smallest cell of the sampled testable tables |
 | `maf_median`, `maf_p10` | MAF summaries of the valid columns |
 | `min_cell_median`, `min_cell_p10` | expected smallest cell at those MAFs |
 | `underpowered`, `underpowered_p10` | power-check flags |
@@ -798,6 +823,23 @@ slower than this estimate on the GPU.
 | `expected_min_cell(M, maf, k)` | `M · maf^k` |
 | `choose_reduction(...)` | the `"auto"` rule above |
 | `ld_decay(ds, *, max_lag=None, n_anchors=400, seed=0)` | dict with `lags`, `r2`, `se`, `n_pairs`, `background`, `decay_length`, `reached` |
+| `testable_fraction(ds, topology, *, strata=None, min_stratum_size=None, n_samples=2000, seed=0, confidence=0.95, n_threads=4)` | `TestableEstimate` (below) |
+| `wilson_interval(x, n, confidence=0.95)` | Wilson score interval of `x / n` |
+
+**`testable_fraction`** (M7.11) is the pre-flight estimate of how many candidates of a
+configuration are tests. It draws `n_samples` uniform random in-bounds candidates
+(seeded: the same `seed` gives the same result; all candidates when there are at most
+`n_samples`, then `exact=True`), drops those touching an invalid column, scores the rest
+in the scan's mode (complete-case datasets: complete-case tables; `strata`: per-stratum
+tables, unidentifiable = no informative stratum) and counts the unidentifiable ones by
+the scan's rule. `TestableEstimate` fields: `k`, `topology`, `n_candidates`, `n_samples`
+(valid candidates scored), `exact`, `valid_fraction`, `fraction` (estimate of
+`n_testable / n_evaluated`) with `fraction_lo` / `fraction_hi` (Wilson), `n_evaluated`,
+`n_testable` with `n_testable_lo` / `n_testable_hi`, `min_cell_median` / `min_cell_p10`
+(smallest pooled cell of the testable tables), `var_theta_median` / `var_theta_p90`
+(Woolf variance of the k-way log contrast), `confidence`, `seconds` (cost), `strata`,
+`complete_case`; `to_dict()`. The allocator's power sample (`n_power_samples`) is the same
+computation.
 
 ---
 
@@ -853,7 +895,8 @@ a long window) are counted in both (conservative); the combined table keeps one 
 column tuple.
 
 **Power over testable candidates.** `n_power_samples` random candidates per configuration
-are scored in the plan's mode (strata, complete-case): the valid and unidentifiable
+are scored in the plan's mode (strata, complete-case; the same computation as
+`hgsse.tuner.testable_fraction`, M7.11): the valid and unidentifiable
 fractions give the testable count `N ≈ C · f_valid · (1 − f_unid)`; the testable tables
 give the smallest cell and the variance of the k-way log contrast θ̂, `V = Σ_c 1/(n_c +
 ½)` (with strata `1 / Σ_s 1/V_s`). The detectable θ at the joint threshold (50 % power)

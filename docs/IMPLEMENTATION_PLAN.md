@@ -371,8 +371,12 @@ selection.
   k = 4 window hits find 0.06–4.3 twins, and z_perm fails the k = 4 rows (z_rank is primary).
   A residual +0.1 comes from MAF dispersion inside the absolute 0.1 tolerance; relative
   matching removes it on EUR but costs twins. See the M7.10 progress log.
-- *Tuner pre-flight testable fraction* (§16.10, §17.1 item 3): `auto_tune` does not sample
-  the unidentifiable fraction per order; power is still computed over all candidates.
+- *Tuner pre-flight testable fraction* (§16.10, §17.1 item 3): **done in M7.11**
+  (2026-12-18). `hgsse.tuner.testable_fraction` (the allocator's power sample, now one
+  shared implementation) estimates the testable fraction and count per configuration with
+  a Wilson interval; `auto_tune` computes power over the estimated testable count by
+  default (`count="testable"`), reports `testable_by_order` and warns below 10 %. See the
+  M7.11 progress log at the end of this file.
 - *Relatedness on haplotype data:* `structure_report` without group labels does not flag the
   1000 Genomes offspring (IBS on single haplotypes shows no tail), so the pooled ALL report
   now leads with strata; pass family labels or drop offspring.
@@ -2176,3 +2180,78 @@ Genomes European sample (+0.157 against +0.106), needs a declared distance cap t
 crossing chromosome boundaries, picks perfect-LD copies as twins of single sites on dense
 data, costs 2–6.5× the run time, and gives up the calibrated k = 3 twins on short
 sequences. It remains available behind the switch.
+
+### M7.11 progress log (tuner pre-flight testable fraction, 2026-12-18)
+
+Python only (no C++/CUDA change). Open item of §14 (§16.10, §17.1 item 3).
+
+*State verified before building:* the M8 allocator already sampled the testable fraction
+per configuration (`_Planner.power_sample`: `n_power_samples` uniform random candidates by
+rejection sampling of ranks, scored in the plan's mode with `complete_case.annotate_columns`
+/ `annotate_strata`, `N ≈ C · f_valid · f_test`, Woolf variance and smallest cell of the
+testable tables) and uses it for its joint threshold (`count="testable"` default). It had
+no interval and was private to the planner. `auto_tune` did not use it: `z_threshold` and
+`eps_detectable` came from `Topology.count` (all in-bounds candidates, invalid columns
+included).
+
+*What was added.*
+- One implementation: `_draw_candidates`, `_score_tables`, `_seed_ints` moved from
+  `allocator.py` to `tuner.py`, and the sampling-and-summary step became
+  `tuner._sample_testable`, which the allocator's `power_sample` now calls (same seed, same
+  numbers; test `test_allocator_power_sample_is_the_same_computation`). It adds Wilson
+  intervals for the fraction `n_testable / n_evaluated` and for `n_testable`
+  (`C · Wilson(testable / in-bounds drawn)`), the exact flag (enumerated when
+  `C ≤ n`), and its cost.
+- Public `hgsse.tuner.testable_fraction(ds, topology, *, strata=None, n_samples=2000,
+  seed=0, confidence=0.95)` → `TestableEstimate` (fraction with interval, `n_testable`
+  with interval, `n_evaluated`, median / p10 smallest testable cell, Woolf variance
+  median / p90, seconds); complete-case datasets are counted complete-case, `strata`
+  per stratum (unidentifiable = no informative stratum), as the scan counts them.
+- `auto_tune(count="testable", n_preflight=2000, testable_warn=0.10, strata=None,
+  min_stratum_size=None)`: pre-flight of the deepest affordable configuration of every
+  (family, k, block shape) — the candidates for the front; the depth selection does not
+  depend on the count — then `z_threshold` / `eps_detectable` over `n_tests`; per order
+  the largest of them goes into `Portfolio.testable_by_order` and the summary
+  ("testable candidates per order"); a fraction below `testable_warn` gives a note and a
+  `PowerWarning` ("most candidates at k = 5 are not tests: estimated testable fraction
+  0.000 (95% CI 0.000-0.002; window_k5_W8) is below 0.1"). New `Profile` fields
+  `count`, `n_tests`, `n_testable(_lo/_hi)`, `testable_fraction(_lo/_hi)`, `n_preflight`,
+  `min_cell_sampled_median / _p10` (NaN / None in older JSON).
+- **Count default: `"testable"`.** It is the count of the scan's
+  `log10_p_exact_testable_bonf` and of the allocator's default `count="testable"`, and
+  selection-safe for the exact p (identifiability depends only on (k − 1)-margins).
+  `"evaluated"` (the count of the scan's `log10_p_bonf` / `log10_p_exact_bonf`, which keep
+  `n_evaluated`) and `"candidates"` (the pre-M7.11 rule, also `n_preflight=0`) remain.
+  `scan` is unchanged.
+- Kept as before: the tuner's power *filter* (expected smallest cell `M · MAF^k` at the
+  median MAF) and `eps = z / √M`; the sampled smallest testable cell is reported next to
+  it, not used as a filter (the allocator does that).
+
+*Gates* (`bench/preflight_testable.py`, CPU, seed 0, 2,000 samples per configuration):
+
+| gate | criterion | result |
+|---|---|---|
+| (a) estimate vs full scan | measured `n_testable / n_evaluated` inside the 95 % interval in ≥ 90 % of ≥ 30 designs, k = 2..5 | **39 / 39** (19 / 19 with a fraction in (0.01, 0.99)); `n_testable` inside its interval 39 / 39; largest error 0.020, widest interval 0.043 |
+| (b) cost | < 5 % of the scan it precedes, or < 1 s (M = 2,000, L = 10,000) | per configuration 0.006–0.10 s against scans of 0.35–359 s (ratio 0.000–0.049: window k = 2 W = 2,000 0.041 / 0.833 s); `auto_tune` (15 min budget) pre-flight 0.055 s of 4.9 s; over the 39 gate designs 0.005–0.18 s each |
+| (c) determinism | same seed, same estimate | identical `to_dict()` (cost excepted); another seed differs |
+| (d) existing tests | tuner and allocator tests unchanged | all pass unchanged; full suite 1268 passed, 1 skipped (was 1257; +11 in `tests/test_preflight.py`) |
+
+Designs of gate (a): iid, LD chain (ρ = 0.9), dense LD (ρ = 0.97, MAF 0.02–0.5), rare sites
+(MAF 0.01–0.06), rare + LD, each at window k = 2 (W 50), 3 (W 20), 4 (W 10), 5 (W 8);
+splits 2+2, 1+3, 1+1, 2+1, 3+2; dilated k = 3, 4, 5; short sequences (L = 25–40); four
+sample strata (Fst 0.2) at k = 2–5; complete-case DNA (2–25 % missing per site) at k = 2–5.
+Measured fractions: k = 2 always 1.000; k = 3 0.04 (rare) – 0.98 (iid); k = 4 0.000 (rare)
+– 0.69 (iid), dense LD 0.08–0.32; k = 5 0.000–0.16 (0.000 on every LD / rare design).
+
+*Behaviour changes to existing outputs.* `Profile.z_threshold` and `eps_detectable` are
+smaller (fewer tests), most at k ≥ 4, so the per-(family, shape) Pareto front can keep a
+different set of profiles than before; `Portfolio.summary()` has `testable` / `frac`
+columns and a per-order block; `Portfolio` / `Profile` JSON carry the new fields;
+`auto_tune` can emit a new `PowerWarning`; `tune_seconds` includes the pre-flight. The
+allocator's numbers are unchanged (its power-sample dict gains `N_lo`, `N_hi`,
+`testable_fraction_lo/_hi`, `exact`, `n_in`, `n_testable_drawn`, `confidence`, `seconds`).
+
+*Not done.* The per-order row is the order's largest affordable configuration; orders
+removed by the power filter (with `require_power=True`) get no row. The pre-flight runs on
+the CPU (small batches, 4 threads). Throughput is still unstratified when `strata=` is
+given (only the pre-flight uses it; the allocator prices strata).

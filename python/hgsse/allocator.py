@@ -89,7 +89,8 @@ from typing import Sequence
 import numpy as np
 from scipy import special, stats
 
-from .tuner import (DEFAULT_MIN_CELL, Profile, _candidate_configs, _finite, _profile_name,
+from .tuner import (DEFAULT_MIN_CELL, Profile, _candidate_configs, _draw_candidates,
+                    _finite, _profile_name, _sample_testable, _score_tables, _seed_ints,
                     ld_decay)
 
 __all__ = ["allocate", "Plan", "PlanScan", "PlanResult", "marginal_return", "MarginalReturn",
@@ -565,38 +566,6 @@ def _json_default(o):
     raise TypeError(type(o).__name__)
 
 
-def _draw_candidates(topo, L: int, c: int, col_valid, n: int, rng, candidates: int,
-                     rank_space: int):
-    """Up to ``n`` uniform random valid candidates (columns) of ``topo``: all of them when
-    there are at most ``n`` in-bounds candidates, else rejection sampling of ranks (holes
-    and invalid columns rejected; with replacement). Returns (cols, n_in_bounds_drawn,
-    n_valid_drawn)."""
-    cv = np.ones(L * c, bool) if col_valid is None else np.asarray(col_valid) != 0
-    k = topo.k
-    if candidates <= n:
-        _, _, cols = topo.enumerate(L, c)
-        ok = cv[cols].all(axis=1)
-        return np.ascontiguousarray(cols[ok]), int(cols.shape[0]), int(ok.sum())
-    cl = []
-    n_in = n_valid = 0
-    tries = 0
-    while len(cl) < n and tries < 200 * n:
-        for r in rng.integers(0, rank_space, size=2 * n):
-            tries += 1
-            d = topo.decode(int(r), L, c)
-            if d is None:
-                continue
-            n_in += 1
-            cc = d[1]
-            if not cv[list(cc)].all():
-                continue
-            n_valid += 1
-            cl.append(cc)
-            if len(cl) >= n:
-                break
-    return np.asarray(cl, dtype=np.int64).reshape(-1, k), n_in, n_valid
-
-
 def _sample_lambdas(ds, topo, ss, n: int, n_threads, seed, candidates=None,
                     rank_space=None) -> dict:
     """λ_gc / λ_q95 from ``n`` random candidates of ``topo`` (identifiable ones)."""
@@ -618,50 +587,6 @@ def _sample_lambdas(ds, topo, ss, n: int, n_threads, seed, candidates=None,
     return dict(lambda_gc=float(np.median(g) / CHI2_1_MEDIAN),
                 lambda_q95=float(np.quantile(g, 0.95) / stats.chi2.ppf(0.95, 1)),
                 calibration="sample", n_calibration=int(cols.shape[0]))
-
-
-def _seed_ints(seed) -> list:
-    out = []
-
-    def walk(x):
-        if isinstance(x, (tuple, list)):
-            for y in x:
-                walk(y)
-        elif x is None:
-            out.append(0)
-        else:
-            out.append(int(x) & 0xFFFFFFFF)
-    walk(seed)
-    return out or [0]
-
-
-def _score_tables(ds, cols, ss, n_threads, *, tables: bool = True) -> dict:
-    """g2, unidentifiable and (``tables``) the Woolf variance of θ̂ and the smallest pooled
-    cell for candidate columns, in the plan's mode (strata / complete-case)."""
-    from . import complete_case as _cc
-    cols = np.ascontiguousarray(np.asarray(cols, dtype=np.int64))
-    nt = None if n_threads is None else int(n_threads)
-    pooled = _cc.annotate_columns(ds, cols, exact=False, n_threads=nt)
-    out = {}
-    if ss is None:
-        out["g2"] = np.asarray(pooled["g2"], dtype=np.float64)
-        out["unid"] = np.asarray(pooled["unidentifiable"]).astype(bool)
-        if tables:
-            t = np.asarray(pooled["table"], dtype=np.float64)
-            out["V"] = np.sum(1.0 / (t + 0.5), axis=1)
-    else:
-        sa = _cc.annotate_strata(ss, ds, cols, exact=False, n_threads=nt)
-        out["g2"] = np.asarray(sa["g2_common"], dtype=np.float64)
-        inf = np.asarray(sa["strata_informative"]).astype(bool)
-        out["unid"] = ~inf.any(axis=1)
-        if tables:
-            st = np.asarray(sa["strata_table"], dtype=np.float64)
-            Vs = np.sum(1.0 / (st + 0.5), axis=2)
-            info = np.where(inf, 1.0 / Vs, 0.0).sum(axis=1)
-            out["V"] = np.where(info > 0, 1.0 / np.maximum(info, 1e-300), np.inf)
-    if tables:
-        out["min_cell"] = np.asarray(pooled["table"]).min(axis=1).astype(np.float64)
-    return out
 
 
 # ---------------------------------------------------------------------------
@@ -1305,43 +1230,11 @@ class _Planner:
         key = (cfg.family, cfg.k, cfg.name)
         if key in self._power:
             return self._power[key]
+        # one implementation with the tuner's pre-flight (hgsse.tuner.testable_fraction)
         rng = np.random.default_rng(np.random.SeedSequence(
             _seed_ints((self.seed, cfg.k, zlib.crc32(cfg.name.encode())))))
-        n = self.n_power
-        t_draw = time.perf_counter()
-        cols, n_in, n_valid = _draw_candidates(cfg.topo, self.L, self.c, self.ds.col_valid,
-                                               n, rng, cfg.candidates, cfg.rank_space)
-        draw_seconds = time.perf_counter() - t_draw
-        f_valid = n_valid / n_in if n_in else 0.0
-        if cols.shape[0] == 0:
-            out = dict(valid_fraction=f_valid, testable_fraction=0.0, N=0.0, N_eval=0.0,
-                       V_med=np.inf,
-                       V_p90=np.inf, min_cell_median=0.0, min_cell_p10=0.0,
-                       lambda_q95=float("nan"), n=0)
-        else:
-            sc = _score_tables(self.ds, cols, self.ss, self.nt_sample)
-            ok = ~sc["unid"] & np.isfinite(sc["V"])
-            f_test = float(ok.mean())
-            if ok.any():
-                V = sc["V"][ok]
-                mc = sc["min_cell"][ok]
-                g = sc["g2"][ok]
-                out = dict(V_med=float(np.median(V)), V_p90=float(np.quantile(V, 0.9)),
-                           min_cell_median=float(np.median(mc)),
-                           min_cell_p10=float(np.quantile(mc, 0.1)),
-                           lambda_q95=float(np.quantile(g, 0.95) / stats.chi2.ppf(0.95, 1)))
-            else:
-                out = dict(V_med=np.inf, V_p90=np.inf, min_cell_median=0.0, min_cell_p10=0.0,
-                           lambda_q95=float("nan"))
-            N = cfg.candidates * f_valid * f_test
-            if cfg.candidates <= n:
-                N = float(ok.sum())
-            N_eval = (float(cols.shape[0]) if cfg.candidates <= n
-                      else cfg.candidates * f_valid)
-            out.update(valid_fraction=f_valid, testable_fraction=f_test, N=float(N),
-                       N_eval=N_eval, n=int(cols.shape[0]))
-        out["draw_seconds_per_candidate"] = (draw_seconds / cols.shape[0]
-                                             if cols.shape[0] and cfg.candidates > n else 0.0)
+        out = _sample_testable(self.ds, cfg.topo, self.ss, self.n_power, rng,
+                               cfg.candidates, cfg.rank_space, self.nt_sample)
         self._power[key] = out
         return out
 
