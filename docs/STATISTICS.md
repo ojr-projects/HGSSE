@@ -325,8 +325,8 @@ follows:
   HIVdb 47–67 % of positions are, so shifts fit geometrically but land on invalid or
   unmatched columns, and with the geometric trigger alone 60 % of targets stayed at level 0
   with 1.3–4 of 8 twins. `min_shift_level` (0 / 1 / 2) records the level, `n_eligible` the
-  number of eligible shifts per target, and a `TwinShortfallWarning` is emitted when the
-  median target has fewer than `2 × n_twins`. Overlapping twins share the target's
+  number of eligible shifts per target (summary in `params["eligible_shifts"]`: quantiles,
+  the `2 × n_twins` threshold, the count below it and the levels used). Overlapping twins share the target's
   neighbourhood closely (in LD they are partial copies of the target, see `min_shift`
   under Tuning), so they are a weaker local null. Targets with enough eligible shifts keep
   span + 1, and long sequences are unchanged bit for bit (a small user `max_shift` never
@@ -407,6 +407,29 @@ tolerance). Data that cannot exercise it at all (survey, same write-up §2): yea
 background reads and the complete combinatorial libraries (frequencies near 0.25 / 0.5
 everywhere, so the base tolerance already matches every column).
 
+*What sets the direction of the shift* (M7.12, `validation/results/twins_maf_match.md`,
+Task C; same targets and seeds as `twins_k3_exception.py`). For the twins taken at a
+tolerance level, the shift of z_rank follows from two things: whether the loosened twins are
+more common or rarer than their target, and whether the null g2 rises or falls with the MAF
+in that data. On the protein phylogeny nulls the loosened twins are more common (mean ΔMAF
++0.009 to +0.046 per column, 53–72 % of them commoner) and commoner columns carry more
+phylogenetic signal, so their null g2 tends to exceed the target's (commoner loosened twins
+above their target in 0.50–0.58 of comparisons, rarer ones in 0.47–0.52) and the target ranks
+lower: z_rank −0.13 to −0.24 against shift-only (3uyi, 4aal, 4cmq; 1miq, where g2 does not
+depend on the MAF, −0.00 to −0.02). On the 1000 Genomes, coalescent and HGDP nulls the
+loosened twins are balanced or rarer and their g2 is close to the target's (0.50–0.52); the
+shift is −0.10 to +0.02, significant only on HGDP `drop_site` 0.3 (rarer twins, −0.07). Where
+the null g2 falls with the MAF (sparse tables, where rare columns have larger null g2), the
+same pull toward commoner twins would move z_rank up; that is the reading proposed, not
+measured here, for the HIVdb k = 2 tail and the 1000 Genomes EUR k = 4 levels. Across the 16 gated rows that use the levels, Δz correlates with the share of
+loosened twins whose g2 exceeds their target's (Spearman −0.52, p 0.04) more than with ΔMAF
+alone (−0.43, p 0.10); in all 7 rows with |Δz| > 2 se a share above 0.5 goes with Δz < 0, but
+the per-twin effect is small (0.504–0.541); how much of the shift comes from which targets
+get twins at all was not separated. So the direction is a property of the
+data (frequency spectrum and how the null g2 depends on frequency), not of k.
+Making the loosened window symmetric about the target's MAF does not help: it overshoots on
+the phylogeny nulls (3uyi k = 3 −0.17 → +0.19) and halves the twins found.
+
 **k = 2 tolerance tail (opt-in).** `widen=hgsse.calibrate.WIDEN_K2_TOLERANCE_TAIL`
 = `((2, 1), (4, 1), (16, 2), (16, 4))` follows the shift-only levels with two tolerance
 levels (×2, ×4 of `maf_tol`). With half the columns invalid, the shift range alone leaves
@@ -432,8 +455,41 @@ the pool rounds, `exclude_targets` and `max_shift` without effect); shift-only w
 +0.11 with 7.8 twins found, and the k = 4 Q1 rows pass. The residual is the same mechanism
 inside the absolute 0.1 tolerance: tighter matching (`maf_match="rel"`, `maf_tol=0.3`)
 gives −0.00 on EUR and −0.12 on AFR but 6.9 twins instead of 7.8.
+
+M7.12 looked for one frequency-match rule, the same at every k, that removes this offset
+without the twin loss (`validation/repro/repro_twins_maf_match.py`,
+`validation/results/twins_maf_match.md`; 28 rules screened on the EUR / AFR k = 4 rows, 12
+run on every `twins.py` Q1 row, the 44 synthetic designs of `repro_twins_nearest.py` and the
+30 null designs of `twins_k3_exception.py`). Gate: EUR k = 4 |z_rank mean| ≤ 0.05 with the
+rejections in range, no gated row that passes under the default fails, at most 0.5 fewer
+twins (of 8) on any gated row. **No rule passed.** Relative or scaled windows
+(`|Δ| ≤ max(floor, r · MAF)`) fix EUR (−0.00 to −0.06) but either lose 0.6–1.0 twins (r ≤ 0.35)
+or, being looser than 0.1 for common columns, give common targets rarer twins and break other
+nulls (synthetic k = 2 chain +0.25, synthetic k = 4 MAF classes −0.23, coalescent windows
++0.26); MAF-ratio, rank-CDF, symmetric-window and tuple-product rules leave the offset or lose
+twins. The closest is a rule that only narrows the window for rare columns,
+`|Δ| ≤ min(0.1, max(0.07, 0.7 · MAF))` (different from the default only below MAF 0.14):
+EUR k = 4 +0.003 (28 of 500 rejected, 7.72 twins), AFR −0.02, at most 0.46 twins lost on any
+row; it also passes three designs where the default fails (the synthetic k = 4 chain and the
+3uyi and 4cmq k = 3 phylogeny nulls). It
+fails the gate on one row: a short synthetic k = 3 design has 3 of 200 rejections (range
+4–16; default 4); on 1,000 further sets both pass (50 and 56 of 1,000). It is not a library
+option (the gate was not met); the rule and every number are in the script. The default is
+unchanged.
 `shortfall="drop"` keeps incomplete targets out of the aggregate, and `shortfall="raise"`
 raises an error instead.
+
+**Shortfall warning** (M7.12). Under both searches one `TwinShortfallWarning` per call is
+emitted, and only when the outcome is short: at least 10 % of the targets have fewer than
+`n_twins` twins, or a target has none (it is left out of the aggregate). The message gives
+the share of short targets, the share with none, the median and 10 % quantile of twins per
+target, the median eligible shifts and what can be changed (a larger `max_shift` or `widen=`
+shift levels, `exclude_targets=False` for dense targets, fewer `n_twins`; loosening the
+frequency match finds more twins but can bias the aggregate p). `params["twins_per_target"]`
+holds the distribution of twins per target. Before M7.12 the staged search warned whenever
+the median target had fewer than `2 × n_twins` eligible shifts, also when nearly every target
+had all its twins (4,676 warnings in one HIVdb run, on designs with 7.5–8 of 8 twins); that
+figure is still in `params["eligible_shifts"]`. Only the warning changed, no twin or score.
 
 **Nearest-first search** (`search="nearest"`, opt-in, M10, plan §21). The rules above
 (a `max_shift` default, widening levels that differ by k, a short-sequence `min_shift`

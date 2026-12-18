@@ -67,7 +67,9 @@ def test_staged_is_default_and_unchanged(ld_ds):
     for x, y in zip(_arrays(a), _arrays(b)):
         np.testing.assert_array_equal(x, y)
     assert a.params["search"] == "staged" and a.params["prefer"] == "random"
-    assert "twins_per_target" not in a.params
+    # M7.12: staged reports twins per target and the eligible shifts; no distance summary
+    assert "twin_distance" not in a.params and "eligible_shifts" in a.params
+    assert a.params["twins_per_target"]["n_short"] == int(a.shortfall.sum())
     with pytest.raises(ValueError, match="search"):
         twin_background(ld_ds, T, units="loci", search="closest", **QUIET)
 

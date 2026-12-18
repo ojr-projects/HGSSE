@@ -755,7 +755,8 @@ class TwinTargetsWarning(UserWarning):
 
 
 class TwinShortfallWarning(UserWarning):
-    """Few eligible twin shifts: the median target has fewer than ``2 * n_twins``."""
+    """Targets short of twins: at least 10 % of the targets have fewer than ``n_twins``
+    twins, or a target has none (one warning per call, both searches; M7.12)."""
 
 
 _EXCLUDE_TARGETS_MAX_COVER = 0.10
@@ -803,8 +804,9 @@ _SHORT_SEQ_FACTOR = 4
 # M10 search="nearest", default min_shift: span + 1; a target with fewer than n_twins twins
 # there is searched again from 1 (one rule for every k and sequence length; plan §21.2 item 3).
 _NEAREST_OVERLAP_FALLBACK = True
-# M10: the one summary warning per call fires when at least this fraction of the targets is
-# short of n_twins, or when a target has no twin at all (it is left out of the aggregate).
+# M10 / M7.12: the one TwinShortfallWarning per call (both searches) fires when at least this
+# fraction of the targets is short of n_twins, or when a target has no twin at all (it is left
+# out of the aggregate).
 _NEAREST_WARN_SHORT = 0.10
 _SELECTION_NOTE = (
     "targets were selected by the statistic on the same data (scan hits): they beat their "
@@ -896,8 +898,16 @@ def _maf_feature(mode: str, maf: np.ndarray, edges: np.ndarray) -> np.ndarray:
     raise ValueError("maf_match must be 'abs', 'rel' or 'bin'")
 
 
-def _maf_matcher(mode: str, tol: float):
-    """Function (twin feature, target feature) -> bool, for one widening level."""
+# M7.12 screening hook (validation/repro/repro_twins_maf_match.py; never set by the library):
+# when not None, the product of the MAFs of a shifted unit must match the target's within
+# this log tolerance (|log prod twin - log prod target| <= tol), on top of maf_match.
+_MAF_PRODUCT_TOL = None
+
+
+def _maf_matcher(mode: str, tol: float, ft: float = 1.0):
+    """Function (twin feature, target feature) -> bool, for one widening level. ``tol`` is
+    already multiplied by the level's tolerance factor ``ft``; ``ft`` itself is passed for
+    the screening rules of validation/repro/repro_twins_maf_match.py (M7.12)."""
     if mode == "abs":
         t = np.float32(tol + 1e-6)
         return lambda m, x: np.abs(m - x) <= t
@@ -1057,10 +1067,19 @@ def _eligible_shifts(loci_b, ch_b, tfeat_b, all_loci, min_shift, max_shift, *, o
     for a in range(0, n, B):
         sl = slice(a, min(n, a + B))
         ok = (ag[None, :] >= min_shift[sl][:, None]) & (ag[None, :] <= max_shift[sl][:, None])
+        lprod = None
         for j in range(kb):
             idx = base[sl, j][:, None] + g[None, :]
             ok &= okpad[idx]
             ok &= matcher(featpad[idx], tfeat_b[sl, j][:, None])
+            if _MAF_PRODUCT_TOL is not None:      # M7.12 screening: unit MAF product
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    d_ = (np.log(featpad[idx].astype(np.float64))
+                          - np.log(tfeat_b[sl, j].astype(np.float64))[:, None])
+                lprod = d_ if lprod is None else lprod + d_
+        if lprod is not None:
+            with np.errstate(invalid="ignore"):
+                ok &= np.abs(lprod) <= _MAF_PRODUCT_TOL + 1e-9
         # Exclusion zone around the target's own loci: a shifted site l_a + s is too close
         # to target locus l_b iff |s - (l_b - l_a)| < exclusion. Skipped when min_shift
         # already rules it out for every target of the chunk.
@@ -1925,9 +1944,9 @@ def twin_background(ds, targets, n_twins: int = 8, *, metric: str = "g2", blocks
         ``min_shift_level``.
         ``max_shift`` is the "regional" radius; ``None`` (default): ``max(200, 2 * span)``
         per target. Both shift limits are capped at ``L - 1`` (also after widening).
-        ``n_eligible`` records the eligible shifts per target, and a
-        :class:`TwinShortfallWarning` is emitted when the median target has fewer than
-        ``2 * n_twins``.
+        ``n_eligible`` records the eligible shifts per target (summary in
+        ``params["eligible_shifts"]``: quantiles, ``threshold`` = ``2 * n_twins``,
+        ``n_below_threshold``, ``min_shift_level_counts``).
     exclusion : every twin locus is at least this many loci from every locus of its own
         target (default 1: no shared locus). Set it to the LD decay length for twins that
         are approximately independent of the target.
@@ -1998,7 +2017,13 @@ def twin_background(ds, targets, n_twins: int = 8, *, metric: str = "g2", blocks
         ``shortfall``. Measured in ``validation/results/twins_ld.md``.
     shortfall : policy for targets that still have fewer than ``n_twins`` twins:
         ``"keep"`` (use what exists, flagged; targets with no twin are not used),
-        ``"drop"`` (only complete targets enter the aggregate) or ``"raise"``.
+        ``"drop"`` (only complete targets enter the aggregate) or ``"raise"``. Under both
+        searches one :class:`TwinShortfallWarning` per call reports a short outcome (at
+        least 10 % of the targets short of ``n_twins``, or a target with none): the shares
+        of short targets and of targets with none, the median twins found and what to
+        change (M7.12; before, the staged search warned whenever the median target had
+        fewer than ``2 * n_twins`` eligible shifts). ``params["twins_per_target"]`` holds
+        the distribution of twins per target (``n_short``, ``n_no_twins``).
 
     Scoring and tests
     -----------------
@@ -2199,7 +2224,7 @@ def twin_background(ds, targets, n_twins: int = 8, *, metric: str = "g2", blocks
             if todo.size == 0:
                 continue
         mx_l = np.minimum(np.maximum(1, np.round(mx0[todo] * fs)), Lcap).astype(np.int64)
-        matcher = _maf_matcher(maf_match, float(maf_tol) * ft)
+        matcher = _maf_matcher(maf_match, float(maf_tol) * ft, ft)
         ld_l = None
         if ld_units is not None:
             ld_l = _ld_rows(dict(mode=ld_match, tol=ld_tol, table=ld_table,
@@ -2286,14 +2311,23 @@ def twin_background(ds, targets, n_twins: int = 8, *, metric: str = "g2", blocks
                 "aggregate). The match criterion is never relaxed, so this is the number of "
                 "matched twins the data hold; see params['twins_per_target']",
                 TwinShortfallWarning, stacklevel=int(stacklevel))
-    elif n and float(np.median(n_elig)) < need_geo:
+    elif n and (short.mean() >= _NEAREST_WARN_SHORT or (n_found == 0).any()):
+        # M7.12: one warning per call, only when the outcome is short (the same rule as
+        # search="nearest"); it used to fire whenever the median target had fewer than
+        # 2 x n_twins eligible shifts, even when nearly every target had all its twins.
+        # The eligible-shift numbers stay in params["eligible_shifts"].
+        q = np.quantile(n_found, (0.1, 0.5))
+        n_none = int((n_found == 0).sum())
         warnings.warn(
-            f"the median target has {float(np.median(n_elig)):g} eligible twin shifts, fewer "
-            f"than 2 x n_twins = {need_geo} ({int(short.sum())} of {n} targets have fewer "
-            f"than {n_twins} twins; min_shift fallback levels "
-            f"{dict(zip(*[x.tolist() for x in np.unique(ms_level, return_counts=True)]))}): "
-            "the twins are few or close to their targets; consider a larger max_shift, "
-            "maf_tol or widen, fewer twins, or exclude_targets=False",
+            f"{int(short.sum())} of {n} targets ({short.mean():.0%}) have fewer than "
+            f"{n_twins} matched twins and {n_none} ({n_none / n:.0%}) have none, left out of "
+            f"the aggregate (twins per target: median {q[1]:g}, 10 % quantile {q[0]:g}; "
+            f"eligible shifts per target: median {float(np.median(n_elig)):g}). The rank "
+            "test is valid with fewer twins but has less power. For more twins: a larger "
+            "max_shift or widen= shift levels, exclude_targets=False when targets are dense, "
+            "or fewer n_twins; loosening maf_tol (or widen= tolerance levels) finds more "
+            "twins but can bias the aggregate p. See params['twins_per_target'] and "
+            "params['eligible_shifts']",
             TwinShortfallWarning, stacklevel=int(stacklevel))
     if shortfall == "raise" and short.any():
         raise ValueError(f"{int(short.sum())} of {n} targets have fewer than {n_twins} "
@@ -2374,11 +2408,18 @@ def twin_background(ds, targets, n_twins: int = 8, *, metric: str = "g2", blocks
                   alternative=alternative, n_permutations=int(n_permutations),
                   seed=_jseed(seed), units=units, ld_match=ld_match,
                   ld_tol=None if ld_match is None else float(ld_tol), search=search)
+    params["twins_per_target"] = dict(_quantile_summary(n_found), n_short=int(short.sum()),
+                                      n_no_twins=int((n_found == 0).sum()))
     if nearest:
-        params["twins_per_target"] = dict(_quantile_summary(n_found),
-                                          n_short=int(short.sum()),
-                                          n_no_twins=int((n_found == 0).sum()))
         params["twin_distance"] = _quantile_summary(tw_dist)
+    else:
+        # M7.12: what the pre-M7.12 shortfall warning reported (median eligible shifts
+        # against 2 x n_twins), kept as numbers rather than as a warning
+        params["eligible_shifts"] = dict(
+            _quantile_summary(n_elig), threshold=need_geo,
+            n_below_threshold=int((n_elig < need_geo).sum()),
+            min_shift_level_counts={str(int(v)): int(c_) for v, c_ in
+                                    zip(*np.unique(ms_level, return_counts=True))})
     if ld_units is not None:
         params["ld_pairs_per_target"] = int(sum(u["row"].shape[1] for u in ld_units
                                                 if u is not None))

@@ -370,7 +370,14 @@ selection.
   passes). Remaining: 10 % of k = 4 targets under LD are short of 8 twins again (Q5), dense
   k = 4 window hits find 0.06–4.3 twins, and z_perm fails the k = 4 rows (z_rank is primary).
   A residual +0.1 comes from MAF dispersion inside the absolute 0.1 tolerance; relative
-  matching removes it on EUR but costs twins. See the M7.10 progress log.
+  matching removes it on EUR but costs twins. See the M7.10 progress log. **M7.12**
+  (2026-12-18) searched for one frequency-match rule, the same at every k, that removes the
+  offset without the twin loss: 28 rules screened, 12 run on every Q1 row, the 44 synthetic
+  designs and the 30 `twins_k3_exception.py` designs; **none passed the gate**. Closest:
+  `|ΔMAF| ≤ min(0.1, max(0.07, 0.7 MAF))` (EUR k = 4 +0.003, ≤ 0.46 twins lost, three
+  designs fixed where the default fails), which misses on one short synthetic k = 3 design
+  (3 of 200 rejections, range 4–16; passes on 1,000 further sets). Not a library option; the
+  default is unchanged; owner decision open (M7.12 progress log).
 - *Tuner pre-flight testable fraction* (§16.10, §17.1 item 3): **done in M7.11**
   (2026-12-18). `hgsse.tuner.testable_fraction` (the allocator's power sample, now one
   shared implementation) estimates the testable fraction and count per configuration with
@@ -2378,3 +2385,154 @@ fetched).** Each is short or mostly invariant, so k = 3 targets run out of match
    short, highly skewed residue frequencies, clonal lineages.
 8. Single-cell CRISPR lineage-tracing barcodes (GESTALT-type): short target arrays with
    sparse, unevenly frequent edits.
+
+### M7.12 progress log (twins shortfall warning, k = 4 match investigation, tolerance direction; 2026-12-18)
+
+Python only. Owner decisions unchanged: `search="staged"` stays the default, the k = 2
+tolerance tail stays opt-in, the k = 3 tolerance exception stays; no default twin-selection
+behaviour changed.
+
+**Task A — `TwinShortfallWarning` under `search="staged"` (done).** The staged search warned
+once per call whenever the median target had fewer than `2 × n_twins` eligible shifts, also
+when nearly every target had all its twins. It now uses the rule of `search="nearest"`: one
+warning per call, only when at least 10 % of the targets are short of `n_twins` or a target
+has none. The message states the share short, the share with none (left out of the
+aggregate), the median and 10 % quantile of twins per target, the median eligible shifts, and
+what can be changed (larger `max_shift` / `widen=` shift levels, `exclude_targets=False` for
+dense targets, fewer `n_twins`; loosening the frequency match finds more twins but can bias
+the aggregate p). New `params` under staged: `eligible_shifts` (quantiles of `n_eligible`,
+`threshold` = 2 × n_twins, `n_below_threshold`, `min_shift_level_counts`: what the old warning
+reported) and `twins_per_target` (as under nearest; `twin_distance` stays nearest-only). Only
+the warning and these params changed:
+
+| check | result |
+|---|---|
+| `_LONG_DIGESTS` (9 long-sequence designs, M7.6b digests) | pass unchanged |
+| new `tests/test_twins_shortfall_warning.py`: digests of twins, shifts, levels, `n_eligible`, scores and the aggregate computed with the pre-M7.12 code (commit 37bfcf5) on 7 designs where the old warning fired (span ≥ 60 % L = 100 / 300; half-invalid L = 200 k = 2, L = 300 k = 3, L = 600 k = 4, L = 300 k = 3 nearest, L = 300 k = 2 `maf_tol=0.03`) | identical; the new warning fires in 4 of the 7 |
+| new: no warning when the median target has fewer than 16 eligible shifts but < 10 % are short and none has no twin (span ≥ 60 %, L = 100 / 300) | pass |
+| new: one informative warning when short (half-invalid L = 200 k = 2; message checked for the counts) and when a single target of 41 has no twin | pass |
+| existing tests changed | `test_twins_defaults.py::test_short_sequence_defaults_produce_twins` (asserted the old rule `warned == (median n_eligible < 16)`; now asserts the new rule and the `eligible_shifts` numbers); `test_twins_nearest.py::test_staged_is_default_and_unchanged` (asserted `"twins_per_target" not in params` under staged; now asserts it is there with `n_short`, and that `twin_distance` is not) |
+| existing tests unchanged and passing | `test_long_sequence_geometry_unchanged` (turns the warning into an error), `test_small_user_max_shift_does_not_trigger_fallback` (`pytest.warns`), all twins tests |
+
+Not measured: the warning count on HIVdb (HIVdb data not loaded in this task, as instructed).
+The M7.6b claim of 4,676 warnings there is therefore not re-counted.
+
+**Task B — one frequency-match rule for every k against the residual k = 4 bias
+(investigated; negative).** Script `validation/repro/repro_twins_maf_match.py` (new; results
+`validation/results/twins_maf_match.{json,md}`; stored results of the source scripts untouched).
+Candidates are per-column rules except one tuple rule; each is the same at every k and
+replaces only the frequency match; everything else is pure defaults. Suites: every
+`twins.py` Q1 row (500 sets × 200 targets, same seeds; the `widen=True` row left out), the 44
+gate-1 designs of `repro_twins_nearest.py` (staged, 200 sets), the 30 null and real-MSA designs
+of `twins_k3_exception.py` at k = 2 and 3 (200 sets). `abs` (the default) reproduces the stored
+rows: synthetic 44 / 44 and k3x 30 / 30 identical, Q1 23 / 26 (the three SELEX ATF7 rows within
+0.006, as in the M10 log). Screening: 28 rules on the EUR / AFR k = 4 rows; the 12 that were
+promising or representative ran every suite. Gate (fixed before the runs): EUR k = 4 |z_rank
+mean| ≤ 0.05 with rejections in range; no gated row that passes under `abs` fails; twins found
+not lower by more than 0.5 of 8 on any gated row; one rule at every k.
+
+| rule (\|d\| = \|MAF twin − MAF target\|) | EUR k = 4: z, rej / 500, twins | AFR k = 4 | gated rows newly failing | gated rows losing > 0.5 twins | gate |
+|---|---|---|---|---|---|
+| `abs`: \|d\| ≤ 0.1 (default) | +0.106, 26, 7.82 | +0.050, 33, 8.00 | – | – | reference |
+| \|d\| ≤ 0.3 MAF (`rel` 0.3) | −0.001, 28, 6.80 | −0.110, 26, 7.71 | 8 | 45 | fail |
+| \|d\| ≤ max(0.03, 0.4 MAF) | −0.049, 21, 7.41 | −0.152, 28, 7.90 | 6 | 18 | fail |
+| \|d\| ≤ max(0.04, 0.4 MAF) | −0.040, 21, 7.53 | −0.123, 29, 7.94 | 8 | 17 | fail |
+| \|d\| ≤ max(0.05, 0.4 MAF) | −0.006, 28, 7.63 | −0.072, 32, 7.97 | 6 (synthetic chain k = 2 +0.247; k = 4 cross design −0.234; …) | 15 | fail |
+| \|d\| ≤ min(0.1, max(0.05, 0.4 MAF)) | +0.034, 24, 7.44 | −0.046, 28, 7.95 | 3 | 32 | fail |
+| \|d\| ≤ min(0.1, max(0.05, 0.5 MAF)) | −0.004, 17, 7.54 | −0.071, 31, 7.96 | 2 (1miq null k = 3 18 / 200; HGDP drop 0.3 k = 3 −0.159) | 25 (max 0.96) | fail |
+| **\|d\| ≤ min(0.1, max(0.07, 0.7 MAF))** | **+0.003, 28, 7.72** | −0.022, 30, 7.99 | **1** (short L100 random ρ 0.2 k = 3: −0.085, 3 / 200, range 4–16; `abs` 4) | **0** (max 0.46, same design) | **fail (one row)** |
+| \|d\| ≤ min(0.1, max(0.07, MAF)) | +0.045, 26, 7.76 | +0.028, **37**, 7.99 | 1 (AFR k = 4) | 0 | fail |
+| MAF ratio within [1/1.5, 1.5] | +0.103, 29, 7.48 | +0.020, 28, 7.92 | 2 | 17 | fail |
+| symmetric window \|d\| ≤ min(0.1, MAF − min MAF, 0.5 − MAF) | −0.092, 17, 6.36 | −0.150, 23, 7.28 | 7 | 59 | fail |
+| rank-CDF \|d\| ≤ 0.2, symmetric | −0.051, 18, 6.14 | −0.117, 25, 7.14 | 10 | 75 | fail |
+| `abs` + unit MAF product within ×e^0.4 | +0.110, 29, 7.38 | +0.032, 29, 7.92 | 2 | 46 | fail |
+
+The `min(0.1, max(0.07, 0.7 MAF))` rule also passes three gated designs that fail under
+`abs`: synthetic long ρ 0.5 k = 4 (+0.176 → +0.130), phylogeny nulls 3uyi k = 3 (−0.169 →
+−0.089) and 4cmq k = 3 (18 → 16 / 200).
+
+Screened only (EUR k = 4 row fails, or loses > 0.5 twins there): `max(f, r MAF)` with
+(r, f) = (0.3, 0.02) −0.003 / 6.82 twins, (0.3, 0.04) +0.055 / 7.19, (0.35, 0.02) −0.014 /
+7.14, (0.35, 0.03) −0.007 / 7.23, (0.4, 0.02) −0.059 / 7.36, (0.5, 0.02) −0.158, (0.5, 0.03)
+−0.157, (0.5, 0.05) −0.099, (0.75, 0.02) −0.476 (4 of 500, low); MAF ratio [1/2, 2] +0.183;
+rank-CDF 0.05 / 0.1 (2.1 / 5.5 twins), symmetric 0.1 (4.7 twins); unit product ×e^0.7 +0.148.
+`min(0.1, max(0.07, 0.5 MAF))`: EUR +0.039 / 7.68, but 0.66 twins lost on a short synthetic
+k = 3 design.
+
+- **Verdict: no rule passes; the default is unchanged and no library option was added**
+  (the rules live in the script). The best, `min(0.1, max(0.07, 0.7 MAF))` (the default
+  window except for columns with MAF below 0.14, which get 0.07 to 0.7 MAF), meets every
+  part of the gate except one: 3 of 200 rejections on one short synthetic k = 3 design
+  (lower end of the range is 4; `abs` 4). A confirmation on 1,000 further, disjoint sets,
+  decided after seeing that row and therefore informational only, passes for both (rule
+  50 / 1,000, `abs` 56 / 1,000, range 37–64). On the ungated Q1 rows it also stays inside
+  (pooled founders −0.048 / +0.109, coalescent windows +0.037). Owner decision: accept the
+  confirmation and add it as an opt-in `maf_match` value (a small change), or leave it.
+- What the screen shows about the mechanism: the bias has two sides. Rare targets get
+  commoner twins inside the absolute window (z up at k = 4 on EUR); common targets get rarer
+  twins when the window grows with the MAF (z down at k = 4 on EUR, −0.10 to −0.48 for
+  `max(f, 0.5–0.75 MAF)`; z up on the synthetic chain at k = 2, +0.25, and on the simulated
+  coalescent windows at k = 3, +0.26). The sign at fixed direction of the MAF offset depends on the data and k, so a rule
+  can only be safe if it does not widen the window anywhere: every rule that passes the
+  EUR row and keeps the twins is the default window, narrowed for rare columns only.
+- Relative and scaled windows also expose pooled-ancestry structure on the ungated
+  pooled-founders rows (+0.24 to +0.38), which the default's wider rare-site window hides.
+- Not addressed: the 10 % of k = 4 targets short of 8 twins under LD (Q5) is not part of
+  these suites; any narrowing of the window raises it.
+
+**Task C — what sets the direction of the shift from the k = 3 tolerance levels (measured).**
+Same script, `--suites direction`: on the `twins_k3_exception.py` designs, k = 3 defaults
+against shift-only and k = 2 `WIDEN_K2_TOLERANCE_TAIL` against defaults, same targets and
+seeds (200 sets). Loosened twins = twins of targets whose kept draw came from a tolerance
+level and that have a column outside `maf_tol`. ΔMAF = twin − target per column; "above" =
+share of loosened twins whose null g2 exceeds their target's; Δz = z_rank(tolerance arm) −
+z_rank(reference), per-set mean ± se. Gated rows with ≥ 5 % of targets at a tolerance level:
+
+| design | k | at tol level | ΔMAF | commoner | above: all / commoner / rarer | Δz ± se |
+|---|---|---|---|---|---|---|
+| 1000G EUR seg 100 | 3 | 62 % | −0.006 | 0.47 | 0.50 / 0.51 / 0.49 | +0.015 ± 0.049 |
+| 1000G EUR seg 300 | 3 | 7 % | −0.010 | 0.45 | 0.51 / 0.51 / 0.52 | −0.004 ± 0.012 |
+| 1000G AFR seg 100 | 3 | 47 % | +0.000 | 0.50 | 0.51 / 0.51 / 0.50 | −0.010 ± 0.040 |
+| coalescent seg 100 | 3 | 80 % | +0.006 | 0.52 | 0.51 / 0.51 / 0.50 | −0.102 ± 0.055 |
+| coalescent seg 300 | 3 | 22 % | +0.013 | 0.57 | 0.51 / 0.52 / 0.49 | −0.024 ± 0.024 |
+| phylogeny null 3uyi | 3 | 91 % | +0.014 | 0.56 | 0.51 / 0.54 / 0.48 | **−0.237 ± 0.052** |
+| phylogeny null 3uyi | 2 | 41 % | +0.039 | 0.65 | 0.54 / 0.58 / 0.47 | **−0.225 ± 0.027** |
+| phylogeny null 4aal | 3 | 96 % | +0.009 | 0.53 | 0.50 / 0.50 / 0.50 | **−0.182 ± 0.052** |
+| phylogeny null 4aal | 2 | 47 % | +0.028 | 0.62 | 0.52 / 0.53 / 0.52 | **−0.129 ± 0.035** |
+| phylogeny null 1miq | 3 | 65 % | +0.016 | 0.58 | 0.50 / 0.50 / 0.50 | −0.002 ± 0.041 |
+| phylogeny null 1miq | 2 | 12 % | +0.046 | 0.72 | 0.52 / 0.52 / 0.50 | −0.022 ± 0.015 |
+| phylogeny null 4cmq | 3 | 96 % | +0.011 | 0.54 | 0.51 / 0.53 / 0.48 | **−0.162 ± 0.062** |
+| phylogeny null 4cmq | 2 | 47 % | +0.032 | 0.64 | 0.53 / 0.55 / 0.49 | **−0.134 ± 0.033** |
+| HGDP permuted drop 0.1 | 3 | 92 % | −0.002 | 0.49 | 0.50 / 0.49 / 0.51 | −0.059 ± 0.055 |
+| HGDP permuted drop 0.1 | 2 | 66 % | −0.027 | 0.38 | 0.50 / 0.50 / 0.51 | −0.003 ± 0.068 |
+| HGDP permuted drop 0.3 | 3 | 16 % | −0.048 | 0.20 | 0.52 / 0.48 / 0.52 | **−0.068 ± 0.020** |
+
+(The other k = 2 rows use the tail for ≤ 2 % of targets; full table with the real MSAs in
+`twins_maf_match.md`.) Spearman across these 16 rows: Δz against "above" −0.52 (p 0.04),
+against ΔMAF −0.43 (p 0.10); in all 7 rows with |Δz| > 2 se, "above" > 0.5 goes with Δz < 0.
+
+*Conclusion.* The loosened match does not pick commoner or rarer twins in a way tied to k: on
+the protein phylogeny nulls the loosened twins are commoner (ΔMAF +0.009 to +0.046, 53–72 %
+commoner), on the 1000 Genomes / coalescent segments they are balanced, on HGDP they are
+rarer. Whether that moves z_rank depends on how the null g2 varies with the MAF in the data:
+under a phylogeny the more variable columns carry more shared-ancestry signal, so commoner
+twins score higher and the target ranks lower (conservative, −0.13 to −0.24; not on 1miq,
+where the twins' g2 does not depend on the MAF); where rarer columns score higher (sparse
+tables), the same pull toward commoner twins would make the target rank higher; that is the
+proposed reading, not measured here, of the HIVdb k = 2 tail and the EUR k = 4 levels. The sign of the shift is therefore
+sign(ΔMAF) × sign(d null g2 / d MAF), a property of the dataset, which is why k = 3 looked safe
+and k = 2 / k = 4 did not. The per-twin effect is small (0.50–0.54 "above"); how much of each shift
+comes from which targets get twins at all, rather than from the twins' g2, was not separated. A
+symmetric loosening was tested cheaply as the symmetric-window rule of Task B (window clipped
+to be symmetric about the target's MAF at every level): it overshoots on the phylogeny nulls
+(k = 3: 3uyi −0.169 → +0.191, 4aal −0.049 → +0.164, 4cmq −0.062 → +0.155; all three
+outside the gate, 3uyi also under `abs`) and halves the twins (7.8 → 2.9–3.1); not pursued.
+
+Tests and docs: new `tests/test_twins_shortfall_warning.py` (11 tests, ~10 s); two existing
+tests changed (Task A above). `calibrate.py`: the warning rule, `params["eligible_shifts"]` and
+`params["twins_per_target"]` under staged, `_maf_matcher(mode, tol, ft=1.0)` (passes the level's
+tolerance factor, unused by the library's modes) and the private screening hook
+`_MAF_PRODUCT_TOL` (default None; used only by the repro script). Docstring, STATISTICS.md
+(shortfall warning; M7.12 paragraph under "Why the tolerance is not relaxed at k ≥ 4"; "What
+sets the direction of the shift" after the k = 3 evidence table), API.md (`min_shift`,
+`shortfall` rows), §14 bullet.
