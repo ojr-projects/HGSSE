@@ -39,13 +39,15 @@ sys.path.insert(0, os.path.join(REPO, "python"))
 sys.path.insert(0, HERE)
 
 import hgsse  # noqa: E402
+from hgsse import complete_case as hcc  # noqa: E402
 from hgsse import contrast as hcon  # noqa: E402
-from hgsse._native import core  # noqa: E402
+from hgsse.hits import carried_by as compute_carried_by  # noqa: E402
 import gb1  # noqa: E402
 
 RESULTS_DIR = os.path.join(HERE, "results")
 GB1_JSON = os.path.join(RESULTS_DIR, "gb1.json")
 LOG05 = gb1.LOG05
+STABILITY_JACCARD_THRESHOLD = 0.85
 
 GATE1_CRITERION = (
     "On the primary encoding `onehot` across k in {2, 3, 4}, of the exact-Bonferroni hits "
@@ -84,6 +86,35 @@ def capture_warnings(sink, context_label):
             count=int(counts[cat]),
             example_message=examples[cat],
         ))
+
+
+def _load_previous_run(prev_arg, stem):
+    if not prev_arg or prev_arg == "none":
+        return None
+    rel = f"validation/results/{stem}.json"
+    if prev_arg == "git:HEAD":
+        try:
+            raw = subprocess.check_output(
+                ["git", "show", f"HEAD:{rel}"], cwd=REPO, stderr=subprocess.DEVNULL
+            ).decode()
+            old = json.loads(raw)
+            src = f"git:HEAD:{rel}"
+        except Exception:
+            return None
+    else:
+        if not os.path.exists(prev_arg):
+            return None
+        with open(prev_arg) as f:
+            old = json.load(f)
+        src = os.path.relpath(prev_arg, REPO) if prev_arg.startswith(REPO) else prev_arg
+    g1_old = (old.get("gates") or {}).get("gate1") or {}
+    return dict(
+        source=src,
+        git_commit=old.get("git_commit"),
+        quick=old.get("quick"),
+        gate1_passed=g1_old.get("passed"),
+        resampling_noise_cells=(old.get("resampling_noise") or {}).get("cells"),
+    )
 
 
 def make_dataset(X_sub, encoding, warn_sink, ctx):
@@ -169,11 +200,23 @@ def scan_gb1_mode(ds, k, dataset_name, subset_name, encoding, *,
         rec["n_bonferroni_exact_testable"] = int(st.sum())
         rec["n_bonferroni_asym_index"] = int(hits.clump(0, mask=sa).n_index) if sa.any() else 0
         rec["n_bonferroni_exact_index"] = int(hits.clump(0, mask=se).n_index) if se.any() else 0
+        if is_contrast:
+            rec["carried_by_exact"] = {
+                g: int((se & hits.is_carried_by(g)).sum())
+                for g in ("selected", "input", "reversed", "neither")
+            }
+            rec["carried_by_asym"] = {
+                g: int((sa & hits.is_carried_by(g)).sum())
+                for g in ("selected", "input", "reversed", "neither")
+            }
     else:
         rec.update(
             n_bonferroni_asym=0, n_bonferroni_exact=0, n_bonferroni_exact_testable=0,
             n_bonferroni_asym_index=0, n_bonferroni_exact_index=0,
         )
+        if is_contrast:
+            rec["carried_by_exact"] = {g: 0 for g in ("selected", "input", "reversed", "neither")}
+            rec["carried_by_asym"] = {g: 0 for g in ("selected", "input", "reversed", "neither")}
 
     top = []
     for i in range(min(15, len(hits))):
@@ -187,6 +230,7 @@ def scan_gb1_mode(ds, k, dataset_name, subset_name, encoding, *,
         )
         if is_contrast:
             entry.update(
+                carried_by=str(hits["carried_by"][i]),
                 z_contrast=gb1._fl(hits["z_contrast"][i]),
                 theta_diff=gb1._fl(hits["theta_diff"][i]),
                 theta_input=gb1._fl(hits["theta_input"][i]),
@@ -214,7 +258,7 @@ def full_enumerate_valid(ds, k):
 
 def annotate_full_plain(ds, cols, k, threads):
     """Exact and asymptotic annotation over all valid candidates (<= 160,000)."""
-    an = core().annotate_columns(ds.bits, cols, True, threads)
+    an = hcc.annotate_columns(ds, cols, exact=True, n_threads=threads)
     n_eval = cols.shape[0]
     unid = np.asarray(an["unidentifiable"], bool)
     n_test = int((~unid).sum())
@@ -246,6 +290,7 @@ def annotate_full_contrast(ds, cs, cols, k, threads):
     lpe = np.asarray(an["log10_p_exact"], float)
     th_g = np.asarray(an["theta_group"], float)
     g2_g = np.asarray(an["g2_group"], float)
+    cb = compute_carried_by(th_g, g2_g, ["input", "selected"])
     return dict(
         cols=cols,
         n_eval=n_eval,
@@ -257,6 +302,7 @@ def annotate_full_contrast(ds, cs, cols, k, threads):
         theta_selected=th_g[:, 1],
         g2_input=g2_g[:, 0],
         g2_selected=g2_g[:, 1],
+        carried_by=cb,
         unid=unid,
         lp=lp,
         lpe=lpe,
@@ -325,6 +371,31 @@ def evaluate_gate1_and_overlap(ds_in, ds_sel, ds_con, cs_con, k, encoding, threa
         n_sign_reversed = 0
         n_other = 0
         input_carried_examples = []
+        in_lib_cb = {"input": 0, "selected": 0, "reversed": 0, "neither": 0}
+        in_disagree_mat = {}
+        in_disagree_exs = []
+        in_disagree_cnt = 0
+
+        def _old_dir(idx):
+            ti = ann_con["theta_input"][idx]
+            ts = ann_con["theta_selected"][idx]
+            gi = ann_con["g2_input"][idx]
+            gs = ann_con["g2_selected"][idx]
+            zc = ann_con["z"][idx]
+            sgn_in = np.sign(ti) if np.isfinite(ti) and ti != 0 else np.sign(ann_in["z"][idx])
+            sgn_z = np.sign(zc)
+            if gi > gs and (sgn_in * sgn_z < 0):
+                return "input_carried"
+            if np.isfinite(ti) and np.isfinite(ts) and (ti * ts < 0) and gs >= gi:
+                return "sign_reversed"
+            if gs >= gi:
+                return "selected_amplified"
+            return "other"
+
+        def _dir_matches(old_l, lib_l):
+            return ((old_l == "input_carried" and lib_l == "input")
+                    or (old_l == "selected_amplified" and lib_l == "selected")
+                    or (old_l == "sign_reversed" and lib_l == "reversed"))
 
         for idx in in_idx:
             if ann_con["unid"][idx]:
@@ -337,17 +408,29 @@ def evaluate_gate1_and_overlap(ds_in, ds_sel, ds_con, cs_con, k, encoding, threa
                 gi = ann_con["g2_input"][idx]
                 gs = ann_con["g2_selected"][idx]
                 zc = ann_con["z"][idx]
-                # Sign of theta_input (if finite; else sign of z_in)
-                sgn_in = np.sign(ti) if np.isfinite(ti) and ti != 0 else np.sign(ann_in["z"][idx])
-                sgn_z = np.sign(zc)
-                # Input-carried: input has larger g2 AND contrast points away from input's term
-                if gi > gs and (sgn_in * sgn_z < 0):
+                old_l = _old_dir(idx)
+                lib_l = str(ann_con["carried_by"][idx])
+                in_lib_cb[lib_l] = in_lib_cb.get(lib_l, 0) + 1
+                kp = f"{old_l}->{lib_l}"
+                in_disagree_mat[kp] = in_disagree_mat.get(kp, 0) + 1
+                if not _dir_matches(old_l, lib_l):
+                    in_disagree_cnt += 1
+                    if len(in_disagree_exs) < 5:
+                        in_disagree_exs.append(dict(
+                            combo=_combo_from_cols(ds_con, cols_con[idx]),
+                            old_label=old_l, carried_by=lib_l,
+                            g2_input=float(gi), g2_selected=float(gs),
+                            theta_input=gb1._fl(ti), theta_selected=gb1._fl(ts),
+                            z_contrast=gb1._fl(zc),
+                        ))
+                if old_l == "input_carried":
                     n_input_carried += 1
                     if not sel_sig[idx]:
                         n_input_carried_only += 1
                     if len(input_carried_examples) < 5:
                         input_carried_examples.append(dict(
                             combo=_combo_from_cols(ds_con, cols_con[idx]),
+                            carried_by=lib_l,
                             g2_input=float(gi),
                             g2_selected=float(gs),
                             theta_input=gb1._fl(ti),
@@ -355,9 +438,9 @@ def evaluate_gate1_and_overlap(ds_in, ds_sel, ds_con, cs_con, k, encoding, threa
                             z_contrast=gb1._fl(zc),
                             g2_contrast=float(ann_con["g2"][idx]),
                         ))
-                elif (np.isfinite(ti) and np.isfinite(ts) and (ti * ts < 0) and gs >= gi):
+                elif old_l == "sign_reversed":
                     n_sign_reversed += 1
-                elif gs >= gi:
+                elif old_l == "selected_amplified":
                     n_selected_amplified += 1
                 else:
                     n_other += 1
@@ -365,6 +448,31 @@ def evaluate_gate1_and_overlap(ds_in, ds_sel, ds_con, cs_con, k, encoding, threa
         frac_input_carried = (n_input_carried / n_in) if n_in > 0 else 0.0
         frac_removed = ((n_removed + n_untest) / n_in) if n_in > 0 else 1.0
         passed = (n_input_carried == 0) if n_in <= 5 else (frac_input_carried <= 0.10)
+
+        # Library carried_by breakdown & disagreements across ALL contrast Bonferroni hits
+        con_idx_all = np.flatnonzero(con_sig)
+        con_lib_cb = {"selected": 0, "input": 0, "reversed": 0, "neither": 0}
+        con_disagree_mat = {}
+        con_disagree_exs = []
+        con_disagree_cnt = 0
+        for idx in con_idx_all:
+            lib_l = str(ann_con["carried_by"][idx])
+            con_lib_cb[lib_l] = con_lib_cb.get(lib_l, 0) + 1
+            old_l = _old_dir(idx)
+            kp = f"{old_l}->{lib_l}"
+            con_disagree_mat[kp] = con_disagree_mat.get(kp, 0) + 1
+            if not _dir_matches(old_l, lib_l):
+                con_disagree_cnt += 1
+                if len(con_disagree_exs) < 5:
+                    con_disagree_exs.append(dict(
+                        combo=_combo_from_cols(ds_con, cols_con[idx]),
+                        old_label=old_l, carried_by=lib_l,
+                        g2_input=float(ann_con["g2_input"][idx]),
+                        g2_selected=float(ann_con["g2_selected"][idx]),
+                        theta_input=gb1._fl(ann_con["theta_input"][idx]),
+                        theta_selected=gb1._fl(ann_con["theta_selected"][idx]),
+                        z_contrast=gb1._fl(ann_con["z"][idx]),
+                    ))
 
         # Selected-alone survival & contrast hit decomposition (A.3)
         sel_survive = int((sel_sig & con_sig).sum())
@@ -385,6 +493,7 @@ def evaluate_gate1_and_overlap(ds_in, ds_sel, ds_con, cs_con, k, encoding, threa
             for idx in order[:5]:
                 neither_examples.append(dict(
                     combo=_combo_from_cols(ds_con, cols_con[idx]),
+                    carried_by=str(ann_con["carried_by"][idx]),
                     g2_contrast=float(ann_con["g2"][idx]),
                     z_contrast=gb1._fl(ann_con["z"][idx]),
                     g2_input=float(ann_con["g2_input"][idx]),
@@ -409,6 +518,14 @@ def evaluate_gate1_and_overlap(ds_in, ds_sel, ds_con, cs_con, k, encoding, threa
             frac_removed_or_untestable=frac_removed,
             gate1_pass=bool(passed),
             input_carried_examples=input_carried_examples,
+            n_input_lib_cb_input=in_lib_cb["input"],
+            n_input_lib_cb_selected=in_lib_cb["selected"],
+            n_input_lib_cb_reversed=in_lib_cb["reversed"],
+            n_input_lib_cb_neither=in_lib_cb["neither"],
+            frac_input_lib_cb_input=(in_lib_cb["input"] / n_in) if n_in > 0 else 0.0,
+            input_disagree_count=in_disagree_cnt,
+            input_disagree_matrix=dict(sorted(in_disagree_mat.items())),
+            input_disagree_examples=in_disagree_exs,
             n_selected_bonf=n_sel,
             n_selected_survive_contrast=sel_survive,
             frac_selected_survive=(sel_survive / n_sel) if n_sel else None,
@@ -420,6 +537,13 @@ def evaluate_gate1_and_overlap(ds_in, ds_sel, ds_con, cs_con, k, encoding, threa
             n_contrast_in_input_only=con_in_in_only,
             n_contrast_in_both=con_in_both,
             n_contrast_in_neither_alone=con_in_neither,
+            n_con_cb_selected=con_lib_cb["selected"],
+            n_con_cb_input=con_lib_cb["input"],
+            n_con_cb_reversed=con_lib_cb["reversed"],
+            n_con_cb_neither=con_lib_cb["neither"],
+            con_disagree_count=con_disagree_cnt,
+            con_disagree_matrix=dict(sorted(con_disagree_mat.items())),
+            con_disagree_examples=con_disagree_exs,
             neither_alone_examples=neither_examples,
         )
 
@@ -674,6 +798,301 @@ def resampling_noise_study(D, row_counts, n_seeds, threads, base_seed, warn_sink
     return dict(cells=results_by_cell, duplicate_reports=dup_summaries)
 
 
+def resample_averaging_study(D, row_counts, R_values, n_reps, threads, base_seed, warn_sink, log):
+    """C.2: Combine contrast statistics across R independent resamples (mean_z and median exact log10 p)."""
+    max_R = max(R_values)
+    n_total = n_reps * max_R
+    ks = (2, 3, 4)
+
+    # Global 4-site x 20-AA onehot candidate space (columns 0..79)
+    L_full, c_full = D["X_code"].shape[1], 20
+    cols_global = {}
+    combos_global = {}
+    aa_list = list(gb1.AA20)
+    for k in ks:
+        topo_g = hgsse.Topology.window(k, L_full - 1)
+        _, _, cols_k = topo_g.enumerate(L_full, c_full)
+        cols_global[k] = np.ascontiguousarray(cols_k, dtype=np.int64)
+        combos_global[k] = [
+            "+".join(gb1.format_channel_label(int(col) // c_full, aa_list[int(col) % c_full]) for col in row)
+            for row in cols_k
+        ]
+
+    cells = []
+    effect_readings = []
+
+    for m_idx, m_draw in enumerate(row_counts):
+        n_cand_k = {k: cols_global[k].shape[0] for k in ks}
+        z_mat = {k: np.zeros((n_total, n_cand_k[k]), dtype=np.float64) for k in ks}
+        lpe_mat = {k: np.zeros((n_total, n_cand_k[k]), dtype=np.float64) for k in ks}
+        tdiff_mat = {k: np.full((n_total, n_cand_k[k]), np.nan, dtype=np.float64) for k in ks}
+        test_mat = {k: np.zeros((n_total, n_cand_k[k]), dtype=bool) for k in ks}
+
+        build_times = []
+        k_times = {k: [] for k in ks}
+
+        for r in range(n_total):
+            t_b0 = time.time()
+            s_seed = base_seed + 50000 + m_idx * 1000 + r
+            rng = np.random.default_rng(s_seed)
+            i_in = gb1.resample_indices(D["ci"], m_draw, rng)
+            i_sel = gb1.resample_indices(D["cs"], m_draw, rng)
+            X_pair = np.vstack([D["X_code"][i_in], D["X_code"][i_sel]])
+            labels = np.repeat(["input", "selected"], m_draw)
+            ds = make_dataset(X_pair, "onehot", warn_sink, f"avg_m{m_draw}_r{r}")
+            cs = hcon.build_contrast(labels, ds.bits, reference="input", n_threads=threads)
+            build_times.append(time.time() - t_b0)
+
+            col_valid = np.asarray(ds.col_valid, bool)
+            # Map ds columns back to global (4, 20) indices (in case a rare AA is absent at small M)
+            ds_to_glob = np.array([
+                int(col // ds.c) * c_full + aa_list.index(ds.channel_labels[int(col) % ds.c])
+                for col in range(ds.L * ds.c)
+            ], dtype=np.int64)
+            glob_to_ds = {int(g): int(d_i) for d_i, g in enumerate(ds_to_glob)}
+
+            for k in ks:
+                t_k0 = time.time()
+                cg = cols_global[k]
+                if len(glob_to_ds) == L_full * c_full and np.array_equal(ds_to_glob, np.arange(L_full * c_full)):
+                    vm = col_valid[cg].all(axis=1)
+                    cols_pass = np.ascontiguousarray(cg[vm])
+                    idx_pass = np.flatnonzero(vm)
+                else:
+                    mapped = np.full_like(cg, -1)
+                    for r_i in range(cg.shape[0]):
+                        for c_j in range(k):
+                            mapped[r_i, c_j] = glob_to_ds.get(int(cg[r_i, c_j]), -1)
+                    in_ds = (mapped >= 0).all(axis=1)
+                    vm = np.zeros(cg.shape[0], dtype=bool)
+                    if in_ds.any():
+                        vm[in_ds] = col_valid[mapped[in_ds]].all(axis=1)
+                    cols_pass = np.ascontiguousarray(mapped[vm])
+                    idx_pass = np.flatnonzero(vm)
+
+                if cols_pass.shape[0] > 0:
+                    an = cs.annotate(cols_pass, exact=False, n_threads=threads)
+                    df = np.asarray(an["df"], np.int64)
+                    ok = df > 0
+                    idx_ok = idx_pass[ok]
+                    test_mat[k][r, idx_ok] = True
+                    zc_ok = np.asarray(an["z_contrast"], float)[ok]
+                    lp_ok = np.asarray(an["log10_p_contrast"], float)[ok]
+                    td_ok = np.asarray(an["theta_diff"], float)[ok]
+                    z_mat[k][r, idx_ok] = zc_ok
+                    lpe_mat[k][r, idx_ok] = lp_ok
+                    tdiff_mat[k][r, idx_ok] = td_ok
+
+                    # Exact p on all candidates within +4.0 log10 units of Bonferroni threshold
+                    n_eval_r = max(int(cols_pass.shape[0]), 1)
+                    near_ok = lp_ok + math.log10(n_eval_r) <= (LOG05 + 4.0)
+                    if near_ok.any():
+                        cols_near = np.ascontiguousarray(cols_pass[ok][near_ok])
+                        an_ex = cs.annotate(cols_near, exact=True, n_threads=threads)
+                        lpe_mat[k][r, idx_ok[near_ok]] = np.asarray(an_ex["log10_p_exact"], float)
+                k_times[k].append(time.time() - t_k0)
+
+        mean_build_sec = float(np.mean(build_times))
+
+        for k in ks:
+            n_eval_g = n_cand_k[k]
+            log_n = math.log10(max(n_eval_g, 1))
+            z_thr = float(stats.norm.isf(0.05 / (2.0 * max(n_eval_g, 1))))
+            mean_k_sec = float(np.mean(k_times[k]))
+            mean_1_sec = mean_build_sec + mean_k_sec
+
+            # Fixed top-20 reference set across all n_total resamples (testable in >= 50% of resamples)
+            test_frac = np.mean(test_mat[k], axis=0)
+            fin_z = np.isfinite(z_mat[k])
+            mean_z_all = np.mean(np.where(fin_z, z_mat[k], 0.0), axis=0)
+            elig_top = np.flatnonzero(test_frac >= 0.5)
+            top20_idx = elig_top[np.argsort(-np.abs(mean_z_all[elig_top]), kind="stable")[:20]]
+
+            # Single-resample exact-Bonferroni call fraction across all n_total resamples
+            r1_ex_sig = test_mat[k] & (lpe_mat[k] + log_n <= LOG05)
+            frac_r1_ex = np.mean(r1_ex_sig, axis=0)
+
+            # Evaluate R in {1, 2, 5, 10} across n_reps disjoint blocks
+            r10_hit_sets = None
+            for R in R_values:
+                hits_mz = []
+                hits_mlpe = []
+                z_rep_top = np.zeros((n_reps, len(top20_idx)), dtype=np.float64)
+                for b in range(n_reps):
+                    sl = slice(b * max_R, b * max_R + R)
+                    any_t = np.any(test_mat[k][sl], axis=0)
+                    z_comb = np.mean(z_mat[k][sl], axis=0)
+                    lpe_med = np.median(lpe_mat[k][sl], axis=0)
+                    sig_mz = any_t & (np.abs(z_comb) >= z_thr)
+                    sig_mlpe = any_t & (lpe_med + log_n <= LOG05)
+                    hits_mz.append(set(np.flatnonzero(sig_mz).tolist()))
+                    hits_mlpe.append(set(np.flatnonzero(sig_mlpe).tolist()))
+                    if len(top20_idx):
+                        z_rep_top[b] = z_comb[top20_idx]
+                if R == max_R:
+                    r10_hit_sets = hits_mlpe
+
+                def _set_stats(sets_list):
+                    cnts = [len(st) for st in sets_list]
+                    jaccs = []
+                    for a, b in itertools.combinations(range(len(sets_list)), 2):
+                        u = len(sets_list[a] | sets_list[b])
+                        jaccs.append(len(sets_list[a] & sets_list[b]) / u if u else 1.0)
+                    jm = float(np.mean(jaccs)) if jaccs else None
+                    n_m = float(np.mean(cnts))
+                    return dict(
+                        n_hits_mean=n_m,
+                        n_hits_min=int(min(cnts)),
+                        n_hits_max=int(max(cnts)),
+                        jaccard_mean=jm,
+                        jaccard_sd=float(np.std(jaccs, ddof=1)) if len(jaccs) > 1 else 0.0,
+                        jaccard_min=float(min(jaccs)) if jaccs else None,
+                        jaccard_max=float(max(jaccs)) if jaccs else None,
+                        stable=(bool(jm >= STABILITY_JACCARD_THRESHOLD) if (n_m > 0 and jm is not None) else None),
+                    )
+
+                mz_st = _set_stats(hits_mz)
+                mlpe_st = _set_stats(hits_mlpe)
+
+                if len(top20_idx):
+                    abs_m = np.abs(np.mean(z_rep_top, axis=0))
+                    sd_z = np.std(z_rep_top, axis=0, ddof=1)
+                    rel_sd = [float(sd_z[i] / abs_m[i]) for i in range(len(top20_idx)) if abs_m[i] > 1e-12]
+                    top20_mean_absz = float(np.mean(abs_m))
+                    top20_sd_med = float(np.median(sd_z))
+                    top20_sd_max = float(np.max(sd_z))
+                    top20_rel_med = float(np.median(rel_sd)) if rel_sd else None
+                    top20_rel_max = float(np.max(rel_sd)) if rel_sd else None
+                else:
+                    top20_mean_absz = top20_sd_med = top20_sd_max = top20_rel_med = top20_rel_max = None
+
+                cells.append(dict(
+                    m_draw_per_group=int(m_draw),
+                    k=int(k),
+                    R=int(R),
+                    n_reps=int(n_reps),
+                    n_evaluated=int(n_eval_g),
+                    z_bonf_threshold=z_thr,
+                    mean_z=mz_st,
+                    median_exact_log10_p=mlpe_st,
+                    n_top_hits_tracked=int(len(top20_idx)),
+                    top20_mean_abs_z=top20_mean_absz,
+                    top20_sd_z_median=top20_sd_med,
+                    top20_sd_z_max=top20_sd_max,
+                    top20_rel_sd_median=top20_rel_med,
+                    top20_rel_sd_max=top20_rel_max,
+                    mean_resample_build_seconds=round(mean_build_sec, 4),
+                    mean_resample_k_seconds=round(mean_k_sec, 4),
+                    mean_resample_total_seconds=round(mean_1_sec, 4),
+                    est_R_total_seconds=round(R * mean_1_sec, 3),
+                ))
+
+            # Effect-size (theta_diff) readings for top & borderline hits
+            r10_union = sorted(set().union(*r10_hit_sets)) if r10_hit_sets else []
+            frac_r10_ex = np.array([
+                sum(1 for hs_ in r10_hit_sets if j in hs_) / n_reps
+                for j in range(n_eval_g)
+            ], dtype=np.float64)
+
+            def _tuple_reading(j):
+                tm = test_mat[k][:, j]
+                zv = z_mat[k][tm, j]
+                lpev = lpe_mat[k][tm, j]
+                td = tdiff_mat[k][:, j]
+                td_t = td[tm]
+                fin_td = td_t[np.isfinite(td_t)]
+                n_pos_inf = int(np.sum(np.isposinf(td_t)))
+                n_neg_inf = int(np.sum(np.isneginf(td_t)))
+                # R=1 and R=max_R SD across n_reps blocks
+                zr1 = np.array([z_mat[k][b * max_R, j] for b in range(n_reps)], float)
+                zr10 = np.array([np.mean(z_mat[k][b * max_R : b * max_R + max_R, j]) for b in range(n_reps)], float)
+                return dict(
+                    combo=combos_global[k][j],
+                    n_testable_resamples=int(tm.sum()),
+                    mean_z=float(np.mean(zv)) if zv.size else None,
+                    sd_z_R1=float(np.std(zr1, ddof=1)) if n_reps > 1 else 0.0,
+                    sd_z_R10=float(np.std(zr10, ddof=1)) if n_reps > 1 else 0.0,
+                    median_lpe_bonf_all=float(np.median(lpe_mat[k][:, j]) + log_n),
+                    median_abs_theta_diff_finite=float(np.median(np.abs(fin_td))) if fin_td.size else None,
+                    median_theta_diff_finite=float(np.median(fin_td)) if fin_td.size else None,
+                    mean_theta_diff_finite=float(np.mean(fin_td)) if fin_td.size else None,
+                    sd_theta_diff_finite=float(np.std(fin_td, ddof=1)) if fin_td.size > 1 else None,
+                    n_finite_theta_diff=int(fin_td.size),
+                    n_pos_inf_theta_diff=n_pos_inf,
+                    n_neg_inf_theta_diff=n_neg_inf,
+                    frac_separated=float((n_pos_inf + n_neg_inf) / max(int(tm.sum()), 1)),
+                    frac_r1_exact_bonf=float(frac_r1_ex[j]),
+                    frac_r10_exact_bonf=float(frac_r10_ex[j]),
+                )
+
+            def _group_td_summary(indices):
+                if not indices:
+                    return dict(n_tuples=0, median_abs_theta_diff=None, q25_abs_theta_diff=None,
+                                q75_abs_theta_diff=None, min_abs_theta_diff=None, max_abs_theta_diff=None,
+                                n_all_separated=0, frac_separated_mean=None)
+                meds = []
+                sep_fracs = []
+                n_all_sep = 0
+                for j in indices:
+                    rd = _tuple_reading(j)
+                    sep_fracs.append(rd["frac_separated"])
+                    if rd["median_abs_theta_diff_finite"] is not None:
+                        meds.append(rd["median_abs_theta_diff_finite"])
+                    else:
+                        n_all_sep += 1
+                return dict(
+                    n_tuples=len(indices),
+                    median_abs_theta_diff=float(np.median(meds)) if meds else None,
+                    q25_abs_theta_diff=float(np.quantile(meds, 0.25)) if meds else None,
+                    q75_abs_theta_diff=float(np.quantile(meds, 0.75)) if meds else None,
+                    min_abs_theta_diff=float(np.min(meds)) if meds else None,
+                    max_abs_theta_diff=float(np.max(meds)) if meds else None,
+                    n_all_separated=int(n_all_sep),
+                    frac_separated_mean=float(np.mean(sep_fracs)) if sep_fracs else None,
+                )
+
+            top_idx_sorted = elig_top[np.argsort(-np.abs(mean_z_all[elig_top]), kind="stable")[:5]].tolist()
+            bord_cand = np.flatnonzero((frac_r1_ex >= 0.20) & (frac_r1_ex <= 0.80))
+            if bord_cand.size:
+                bord_sorted = bord_cand[np.argsort(-np.abs(mean_z_all[bord_cand]), kind="stable")[:8]].tolist()
+            else:
+                # Fallback: top candidates near threshold if none in [0.2, 0.8]
+                near_any = np.flatnonzero(frac_r1_ex > 0)
+                bord_sorted = near_any[np.argsort(np.abs(frac_r1_ex[near_any] - 0.5), kind="stable")[:5]].tolist()
+
+            consistent_idx = np.flatnonzero(frac_r1_ex >= 0.80).tolist()
+            effect_readings.append(dict(
+                m_draw_per_group=int(m_draw),
+                k=int(k),
+                top_hits=[_tuple_reading(j) for j in top_idx_sorted],
+                borderline_hits=[_tuple_reading(j) for j in bord_sorted],
+                consistent_hits_theta_diff_summary=_group_td_summary(consistent_idx),
+                borderline_hits_theta_diff_summary=_group_td_summary(bord_cand.tolist()),
+                r10_union_hits_theta_diff_summary=_group_td_summary(r10_union),
+            ))
+
+        log(f"  avg M={m_draw:,}: completed {n_total} resamples (build={mean_build_sec:.3f}s/resample)")
+
+    return dict(
+        stability_jaccard_threshold=STABILITY_JACCARD_THRESHOLD,
+        R_values=list(R_values),
+        n_reps=int(n_reps),
+        n_total_resamples_per_M=int(n_total),
+        combiner_a_definition=(
+            "mean_z: unweighted mean of signed z_contrast across R independent resamples per "
+            "repetition (untestable resamples contribute 0; NO sqrt(R) scaling), called significant "
+            "iff testable in >= 1 resample and |mean_z| >= norm.isf(0.05 / (2 * n_evaluated))."
+        ),
+        combiner_b_definition=(
+            "median_exact_log10_p: median of per-resample two-group exact conditional log10 p "
+            "across R independent resamples per repetition (untestable resamples contribute 0.0), "
+            "called significant iff testable in >= 1 resample and median_log10_p + log10(n_evaluated) <= log10(0.05)."
+        ),
+        cells=cells,
+        effect_size_readings=effect_readings,
+    )
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -682,6 +1101,8 @@ def main():
     ap.add_argument("--threads", type=int, default=8)
     ap.add_argument("--seed", type=int, default=20261217)
     ap.add_argument("--md-only", action="store_true")
+    ap.add_argument("--previous", default="git:HEAD",
+                    help="Previous result JSON for comparison ('git:HEAD', path, or 'none')")
     args = ap.parse_args()
     if args.threads > 12:
         args.threads = 12
@@ -697,6 +1118,10 @@ def main():
     if args.md_only:
         with open(jpath) as f:
             out = json.load(f)
+        if args.previous != "git:HEAD" and args.previous != "none":
+            prev_obj = _load_previous_run(args.previous, stem)
+            if prev_obj is not None:
+                out["previous_run"] = prev_obj
         with open(mpath, "w") as f:
             f.write(render_md(out))
         print(f"re-rendered {mpath}")
@@ -705,6 +1130,7 @@ def main():
     T0 = time.time()
     log = lambda s: print(s, flush=True)  # noqa: E731
     warn_sink = []
+    prev_run = _load_previous_run(args.previous, stem)
 
     D = gb1.load_gb1()
     log(f"Loaded GB1: {D['summary']['n_observed']:,} variants")
@@ -766,6 +1192,18 @@ def main():
 
             cs_con = res_con.extra["sample_strata"]
             g1, ann_con = evaluate_gate1_and_overlap(ds_in, ds_sel, ds_con, cs_con, k, enc, args.threads)
+            # Sanity check: compute_carried_by matches Hits['carried_by'] on retained hits
+            if len(res_con.hits):
+                col_to_cb = {
+                    tuple(int(x) for x in ann_con["cols"][i]): str(ann_con["carried_by"][i])
+                    for i in range(ann_con["cols"].shape[0])
+                }
+                for hi in range(len(res_con.hits)):
+                    ct = tuple(int(x) for x in res_con.hits.columns[hi])
+                    assert col_to_cb[ct] == str(res_con.hits["carried_by"][hi]), (
+                        f"carried_by mismatch for {enc} k={k} {ct}: "
+                        f"{col_to_cb[ct]} vs {res_con.hits['carried_by'][hi]}"
+                    )
             gate1_rows.append(g1)
             if enc == "onehot":
                 ann_con_onehot[k] = ann_con
@@ -788,6 +1226,16 @@ def main():
         log(f"  noise M={c['m_draw_per_group']:,} k={c['k']}: "
             f"bonf_ex={c['exact_bonf_count_mean']:.1f} jacc={c['jaccard_exact_mean']:.3f} "
             f"top20_sdz_med={c['top20_sd_z_median']} rel_sd_med={c['top20_rel_sd_median']}")
+
+    # C.2: Resample averaging study (R in {1, 2, 5, 10})
+    R_values = (1, 2, 5, 10)
+    n_avg_reps = 3 if args.quick else 5
+    avg_study = resample_averaging_study(D, row_counts, R_values, n_avg_reps, args.threads, args.seed, warn_sink, log)
+    for ac in avg_study["cells"]:
+        log(f"  avg M={ac['m_draw_per_group']:,} k={ac['k']} R={ac['R']}: "
+            f"mean_z hits={ac['mean_z']['n_hits_mean']:.1f} jacc={ac['mean_z']['jaccard_mean']} | "
+            f"med_lpe hits={ac['median_exact_log10_p']['n_hits_mean']:.1f} jacc={ac['median_exact_log10_p']['jaccard_mean']} | "
+            f"top20_sdz_med={ac['top20_sd_z_median']}")
 
     # Plain conclusion on resampling noise (A.5 / §19.2), strictly from measured values
     c_lo_k2 = next((c for c in noise["cells"] if c["m_draw_per_group"] == row_counts[0] and c["k"] == 2), None)
@@ -821,6 +1269,39 @@ def main():
         )
     )
 
+    # Plain conclusion on resample averaging (C.3)
+    def _avg_row(m, k, r):
+        return next(x for x in avg_study["cells"] if x["m_draw_per_group"] == m and x["k"] == k and x["R"] == r)
+
+    avg_parts = []
+    for k in (3, 4):
+        for m in row_counts:
+            r1 = _avg_row(m, k, 1)
+            r10 = _avg_row(m, k, 10)
+            first_stable_mz = next((r for r in R_values if _avg_row(m, k, r)["mean_z"]["stable"]), None)
+            first_stable_ml = next((r for r in R_values if _avg_row(m, k, r)["median_exact_log10_p"]["stable"]), None)
+            er = next(x for x in avg_study["effect_size_readings"] if x["m_draw_per_group"] == m and x["k"] == k)
+            b_td = er["borderline_hits_theta_diff_summary"]
+            c_td = er["consistent_hits_theta_diff_summary"]
+            avg_parts.append(
+                f"k={k} M={m:,}: median_exact_log10_p Jaccard {gb1._f(r1['median_exact_log10_p']['jaccard_mean'])} (R=1) -> "
+                f"{gb1._f(r10['median_exact_log10_p']['jaccard_mean'])} (R=10, hits={gb1._f(r10['median_exact_log10_p']['n_hits_mean'])}, "
+                f"stable_R={first_stable_ml}); "
+                f"mean_z Jaccard {gb1._f(r1['mean_z']['jaccard_mean'])} -> {gb1._f(r10['mean_z']['jaccard_mean'])} "
+                f"(hits={gb1._f(r10['mean_z']['n_hits_mean'])}, stable_R={first_stable_mz}); "
+                f"top-20 SD(z) med {gb1._f(r1['top20_sd_z_median'])} -> {gb1._f(r10['top20_sd_z_median'])}; "
+                f"consistent |theta_diff| med={gb1._f(c_td['median_abs_theta_diff'])} vs borderline med={gb1._f(b_td['median_abs_theta_diff'])}."
+            )
+    avg_conclusion = (
+        f"Stability threshold: mean pairwise Jaccard >= {STABILITY_JACCARD_THRESHOLD:.2f} with >0 hits across "
+        f"{n_avg_reps} independent repetitions. " + " ".join(avg_parts) + " "
+        f"Note: averaging R resamples at fixed M={row_counts[0]:,} or {row_counts[-1]:,} stabilizes Monte Carlo "
+        f"draw variance (SD(z) shrinks by ~1/sqrt(R)), but does not remove the finite-M empty-cell untestability "
+        f"or power ceiling (which only true integer multiplicities at ~87M/45.5M reads address); conversely, "
+        f"full read multiplicities would make much smaller |theta_diff| values statistically significant, so "
+        f"effect-size thresholds on |theta_diff| should accompany significance if multiplicities are added."
+    )
+
     out = dict(
         regime="gb1_contrast",
         script="validation/gb1_contrast.py",
@@ -833,6 +1314,7 @@ def main():
         hgsse_version=hgsse.__version__,
         p_value_note="For two-group contrast without strata, exact conditional p (log10_p_exact_bonf) is primary; asymptotic chi2_1 (log10_p_bonf) is also reported.",
         duplicate_note="Resampling by read count creates duplicate rows by design; HGSSE counts rows, so effective sample size is the resampled read count M_draw, not the number of distinct variants.",
+        previous_run=prev_run,
         m_draw_per_group=int(m_draw),
         duplicate_reports=dup_reports,
         gates=dict(
@@ -846,6 +1328,8 @@ def main():
         control_agreement=control_agreement,
         resampling_noise=noise,
         resampling_noise_conclusion=noise_conclusion,
+        resample_averaging=avg_study,
+        resample_averaging_conclusion=avg_conclusion,
         warnings_recorded=warn_sink,
         seconds=round(time.time() - T0, 2),
     )
@@ -867,7 +1351,17 @@ def render_md(out):
     s.append(f"Generated by `{out['script']}` (device `{out['device']}`, {out['threads']} threads, "
              f"seed {out['seed']}, commit `{out['git_commit']}`, {out['seconds']} s). "
              f"Every number below is read from `validation/results/{stem}.json`.\n")
-    s.append(f"> **p-value & sample-size conventions:** {out['p_value_note']} {out['duplicate_note']}\n")
+    s.append(f"> **p-value & sample-size conventions:** {out['p_value_note']} {out['duplicate_note']} "
+             f"Note: `carried_by` is descriptive only (within-group |z_g| >= 2); read hits with per-group terms.\n")
+
+    prev = out.get("previous_run")
+    if prev:
+        s.append("## Changes since the previous run\n")
+        s.append(f"Previous run (`{prev['source']}`, commit `{prev.get('git_commit')}`): "
+                 f"Gate 1 verdict was **{'PASS' if prev.get('gate1_passed') else 'FAIL'}**. "
+                 f"This pass replaces the private `hgsse._native.core` import with `hgsse.complete_case`, "
+                 f"adds library `carried_by` columns and disagreement checks to Gate 1 and survival tables, "
+                 f"and adds the resample-averaging study (`R in {{1, 2, 5, 10}}`) with `theta_diff` effect-size readings.\n")
 
     # Section 1: Main scans
     s.append("## 1. Per-group alone vs contrast scans\n")
@@ -889,8 +1383,8 @@ def render_md(out):
     for r in out["records"]:
         if r["encoding"] == "onehot" and r["subset"] == "contrast":
             th_str = "; ".join(
-                f"{h['combo']} (G²={_f(h['g2'])}, z_c={_f(h['z_contrast'])}, "
-                f"θ_in={_f(h['theta_input'])}, θ_sel={_f(h['theta_selected'])}, "
+                f"{h['combo']} [`{h['carried_by']}`] (G²={_f(h['g2'])}, z_c={_f(h['z_contrast'])}, "
+                f"θ_diff={_f(h['theta_diff'])}, θ_in={_f(h['theta_input'])}, θ_sel={_f(h['theta_selected'])}, "
                 f"g2_in={_f(h['g2_input'])}, g2_sel={_f(h['g2_selected'])})"
                 for h in r.get("top_hits", [])[:5]
             )
@@ -898,37 +1392,64 @@ def render_md(out):
 
     # Section 2: GATE 1
     g1 = out["gates"]["gate1"]
-    s.append("## 2. GATE 1: Input-library structure suppression\n")
-    s.append(f"- **Pre-stated criterion:** {g1['criterion']}\n")
+    s.append("## 2. GATE 1: Input-library structure suppression (with `carried_by`)\n")
+    s.append(f"- **Pre-stated criterion (unchanged):** {g1['criterion']}\n")
     s.append(f"- **Overall Gate 1 verdict (`onehot` exact, k=2..4):** **{'PASS' if g1['passed'] else 'FAIL'}**\n")
-    hdr2 = ["enc.", "k", "p-type", "input Bonf", "untest.", "removed", "input-carried (only)", "sel-amplified", "sign-rev.", "frac input-carried", "gate"]
+    hdr2 = ["enc.", "k", "p-type", "input Bonf", "untest.", "removed", "old in-car (only)", "old sel-amp", "old rev", "lib cb (in/sel/rev/nei)", "frac old in-car", "frac lib in", "disagree", "gate"]
     s.append("| " + " | ".join(hdr2) + " |")
     s.append("|" + "---|" * len(hdr2))
     for row in g1["rows"]:
         for pm in ("exact", "asym"):
             d = row[pm]
+            cb_str = f"{d['n_input_lib_cb_input']}/{d['n_input_lib_cb_selected']}/{d['n_input_lib_cb_reversed']}/{d['n_input_lib_cb_neither']}"
             s.append("| " + " | ".join([
                 row["encoding"], str(row["k"]), pm, _f(d["n_input_bonf"]),
                 _f(d["n_untestable_in_contrast"]), _f(d["n_not_contrast_hit"]),
                 f"{_f(d['n_contrast_input_carried'])} ({_f(d['n_contrast_input_carried_only'])})",
                 _f(d["n_contrast_selected_amplified"]), _f(d["n_contrast_sign_reversed"]),
-                _f(d["frac_input_carried"]), "PASS" if d["gate1_pass"] else "FAIL",
+                cb_str, _f(d["frac_input_carried"]), _f(d["frac_input_lib_cb_input"]),
+                str(d["input_disagree_count"]),
+                "PASS" if d["gate1_pass"] else "FAIL",
             ]) + " |")
     s.append("")
+    # Disagreement details across exact Gate 1 and all contrast hits
+    in_dis = [(r["encoding"], r["k"], r["exact"]) for r in g1["rows"] if r["exact"]["input_disagree_count"] > 0]
+    con_dis = [(r["encoding"], r["k"], r["exact"]) for r in g1["rows"] if r["exact"]["con_disagree_count"] > 0]
+    if in_dis:
+        s.append("- **Input-hit direction disagreements (exact):** " + "; ".join(
+            f"{e} k={k}: {d['input_disagree_count']} ({d['input_disagree_matrix']})"
+            for e, k, d in in_dis
+        ) + ".\n")
+    else:
+        s.append("- **Input-hit direction disagreements (exact):** 0 across all encodings and k.\n")
+    if con_dis:
+        s.append("- **All-contrast-hit direction disagreements (exact):** " + "; ".join(
+            f"{e} k={k}: {d['con_disagree_count']}/{d['n_contrast_bonf']} ({d['con_disagree_matrix']})"
+            for e, k, d in con_dis
+        ) + ".\n")
+        for e, k, d in con_dis[:2]:
+            for ex in d["con_disagree_examples"][:3]:
+                s.append(f"  - `{e}` k={k} `{ex['combo']}`: old=`{ex['old_label']}` vs `carried_by`=`{ex['carried_by']}` "
+                         f"(g2_in={_f(ex['g2_input'])}, g2_sel={_f(ex['g2_selected'])}, "
+                         f"θ_in={_f(ex['theta_input'])}, θ_sel={_f(ex['theta_selected'])}, z_c={_f(ex['z_contrast'])})\n")
+    else:
+        s.append("- **All-contrast-hit direction disagreements (exact):** 0 across all encodings and k.\n")
 
     # Section 3: Selected survival & neither-alone hits
-    s.append("## 3. Selected-alone survival and contrast-only discoveries\n")
-    hdr3 = ["enc.", "k", "p-type", "sel Bonf", "survive (same sign)", "sel untest.", "sel lost", "contrast Bonf", "sel-only", "in-only", "both", "neither alone"]
+    s.append("## 3. Selected-alone survival, `carried_by` breakdown, and contrast-only discoveries\n")
+    hdr3 = ["enc.", "k", "p-type", "sel Bonf", "survive (same sign)", "sel untest.", "sel lost", "contrast Bonf", "cb (sel/in/rev/nei)", "sel-only", "in-only", "both", "neither alone"]
     s.append("| " + " | ".join(hdr3) + " |")
     s.append("|" + "---|" * len(hdr3))
     for row in g1["rows"]:
         for pm in ("exact", "asym"):
             d = row[pm]
+            cb_con = f"{d['n_con_cb_selected']}/{d['n_con_cb_input']}/{d['n_con_cb_reversed']}/{d['n_con_cb_neither']}"
             s.append("| " + " | ".join([
                 row["encoding"], str(row["k"]), pm, _f(d["n_selected_bonf"]),
                 f"{_f(d['n_selected_survive_contrast'])} ({_f(d['n_selected_survive_same_sign'])})",
                 _f(d["n_selected_untestable_in_contrast"]), _f(d["n_selected_lost_shared_or_power"]),
-                _f(d["n_contrast_bonf"]), _f(d["n_contrast_in_selected_only"]),
+                _f(d["n_contrast_bonf"]), cb_con,
+                _f(d["n_contrast_in_selected_only"]),
                 _f(d["n_contrast_in_input_only"]), _f(d["n_contrast_in_both"]),
                 _f(d["n_contrast_in_neither_alone"]),
             ]) + " |")
@@ -936,7 +1457,7 @@ def render_md(out):
     for row in g1["rows"]:
         if row["encoding"] == "onehot" and row["exact"]["neither_alone_examples"]:
             exs = "; ".join(
-                f"{e['combo']} (z_c={_f(e['z_contrast'])}, g2_in={_f(e['g2_input'])}, g2_sel={_f(e['g2_selected'])}, "
+                f"{e['combo']} [`{e['carried_by']}`] (z_c={_f(e['z_contrast'])}, g2_in={_f(e['g2_input'])}, g2_sel={_f(e['g2_selected'])}, "
                 f"θ_in={_f(e['theta_input'])}, θ_sel={_f(e['theta_selected'])})"
                 for e in row["exact"]["neither_alone_examples"][:3]
             )
@@ -977,6 +1498,65 @@ def render_md(out):
         ]) + " |")
     s.append("")
     s.append(f"- **Resampling noise conclusion:** {out['resampling_noise_conclusion']}\n")
+
+    # Section 5b: Resample averaging study (C.2)
+    avg = out["resample_averaging"]
+    s.append("## 5b. Resample averaging over R in {1, 2, 5, 10} (`onehot`)\n")
+    s.append(f"- **Pre-stated stability threshold:** mean pairwise Jaccard >= {avg['stability_jaccard_threshold']:.2f} "
+             f"(with >0 hits) across {avg['n_reps']} independent repetitions of {avg['R_values']} resamples.\n")
+    s.append(f"- **Combiner (a):** {avg['combiner_a_definition']}\n")
+    s.append(f"- **Combiner (b):** {avg['combiner_b_definition']}\n")
+    hdr5b = ["M/group", "k", "R", "reps", "single-res. Jacc (ex.)", "mean_z hits (min–max)", "mean_z Jacc", "med_lpe hits (min–max)", "med_lpe Jacc", "top-20 SD(z) med (max)", "est cost (s)"]
+    s.append("| " + " | ".join(hdr5b) + " |")
+    s.append("|" + "---|" * len(hdr5b))
+    for ac in avg["cells"]:
+        s_ref = next((x for x in out["resampling_noise"]["cells"]
+                      if x["m_draw_per_group"] == ac["m_draw_per_group"] and x["k"] == ac["k"]), {})
+        mz = ac["mean_z"]
+        ml = ac["median_exact_log10_p"]
+        s.append("| " + " | ".join([
+            _f(ac["m_draw_per_group"]), str(ac["k"]), str(ac["R"]), str(ac["n_reps"]),
+            _f(s_ref.get("jaccard_exact_mean")),
+            f"{_f(mz['n_hits_mean'])} ({mz['n_hits_min']}–{mz['n_hits_max']})",
+            _f(mz["jaccard_mean"]),
+            f"{_f(ml['n_hits_mean'])} ({ml['n_hits_min']}–{ml['n_hits_max']})",
+            _f(ml["jaccard_mean"]),
+            f"{_f(ac['top20_sd_z_median'])} ({_f(ac['top20_sd_z_max'])})",
+            _f(ac["est_R_total_seconds"]),
+        ]) + " |")
+    s.append("")
+
+    s.append("### Effect-size (`theta_diff`) readings for top and borderline hits\n")
+    hdr_td = ["M/group", "k", "group", "n_tuples", "med |θ_diff| (finite)", "IQR |θ_diff|", "min–max |θ_diff|", "frac separated (±inf)"]
+    s.append("| " + " | ".join(hdr_td) + " |")
+    s.append("|" + "---|" * len(hdr_td))
+    for er in avg["effect_size_readings"]:
+        for glbl, gkey in (("consistent (R=1 >=80%)", "consistent_hits_theta_diff_summary"),
+                           ("borderline (R=1 20–80%)", "borderline_hits_theta_diff_summary"),
+                           ("R=10 union (med lpe)", "r10_union_hits_theta_diff_summary")):
+            gs = er[gkey]
+            iqr = f"{_f(gs['q25_abs_theta_diff'])}–{_f(gs['q75_abs_theta_diff'])}" if gs["q25_abs_theta_diff"] is not None else "–"
+            mm = f"{_f(gs['min_abs_theta_diff'])}–{_f(gs['max_abs_theta_diff'])}" if gs["min_abs_theta_diff"] is not None else "–"
+            s.append("| " + " | ".join([
+                _f(er["m_draw_per_group"]), str(er["k"]), glbl, str(gs["n_tuples"]),
+                _f(gs["median_abs_theta_diff"]), iqr, mm, _f(gs["frac_separated_mean"]),
+            ]) + " |")
+    s.append("")
+    for er in avg["effect_size_readings"]:
+        top_s = "; ".join(
+            f"{h['combo']} (z={_f(h['mean_z'])}, sd1={_f(h['sd_z_R1'])}->sd10={_f(h['sd_z_R10'])}, "
+            f"med θ_diff={_f(h['median_theta_diff_finite'])}, sep={_f(h['frac_separated'])}, "
+            f"call1={_f(h['frac_r1_exact_bonf'])}->call10={_f(h['frac_r10_exact_bonf'])})"
+            for h in er["top_hits"][:3]
+        )
+        bord_s = "; ".join(
+            f"{h['combo']} (z={_f(h['mean_z'])}, sd1={_f(h['sd_z_R1'])}->sd10={_f(h['sd_z_R10'])}, "
+            f"med θ_diff={_f(h['median_theta_diff_finite'])}, sep={_f(h['frac_separated'])}, "
+            f"call1={_f(h['frac_r1_exact_bonf'])}->call10={_f(h['frac_r10_exact_bonf'])})"
+            for h in er["borderline_hits"][:3]
+        )
+        s.append(f"- **M={er['m_draw_per_group']:,} k={er['k']} top:** {top_s or 'none'} | **borderline:** {bord_s or 'none'}.\n")
+    s.append(f"- **Resample averaging conclusion:** {out['resample_averaging_conclusion']}\n")
 
     # Section 6: Duplicate reports & warnings
     s.append("## 6. Duplicate rows and recorded warnings\n")

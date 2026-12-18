@@ -50,10 +50,13 @@ SCRIPTS = [
     ("msa", "Gapped protein MSAs", "HHblits a3m alignments, 4 fold-switching families"),
     ("msa_phylo", "Phylogeny (alignments)", "cleaned MSAs + IQ-TREE AliSim phylogeny nulls"),
     ("hivdb", "Clinical co-selection (HIV)", "Stanford HIVdb PI / NRTI / NNRTI isolates"),
+    ("hivdb_twins", "HIV short-sequence k-twins", "Stanford HIVdb PI / NRTI / NNRTI isolates"),
     ("selex", "Selected libraries (SELEX)", "HT-SELEX reads, selected and background"),
     ("selex_replicates", "SELEX replication", "HT-SELEX cycles and independent libraries"),
+    ("selex_contrast", "SELEX group contrast", "HT-SELEX selected vs background libraries"),
     ("epistasis", "Combinatorial libraries", "CH65, eqFP611, Tetrahymena complete libraries"),
     ("gb1", "Deep mutational scan (GB1)", "GB1 4-site 20^4 library with counts and fitness"),
+    ("gb1_contrast", "GB1 group contrast", "GB1 4-site selected vs input resampled counts"),
     ("twins", "Matched local background (k-twins)", "1000G / yeast / SELEX / MSA / HGDP"),
     ("allocator", "Budget allocator (M8 plans)", "1000 Genomes founders, single ancestry and pooled"),
 ]
@@ -61,7 +64,7 @@ NAMES = [s[0] for s in SCRIPTS]
 
 # Keys ignored when comparing a fresh quick JSON with the committed one.
 IGNORE_KEY = re.compile(
-    r"(^|_)(seconds|secs|time|timing|elapsed|provenance|git_head|git|engine_tree_dirty|"
+    r"(^|_)(seconds|secs|time|timing|elapsed|provenance|git_head|git_commit|git|engine_tree_dirty|"
     r"argv|threads|hgsse_version|numpy|device|device_requested|device_reason|"
     r"stream_seconds|load_seconds|total_seconds|scan_seconds|engine_seconds|"
     r"filter_seconds|section_seconds|sum_section_seconds|"
@@ -705,8 +708,87 @@ def ex_hivdb(d):
             f"three-way term beyond their pairwise margins, {n_neg} of them negative (z < 0): "
             "strongly co-selected mutations behave as redundant on the log-linear scale, which is "
             "not synergy. All terms are conditional on unmeasured covariates (drug regimen, subtype). "
-            "Twins here used hand-set short-sequence overrides (written before M7.6b; the HIVdb "
-            "re-run on the new defaults is still open). Write-up: `hivdb.md` §2–4.")
+            "Twins here used hand-set short-sequence overrides (written before M7.6b; see the "
+            "hivdb_twins row for the re-run on the M7.6c/M7.6d defaults). Write-up: `hivdb.md` §2–4.")
+    return dict(rows=rows, paragraph=para, sources=s.lines)
+
+
+def ex_hivdb_twins(d):
+    s = Src("hivdb_twins.json")
+    g3 = d["gates"]["gate3"]
+    cells = g3["cells"]
+    k2 = [c for c in cells if c["k"] == 2]
+    k3 = [c for c in cells if c["k"] == 3]
+    prev_cells = (d.get("previous_run") or {}).get("gate3_cells") or []
+    prev_k2 = [c for c in prev_cells if c["k"] == 2]
+    prev_k3 = [c for c in prev_cells if c["k"] == 3]
+    recs = d["records"]
+    def_k2 = [r for r in recs if r["k"] == 2 and r["strata"] == "unstratified"
+              and r["target_set"] == "scan_hits" and r["mode"] == "defaults"]
+    nulls = d["null_calibration"]
+    null_k2 = [nr for nr in nulls if nr["k"] == 2]
+    null_k3 = [nr for nr in nulls if nr["k"] == 3]
+    out_b = [nr for nr in nulls if nr.get("outside_binom95")]
+    s.add("Gate 3 defaults vs overrides", "gates.gate3.cells[k=2,3]",
+          "defaults_n_found.mean, defaults_shortfall.mean, defaults_z_rank.mean, "
+          "defaults_lambda_q95.mean, overrides_*, defaults_n_bonf_twin.mean, cell_pass")
+    s.add("previous run defaults", "previous_run.gate3_cells[k=2,3]",
+          "defaults_n_found.mean, defaults_z_rank.mean")
+    s.add("tolerance tail at k=2", "records[k=2, strata='unstratified', target_set='scan_hits', "
+          "mode='defaults']", "n_widen_tol, frac_widen_tol")
+    s.add("null calibration", "null_calibration[k=2,3]",
+          "mean_n_found, widen_tol_frac, z_rank_mean, z_rank_sd, rej_5pct_rank_onesided, "
+          "binom95_count_range, outside_binom95, binom95_status")
+
+    ms = [r["L"] for r in def_k2]
+    rows = [
+        dict(design="unstratified scan hits on short proteins (PI / NRTI / NNRTI), k = 2–3",
+             M="1,867–2,272", L=rng(ms), orders="2–3",
+             before=f"prev defaults: k = 2 {rng([c['defaults_n_found']['mean'] for c in prev_k2])}/8; "
+                    f"k = 3 {rng([c['defaults_n_found']['mean'] for c in prev_k3])}/8",
+             treatment="M7.6c eligible-shift fallback + M7.6d k = 2 tolerance tail",
+             after=f"k = 2 {rng([c['defaults_n_found']['mean'] for c in k2])}/8 "
+                   f"(ov {rng([c['overrides_n_found']['mean'] for c in k2])}); "
+                   f"k = 3 {rng([c['defaults_n_found']['mean'] for c in k3])}/8 "
+                   f"(ov {rng([c['overrides_n_found']['mean'] for c in k3])})",
+             hits="Bonf twin hits k = 2: "
+                  + slash(g(round(c["defaults_n_bonf_twin"]["mean"])) for c in k2)
+                  + "; k = 3: " + slash(g(round(c["defaults_n_bonf_twin"]["mean"])) for c in k3),
+             testable="shortfall k = 2 " + rng([c["defaults_shortfall"]["mean"] for c in k2])
+                      + "; k = 3 " + rng([c["defaults_shortfall"]["mean"] for c in k3]),
+             gate="Gate 3: found ≥ 6.0, shortfall ≤ 0.30, z_rank & λ_q95 match overrides (all 6 cells)",
+             ok=g3["passed"]),
+        dict(design="random pre-specified targets (18 short-sequence null designs, 250 sets)",
+             M="1,867–2,272", L=rng(ms), orders="2–3",
+             before="k = 2 z_rank " + rng([nr["z_rank_mean"] for nr in null_k2])
+                    + " (5% rej " + rng([nr["rej_5pct_rank_onesided"] for nr in null_k2]) + ")",
+             treatment="pure defaults (selected=False)",
+             after="k = 3 z_rank " + rng([nr["z_rank_mean"] for nr in null_k3])
+                   + " (5% rej " + rng([nr["rej_5pct_rank_onesided"] for nr in null_k3]) + ")",
+             hits=f"{len(out_b)}/18 designs outside binom95 [6, 20] (all k = 2, anti-conservative)",
+             testable="found k = 2 " + rng([nr["mean_n_found"] for nr in null_k2])
+                      + "; k = 3 " + rng([nr["mean_n_found"] for nr in null_k3]),
+             gate="null 5% rejection in exact binomial 95% range [6, 20] across all 18 designs",
+             ok=len(out_b) == 0),
+    ]
+    para = (f"Under M7.6c/M7.6d defaults, pure defaults match hand-set overrides across all 6 Gate 3 "
+            f"cells on twin counts, z_rank and pooled λ_q95: k = 2 passes all 3 cells (found "
+            f"{slash(g(c['defaults_n_found']['mean']) for c in k2)} of 8, shortfall "
+            f"{slash(g(c['defaults_shortfall']['mean']) for c in k2)}, z_rank "
+            f"{slash(g(c['defaults_z_rank']['mean']) for c in k2)} vs overrides "
+            f"{slash(g(c['overrides_z_rank']['mean']) for c in k2)}; "
+            f"{slash(pct(r['frac_widen_tol'], 1) for r in def_k2)} use the k = 2 tolerance tail). "
+            f"Gate 3 still fails overall because k = 3 fails availability in all 3 datasets (found "
+            f"{slash(g(c['defaults_n_found']['mean']) for c in k3)}, shortfall "
+            f"{slash(g(c['defaults_shortfall']['mean']) for c in k3)}): 47–67 % constant/filtered "
+            f"positions leave even hand-set overrides at the same counts. On random pre-specified "
+            f"targets (250 sets per design), k = 3 is calibrated in 9/9 designs (z_rank mean "
+            f"{rng([nr['z_rank_mean'] for nr in null_k3])}, 5% rej "
+            f"{rng([nr['rej_5pct_rank_onesided'] for nr in null_k3])}), whereas at k = 2 "
+            f"({rng([nr['widen_tol_frac'] for nr in null_k2])} tolerance tail) z_rank shifts positive "
+            f"({rng([nr['z_rank_mean'] for nr in null_k2])}) and {len(out_b)}/9 k = 2 designs exceed "
+            f"their binomial 95% range [6, 20] (up to 45/250 = 18.0% on PI random_50_unstratified). "
+            "Write-up: `hivdb_twins.md` §1–5.")
     return dict(rows=rows, paragraph=para, sources=s.lines)
 
 
@@ -791,6 +873,71 @@ def ex_selex_replicates(d):
     return dict(rows=rows, paragraph=para, sources=s.lines)
 
 
+def ex_selex_contrast(d):
+    s = Src("selex_contrast.json")
+    g2r = d["gates"]["gate2_restated"]
+    g2s = d["gates"]["gate2_superseded"]
+    raw_r = one(g2r["summary"], dedup_mode="raw")
+    ded_r = one(g2r["summary"], dedup_mode="dedup")
+    raw_s = one(g2s["summary"], dedup_mode="raw")
+    ded_s = one(g2s["summary"], dedup_mode="dedup")
+    con2 = sel(d["records"], frame="raw_read", reduction="onehot", subset="contrast", k=2)
+    rs_r2 = one(d["replication_summary"], frame="raw_read", dedup_mode="raw", k=2)
+    rs_d2 = one(d["replication_summary"], frame="raw_read", dedup_mode="dedup", k=2)
+    rs_d3 = one(d["replication_summary"], frame="raw_read", dedup_mode="dedup", k=3)
+    dd_all = d["direction_disagreement"]["all_contrast_bonf_exact"]
+    s.add("Restated Gate 2", "gates.gate2_restated.summary[dedup_mode in raw/dedup]",
+          "n_contrast_bonf_exact, n_contrast_carried_by_bg, frac_contrast_carried_by_bg, "
+          "n_bg_bonf_exact, n_bg_in_contrast_carried_by_bg, frac_bg_hits_contrast_carried_by_bg, passed")
+    s.add("Superseded Gate 2", "gates.gate2_superseded.summary[dedup_mode in raw/dedup]",
+          "frac_not_bg_carried, frac_removed_when_not_fg_stronger, passed")
+    s.add("Replication summary", "replication_summary[frame='raw_read', k=2,3]",
+          "mean_contrast_rho_z, mean_selected_rho_z, mean_contrast_idx_rep_asym, "
+          "mean_contrast_fg_idx_rep_asym, mean_selected_idx_rep_asym")
+    s.add("Direction disagreements", "direction_disagreement.all_contrast_bonf_exact",
+          "n_disagree, n_hits, frac_disagree")
+
+    rows = [dict(
+        design="raw_read onehot k = 2 (8 libraries, raw & dedup)",
+        M=rng([r["M"] for r in con2]), L="14–21", orders="2–3",
+        before=f"bg-alone k = 2: {g(raw_r['n_bg_bonf_exact'])} / {g(ded_r['n_bg_bonf_exact'])} exact Bonf",
+        treatment="contrast(reference='bg') + library carried_by",
+        after=f"con carried_by=='bg': {pct(raw_r['frac_contrast_carried_by_bg'], 2)} / "
+              f"{pct(ded_r['frac_contrast_carried_by_bg'], 2)}; bg→con bg: "
+              f"{pct(raw_r['frac_bg_hits_contrast_carried_by_bg'], 2)} / "
+              f"{pct(ded_r['frac_bg_hits_contrast_carried_by_bg'], 2)}",
+        hits=f"contrast k = 2 exact: {g(raw_r['n_contrast_bonf_exact'])} (raw) / "
+             f"{g(ded_r['n_contrast_bonf_exact'])} (dedup)",
+        testable="raw_read 100%; motif_aligned k = 3 down to 9%",
+        gate="restated Gate 2: contrast carried_by=='bg' ≤ 10% and bg-hits→bg ≤ 15%",
+        ok=g2r["passed"],
+    )]
+    para = (f"Using library `carried_by`, restated Gate 2 passes on both raw and de-duplicated "
+            f"reads (raw_read onehot k = 2, 8 libraries): only "
+            f"{pct(raw_r['frac_contrast_carried_by_bg'], 2)} raw / "
+            f"{pct(ded_r['frac_contrast_carried_by_bg'], 2)} dedup of exact-Bonferroni contrast hits "
+            f"have `carried_by == 'bg'`, and only {g(raw_r['n_bg_in_contrast_carried_by_bg'])} of "
+            f"{g(raw_r['n_bg_bonf_exact'])} ({pct(raw_r['frac_bg_hits_contrast_carried_by_bg'], 2)}) "
+            f"raw / {g(ded_r['n_bg_in_contrast_carried_by_bg'])} of {g(ded_r['n_bg_bonf_exact'])} "
+            f"({pct(ded_r['frac_bg_hits_contrast_carried_by_bg'], 2)}) dedup background-alone hits "
+            f"reappear as `bg`-carried contrast hits. The superseded first-pass criterion fails "
+            f"({pct(raw_s['frac_removed_when_not_fg_stronger'])} / "
+            f"{pct(ded_s['frac_removed_when_not_fg_stronger'])} removed when g2_fg ≤ g2_bg) because "
+            f"contrast tests difference, not removal, so reversed and amplified background terms remain "
+            f"legitimate contrast hits ({dd_all['n_disagree']:,} / {dd_all['n_hits']:,} = "
+            f"{pct(dd_all['frac_disagree'], 2)} disagreements between old direction logic and "
+            f"`carried_by`, mostly `reversed` hits). Restricting to `carried_by == 'fg'` does not "
+            f"bring cross-library index-hit replication up to selected-alone: in raw_read onehot k = 2 "
+            f"it is {g(rs_r2['mean_contrast_fg_idx_rep_asym'])} raw / "
+            f"{g(rs_d2['mean_contrast_fg_idx_rep_asym'])} dedup against "
+            f"{g(rs_r2['mean_contrast_idx_rep_asym'])} / {g(rs_d2['mean_contrast_idx_rep_asym'])} "
+            f"all-contrast and {g(rs_r2['mean_selected_idx_rep_asym'])} / "
+            f"{g(rs_d2['mean_selected_idx_rep_asym'])} selected-alone (k = 3 dedup: "
+            f"{g(rs_d3['mean_contrast_fg_idx_rep_asym'])} vs {g(rs_d3['mean_selected_idx_rep_asym'])}). "
+            "Write-up: `selex_contrast.md` §1–6.")
+    return dict(rows=rows, paragraph=para, sources=s.lines)
+
+
 def ex_epistasis(d):
     R, s = d["records"], Src("epistasis.json")
     fl = sel(R, subset="full_library")
@@ -851,6 +998,86 @@ def ex_gb1(d):
             f"uniform null: count-weighted resampling shows k = 2–4 structure from mutagenesis bias "
             f"(λ_q95 {slash(lam(r) for r in sorted(ci, key=lambda r: r['k']))} at k = 2–4). "
             "Write-up: `gb1.md` §2–4 and §6.")
+    return dict(rows=rows, paragraph=para, sources=s.lines)
+
+
+def ex_gb1_contrast(d):
+    s = Src("gb1_contrast.json")
+    g1 = d["gates"]["gate1"]
+    oh2 = one(g1["rows"], encoding="onehot", k=2)["exact"]
+    oh3 = one(g1["rows"], encoding="onehot", k=3)["exact"]
+    oh4 = one(g1["rows"], encoding="onehot", k=4)["exact"]
+    avg = d["resample_averaging"]
+    ac = avg["cells"]
+
+    def _ac(m, k, r):
+        return one(ac, m_draw_per_group=m, k=k, R=r)
+
+    r1_k3 = _ac(400000, 3, 1)
+    r10_k3 = _ac(400000, 3, 10)
+    r1_k4 = _ac(400000, 4, 1)
+    r10_k4 = _ac(400000, 4, 10)
+    r10_100_k3 = _ac(100000, 3, 10)
+    er_k3 = one(avg["effect_size_readings"], m_draw_per_group=400000, k=3)
+    er_k4 = one(avg["effect_size_readings"], m_draw_per_group=400000, k=4)
+    ctrl_fw2 = one(d["control_agreement"], reference_arm="resample_fitness_weighted", k=2)
+    s.add("Gate 1 & survival", "gates.gate1.rows[encoding='onehot', k=2..4].exact",
+          "n_input_bonf, n_contrast_input_carried, frac_input_carried, n_input_lib_cb_input, "
+          "n_contrast_bonf, n_con_cb_selected, n_con_cb_input, n_con_cb_reversed, con_disagree_count, gate1_pass")
+    s.add("Fitness control agreement", "control_agreement[reference_arm='resample_fitness_weighted', k=2]",
+          "spearman_z, frac_contrast_in_ref_exact")
+    s.add("Resample averaging", "resample_averaging.cells[m_draw_per_group in 100000/400000, k=3,4, R in 1,10]",
+          "mean_z.jaccard_mean, median_exact_log10_p.jaccard_mean, top20_sd_z_median, est_R_total_seconds")
+    s.add("Effect sizes", "resample_averaging.effect_size_readings[m_draw_per_group=400000, k=3,4]",
+          "consistent_hits_theta_diff_summary.median_abs_theta_diff, borderline_hits_theta_diff_summary.median_abs_theta_diff")
+
+    rows = [
+        dict(design="onehot contrast (selected vs input, 100k/group)", M="100,000 / group",
+             L="4 sites × 20", orders="2–4",
+             before=f"input-alone exact Bonf: {g(oh2['n_input_bonf'])} / {g(oh3['n_input_bonf'])} / {g(oh4['n_input_bonf'])}",
+             treatment="contrast(reference='input') + carried_by",
+             after=f"old input-carried {pct(oh2['frac_input_carried'], 1)} / 0% / 0% "
+                   f"(lib cb=='input' {pct(oh2['frac_input_lib_cb_input'], 1)} / 0% / 0%)",
+             hits=f"contrast exact Bonf: {g(oh2['n_contrast_bonf'])} / {g(oh3['n_contrast_bonf'])} / {g(oh4['n_contrast_bonf'])}",
+             testable="100% / 84% / 13%",
+             gate="Gate 1: old input-carried fraction ≤ 10% (0 when ≤ 5)", ok=g1["passed"]),
+        dict(design="resample averaging across R in {1..10}, M = 400k/group (5 reps)",
+             M="400,000 / group", L="4 sites × 20", orders="2–4 (k = 3, 4 shown)",
+             before=f"R = 1 Jaccard (med_lpe / mean_z): k = 3 {g(r1_k3['median_exact_log10_p']['jaccard_mean'])} / "
+                    f"{g(r1_k3['mean_z']['jaccard_mean'])}; k = 4 {g(r1_k4['median_exact_log10_p']['jaccard_mean'])} / "
+                    f"{g(r1_k4['mean_z']['jaccard_mean'])}",
+             treatment="average R = 10 resamples (mean_z & median exact log10 p)",
+             after=f"R = 10 Jaccard: k = 3 {g(r10_k3['median_exact_log10_p']['jaccard_mean'])} / "
+                   f"{g(r10_k3['mean_z']['jaccard_mean'])}; k = 4 {g(r10_k4['median_exact_log10_p']['jaccard_mean'])} / "
+                   f"{g(r10_k4['mean_z']['jaccard_mean'])}",
+             hits=f"k = 3: {g(r10_k3['median_exact_log10_p']['n_hits_mean'])} hits; k = 4: {g(r10_k4['median_exact_log10_p']['n_hits_mean'])} hits",
+             testable="—",
+             gate="resample averaging achieves Jaccard ≥ 0.85 at k = 3 and k = 4",
+             ok=bool(r10_k3["median_exact_log10_p"]["stable"] and r10_k4["median_exact_log10_p"]["stable"])),
+    ]
+    para = (f"GB1 contrast passes Gate 1 on `onehot`: of {g(oh2['n_input_bonf'])} k = 2 input-alone "
+            f"exact-Bonferroni hits, {g(oh2['n_contrast_input_carried'])} ({pct(oh2['frac_input_carried'], 1)}) "
+            f"are old input-carried ({g(oh2['n_input_lib_cb_input'])} = {pct(oh2['frac_input_lib_cb_input'], 1)} "
+            f"with library `carried_by == 'input'`), and 0 at k = 3–4. Across {g(oh2['n_contrast_bonf'])} "
+            f"k = 2 contrast hits, `carried_by` is selected {g(oh2['n_con_cb_selected'])}, input "
+            f"{g(oh2['n_con_cb_input'])}, reversed {g(oh2['n_con_cb_reversed'])} (old logic disagrees on "
+            f"{g(oh2['con_disagree_count'])}/{g(oh2['n_contrast_bonf'])} at k = 2 and "
+            f"{g(oh3['con_disagree_count'])}/{g(oh3['n_contrast_bonf'])} at k = 3 where |z_in| < 2); "
+            f"contrast agrees with fitness-weighted resampling (k = 2 ρ(z) = {g(ctrl_fw2['spearman_z'])}, "
+            f"{pct(ctrl_fw2['frac_contrast_in_ref_exact'], 1)} overlap). Averaging R = 10 resamples cuts "
+            f"top-20 SD(z) roughly by 3× ({g(r1_k3['top20_sd_z_median'])} → {g(r10_k3['top20_sd_z_median'])} "
+            f"at k = 3, 400k), raising k = 3 Jaccard to {g(r10_k3['mean_z']['jaccard_mean'])} (`mean_z`) / "
+            f"{g(r10_k3['median_exact_log10_p']['jaccard_mean'])} (`med_lpe`) at 400k "
+            f"({g(r10_100_k3['mean_z']['jaccard_mean'])} / {g(r10_100_k3['median_exact_log10_p']['jaccard_mean'])} "
+            f"at 100k), but leaves k = 4 at Jaccard {g(r10_k4['mean_z']['jaccard_mean'])} / "
+            f"{g(r10_k4['median_exact_log10_p']['jaccard_mean'])} (400k, {g(r10_k4['est_R_total_seconds'])} s): "
+            f"averaging cannot remove finite-M empty-cell untestability or reach full ~87M/45.5M read power, "
+            f"though full read multiplicities would require |θ_diff| thresholds alongside significance "
+            f"(400k consistent median |θ_diff| {g(er_k3['consistent_hits_theta_diff_summary']['median_abs_theta_diff'])} "
+            f"at k = 3, {g(er_k4['consistent_hits_theta_diff_summary']['median_abs_theta_diff'])} at k = 4 vs "
+            f"borderline {g(er_k3['borderline_hits_theta_diff_summary']['median_abs_theta_diff'])} / "
+            f"{g(er_k4['borderline_hits_theta_diff_summary']['median_abs_theta_diff'])}). "
+            "Write-up: `gb1_contrast.md` §1–6.")
     return dict(rows=rows, paragraph=para, sources=s.lines)
 
 
@@ -1053,9 +1280,10 @@ def ex_allocator(d):
 
 EXTRACTORS = dict(human_ld=ex_human_ld, human_strata=ex_human_strata, coalescent=ex_coalescent,
                   yeast=ex_yeast, hgdp_missing=ex_hgdp_missing, hgdp_batch=ex_hgdp_batch,
-                  msa=ex_msa, msa_phylo=ex_msa_phylo, hivdb=ex_hivdb, selex=ex_selex,
-                  selex_replicates=ex_selex_replicates, epistasis=ex_epistasis, gb1=ex_gb1,
-                  twins=ex_twins, allocator=ex_allocator)
+                  msa=ex_msa, msa_phylo=ex_msa_phylo, hivdb=ex_hivdb, hivdb_twins=ex_hivdb_twins,
+                  selex=ex_selex, selex_replicates=ex_selex_replicates,
+                  selex_contrast=ex_selex_contrast, epistasis=ex_epistasis, gb1=ex_gb1,
+                  gb1_contrast=ex_gb1_contrast, twins=ex_twins, allocator=ex_allocator)
 
 
 # =======================================================================================
@@ -1093,8 +1321,9 @@ CLAIMS = """
   tested treatment returns a phylogeny null to λ_q95 ≈ 1.
 - Hits in selected libraries measure the selection: thresholding a continuous phenotype
   manufactures interactions (GB1 row), library synthesis bias and PCR duplicates produce
-  replicable terms (SELEX rows). A reference-library contrast is planned (plan §18, M9), not
-  built.
+  replicable terms (SELEX rows). Group contrast (`contrast=`, M9) tests whether a k-way term
+  differs between groups rather than removing reference structure, so contrast hits must be
+  read with `carried_by` and per-group terms (`selex_contrast` and `gb1_contrast` rows).
 - k-way terms are conditional on whatever was not measured (treatment history, subtype,
   batch): the HIVdb triples are terms of the sampled isolates, not of a mechanism. Negative
   higher-order terms among strongly co-selected sites read as redundancy on the log-linear
@@ -1216,7 +1445,7 @@ def build_summary(quick=False):
             continue
         m = d["meta"] if isinstance(d.get("meta"), dict) else d
         prov = m.get("provenance") if isinstance(m.get("provenance"), dict) else {}
-        meta.append((name, m.get("device"), m.get("quick"), prov.get("git_head")))
+        meta.append((name, m.get("device"), m.get("quick"), prov.get("git_head") or m.get("git_commit")))
         regs.append((name, label, kind, res))
     # table
     out.append("\n## Cross-regime table\n\n")

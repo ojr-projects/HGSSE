@@ -90,6 +90,72 @@ def capture_warnings(sink, context_label):
         ))
 
 
+def _load_previous_run(prev_arg, stem):
+    if not prev_arg or prev_arg == "none":
+        return None
+    rel = f"validation/results/{stem}.json"
+    if prev_arg == "git:HEAD":
+        try:
+            raw = subprocess.check_output(
+                ["git", "show", f"HEAD:{rel}"], cwd=REPO, stderr=subprocess.DEVNULL
+            ).decode()
+            old = json.loads(raw)
+            src = f"git:HEAD:{rel}"
+        except Exception:
+            return None
+    else:
+        if not os.path.exists(prev_arg):
+            return None
+        with open(prev_arg) as f:
+            old = json.load(f)
+        src = os.path.relpath(prev_arg, REPO) if prev_arg.startswith(REPO) else prev_arg
+
+    g3_old = (old.get("gates") or {}).get("gate3") or {}
+    cells = []
+    for c in g3_old.get("cells", []):
+        cells.append(dict(
+            dataset=c["dataset"],
+            k=int(c["k"]),
+            n_targets=int(c["n_targets"]),
+            n_seeds=int(c["n_seeds"]),
+            defaults_n_found=c["defaults_n_found"],
+            defaults_shortfall=c["defaults_shortfall"],
+            defaults_z_rank=c["defaults_z_rank"],
+            defaults_lambda_q95=c["defaults_lambda_q95"],
+            overrides_n_found=c["overrides_n_found"],
+            overrides_shortfall=c["overrides_shortfall"],
+            overrides_z_rank=c["overrides_z_rank"],
+            overrides_lambda_q95=c["overrides_lambda_q95"],
+            availability_pass=bool(c["availability_pass"]),
+            z_rank_agree_pass=bool(c["z_rank_agree_pass"]),
+            lambda_q95_agree_pass=bool(c["lambda_q95_agree_pass"]),
+            cell_pass=bool(c["cell_pass"]),
+        ))
+    nulls = []
+    for nr in old.get("null_calibration", []):
+        nulls.append(dict(
+            dataset=nr["dataset"],
+            k=int(nr["k"]),
+            mode=nr["mode"],
+            mean_n_found=nr.get("mean_n_found"),
+            mean_shortfall_frac=nr.get("mean_shortfall_frac"),
+            z_rank_mean=nr.get("z_rank_mean"),
+            z_rank_sd=nr.get("z_rank_sd"),
+            rej_5pct_rank_onesided=nr.get("rej_5pct_rank_onesided"),
+            rej_5pct_rank_ci95=nr.get("rej_5pct_rank_ci95"),
+        ))
+    return dict(
+        source=src,
+        git_commit=old.get("git_commit"),
+        quick=old.get("quick"),
+        n_seeds=old.get("n_seeds"),
+        n_null_sets=old.get("n_null_sets"),
+        gate3_passed=bool(g3_old.get("passed")),
+        gate3_cells=cells,
+        null_calibration=nulls,
+    )
+
+
 def _summarize_twin_result(tr, *, res=None, label_info=None):
     d = tr.to_dict()
     a = d["aggregate"]
@@ -109,9 +175,13 @@ def _summarize_twin_result(tr, *, res=None, label_info=None):
     elif res is not None:
         n_bonf_twin = 0
 
+    elig_arr = np.asarray(tr.n_eligible, dtype=np.float64) if (tr.n_eligible is not None and len(tr)) else None
+    n_widen_tol = int(prm.get("n_widen_tol", 0) or 0)
+    n_tgt_int = int(d["n_targets"])
+
     out = dict(
         **(label_info or {}),
-        n_targets=int(d["n_targets"]),
+        n_targets=n_tgt_int,
         n_used=int(d["n_used"]),
         mean_n_found=float(np.mean(tr.n_found)) if len(tr) else 0.0,
         min_n_found=int(np.min(tr.n_found)) if len(tr) else 0,
@@ -121,9 +191,17 @@ def _summarize_twin_result(tr, *, res=None, label_info=None):
         n_no_twins=int(d["n_no_twins"]),
         n_widened=int(d["n_widened"]),
         widen_level_counts=d["widen_level_counts"],
+        widen_scope=prm.get("widen_scope"),
+        widen_tol_available=prm.get("widen_tol_available"),
+        widen_tol_scope=prm.get("widen_tol_scope"),
+        n_widen_tol=n_widen_tol,
+        frac_widen_tol=(n_widen_tol / n_tgt_int) if n_tgt_int else 0.0,
         median_n_eligible=hivdb._fl(d.get("median_n_eligible")),
-        min_n_eligible=int(np.min(tr.n_eligible)) if (tr.n_eligible is not None and len(tr)) else None,
-        max_n_eligible=int(np.max(tr.n_eligible)) if (tr.n_eligible is not None and len(tr)) else None,
+        mean_n_eligible=float(np.mean(elig_arr)) if elig_arr is not None else None,
+        q25_n_eligible=float(np.quantile(elig_arr, 0.25)) if elig_arr is not None else None,
+        q75_n_eligible=float(np.quantile(elig_arr, 0.75)) if elig_arr is not None else None,
+        min_n_eligible=int(np.min(elig_arr)) if elig_arr is not None else None,
+        max_n_eligible=int(np.max(elig_arr)) if elig_arr is not None else None,
         min_shift_level_counts=d.get("min_shift_level_counts"),
         min_shift_range=d.get("min_shift_range"),
         max_shift_range=d.get("max_shift_range"),
@@ -186,6 +264,10 @@ def run_null_calibration(ds, topo, dname, k, ss8, n_sets, threads, base_seed, wa
         pr_list, pp_list, ppa_list = [], [], []
         found_list, short_list = [], []
         msl_totals = {}
+        wl_totals = {}
+        n_widen_tol_total = 0
+        n_targets_total = 0
+        all_elig = []
         n_tgt_per_set = None
 
         ctx = f"null_{dname}_k{k}_{mode_name}"
@@ -216,6 +298,13 @@ def run_null_calibration(ds, topo, dname, k, ss8, n_sets, threads, base_seed, wa
                 if tr.min_shift_level is not None:
                     for lv, cnt in zip(*np.unique(tr.min_shift_level, return_counts=True)):
                         msl_totals[str(int(lv))] = msl_totals.get(str(int(lv)), 0) + int(cnt)
+                if tr.widen_level is not None:
+                    for lv, cnt in zip(*np.unique(tr.widen_level, return_counts=True)):
+                        wl_totals[str(int(lv))] = wl_totals.get(str(int(lv)), 0) + int(cnt)
+                n_widen_tol_total += int(tr.params.get("n_widen_tol", 0) or 0)
+                n_targets_total += len(tr)
+                if tr.n_eligible is not None and len(tr):
+                    all_elig.append(np.asarray(tr.n_eligible, dtype=np.float64))
 
         n_val = len(zr_list)
         zr = np.asarray(zr_list, float)
@@ -227,14 +316,30 @@ def run_null_calibration(ds, topo, dname, k, ss8, n_sets, threads, base_seed, wa
 
         tot_msl = max(sum(msl_totals.values()), 1)
         msl_fracs = {lv: cnt / tot_msl for lv, cnt in sorted(msl_totals.items())}
+        tot_wl = max(sum(wl_totals.values()), 1)
+        wl_fracs = {lv: cnt / tot_wl for lv, cnt in sorted(wl_totals.items())}
+        elig_cat = np.concatenate(all_elig) if all_elig else None
 
         ks_p = hivdb._fl(stats.kstest(pr, "uniform").pvalue) if n_val >= 5 else None
-        rej_5 = float(np.mean(pr < 0.05)) if n_val else None
+        n_rej_5 = int(np.sum(pr < 0.05)) if n_val else 0
+        rej_5 = float(n_rej_5 / n_val) if n_val else None
         rej_5_two = float(np.mean(np.abs(zr) >= stats.norm.isf(0.025))) if n_val else None
-        ci_lo = ci_hi = None
+        ci_lo = ci_hi = b_lo = b_hi = binom_p = None
+        outside_binom = None
+        binom_status = None
         if n_val:
-            ci = stats.binomtest(int(np.sum(pr < 0.05)), n_val, 0.05).proportion_ci(confidence_level=0.95)
+            ci = stats.binomtest(n_rej_5, n_val, 0.05).proportion_ci(confidence_level=0.95)
             ci_lo, ci_hi = float(ci.low), float(ci.high)
+            b_lo = int(stats.binom.ppf(0.025, n_val, 0.05))
+            b_hi = int(stats.binom.ppf(0.975, n_val, 0.05))
+            binom_p = float(stats.binomtest(n_rej_5, n_val, 0.05).pvalue)
+            outside_binom = bool(n_rej_5 < b_lo or n_rej_5 > b_hi)
+            if n_rej_5 > b_hi:
+                binom_status = "high (anti-conservative)"
+            elif n_rej_5 < b_lo:
+                binom_status = "low (conservative)"
+            else:
+                binom_status = "within"
 
         rows.append(dict(
             dataset=dname,
@@ -247,11 +352,24 @@ def run_null_calibration(ds, topo, dname, k, ss8, n_sets, threads, base_seed, wa
             n_targets_per_set=n_tgt_per_set,
             mean_n_found=float(np.mean(found_list)) if found_list else None,
             mean_shortfall_frac=float(np.mean(short_list)) if short_list else None,
+            median_n_eligible=float(np.median(elig_cat)) if elig_cat is not None else None,
+            q25_n_eligible=float(np.quantile(elig_cat, 0.25)) if elig_cat is not None else None,
+            q75_n_eligible=float(np.quantile(elig_cat, 0.75)) if elig_cat is not None else None,
             min_shift_level_fracs=msl_fracs,
+            widen_level_fracs=wl_fracs,
+            n_widen_tol_total=int(n_widen_tol_total),
+            n_targets_total=int(n_targets_total),
+            widen_tol_frac=float(n_widen_tol_total / max(n_targets_total, 1)),
             z_rank_mean=float(np.mean(zr)) if n_val else None,
             z_rank_sd=float(np.std(zr, ddof=1)) if n_val > 1 else None,
+            n_rej_5pct_rank=int(n_rej_5) if n_val else None,
             rej_5pct_rank_onesided=rej_5,
             rej_5pct_rank_ci95=[ci_lo, ci_hi],
+            binom95_count_range=[b_lo, b_hi] if b_lo is not None else None,
+            binom95_rate_range=[b_lo / n_val, b_hi / n_val] if b_lo is not None else None,
+            binom_p_rank=binom_p,
+            outside_binom95=outside_binom,
+            binom95_status=binom_status,
             rej_5pct_rank_twosided=rej_5_two,
             ks_p_rank=ks_p,
             z_perm_mean=float(np.mean(zp)) if n_val else None,
@@ -272,6 +390,8 @@ def main():
     ap.add_argument("--threads", type=int, default=8)
     ap.add_argument("--seed", type=int, default=20261217)
     ap.add_argument("--md-only", action="store_true")
+    ap.add_argument("--previous", default="git:HEAD",
+                    help="Previous result JSON for comparison ('git:HEAD', path, or 'none')")
     args = ap.parse_args()
     if args.threads > 12:
         args.threads = 12
@@ -287,6 +407,10 @@ def main():
     if args.md_only:
         with open(jpath) as f:
             out = json.load(f)
+        if args.previous != "git:HEAD" and args.previous != "none":
+            prev_obj = _load_previous_run(args.previous, stem)
+            if prev_obj is not None:
+                out["previous_run"] = prev_obj
         with open(mpath, "w") as f:
             f.write(render_md(out))
         print(f"re-rendered {mpath}")
@@ -295,6 +419,7 @@ def main():
     T0 = time.time()
     log = lambda s: print(s, flush=True)  # noqa: E731
     warn_sink = []
+    prev_run = _load_previous_run(args.previous, stem)
 
     n_seeds = 3 if args.quick else 10
     n_null_sets = 40 if args.quick else 250
@@ -493,6 +618,15 @@ def main():
                 defaults_z_rank=def_zr, overrides_z_rank=ov_zr,
                 defaults_lambda_q95=def_lq, overrides_lambda_q95=ov_lq,
                 defaults_n_bonf_twin=def_nb, overrides_n_bonf_twin=ov_nb,
+                defaults_min_shift_level_counts=def_runs[0]["min_shift_level_counts"],
+                defaults_widen_level_counts=def_runs[0]["widen_level_counts"],
+                defaults_median_n_eligible=_agg_stats(def_runs, "median_n_eligible"),
+                defaults_n_widen_tol=_agg_stats(def_runs, "n_widen_tol"),
+                defaults_frac_widen_tol=_agg_stats(def_runs, "frac_widen_tol"),
+                defaults_exclude_targets_resolved=def_runs[0]["exclude_targets_resolved"],
+                defaults_target_locus_cover=def_runs[0]["target_locus_cover"],
+                overrides_n_widen_tol=_agg_stats(ov_runs, "n_widen_tol"),
+                overrides_median_n_eligible=_agg_stats(ov_runs, "median_n_eligible"),
                 availability_pass=bool(avail_ok),
                 z_rank_agree_pass=bool(zr_ok),
                 lambda_q95_agree_pass=bool(lq_ok),
@@ -513,16 +647,56 @@ def main():
                     f"rej5%={nr['rej_5pct_rank_onesided']:.3f} ks_p={nr['ks_p_rank']}")
 
     gate3_passed = bool(gate3_cells) and all(c["cell_pass"] for c in gate3_cells)
+    gap_analysis = []
+    if gate3_passed:
+        gap_analysis.append("All 6 (dataset, k) cells passed Gate 3.")
+    else:
+        for c in gate3_cells:
+            if c["cell_pass"]:
+                continue
+            failed_parts = [
+                lbl for lbl, ok in (
+                    ("availability", c["availability_pass"]),
+                    ("z_rank_agreement", c["z_rank_agree_pass"]),
+                    ("lambda_q95_agreement", c["lambda_q95_agree_pass"]),
+                ) if not ok
+            ]
+            ov_avail = (c["overrides_n_found"]["mean"] >= 6.0) and (c["overrides_shortfall"]["mean"] <= 0.30)
+            if not ov_avail:
+                reason = (
+                    f"Even hand-set overrides fail availability (found {c['overrides_n_found']['mean']:.2f}/8, "
+                    f"shortfall {c['overrides_shortfall']['mean']:.3f}) because HIVdb has 47–67% constant/filtered "
+                    f"positions; remaining default-vs-override gap (found {c['defaults_n_found']['mean']:.2f} vs "
+                    f"{c['overrides_n_found']['mean']:.2f}) reflects settings the defaults deliberately avoid "
+                    f"(min_shift=1 when >= 2*n_twins eligible shifts exist, exclude_targets={c['defaults_exclude_targets_resolved']} "
+                    f"vs False, widen=True starting tolerance relaxation immediately)."
+                )
+            else:
+                reason = (
+                    f"Overrides pass availability (found {c['overrides_n_found']['mean']:.2f}/8, "
+                    f"shortfall {c['overrides_shortfall']['mean']:.3f}), whereas defaults reach "
+                    f"{c['defaults_n_found']['mean']:.2f}/8 (shortfall {c['defaults_shortfall']['mean']:.3f}). "
+                    f"Defaults used exclude_targets={c['defaults_exclude_targets_resolved']} "
+                    f"(locus cover {c['defaults_target_locus_cover']:.3f}), median n_eligible="
+                    f"{c['defaults_median_n_eligible']['mean']:.1f}, and tol_tail="
+                    f"{c['defaults_frac_widen_tol']['mean']:.3f}, leaving targets with >= 2*n_twins "
+                    f"eligible shifts at lower min_shift_level or without immediate tolerance widening."
+                )
+            gap_analysis.append(
+                f"{c['dataset']} k={c['k']}: failed {', '.join(failed_parts)} — {reason}"
+            )
+
     scope_statement = (
         "Twins calibrate regional site effects (LD level, frequency spectrum, missingness) "
         "for pre-specified targets (selected=False); they are NOT a valid aggregate null for "
         "hits selected by a scan of the same data (selected=True, where aggregate p-values are "
         "withheld by design because scan hits beat their twins by selection). On short proteins "
-        "(L = 99–318) with Topology.window(k, L - 1), default min_shift falls back when "
-        "geometrically required so twins can overlap their targets' spans and share local LD/clonal "
-        "neighbourhood; moreover, HIVdb has 47–67% constant/filtered positions (min_maf=0.02), so "
-        "geometric min_shift fallback leaves sparse valid-column neighborhoods where defaults "
-        "find fewer twins than explicit min_shift=1 + widen=True."
+        "(L = 99–318) with Topology.window(k, L - 1), M7.6c triggers default min_shift fallback "
+        "when fewer than 2*n_twins eligible shifts (valid, MAF-matched, non-excluded) exist on a "
+        "saturated short sequence, and M7.6d adds a last-resort MAF tolerance tail (x2, x4) at "
+        "k = 2 for short-sequence targets. Because HIVdb has 47–67% constant/filtered positions "
+        "(min_maf=0.02), k = 3 scan hits on NRTI/NNRTI still lack enough valid frequency-matched "
+        "twins even under hand-set overrides."
     )
 
     out = dict(
@@ -537,6 +711,7 @@ def main():
         hgsse_version=hgsse.__version__,
         n_seeds=n_seeds,
         n_null_sets=n_null_sets,
+        previous_run=prev_run,
         strata_meta=strata_meta,
         provenance_checks=provenance_checks,
         gates=dict(
@@ -544,6 +719,7 @@ def main():
                 criterion=GATE3_CRITERION,
                 passed=gate3_passed,
                 cells=gate3_cells,
+                gap_analysis=gap_analysis,
             )
         ),
         records=records,
@@ -571,28 +747,55 @@ def render_md(out):
              f"seed {out['seed']}, commit `{out['git_commit']}`, {out['seconds']} s). "
              f"Every number below is read from `validation/results/{stem}.json`.\n")
 
-    # Section 1: Defaults vs Overrides (unstratified) & Stratified complete-case (C.1 + C.3)
-    s.append("## 1. Twins on pure defaults vs overrides, and stratified complete-case (`clade_8` / `clade_16`)\n")
-    hdr1 = ["dataset", "k", "strata", "targets", "mode", "n_tgt", "found", "short", "med elig", "msl counts", "widen counts", "z_rank (p)", "z_perm", "z_paired", "pool λq95 (Bonf tw)"]
-    s.append("| " + " | ".join(hdr1) + " |")
-    s.append("|" + "---|" * len(hdr1))
-    for r in out["records"]:
-        msl_str = ", ".join(f"{lv}:{c}" for lv, c in sorted(r["min_shift_level_counts"].items())) if r.get("min_shift_level_counts") else "–"
-        wid_str = str(r.get("widen_level_counts"))
-        zr_str = f"{_f(r['z_rank'])} ({_f(r['p_rank'])})" if r.get("p_rank") is not None else _f(r["z_rank"])
-        s.append("| " + " | ".join([
-            r["dataset"], str(r["k"]), r["strata"], r["target_set"], r["mode"],
-            _f(r["n_targets"]), _f(r["mean_n_found"]), _f(r["shortfall_frac"]),
-            _f(r["median_n_eligible"]), msl_str, wid_str, zr_str,
-            _f(r["z_perm"]), _f(r["z_paired"]),
-            f"{_f(r['pooled_lambda_q95'])} ({_f(r['n_bonferroni_twin'])})",
-        ]) + " |")
-    s.append("")
+    # Section 1: Changes since the previous run
+    prev = out.get("previous_run")
+    if prev and prev.get("gate3_cells"):
+        s.append("## 1. Changes since the previous run\n")
+        s.append(f"Comparing previous run (`{prev['source']}`, commit `{prev.get('git_commit')}`, "
+                 f"Gate 3: **{'PASS' if prev.get('gate3_passed') else 'FAIL'}**) against current run "
+                 f"(M7.6c eligible-shift fallback + M7.6d k=2 short-sequence tolerance tail, "
+                 f"Gate 3: **{'PASS' if out['gates']['gate3']['passed'] else 'FAIL'}**).\n")
+        prev_map = {(c["dataset"], int(c["k"])): c for c in prev["gate3_cells"]}
+        hdr_c = ["dataset", "k", "prev def found (short)", "curr def found (short)", "ov found (short)",
+                 "prev def z_rank", "curr def z_rank", "ov z_rank",
+                 "prev def λq95", "curr def λq95", "ov λq95", "gate (prev → curr)"]
+        s.append("| " + " | ".join(hdr_c) + " |")
+        s.append("|" + "---|" * len(hdr_c))
+        for c in out["gates"]["gate3"]["cells"]:
+            pc = prev_map.get((c["dataset"], int(c["k"])), {})
+            p_nf = (pc.get("defaults_n_found") or {}).get("mean")
+            p_sf = (pc.get("defaults_shortfall") or {}).get("mean")
+            p_zr = (pc.get("defaults_z_rank") or {}).get("mean")
+            p_lq = (pc.get("defaults_lambda_q95") or {}).get("mean")
+            p_pass = pc.get("cell_pass")
+            s.append("| " + " | ".join([
+                c["dataset"], str(c["k"]),
+                f"{_f(p_nf)} ({_f(p_sf)})" if p_nf is not None else "–",
+                f"{_f(c['defaults_n_found']['mean'])} ({_f(c['defaults_shortfall']['mean'])})",
+                f"{_f(c['overrides_n_found']['mean'])} ({_f(c['overrides_shortfall']['mean'])})",
+                _f(p_zr), _f(c["defaults_z_rank"]["mean"]), _f(c["overrides_z_rank"]["mean"]),
+                _f(p_lq), _f(c["defaults_lambda_q95"]["mean"]), _f(c["overrides_lambda_q95"]["mean"]),
+                f"{'PASS' if p_pass else 'FAIL'} → {'PASS' if c['cell_pass'] else 'FAIL'}" if p_pass is not None else "–",
+            ]) + " |")
+        s.append("")
+        # Verify overrides stayed unchanged
+        ov_diffs = []
+        for c in out["gates"]["gate3"]["cells"]:
+            pc = prev_map.get((c["dataset"], int(c["k"])))
+            if pc:
+                dz = abs((c["overrides_z_rank"]["mean"] or 0.0) - ((pc.get("overrides_z_rank") or {}).get("mean") or 0.0))
+                df = abs((c["overrides_n_found"]["mean"] or 0.0) - ((pc.get("overrides_n_found") or {}).get("mean") or 0.0))
+                if dz > 1e-6 or df > 1e-6:
+                    ov_diffs.append(f"{c['dataset']} k={c['k']} (Δfound={df:.4f}, Δz={dz:.4f})")
+        if ov_diffs:
+            s.append("- **Overrides check:** differed in " + ", ".join(ov_diffs) + ".\n")
+        else:
+            s.append("- **Overrides check:** unchanged across all 6 cells (exact agreement with previous run).\n")
 
     # Section 2: Gate 3
     g3 = out["gates"]["gate3"]
     s.append("## 2. GATE 3: Defaults vs overrides across seeds (sampling noise)\n")
-    s.append(f"- **Pre-stated criterion:** {g3['criterion']}\n")
+    s.append(f"- **Pre-stated criterion (unchanged):** {g3['criterion']}\n")
     s.append(f"- **Overall Gate 3 verdict:** **{'PASS' if g3['passed'] else 'FAIL'}**\n")
     hdr2 = ["dataset", "k", "n_hits", "seeds", "def found (short)", "ov found (short)", "def z_rank (SD)", "ov z_rank (SD)", "def λq95 (SD)", "ov λq95 (SD)", "def/ov Bonf tw", "avail / z / λ", "cell gate"]
     s.append("| " + " | ".join(hdr2) + " |")
@@ -611,38 +814,89 @@ def render_md(out):
             "PASS" if c["cell_pass"] else "FAIL",
         ]) + " |")
     s.append("")
+    if g3.get("gap_analysis"):
+        s.append("### Gate 3 gap analysis\n")
+        for line in g3["gap_analysis"]:
+            s.append(f"- {line}\n")
 
-    # Section 3: Null calibration on short sequences (C.4)
-    s.append("## 3. Short-sequence null calibration (`selected=False`, pure defaults, random pre-specified tuples)\n")
-    hdr3 = ["dataset", "k", "mode", "sets (tgt/set)", "found (short)", "msl fracs", "z_rank mean ± SD", "5% rej (95% CI)", "2-sided 5%", "KS p(rank)", "z_perm mean ± SD (rej)", "z_paired mean ± SD (rej)"]
+    # Section 3: Fallback diagnostics & single-seed comparisons
+    s.append("## 3. Fallback diagnostics, defaults vs overrides, and stratified complete-case (`clade_8` / `clade_16`)\n")
+    hdr1 = ["dataset", "k", "strata", "targets", "mode", "n_tgt", "found", "short", "elig med [q25–q75]", "msl counts", "widen counts", "tol tail", "z_rank (p)", "z_perm", "z_paired", "pool λq95 (Bonf tw)"]
+    s.append("| " + " | ".join(hdr1) + " |")
+    s.append("|" + "---|" * len(hdr1))
+    for r in out["records"]:
+        msl_str = ", ".join(f"{lv}:{c}" for lv, c in sorted(r["min_shift_level_counts"].items())) if r.get("min_shift_level_counts") else "–"
+        wid_str = str(r.get("widen_level_counts"))
+        zr_str = f"{_f(r['z_rank'])} ({_f(r['p_rank'])})" if r.get("p_rank") is not None else _f(r["z_rank"])
+        el_str = (f"{_f(r['median_n_eligible'])} [{_f(r['q25_n_eligible'])}–{_f(r['q75_n_eligible'])}]"
+                  if r.get("median_n_eligible") is not None else "–")
+        tol_str = f"{r['n_widen_tol']} ({100.0 * r['frac_widen_tol']:.1f}%)" if r.get("n_widen_tol") is not None else "–"
+        s.append("| " + " | ".join([
+            r["dataset"], str(r["k"]), r["strata"], r["target_set"], r["mode"],
+            _f(r["n_targets"]), _f(r["mean_n_found"]), _f(r["shortfall_frac"]),
+            el_str, msl_str, wid_str, tol_str, zr_str,
+            _f(r["z_perm"]), _f(r["z_paired"]),
+            f"{_f(r['pooled_lambda_q95'])} ({_f(r['n_bonferroni_twin'])})",
+        ]) + " |")
+    s.append("")
+    # Tolerance-tail summary at k=2 (unstratified scan_hits defaults)
+    k2_tol = [r for r in out["records"] if r["k"] == 2 and r["strata"] == "unstratified" and r["target_set"] == "scan_hits" and r["mode"] == "defaults"]
+    if k2_tol:
+        s.append("- **k = 2 tolerance-tail usage (unstratified scan hits, defaults):** " + "; ".join(
+            f"{r['dataset']}: {r['n_widen_tol']}/{r['n_targets']} ({100.0 * r['frac_widen_tol']:.1f}%)"
+            for r in k2_tol
+        ) + ".\n")
+
+    # Section 4: Null calibration on short sequences (C.4)
+    s.append("## 4. Short-sequence null calibration (`selected=False`, pure defaults, random pre-specified tuples)\n")
+    hdr3 = ["dataset", "k", "mode", "sets (tgt/set)", "found (short)", "med elig", "msl fracs", "tol tail %", "z_rank mean ± SD", "5% rej (95% CI)", "binom95 [lo, hi]", "status", "KS p(rank)", "z_perm mean ± SD (rej)", "z_paired mean ± SD (rej)"]
     s.append("| " + " | ".join(hdr3) + " |")
     s.append("|" + "---|" * len(hdr3))
+    out_binom = []
     for nr in out["null_calibration"]:
         msl_str = ", ".join(f"{lv}:{_f(fr)}" for lv, fr in sorted(nr["min_shift_level_fracs"].items()))
         ci = nr["rej_5pct_rank_ci95"]
         ci_str = f"[{_f(ci[0])}, {_f(ci[1])}]" if ci[0] is not None else "–"
+        br = nr.get("binom95_count_range")
+        br_str = f"[{br[0]}, {br[1]}] ({nr['n_rej_5pct_rank']}/{nr['n_sets_valid']})" if br else "–"
+        if nr.get("outside_binom95"):
+            out_binom.append(nr)
         s.append("| " + " | ".join([
             nr["dataset"], str(nr["k"]), nr["mode"],
             f"{nr['n_sets_valid']} ({nr['n_targets_per_set']})",
             f"{_f(nr['mean_n_found'])} ({_f(nr['mean_shortfall_frac'])})",
+            _f(nr.get("median_n_eligible")),
             msl_str,
+            f"{100.0 * nr['widen_tol_frac']:.1f}%" if nr.get("widen_tol_frac") is not None else "–",
             f"{_f(nr['z_rank_mean'])} ± {_f(nr['z_rank_sd'])}",
             f"{_f(nr['rej_5pct_rank_onesided'])} {ci_str}",
-            _f(nr["rej_5pct_rank_twosided"]),
+            br_str,
+            str(nr.get("binom95_status") or "–"),
             _f(nr["ks_p_rank"]),
             f"{_f(nr['z_perm_mean'])} ± {_f(nr['z_perm_sd'])} ({_f(nr['rej_5pct_perm'])})",
             f"{_f(nr['z_paired_mean'])} ± {_f(nr['z_paired_sd'])} ({_f(nr['rej_5pct_paired'])})",
         ]) + " |")
     s.append("")
+    if out_binom:
+        desc = "; ".join(
+            f"{nr['dataset']} k={nr['k']} {nr['mode']}: {nr['n_rej_5pct_rank']}/{nr['n_sets_valid']} "
+            f"({_f(nr['rej_5pct_rank_onesided'])}, {nr['binom95_status']}, binom95={nr['binom95_count_range']}, "
+            f"z_rank mean={_f(nr['z_rank_mean'])})"
+            for nr in out_binom
+        )
+        s.append(f"- **Binomial 95% range check:** {len(out_binom)} of {len(out['null_calibration'])} designs "
+                 f"lie outside their exact 95% binomial range: {desc}.\n")
+    else:
+        s.append(f"- **Binomial 95% range check:** All {len(out['null_calibration'])} designs lie within "
+                 f"their exact 95% binomial range (none outside).\n")
 
-    # Section 4: Scope, provenance checks & warnings (C.5)
-    s.append("## 4. Scope statement, provenance guard, and recorded warnings\n")
+    # Section 5: Scope, provenance checks & warnings
+    s.append("## 5. Scope statement, provenance guard, and recorded warnings\n")
     s.append(f"- **Scope:** {out['scope_statement']}\n")
     for pc in out["provenance_checks"]:
         s.append(f"- **Provenance check (`selected=None` on plain array, {pc['dataset']} k={pc['k']}):** "
                  f"`targets_prespecified` = `{pc['targets_prespecified']}`, p_rank reported = {pc['p_rank_reported']}.\n")
     if out["warnings_recorded"]:
-        # Summarize warning categories across contexts
         by_cat = {}
         for w in out["warnings_recorded"]:
             by_cat[w["category"]] = by_cat.get(w["category"], 0) + w["count"]

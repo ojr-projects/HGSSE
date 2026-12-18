@@ -1764,3 +1764,64 @@ tol factors are 1; now asserts the tail and the params) and
 `twin_background` docstring, STATISTICS.md (twins: short sequences, widening), API.md.
 
 Tests: `scripts/test.sh` 1248 passed, 1 skipped (was 1246; +2 new).
+
+### 20.4 Second pass on the real-data gates (2026-12-18)
+
+Scripts `validation/{hivdb_twins,selex_contrast,gb1_contrast}.py` were revised in a separate
+session with another model class and reviewed here (file writes confined to
+`validation/results/`, quick runs exit 0 and reproduce the stored quick JSON with 0
+differences, `run_all.py --summary-only` regenerates `SUMMARY.md` byte-identically). All
+three are now registered in `validation/run_all.py` (18 regimes). The private imports
+(`hgsse.hits._annotate_contrast`, `hgsse._native.core`) were replaced by public API.
+
+**HIVdb twins, gate 3 on the M7.6c/M7.6d defaults (`hivdb_twins.md` §1–4).**
+
+- Pure defaults now equal the hand-set overrides in all 6 cells (twins found, `z_rank`,
+  pooled `lambda_q95`). k = 2: 7.65–7.78 twins of 8 (was 2.05–2.24), shortfall 0.07–0.11.
+- The gate as written still reads FAIL, on k = 3 availability only (6.6 / 2.9 / 3.4 twins).
+  The overrides give the same counts: with 47–67% of positions constant or filtered there
+  are 3–9 eligible shifts per target. The ≥ 6-twin criterion is not reachable on this data
+  by any setting; the purpose of the gate (defaults need no overrides) is met.
+- **The k = 2 tolerance tail (M7.6d) is anti-conservative on real data.** On random
+  pre-specified targets (250 sets per design, pure defaults) the k = 2 `z_rank` mean is
+  +0.14 to +0.66 and the 5% rejection rate 4.4–18.0%; 5 of 9 k = 2 designs lie above the
+  exact binomial 95% range. Before M7.6d the same designs had mean −0.09 to +0.13 and
+  rejection 1.6–8.0% (with 2.8–3.2 twins). 62–80% of these targets use the tail. k = 3
+  stays calibrated in 9 of 9 designs (mean −0.08 to +0.12, rejection 4.4–8.0%). The
+  synthetic calibration test of M7.6d did not show this; real frequency spectra do.
+  Consequence: at k = 2 on short sequences the aggregate p of pre-specified targets cannot
+  be trusted under the current default. Decision pending (owner): see 20.5.
+- `TwinShortfallWarning` fired 4,676 times in the run; it remains noise on these designs.
+
+**SELEX contrast, gate 2 restated with `carried_by` (`selex_contrast.md` §2–5).** PASS:
+of 8,631 exact-Bonferroni contrast hits (raw reads, one-hot, k = 2, 8 libraries) 41 (0.5%)
+are carried by the background, 7,131 by the selected library and 1,459 are reversed; of the
+1,317 background-alone hits, 41 (3.1%) come back as background-carried contrast hits. The
+first-pass criterion is kept in the write-up as superseded (FAIL, unchanged numbers).
+
+**GB1 contrast, resample averaging (`gb1_contrast.md` §5b).** Gate 1 still PASS (3.9% of
+input hits input-carried by the library column at k = 2). Averaging R resamples, threshold
+mean pairwise Jaccard ≥ 0.85 over 5 repetitions:
+
+| rows/group | k | R = 1 | R = 2 | R = 5 | R = 10 |
+|---|---|---|---|---|---|
+| 100,000 | 2 | 0.70 | 0.79 | 0.88 | 0.91 |
+| 400,000 | 2 | 0.78 | 0.84 | 0.89 | 0.92 |
+| 100,000 | 3 | 0.55 | 0.65 | 0.76 | 0.82 |
+| 400,000 | 3 | 0.60 | 0.71 | 0.82 | 0.86 |
+| 400,000 | 4 | 0.28 | 0.35 | 0.39 | 0.34 |
+
+(mean signed z combiner; the median exact p combiner is 0.01–0.04 lower.) Averaging meets
+the threshold at k = 2 from R = 5 and at k = 3 only at 400,000 rows with R = 10; at k = 4 it
+does not help (3–8 hits, cells empty at any feasible resample size). Top-hit SD(z) falls
+as 1/√R at every order.
+
+### 20.5 Open decisions after the second pass
+
+1. **k = 2 tolerance tail.** Options: (a) take the tail out of `widen="auto"` again (back
+   to 2–3 twins and a calibrated p; the tail stays reachable by explicit `widen=` levels);
+   (b) keep the twins but withhold the aggregate p when more than a set fraction of targets
+   used a tolerance level; (c) test a ×2-only tail on HIVdb first.
+2. **Per-row multiplicities (§19.2).** Resample averaging is enough at k = 2–3 and not at
+   k = 4.
+3. Restate HIVdb gate 3 without the absolute ≥ 6-twin criterion at k = 3.
