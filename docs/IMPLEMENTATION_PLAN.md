@@ -355,16 +355,11 @@ phylogeny have no adequate null in the engine; on selected libraries g2 measures
 selection.
 
 **Open.**
-- *Stale full results.* `human_ld`, `coalescent`, `yeast`, `msa_phylo`, `selex` and
-  `epistasis` full JSON were produced before M7.1 (482-bin histogram): their histogram λ can
-  be saturated (flagged `≥`) and their local-null counts change under the current engine
-  (quick re-runs: e.g. yeast pruned-marker window k = 2, histogram λ_q95 37.5 → 350, local-null Bonferroni
-  792 → 0). `hivdb` and `selex_replicates` onehot records predate complement
-  de-duplication (M7.4: fewer candidates, same conclusions). Plain-scan λ and asymptotic
-  Bonferroni counts are unchanged. Re-run these in full when the machine is free; SUMMARY.md
-  lists the engine commit of every JSON.
-- *HIVdb on the new twins defaults* (M7.6b item 6 gate): `validation/hivdb.py` still passes
-  the hand-set short-sequence overrides; re-run its twins section on defaults.
+- *Stale full results: done (2026-12-18).* `human_ld`, `coalescent`, `yeast`, `msa_phylo`,
+  `selex`, `epistasis`, `hivdb` and `selex_replicates` were re-run in full on the current
+  engine (all exit 0; SUMMARY.md regenerated, no result file carries a stale mark).
+- *HIVdb twins on defaults: done* (`validation/hivdb_twins.py`, restated gate 3 passes, §21).
+  `validation/hivdb.py` itself still passes hand-set overrides in its twins section.
 - *Twins at k = 4 under LD:* the M7.6b k = 4 bias (EUR z_rank +0.25, 40 of 500) is fixed in
   M7.10 (`widen="auto"` widens only the shift range at k ≥ 4; EUR k = 4 +0.11, 26 rejected,
   passes). Remaining: 10 % of k = 4 targets under LD are short of 8 twins again (Q5), dense
