@@ -1895,9 +1895,13 @@ the default stays.
 ### 21.5 Not addressed by this milestone
 
 - Data where matched twins do not exist (HIVdb k = 3: 3–9 eligible shifts per target). The
-  output there is "few twins, low power". HIVdb gate 3 (§20) is restated accordingly:
-  **defaults reproduce the hand-set overrides** (twins found, `z_rank`, pooled
-  `lambda_q95`) and the null check holds; the absolute ≥ 6-twin floor is dropped.
+  output there is "few twins, low power". HIVdb gate 3 (§20) is restated accordingly
+  (corrected after M7.6e, 2026-12-18): **under pure defaults the null check holds in all
+  18 designs** (5% rejection inside the exact binomial 95% range) **and no setting has to
+  be overridden for the call to run.** Twins found are reported, not gated; the absolute
+  ≥ 6-twin floor is dropped. The comparison with the hand-set overrides is informational
+  only: the overrides loosen the frequency match (`widen=True`), which is the setting found
+  anti-conservative at k = 2 (§20.4), so defaults are no longer expected to match them.
 - The sparse-table sensitivity of the statistic at k ≥ 4 (residual bias about +0.1).
 ### M7.6e progress log
 
