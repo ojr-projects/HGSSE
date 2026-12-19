@@ -4,15 +4,15 @@
  "quick": false,
  "device": "cpu",
  "device_requested": "cpu",
- "threads": 6,
+ "threads": 8,
  "seed": 20261217,
- "git_commit": "b35a015",
+ "git_commit": "f206124",
  "hgsse_version": "0.1.0",
  "p_value_note": "For two-group contrast without strata, exact conditional p (log10_p_exact_bonf) is primary; asymptotic chi2_1 (log10_p_bonf) is also reported.",
  "duplicate_note": "Resampling by read count creates duplicate rows by design; HGSSE counts rows, so effective sample size is the resampled read count M_draw, not the number of distinct variants.",
  "previous_run": {
   "source": "git:HEAD:validation/results/gb1_contrast.json",
-  "git_commit": "0201e7c",
+  "git_commit": "b35a015",
   "quick": false,
   "gate1_passed": true,
   "resampling_noise_cells": [
@@ -787,7 +787,7 @@
    "level": "strong",
    "warn": true,
    "message": "50.1 % of the 100000 samples are extra copies of another row (49938 distinct rows; the most repeated row occurs 122 times): duplicate rows (PCR jackpots, repeated reads) inflate every order of the k-way test and dominate the hit list (SELEX raw reads: up to 16,611 three-way Bonferroni hits that mostly vanished after de-duplication). Collapse them before scanning: hgsse.samples.collapse_duplicates(seq).unique",
-   "seconds": 0.07152487500570714
+   "seconds": 0.05561223799304571
   },
   "selected": {
    "n_samples": 100000,
@@ -799,7 +799,7 @@
    "level": "strong",
    "warn": true,
    "message": "87.7 % of the 100000 samples are extra copies of another row (12286 distinct rows; the most repeated row occurs 758 times): duplicate rows (PCR jackpots, repeated reads) inflate every order of the k-way test and dominate the hit list (SELEX raw reads: up to 16,611 three-way Bonferroni hits that mostly vanished after de-duplication). Collapse them before scanning: hgsse.samples.collapse_duplicates(seq).unique",
-   "seconds": 0.07654538098722696
+   "seconds": 0.04935157699219417
   },
   "combined": {
    "n_samples": 200000,
@@ -811,7 +811,7 @@
    "level": "strong",
    "warn": true,
    "message": "72.7 % of the 200000 samples are extra copies of another row (54692 distinct rows; the most repeated row occurs 880 times): duplicate rows (PCR jackpots, repeated reads) inflate every order of the k-way test and dominate the hit list (SELEX raw reads: up to 16,611 three-way Bonferroni hits that mostly vanished after de-duplication). Collapse them before scanning: hgsse.samples.collapse_duplicates(seq).unique",
-   "seconds": 0.1258726439991733
+   "seconds": 0.10443233599653468
   }
  },
  "gates": {
@@ -2604,7 +2604,7 @@
     }
    ],
    "engine_seconds": 0.001,
-   "seconds": 0.036
+   "seconds": 0.028
   },
   {
    "regime": "gb1_contrast",
@@ -2817,7 +2817,7 @@
     }
    ],
    "engine_seconds": 0.001,
-   "seconds": 0.043
+   "seconds": 0.024
   },
   {
    "regime": "gb1_contrast",
@@ -3163,8 +3163,8 @@
      "log10_p_selected": -242.4199434044054
     }
    ],
-   "engine_seconds": 0.005,
-   "seconds": 0.102
+   "engine_seconds": 0.004,
+   "seconds": 0.056
   },
   {
    "regime": "gb1_contrast",
@@ -3261,8 +3261,8 @@
      "delta": -45.53100644292731
     }
    ],
-   "engine_seconds": 0.029,
-   "seconds": 0.031
+   "engine_seconds": 0.019,
+   "seconds": 0.02
   },
   {
    "regime": "gb1_contrast",
@@ -3489,8 +3489,8 @@
      "delta": 148.85970115650733
     }
    ],
-   "engine_seconds": 0.029,
-   "seconds": 0.041
+   "engine_seconds": 0.03,
+   "seconds": 0.038
   },
   {
    "regime": "gb1_contrast",
@@ -3851,8 +3851,8 @@
      "log10_p_selected": -46.41987984044094
     }
    ],
-   "engine_seconds": 0.109,
-   "seconds": 0.134
+   "engine_seconds": 0.082,
+   "seconds": 0.102
   },
   {
    "regime": "gb1_contrast",
@@ -3898,8 +3898,8 @@
      "delta": 14.220173725656565
     }
    ],
-   "engine_seconds": 0.254,
-   "seconds": 0.256
+   "engine_seconds": 0.193,
+   "seconds": 0.195
   },
   {
    "regime": "gb1_contrast",
@@ -4043,8 +4043,8 @@
      "delta": -5.149156439236425
     }
    ],
-   "engine_seconds": 0.221,
-   "seconds": 0.224
+   "engine_seconds": 0.152,
+   "seconds": 0.154
   },
   {
    "regime": "gb1_contrast",
@@ -4089,8 +4089,8 @@
     "neither": 0
    },
    "top_hits": [],
-   "engine_seconds": 0.497,
-   "seconds": 0.519
+   "engine_seconds": 0.396,
+   "seconds": 0.41
   },
   {
    "regime": "gb1_contrast",
@@ -4240,7 +4240,7 @@
     }
    ],
    "engine_seconds": 0.0,
-   "seconds": 0.009
+   "seconds": 0.006
   },
   {
    "regime": "gb1_contrast",
@@ -4367,7 +4367,7 @@
     }
    ],
    "engine_seconds": 0.0,
-   "seconds": 0.028
+   "seconds": 0.021
   },
   {
    "regime": "gb1_contrast",
@@ -4484,7 +4484,7 @@
     }
    ],
    "engine_seconds": 0.0,
-   "seconds": 0.004
+   "seconds": 0.003
   },
   {
    "regime": "gb1_contrast",
@@ -4573,7 +4573,7 @@
     }
    ],
    "engine_seconds": 0.0,
-   "seconds": 0.024
+   "seconds": 0.014
   },
   {
    "regime": "gb1_contrast",
@@ -4605,7 +4605,7 @@
    "n_bonferroni_exact_index": 0,
    "top_hits": [],
    "engine_seconds": 0.0,
-   "seconds": 0.002
+   "seconds": 0.001
   },
   {
    "regime": "gb1_contrast",
@@ -4683,7 +4683,7 @@
    },
    "top_hits": [],
    "engine_seconds": 0.0,
-   "seconds": 0.016
+   "seconds": 0.013
   },
   {
    "regime": "gb1_contrast",
@@ -4740,7 +4740,7 @@
     }
    ],
    "engine_seconds": 0.0,
-   "seconds": 0.007
+   "seconds": 0.005
   },
   {
    "regime": "gb1_contrast",
@@ -4833,7 +4833,7 @@
     }
    ],
    "engine_seconds": 0.0,
-   "seconds": 0.014
+   "seconds": 0.008
   },
   {
    "regime": "gb1_contrast",
@@ -4980,7 +4980,7 @@
     }
    ],
    "engine_seconds": 0.0,
-   "seconds": 0.048
+   "seconds": 0.039
   },
   {
    "regime": "gb1_contrast",
@@ -5012,7 +5012,7 @@
    "n_bonferroni_exact_index": 0,
    "top_hits": [],
    "engine_seconds": 0.0,
-   "seconds": 0.002
+   "seconds": 0.001
   },
   {
    "regime": "gb1_contrast",
@@ -5139,7 +5139,7 @@
     }
    ],
    "engine_seconds": 0.0,
-   "seconds": 0.028
+   "seconds": 0.016
   },
   {
    "regime": "gb1_contrast",
@@ -5203,7 +5203,7 @@
    "n_bonferroni_exact_index": 0,
    "top_hits": [],
    "engine_seconds": 0.0,
-   "seconds": 0.002
+   "seconds": 0.001
   },
   {
    "regime": "gb1_contrast",
@@ -5249,7 +5249,7 @@
    },
    "top_hits": [],
    "engine_seconds": 0.0,
-   "seconds": 0.021
+   "seconds": 0.013
   }
  ],
  "control_agreement": [
@@ -5327,31 +5327,31 @@
    "m_draw_ref": 50000,
    "k": 2,
    "n_shared_ident": 2400,
-   "spearman_g2": 0.041927161308515905,
-   "spearman_z": -0.011873050759862964,
+   "spearman_g2": 0.05866503388721112,
+   "spearman_z": -0.032064807965787444,
    "n_bonf_contrast_exact": 429,
-   "n_bonf_ref_exact": 112,
+   "n_bonf_ref_exact": 113,
    "n_overlap_exact": 32,
-   "n_overlap_exact_same_sign": 17,
+   "n_overlap_exact_same_sign": 18,
    "frac_contrast_in_ref_exact": 0.07459207459207459,
-   "frac_ref_in_contrast_exact": 0.2857142857142857,
-   "jaccard_exact": 0.06286836935166994,
+   "frac_ref_in_contrast_exact": 0.2831858407079646,
+   "jaccard_exact": 0.06274509803921569,
    "n_bonf_contrast_asym": 442,
    "n_bonf_ref_asym": 114,
    "n_overlap_asym": 33,
-   "n_overlap_asym_same_sign": 18,
+   "n_overlap_asym_same_sign": 19,
    "top20_overlap": 0,
    "gb1_json_m": 50000,
-   "gb1_json_n_bonf_asym": 113,
-   "gb1_json_n_bonf_exact": 112
+   "gb1_json_n_bonf_asym": 114,
+   "gb1_json_n_bonf_exact": 113
   },
   {
    "reference_arm": "resample_count_input_x_global_epistasis",
    "m_draw_ref": 50000,
    "k": 3,
-   "n_shared_ident": 21075,
-   "spearman_g2": 0.09547888393058274,
-   "spearman_z": 0.02062197037619124,
+   "n_shared_ident": 20934,
+   "spearman_g2": 0.09302390200314356,
+   "spearman_z": 0.015691653421388386,
    "n_bonf_contrast_exact": 115,
    "n_bonf_ref_exact": 13,
    "n_overlap_exact": 4,
@@ -5360,21 +5360,21 @@
    "frac_ref_in_contrast_exact": 0.3076923076923077,
    "jaccard_exact": 0.03225806451612903,
    "n_bonf_contrast_asym": 124,
-   "n_bonf_ref_asym": 18,
+   "n_bonf_ref_asym": 13,
    "n_overlap_asym": 4,
    "n_overlap_asym_same_sign": 4,
    "top20_overlap": 0,
    "gb1_json_m": 50000,
-   "gb1_json_n_bonf_asym": 15,
+   "gb1_json_n_bonf_asym": 13,
    "gb1_json_n_bonf_exact": 13
   },
   {
    "reference_arm": "resample_count_input_x_global_epistasis",
    "m_draw_ref": 50000,
    "k": 4,
-   "n_shared_ident": 15110,
-   "spearman_g2": 0.003434132696463813,
-   "spearman_z": 0.005396586373478047,
+   "n_shared_ident": 15035,
+   "spearman_g2": -0.0005247913566431862,
+   "spearman_z": 0.005972005937558551,
    "n_bonf_contrast_exact": 0,
    "n_bonf_ref_exact": 2,
    "n_overlap_exact": 0,
@@ -5396,31 +5396,31 @@
    "m_draw_ref": 50000,
    "k": 2,
    "n_shared_ident": 2400,
-   "spearman_g2": -0.045187720069869396,
-   "spearman_z": -0.06679243035081868,
+   "spearman_g2": 0.013015610775287697,
+   "spearman_z": -0.016809474011253215,
    "n_bonf_contrast_exact": 429,
-   "n_bonf_ref_exact": 4,
+   "n_bonf_ref_exact": 7,
    "n_overlap_exact": 0,
    "n_overlap_exact_same_sign": 0,
    "frac_contrast_in_ref_exact": 0.0,
    "frac_ref_in_contrast_exact": 0.0,
    "jaccard_exact": 0.0,
    "n_bonf_contrast_asym": 442,
-   "n_bonf_ref_asym": 5,
+   "n_bonf_ref_asym": 7,
    "n_overlap_asym": 0,
    "n_overlap_asym_same_sign": 0,
    "top20_overlap": 0,
    "gb1_json_m": 50000,
-   "gb1_json_n_bonf_asym": 5,
-   "gb1_json_n_bonf_exact": 4
+   "gb1_json_n_bonf_asym": 7,
+   "gb1_json_n_bonf_exact": 7
   },
   {
    "reference_arm": "resample_global_epistasis_weighted",
    "m_draw_ref": 50000,
    "k": 3,
-   "n_shared_ident": 24426,
-   "spearman_g2": 0.016159716098849357,
-   "spearman_z": 0.009694180576418285,
+   "n_shared_ident": 24765,
+   "spearman_g2": 0.025451395751618918,
+   "spearman_z": 0.006094458798349175,
    "n_bonf_contrast_exact": 115,
    "n_bonf_ref_exact": 0,
    "n_overlap_exact": 0,
@@ -5441,9 +5441,9 @@
    "reference_arm": "resample_global_epistasis_weighted",
    "m_draw_ref": 50000,
    "k": 4,
-   "n_shared_ident": 16105,
-   "spearman_g2": -0.007055548012252628,
-   "spearman_z": 0.019881420013730947,
+   "n_shared_ident": 16079,
+   "spearman_g2": 0.0008102064727621438,
+   "spearman_z": -0.0027490521388381078,
    "n_bonf_contrast_exact": 0,
    "n_bonf_ref_exact": 0,
    "n_overlap_exact": 0,
@@ -5457,7 +5457,7 @@
    "n_overlap_asym_same_sign": 0,
    "top20_overlap": 0,
    "gb1_json_m": 50000,
-   "gb1_json_n_bonf_asym": 1,
+   "gb1_json_n_bonf_asym": 0,
    "gb1_json_n_bonf_exact": 0
   },
   {
@@ -6302,7 +6302,7 @@
      "level": "strong",
      "warn": true,
      "message": "49.8 % of the 100000 samples are extra copies of another row (50210 distinct rows; the most repeated row occurs 105 times): duplicate rows (PCR jackpots, repeated reads) inflate every order of the k-way test and dominate the hit list (SELEX raw reads: up to 16,611 three-way Bonferroni hits that mostly vanished after de-duplication). Collapse them before scanning: hgsse.samples.collapse_duplicates(seq).unique",
-     "seconds": 0.07267528599186335
+     "seconds": 0.05642796299071051
     },
     "selected": {
      "n_samples": 100000,
@@ -6314,7 +6314,7 @@
      "level": "strong",
      "warn": true,
      "message": "87.7 % of the 100000 samples are extra copies of another row (12307 distinct rows; the most repeated row occurs 718 times): duplicate rows (PCR jackpots, repeated reads) inflate every order of the k-way test and dominate the hit list (SELEX raw reads: up to 16,611 three-way Bonferroni hits that mostly vanished after de-duplication). Collapse them before scanning: hgsse.samples.collapse_duplicates(seq).unique",
-     "seconds": 0.07595159800257534
+     "seconds": 0.050411543998052366
     },
     "combined": {
      "n_samples": 200000,
@@ -6326,7 +6326,7 @@
      "level": "strong",
      "warn": true,
      "message": "72.5 % of the 200000 samples are extra copies of another row (54943 distinct rows; the most repeated row occurs 823 times): duplicate rows (PCR jackpots, repeated reads) inflate every order of the k-way test and dominate the hit list (SELEX raw reads: up to 16,611 three-way Bonferroni hits that mostly vanished after de-duplication). Collapse them before scanning: hgsse.samples.collapse_duplicates(seq).unique",
-     "seconds": 0.13632167999458034
+     "seconds": 0.10432676400523633
     }
    },
    {
@@ -6341,7 +6341,7 @@
      "level": "strong",
      "warn": true,
      "message": "76.5 % of the 400000 samples are extra copies of another row (93987 distinct rows; the most repeated row occurs 438 times): duplicate rows (PCR jackpots, repeated reads) inflate every order of the k-way test and dominate the hit list (SELEX raw reads: up to 16,611 three-way Bonferroni hits that mostly vanished after de-duplication). Collapse them before scanning: hgsse.samples.collapse_duplicates(seq).unique",
-     "seconds": 0.3119017309945775
+     "seconds": 0.21722368498740252
     },
     "selected": {
      "n_samples": 400000,
@@ -6353,7 +6353,7 @@
      "level": "strong",
      "warn": true,
      "message": "94.5 % of the 400000 samples are extra copies of another row (22170 distinct rows; the most repeated row occurs 2924 times): duplicate rows (PCR jackpots, repeated reads) inflate every order of the k-way test and dominate the hit list (SELEX raw reads: up to 16,611 three-way Bonferroni hits that mostly vanished after de-duplication). Collapse them before scanning: hgsse.samples.collapse_duplicates(seq).unique",
-     "seconds": 0.3142275379941566
+     "seconds": 0.21725172898732126
     },
     "combined": {
      "n_samples": 800000,
@@ -6365,7 +6365,7 @@
      "level": "strong",
      "warn": true,
      "message": "87.9 % of the 800000 samples are extra copies of another row (97021 distinct rows; the most repeated row occurs 3362 times): duplicate rows (PCR jackpots, repeated reads) inflate every order of the k-way test and dominate the hit list (SELEX raw reads: up to 16,611 three-way Bonferroni hits that mostly vanished after de-duplication). Collapse them before scanning: hgsse.samples.collapse_duplicates(seq).unique",
-     "seconds": 0.6443336369993631
+     "seconds": 0.4636142090021167
     }
    }
   ]
@@ -6417,10 +6417,10 @@
     "top20_sd_z_max": 1.5150144717948235,
     "top20_rel_sd_median": 0.039249125209375686,
     "top20_rel_sd_max": 0.0626325439121086,
-    "mean_resample_build_seconds": 0.0729,
-    "mean_resample_k_seconds": 0.0266,
-    "mean_resample_total_seconds": 0.0995,
-    "est_R_total_seconds": 0.1
+    "mean_resample_build_seconds": 0.0598,
+    "mean_resample_k_seconds": 0.0143,
+    "mean_resample_total_seconds": 0.0741,
+    "est_R_total_seconds": 0.074
    },
    {
     "m_draw_per_group": 100000,
@@ -6455,10 +6455,10 @@
     "top20_sd_z_max": 1.2541166231301208,
     "top20_rel_sd_median": 0.022236729598761603,
     "top20_rel_sd_max": 0.04676379640077092,
-    "mean_resample_build_seconds": 0.0729,
-    "mean_resample_k_seconds": 0.0266,
-    "mean_resample_total_seconds": 0.0995,
-    "est_R_total_seconds": 0.199
+    "mean_resample_build_seconds": 0.0598,
+    "mean_resample_k_seconds": 0.0143,
+    "mean_resample_total_seconds": 0.0741,
+    "est_R_total_seconds": 0.148
    },
    {
     "m_draw_per_group": 100000,
@@ -6493,10 +6493,10 @@
     "top20_sd_z_max": 0.6674719202795965,
     "top20_rel_sd_median": 0.015261008479198987,
     "top20_rel_sd_max": 0.02449046087469594,
-    "mean_resample_build_seconds": 0.0729,
-    "mean_resample_k_seconds": 0.0266,
-    "mean_resample_total_seconds": 0.0995,
-    "est_R_total_seconds": 0.498
+    "mean_resample_build_seconds": 0.0598,
+    "mean_resample_k_seconds": 0.0143,
+    "mean_resample_total_seconds": 0.0741,
+    "est_R_total_seconds": 0.371
    },
    {
     "m_draw_per_group": 100000,
@@ -6531,10 +6531,10 @@
     "top20_sd_z_max": 0.4949681204033763,
     "top20_rel_sd_median": 0.009429221627991109,
     "top20_rel_sd_max": 0.021833181995087547,
-    "mean_resample_build_seconds": 0.0729,
-    "mean_resample_k_seconds": 0.0266,
-    "mean_resample_total_seconds": 0.0995,
-    "est_R_total_seconds": 0.995
+    "mean_resample_build_seconds": 0.0598,
+    "mean_resample_k_seconds": 0.0143,
+    "mean_resample_total_seconds": 0.0741,
+    "est_R_total_seconds": 0.741
    },
    {
     "m_draw_per_group": 100000,
@@ -6569,10 +6569,10 @@
     "top20_sd_z_max": 1.3983428162400255,
     "top20_rel_sd_median": 0.08951369766098302,
     "top20_rel_sd_max": 0.15519717527142937,
-    "mean_resample_build_seconds": 0.0729,
-    "mean_resample_k_seconds": 0.1989,
-    "mean_resample_total_seconds": 0.2718,
-    "est_R_total_seconds": 0.272
+    "mean_resample_build_seconds": 0.0598,
+    "mean_resample_k_seconds": 0.1073,
+    "mean_resample_total_seconds": 0.1672,
+    "est_R_total_seconds": 0.167
    },
    {
     "m_draw_per_group": 100000,
@@ -6607,10 +6607,10 @@
     "top20_sd_z_max": 1.3221945813502136,
     "top20_rel_sd_median": 0.06726742020944365,
     "top20_rel_sd_max": 0.16949579238953164,
-    "mean_resample_build_seconds": 0.0729,
-    "mean_resample_k_seconds": 0.1989,
-    "mean_resample_total_seconds": 0.2718,
-    "est_R_total_seconds": 0.544
+    "mean_resample_build_seconds": 0.0598,
+    "mean_resample_k_seconds": 0.1073,
+    "mean_resample_total_seconds": 0.1672,
+    "est_R_total_seconds": 0.334
    },
    {
     "m_draw_per_group": 100000,
@@ -6645,10 +6645,10 @@
     "top20_sd_z_max": 0.8084116820254021,
     "top20_rel_sd_median": 0.030727516033411128,
     "top20_rel_sd_max": 0.10389167507321498,
-    "mean_resample_build_seconds": 0.0729,
-    "mean_resample_k_seconds": 0.1989,
-    "mean_resample_total_seconds": 0.2718,
-    "est_R_total_seconds": 1.359
+    "mean_resample_build_seconds": 0.0598,
+    "mean_resample_k_seconds": 0.1073,
+    "mean_resample_total_seconds": 0.1672,
+    "est_R_total_seconds": 0.836
    },
    {
     "m_draw_per_group": 100000,
@@ -6683,10 +6683,10 @@
     "top20_sd_z_max": 0.5043496316389823,
     "top20_rel_sd_median": 0.023180689463848395,
     "top20_rel_sd_max": 0.06421348341157357,
-    "mean_resample_build_seconds": 0.0729,
-    "mean_resample_k_seconds": 0.1989,
-    "mean_resample_total_seconds": 0.2718,
-    "est_R_total_seconds": 2.718
+    "mean_resample_build_seconds": 0.0598,
+    "mean_resample_k_seconds": 0.1073,
+    "mean_resample_total_seconds": 0.1672,
+    "est_R_total_seconds": 1.672
    },
    {
     "m_draw_per_group": 100000,
@@ -6721,10 +6721,10 @@
     "top20_sd_z_max": 1.7764613567903702,
     "top20_rel_sd_median": 0.5397305838290114,
     "top20_rel_sd_max": 1.4765952878397455,
-    "mean_resample_build_seconds": 0.0729,
-    "mean_resample_k_seconds": 2.2644,
-    "mean_resample_total_seconds": 2.3374,
-    "est_R_total_seconds": 2.337
+    "mean_resample_build_seconds": 0.0598,
+    "mean_resample_k_seconds": 1.1936,
+    "mean_resample_total_seconds": 1.2534,
+    "est_R_total_seconds": 1.253
    },
    {
     "m_draw_per_group": 100000,
@@ -6759,10 +6759,10 @@
     "top20_sd_z_max": 1.218775341478431,
     "top20_rel_sd_median": 0.31971681996772094,
     "top20_rel_sd_max": 0.8327089824301843,
-    "mean_resample_build_seconds": 0.0729,
-    "mean_resample_k_seconds": 2.2644,
-    "mean_resample_total_seconds": 2.3374,
-    "est_R_total_seconds": 4.675
+    "mean_resample_build_seconds": 0.0598,
+    "mean_resample_k_seconds": 1.1936,
+    "mean_resample_total_seconds": 1.2534,
+    "est_R_total_seconds": 2.507
    },
    {
     "m_draw_per_group": 100000,
@@ -6797,10 +6797,10 @@
     "top20_sd_z_max": 0.7419320701988437,
     "top20_rel_sd_median": 0.2171628162978501,
     "top20_rel_sd_max": 0.3124918637209689,
-    "mean_resample_build_seconds": 0.0729,
-    "mean_resample_k_seconds": 2.2644,
-    "mean_resample_total_seconds": 2.3374,
-    "est_R_total_seconds": 11.687
+    "mean_resample_build_seconds": 0.0598,
+    "mean_resample_k_seconds": 1.1936,
+    "mean_resample_total_seconds": 1.2534,
+    "est_R_total_seconds": 6.267
    },
    {
     "m_draw_per_group": 100000,
@@ -6835,10 +6835,10 @@
     "top20_sd_z_max": 0.5729088397590886,
     "top20_rel_sd_median": 0.1407550330990094,
     "top20_rel_sd_max": 0.2645369257958727,
-    "mean_resample_build_seconds": 0.0729,
-    "mean_resample_k_seconds": 2.2644,
-    "mean_resample_total_seconds": 2.3374,
-    "est_R_total_seconds": 23.374
+    "mean_resample_build_seconds": 0.0598,
+    "mean_resample_k_seconds": 1.1936,
+    "mean_resample_total_seconds": 1.2534,
+    "est_R_total_seconds": 12.534
    },
    {
     "m_draw_per_group": 400000,
@@ -6873,10 +6873,10 @@
     "top20_sd_z_max": 1.799748518090454,
     "top20_rel_sd_median": 0.016077167229619875,
     "top20_rel_sd_max": 0.033536050073269555,
-    "mean_resample_build_seconds": 0.3317,
-    "mean_resample_k_seconds": 0.1202,
-    "mean_resample_total_seconds": 0.4519,
-    "est_R_total_seconds": 0.452
+    "mean_resample_build_seconds": 0.265,
+    "mean_resample_k_seconds": 0.0609,
+    "mean_resample_total_seconds": 0.3259,
+    "est_R_total_seconds": 0.326
    },
    {
     "m_draw_per_group": 400000,
@@ -6911,10 +6911,10 @@
     "top20_sd_z_max": 1.2305933013314962,
     "top20_rel_sd_median": 0.010667290434074318,
     "top20_rel_sd_max": 0.022855452240679815,
-    "mean_resample_build_seconds": 0.3317,
-    "mean_resample_k_seconds": 0.1202,
-    "mean_resample_total_seconds": 0.4519,
-    "est_R_total_seconds": 0.904
+    "mean_resample_build_seconds": 0.265,
+    "mean_resample_k_seconds": 0.0609,
+    "mean_resample_total_seconds": 0.3259,
+    "est_R_total_seconds": 0.652
    },
    {
     "m_draw_per_group": 400000,
@@ -6949,10 +6949,10 @@
     "top20_sd_z_max": 0.8746283439241931,
     "top20_rel_sd_median": 0.006922792139364224,
     "top20_rel_sd_max": 0.016877505972450264,
-    "mean_resample_build_seconds": 0.3317,
-    "mean_resample_k_seconds": 0.1202,
-    "mean_resample_total_seconds": 0.4519,
-    "est_R_total_seconds": 2.259
+    "mean_resample_build_seconds": 0.265,
+    "mean_resample_k_seconds": 0.0609,
+    "mean_resample_total_seconds": 0.3259,
+    "est_R_total_seconds": 1.63
    },
    {
     "m_draw_per_group": 400000,
@@ -6987,10 +6987,10 @@
     "top20_sd_z_max": 0.6085189207364843,
     "top20_rel_sd_median": 0.003960231447340921,
     "top20_rel_sd_max": 0.011630271961853416,
-    "mean_resample_build_seconds": 0.3317,
-    "mean_resample_k_seconds": 0.1202,
-    "mean_resample_total_seconds": 0.4519,
-    "est_R_total_seconds": 4.519
+    "mean_resample_build_seconds": 0.265,
+    "mean_resample_k_seconds": 0.0609,
+    "mean_resample_total_seconds": 0.3259,
+    "est_R_total_seconds": 3.259
    },
    {
     "m_draw_per_group": 400000,
@@ -7025,10 +7025,10 @@
     "top20_sd_z_max": 1.7409594162170383,
     "top20_rel_sd_median": 0.0396469593470878,
     "top20_rel_sd_max": 0.0932190161931529,
-    "mean_resample_build_seconds": 0.3317,
-    "mean_resample_k_seconds": 0.812,
-    "mean_resample_total_seconds": 1.1437,
-    "est_R_total_seconds": 1.144
+    "mean_resample_build_seconds": 0.265,
+    "mean_resample_k_seconds": 0.4253,
+    "mean_resample_total_seconds": 0.6903,
+    "est_R_total_seconds": 0.69
    },
    {
     "m_draw_per_group": 400000,
@@ -7063,10 +7063,10 @@
     "top20_sd_z_max": 1.082430505977679,
     "top20_rel_sd_median": 0.03019232526397185,
     "top20_rel_sd_max": 0.06934347347146291,
-    "mean_resample_build_seconds": 0.3317,
-    "mean_resample_k_seconds": 0.812,
-    "mean_resample_total_seconds": 1.1437,
-    "est_R_total_seconds": 2.287
+    "mean_resample_build_seconds": 0.265,
+    "mean_resample_k_seconds": 0.4253,
+    "mean_resample_total_seconds": 0.6903,
+    "est_R_total_seconds": 1.381
    },
    {
     "m_draw_per_group": 400000,
@@ -7101,10 +7101,10 @@
     "top20_sd_z_max": 0.8733594919954607,
     "top20_rel_sd_median": 0.01903545461953904,
     "top20_rel_sd_max": 0.0366764523794893,
-    "mean_resample_build_seconds": 0.3317,
-    "mean_resample_k_seconds": 0.812,
-    "mean_resample_total_seconds": 1.1437,
-    "est_R_total_seconds": 5.718
+    "mean_resample_build_seconds": 0.265,
+    "mean_resample_k_seconds": 0.4253,
+    "mean_resample_total_seconds": 0.6903,
+    "est_R_total_seconds": 3.451
    },
    {
     "m_draw_per_group": 400000,
@@ -7139,10 +7139,10 @@
     "top20_sd_z_max": 0.5433823517727066,
     "top20_rel_sd_median": 0.012271353643762625,
     "top20_rel_sd_max": 0.03188122995066085,
-    "mean_resample_build_seconds": 0.3317,
-    "mean_resample_k_seconds": 0.812,
-    "mean_resample_total_seconds": 1.1437,
-    "est_R_total_seconds": 11.437
+    "mean_resample_build_seconds": 0.265,
+    "mean_resample_k_seconds": 0.4253,
+    "mean_resample_total_seconds": 0.6903,
+    "est_R_total_seconds": 6.903
    },
    {
     "m_draw_per_group": 400000,
@@ -7177,10 +7177,10 @@
     "top20_sd_z_max": 1.5921306088532976,
     "top20_rel_sd_median": 0.2063970825162454,
     "top20_rel_sd_max": 0.351484058187123,
-    "mean_resample_build_seconds": 0.3317,
-    "mean_resample_k_seconds": 9.1685,
-    "mean_resample_total_seconds": 9.5002,
-    "est_R_total_seconds": 9.5
+    "mean_resample_build_seconds": 0.265,
+    "mean_resample_k_seconds": 4.7773,
+    "mean_resample_total_seconds": 5.0423,
+    "est_R_total_seconds": 5.042
    },
    {
     "m_draw_per_group": 400000,
@@ -7215,10 +7215,10 @@
     "top20_sd_z_max": 1.2340887882812952,
     "top20_rel_sd_median": 0.15432793584985027,
     "top20_rel_sd_max": 0.35538667876114666,
-    "mean_resample_build_seconds": 0.3317,
-    "mean_resample_k_seconds": 9.1685,
-    "mean_resample_total_seconds": 9.5002,
-    "est_R_total_seconds": 19.0
+    "mean_resample_build_seconds": 0.265,
+    "mean_resample_k_seconds": 4.7773,
+    "mean_resample_total_seconds": 5.0423,
+    "est_R_total_seconds": 10.085
    },
    {
     "m_draw_per_group": 400000,
@@ -7253,10 +7253,10 @@
     "top20_sd_z_max": 0.7875166185335424,
     "top20_rel_sd_median": 0.11341928863365937,
     "top20_rel_sd_max": 0.22071215758245363,
-    "mean_resample_build_seconds": 0.3317,
-    "mean_resample_k_seconds": 9.1685,
-    "mean_resample_total_seconds": 9.5002,
-    "est_R_total_seconds": 47.501
+    "mean_resample_build_seconds": 0.265,
+    "mean_resample_k_seconds": 4.7773,
+    "mean_resample_total_seconds": 5.0423,
+    "est_R_total_seconds": 25.211
    },
    {
     "m_draw_per_group": 400000,
@@ -7291,10 +7291,10 @@
     "top20_sd_z_max": 0.5988285875510255,
     "top20_rel_sd_median": 0.06397181556669956,
     "top20_rel_sd_max": 0.16803191946730425,
-    "mean_resample_build_seconds": 0.3317,
-    "mean_resample_k_seconds": 9.1685,
-    "mean_resample_total_seconds": 9.5002,
-    "est_R_total_seconds": 95.002
+    "mean_resample_build_seconds": 0.265,
+    "mean_resample_k_seconds": 4.7773,
+    "mean_resample_total_seconds": 5.0423,
+    "est_R_total_seconds": 50.423
    }
   ],
   "effect_size_readings": [
@@ -8845,5 +8845,5 @@
    "example_message": "100 % of 4 polymorphic loci carry 3+ symbols above 0 but reduction='physicochemical' collapses each locus to two classes (median third-symbol frequency 0.098, commonest symbol holds a median 37 % of class 1): binary hits may be collapse artefacts; check them with hgsse.hits.verify(hits, seq, ds) or use reduction='onehot'"
   }
  ],
- "seconds": 710.33
+ "seconds": 387.67
 }

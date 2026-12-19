@@ -145,29 +145,62 @@ def make_full_library():
     return grid
 
 
+def _cholesky_solve_spd(M, b):
+    """Fixed-order Cholesky solve for small SPD systems without calling BLAS/LAPACK."""
+    p = M.shape[0]
+    L = np.zeros((p, p), dtype=np.float64)
+    for i in range(p):
+        for j in range(i):
+            L[i, j] = (M[i, j] - float(np.sum(L[i, :j] * L[j, :j]))) / L[j, j]
+        L[i, i] = math.sqrt(M[i, i] - float(np.sum(L[i, :i] * L[i, :i])))
+    y = np.zeros(p, dtype=np.float64)
+    for i in range(p):
+        y[i] = (b[i] - float(np.sum(L[i, :i] * y[:i]))) / L[i, i]
+    x = np.zeros(p, dtype=np.float64)
+    for i in range(p - 1, -1, -1):
+        x[i] = (y[i] - float(np.sum(L[i + 1:, i] * x[i + 1:]))) / L[i, i]
+    return x
+
+
 def fit_additive_and_global_epistasis(X_code, fit):
     """Fit (1) additive OLS on log10(Fitness + 1e-3) and (2) monotone global epistasis g(phi)
-    on linear Fitness using softplus + logistic basis with strictly positive slopes."""
+    on linear Fitness using softplus + logistic basis with strictly positive slopes.
+
+    Normal equations are built from exact integer one-hot counts and solved with a fixed-order
+    Cholesky routine so results are independent of BLAS thread count and scheduling."""
     n = X_code.shape[0]
-    # Design matrix (n, 80) one-hot
-    A = np.zeros((n, 80), dtype=np.float64)
-    rows = np.arange(n)
+    cols = [X_code[:, j].astype(np.int64, copy=False) for j in range(4)]
+    c0, c1, c2, c3 = cols
+
+    # Exact integer A^T A for the 4 x 20 one-hot design (no BLAS calls)
+    AtA_int = np.zeros((80, 80), dtype=np.int64)
     for j in range(4):
-        A[rows, j * 20 + X_code[:, j]] = 1.0
+        AtA_int[j * 20:(j + 1) * 20, j * 20:(j + 1) * 20] = np.diag(np.bincount(cols[j], minlength=20))
+        for k in range(j + 1, 4):
+            blk = np.bincount(cols[j] * 20 + cols[k], minlength=400).reshape(20, 20)
+            AtA_int[j * 20:(j + 1) * 20, k * 20:(k + 1) * 20] = blk
+            AtA_int[k * 20:(k + 1) * 20, j * 20:(j + 1) * 20] = blk.T
 
     # 1. Additive OLS on log10(Fitness + 1e-3) with tiny ridge for gauge fixing
     y_log = np.log10(fit + 1e-3)
-    AtA = A.T @ A + 1e-6 * np.eye(80)
+    AtA = AtA_int.astype(np.float64) + 1e-6 * np.eye(80)
     # Center y_log so intercept is explicit
     y_mean = float(y_log.mean())
-    beta_log = np.linalg.solve(AtA, A.T @ (y_log - y_mean))
-    phi_add = y_mean + A @ beta_log
+    y_log_c = y_log - y_mean
+    rhs_log = np.concatenate([np.bincount(cols[j], weights=y_log_c, minlength=20) for j in range(4)])
+    beta_log = _cholesky_solve_spd(AtA, rhs_log)
+    B_log = beta_log.reshape(4, 20)
+    phi_add = y_mean + B_log[0, c0] + B_log[1, c1] + B_log[2, c2] + B_log[3, c3]
     resid_log = y_log - phi_add
     r2_add_log = float(1.0 - np.var(resid_log) / np.var(y_log))
     sd_add_log = float(np.std(resid_log))
     # Also linear R^2 of 10^phi_add - 1e-3 (or linear OLS directly on Fitness)
-    beta_lin = np.linalg.solve(AtA, A.T @ (fit - float(fit.mean())))
-    yhat_lin = float(fit.mean()) + A @ beta_lin
+    fit_mean = float(fit.mean())
+    fit_c = fit - fit_mean
+    rhs_lin = np.concatenate([np.bincount(cols[j], weights=fit_c, minlength=20) for j in range(4)])
+    beta_lin = _cholesky_solve_spd(AtA, rhs_lin)
+    B_lin = beta_lin.reshape(4, 20)
+    yhat_lin = fit_mean + B_lin[0, c0] + B_lin[1, c1] + B_lin[2, c2] + B_lin[3, c3]
     r2_add_lin = float(1.0 - np.var(fit - yhat_lin) / np.var(fit))
 
     # 2. Global epistasis: g(phi) = exp(w0) * softplus(phi) + exp(w1) * sigmoid(phi)
@@ -177,7 +210,6 @@ def fit_additive_and_global_epistasis(X_code, fit):
     # Scale initial phi
     p0 = np.array([math.log(1.0), math.log(0.5), 0.0])  # log_c_softplus, log_c_sig, shift
     theta0 = np.concatenate([p0, W0.ravel()])
-    c0, c1, c2, c3 = X_code[:, 0], X_code[:, 1], X_code[:, 2], X_code[:, 3]
 
     def loss_and_grad(th):
         a_sp = math.exp(np.clip(th[0], -10.0, 6.0))
