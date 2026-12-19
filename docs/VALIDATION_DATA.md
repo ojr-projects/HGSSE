@@ -114,9 +114,17 @@ Path prefixes used below:
   triples forming 3-D cliques), chosen independently of the statistic; (b) k = 2 contact
   precision and recall of hit lists; k = 3 clique plausibility against phylogenetic background.
 
-### 3.3 Tree builder and phylogeny-aware simulator — used (`validation/msa_phylo.py`)
-- `/home/oliver/micromamba/envs/phylo/bin/FastTreeMP` (FastTree 2.2.0, OpenMP)
-- `/home/oliver/micromamba/envs/phylo/bin/iqtree3` (IQ-TREE 3.1.4, `--alisim`)
+### 3.3 Tree builder and phylogeny-aware simulator — used (`validation/msa_phylo.py`, `validation/twins_external.py`, `validation/twins_k3_exception.py`)
+- `/home/oliver/micromamba/envs/phylo/bin/FastTree` (FastTree 2.2.0, single-threaded binary,
+  run with `-seed 314159`). Not `FastTreeMP`: with several OpenMP threads it returns a
+  different tree from run to run on the same alignment, so the nulls could not be rebuilt
+  from an empty cache (plan, "Reproducible phylogeny nulls", 2026-12-19).
+- `/home/oliver/micromamba/envs/phylo/bin/iqtree3` (IQ-TREE 3.1.4, `--alisim`), one thread
+  (`-nt 1`) and an explicit `--seed` for model fits and simulations: with several threads the
+  fitted parameters and the simulated alignments change run to run (AliSim alone is
+  reproducible at a fixed thread count, but its output depends on that count), and a fit
+  without `--seed` changes the fitted branch lengths. The result JSONs record the SHA-256 of
+  every tree and simulated alignment.
 - **Role:** infer a tree on a cleaned alignment (or subsample), then simulate uncoupled
   sequences down that tree (`-m LG+G4`, or empirical frequencies; reimpose the real gap pattern
   where needed). This is the phylogeny-aware null the MSA report lacked: it says how much of

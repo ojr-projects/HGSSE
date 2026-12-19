@@ -927,7 +927,9 @@ def ex_twins_k3_exception(d):
             f"{len(k3)} gated nulls where the tolerance levels are used, k = 3 defaults pass in "
             f"{len(k3) - len(f3d)} (failures: {', '.join(f3d) or 'none'}), shift-only in "
             f"{len(k3) - len(f3s)}; no failure is anti-conservative. The loosening shifts z_rank "
-            f"by {rng(dz3, 2)} at k = 3 (downward on the protein phylogeny nulls) and the k = 2 "
+            f"by {rng(dz3, 2)} at k = 3 (on the protein phylogeny nulls "
+            f"{rng([z for r, z in zip(k3, dz3) if r['design'].startswith('msa_null')], 2)}) "
+            f"and the k = 2 "
             f"tail by {rng(dz2, 2)} (fails, conservatively, in {', '.join(f2t) or 'none'}). "
             "The anti-conservative k = 2 bias of HIVdb is not reproduced on these data, and the "
             "k = 3 exception is not neutral: it is calibrated or conservative here (on other "
@@ -1052,8 +1054,11 @@ def ex_twins_external(d):
             f"{len(o3['anti'])}. The tolerance levels move z_rank beyond 2 SE up in "
             f"{'; '.join(o3['up']) or 'none'} and down in {'; '.join(o3['down']) or 'none'}; "
             f"by family: {fam_txt(3)}. So the k = 3 levels have moved z_rank up as well as down, "
-            "inside the gate; the k = 2 tail goes up where the loosened twins are rarer than "
-            "their targets (MLST, chrMT) and down or nowhere where they are commoner (Pfam). "
+            "inside the gate; the k = 2 tail goes up on most rare-variant nulls, where the "
+            "loosened twins are rarer than their targets (MLST, chrMT), and both ways on the Pfam "
+            "nulls, where they are commoner; on the nulls built on a FastTree tree the sign for a "
+            "given design is not robust to the tree estimate (plan, reproducible phylogeny "
+            "nulls). "
             "Write-up: `twins_external.md`.")
     return dict(rows=rows, paragraph=para, sources=s.lines)
 
@@ -1713,8 +1718,9 @@ CLAIMS = """
   fixes it.
 - The opt-in k = 2 tolerance tail (`WIDEN_K2_TOLERANCE_TAIL`) does not give a valid
   aggregate p: it was anti-conservative on HIVdb, Neisseria MLST and mitochondrial
-  genomes (rare-variant spectra, loosened twins rarer than their targets), conservative
-  on Pfam WW and protein phylogeny nulls, and inside the range on the pathogen designs.
+  genomes (rare-variant spectra, loosened twins rarer than their targets) and on the Pfam
+  SH3_1 full phylogeny null, conservative on the Pfam WW seed and protein phylogeny nulls,
+  and inside the range on the pathogen designs.
   With it, use the twins only for lambda-style rescaling.
 - `auto_tune` (since M7.11) and the allocator (since M8) estimate the testable
   (identifiable) fraction before a scan (one implementation, public as

@@ -17,8 +17,12 @@ validation/cache/msa_phylo/):
      "clean alignment" exactly as validation/msa.py does: core columns = gap fraction <= q,
      q the smallest of 0.1/0.2/0.3/0.5/0.7 leaving >= 60 columns; rows with <= 10 % gaps over
      the core columns; residual gaps imputed with the major symbol (missing="major").
-  2. Tree: FastTreeMP -lg -gamma on the clean alignment itself (the matrix that is scanned),
-     OpenMP with --threads threads. The Gamma(20) shape FastTree reports is reused below.
+  2. Tree: FastTree -lg -gamma on the clean alignment itself (the matrix that is scanned):
+     the single-threaded binary with an explicit seed, so the tree is the same from an empty
+     cache (FastTreeMP with several threads is not reproducible run to run); the families'
+     trees are built in parallel instead (--phylo-jobs). AliSim runs on one thread with fixed
+     seeds; the JSON records the SHA-256 of every tree and simulated alignment. The Gamma(20)
+     shape FastTree reports is reused below.
   3. Phylogeny null: iqtree3 --alisim down that tree, model LG+F{empirical}+G4{alpha}
      (amino-acid frequencies of the clean alignment), root length = number of clean columns,
      --replicates alignments with a fixed seed. The real residual gap pattern is re-imposed
@@ -44,6 +48,7 @@ from __future__ import annotations
 
 import argparse
 import gzip
+import hashlib
 import json
 import math
 import os
@@ -66,8 +71,12 @@ MSA_DIR = "/home/oliver/code/Atlasafari/scratch/02_sequence_anatomy/w2_foldswitc
 MANIFEST = os.path.join(MSA_DIR, "w2_e3_dev_manifest.tsv")
 FS_DIR = "/home/oliver/code/Atlasafari/scratch/02_sequence_anatomy/opus_investigates/04_w2_foldswitch_e3_rescue"
 PHYLO_BIN = "/home/oliver/micromamba/envs/phylo/bin"
-FASTTREE = os.path.join(PHYLO_BIN, "FastTreeMP")
+# Single-threaded FastTree: FastTreeMP with several OpenMP threads gives a different tree from run
+# to run on the same alignment, so the phylogeny nulls could not be rebuilt from an empty cache.
+FASTTREE = os.path.join(PHYLO_BIN, "FastTree")
+FASTTREE_SEED = 314159               # FastTree's default, passed explicitly
 IQTREE = os.path.join(PHYLO_BIN, "iqtree3")
+IQ_THREADS = 1                       # IQ-TREE fits and AliSim: one thread, explicit --seed
 MSA_FILES = ["fs_fam_3uyi_3uyi.a3m", "fs_fam_4aal_4aan.a3m", "fs_fam_1miq_1qs8.a3m",
              "fs_fam_4cmq_4zt0.a3m"]
 AA = "ACDEFGHIKLMNPQRSTVWY"
@@ -202,16 +211,27 @@ def read_fasta(path, n):
     return np.frombuffer("".join(rows).encode(), dtype="S1").reshape(n, len(rows[0]))
 
 
-def run_fasttree(fa, workdir, threads, log):
+def file_sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def run_fasttree(fa, workdir, log, args=("-lg", "-gamma")):
+    """Single-threaded FastTree with an explicit seed (reproducible run to run, unlike FastTreeMP
+    with several OpenMP threads). Returns (tree path, Gamma(20) alpha or None)."""
     tree = os.path.join(workdir, "tree.nwk")
     flog = os.path.join(workdir, "fasttree.log")
     if not (os.path.exists(tree) and os.path.getsize(tree) > 0):
         t0 = time.time()
-        env = dict(os.environ, OMP_NUM_THREADS=str(threads))
-        with open(fa) as fin, open(tree, "w") as fout, open(os.path.join(workdir, "fasttree.stderr"), "w") as ferr:
-            subprocess.run([FASTTREE, "-lg", "-gamma", "-nosupport", "-log", flog], stdin=fin,
-                           stdout=fout, stderr=ferr, env=env, check=True)
-        log(f"    FastTree: {time.time() - t0:.1f} s")
+        tmp = tree + ".part"
+        with open(fa) as fin, open(tmp, "w") as fout, open(os.path.join(workdir, "fasttree.stderr"), "w") as ferr:
+            subprocess.run(fasttree_cmd(args, flog), stdin=fin, stdout=fout, stderr=ferr,
+                           env=dict(os.environ, OMP_NUM_THREADS="1"), check=True)
+        os.replace(tmp, tree)
+        log(f"    FastTree ({os.path.basename(workdir)}): {time.time() - t0:.1f} s")
         with open(os.path.join(workdir, "fasttree.seconds"), "w") as g:
             g.write(f"{time.time() - t0:.1f}\n")
     # keep only the Gamma(20) summary line (the full FastTree log is tens of MB)
@@ -223,16 +243,56 @@ def run_fasttree(fa, workdir, threads, log):
                     g.write(line)
         os.remove(flog)
     alpha = None
-    with open(small) as f:
-        for line in f:
-            parts = line.split()
-            for i, p in enumerate(parts):
-                if p.lower() == "alpha" and i + 1 < len(parts):
-                    try:
-                        alpha = float(parts[i + 1])
-                    except ValueError:
-                        pass
+    if os.path.exists(small):
+        with open(small) as f:
+            for line in f:
+                parts = line.split()
+                for i, p in enumerate(parts):
+                    if p.lower() == "alpha" and i + 1 < len(parts):
+                        try:
+                            alpha = float(parts[i + 1])
+                        except ValueError:
+                            pass
     return tree, alpha
+
+
+def fasttree_cmd(args, flog):
+    return [FASTTREE, *args, "-nosupport", "-seed", str(FASTTREE_SEED), "-log", flog]
+
+
+def build_trees(jobs, n_parallel, log):
+    """Build missing FastTree trees for jobs = [(fa, workdir, args)], up to n_parallel
+    single-threaded FastTree processes at once (one per alignment). The trees do not depend on
+    n_parallel or on the order."""
+    from concurrent.futures import ThreadPoolExecutor
+    todo = [j for j in jobs if not (os.path.exists(os.path.join(j[1], "tree.nwk"))
+                                    and os.path.getsize(os.path.join(j[1], "tree.nwk")) > 0)]
+    if not todo:
+        return
+    log(f"  building {len(todo)} FastTree tree(s), {max(1, min(n_parallel, len(todo)))} at a time "
+        f"(one thread each)")
+    with ThreadPoolExecutor(max(1, min(n_parallel, len(todo)))) as ex:
+        for f in [ex.submit(run_fasttree, fa, wd, log, tuple(a)) for fa, wd, a in todo]:
+            f.result()
+
+
+def phylo_files(tree, sims, seeds=None):
+    """Checksums of a tree and its simulated alignments, so a later run can detect drift."""
+    d = dict(tree_file=os.path.basename(tree), tree_sha256=file_sha256(tree),
+             null_sha256={os.path.basename(s): file_sha256(s) for s in sims})
+    if seeds is not None:
+        d["alisim_seeds"] = seeds
+    return d
+
+
+def phylo_settings():
+    """Tool settings of every phylogeny-null build (recorded in the result JSONs)."""
+    return dict(fasttree=tool_version([FASTTREE]), fasttree_binary=os.path.basename(FASTTREE),
+                fasttree_threads=1, fasttree_seed=FASTTREE_SEED,
+                iqtree=tool_version([IQTREE, "--version"]), iqtree_threads=IQ_THREADS,
+                note="single-threaded FastTree, IQ-TREE fits and AliSim with explicit seeds: "
+                     "byte-identical trees and null alignments run to run on one machine; other "
+                     "CPUs / tool builds may differ in floating point, which the checksums show")
 
 
 def run_alisim(tree, workdir, L, model, n_rep, seed, log, name="alisim"):
@@ -241,8 +301,8 @@ def run_alisim(tree, workdir, L, model, n_rep, seed, log, name="alisim"):
     if not all(os.path.exists(o) for o in outs):
         t0 = time.time()
         cmd = [IQTREE, "--alisim", prefix, "-t", tree, "-m", model, "--length", str(L),
-               "--num-alignments", str(n_rep), "--seed", str(seed), "-af", "fasta", "--redo",
-               "-quiet"]
+               "--num-alignments", str(n_rep), "--seed", str(seed), "-af", "fasta",
+               "-nt", str(IQ_THREADS), "--redo", "-quiet"]
         subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                        cwd=workdir)
         log(f"    AliSim: {n_rep} alignment(s), {time.time() - t0:.1f} s")
@@ -688,18 +748,83 @@ def hits_to_query(hits, ds, core_cols, n_max=20000):
 
 
 # ---------------------------------------------------------------------------------------
+def prepare_clean(fname, man, quick, seed, log=None):
+    """Clean alignment of one family (as validation/msa.py) and its FASTA under the cache.
+    Returns (A, C, core columns, info, (fasta, workdir, FastTree args))."""
+    name = fname.replace(".a3m", "")
+    qlen = int(man[fname]["query_len"])
+    A = load_a3m(fname, qlen)
+    query_seq = A[0].tobytes().decode()
+    rows, cols, q_core = clean_alignment(A)
+    info = dict(M_raw=int(A.shape[0]), query_len=qlen, core_gap_threshold=q_core,
+                n_core_columns=int(cols.size), n_clean_rows=int(rows.size),
+                query_row_gaps_at_core_columns=int(sum(query_seq[c] not in AA for c in cols)))
+    if quick:
+        rs = np.random.default_rng(seed).choice(rows.size, size=min(1500, rows.size), replace=False)
+        rows = rows[np.sort(rs)]
+        info["subsample"] = int(rows.size)
+    C = A[np.ix_(rows, cols)]
+    info.update(M_used=int(C.shape[0]), residual_gap_rate=float((aa_codes(C) < 0).mean()))
+    work = os.path.join(CACHE_DIR, name + ("_quick" if quick else ""))
+    os.makedirs(work, exist_ok=True)
+    fa = os.path.join(work, "clean.fa")
+    if not os.path.exists(fa):
+        write_fasta(fa, C)
+    return A, C, cols, info, (fa, work, ("-lg", "-gamma"))
+
+
+def phylo_null(fname, man, quick, seed, n_rep, log):
+    """Tree and AliSim phylogeny nulls of one family, built if missing (deterministic: the same
+    files from an empty cache). Returns tree, alpha, the null FASTA paths and an info dict."""
+    fi = MSA_FILES.index(fname)
+    _, C, _, _, (fa, work, ft_args) = prepare_clean(fname, man, quick, seed)
+    ccodes = aa_codes(C)
+    t0 = time.time()
+    tree, alpha = run_fasttree(fa, work, log, ft_args)
+    info = dict(fasttree_this_run_seconds=round(time.time() - t0, 1))
+    fs_ = os.path.join(work, "fasttree.seconds")
+    info["fasttree_when_built_seconds"] = float(open(fs_).read()) if os.path.exists(fs_) else None
+    info["fasttree_alpha"] = alpha
+    if alpha is None:
+        alpha = 1.0
+        info["alpha_note"] = "FastTree log had no alpha; used 1.0"
+    cnt = np.bincount(ccodes[ccodes >= 0].astype(int), minlength=20).astype(float)
+    freqs = {a: cnt[i] / cnt.sum() for i, a in enumerate(AA)}
+    # primary null: LG with the C20 profile mixture (site-specific amino-acid preferences,
+    # no coupling between sites) + Gamma(alpha); sensitivity null: LG+F{empirical}+G4
+    model_c20 = f"LG+C20+G4{{{alpha:.4f}}}"
+    fz = "/".join(f"{freqs[a]:.6f}" for a in IQ_AA)
+    model_f = f"LG+F{{{fz}}}+G4{{{alpha:.4f}}}"
+    seeds = dict(alisim_c20=seed + fi, alisim_lgf=seed + 100 + fi)
+    sims, _ = run_alisim(tree, work, C.shape[1], model_c20, n_rep, seeds["alisim_c20"], log, "alisim_c20")
+    sims_f, _ = run_alisim(tree, work, C.shape[1], model_f, 1, seeds["alisim_lgf"], log, "alisim_lgf")
+    info["alisim_model"] = model_c20
+    info["alisim_model_sensitivity"] = model_f
+    info["alisim_files"] = [os.path.relpath(s, CACHE_DIR) for s in sims + sims_f]
+    info["tree_file"] = os.path.relpath(tree, CACHE_DIR)
+    info["phylo_files"] = phylo_files(tree, sims + sims_f, seeds)
+    return dict(tree=tree, alpha=alpha, sims=sims, sims_f=sims_f, info=info)
+
+
 def main():
+    global CACHE_DIR
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--device", choices=("cpu", "cuda"), default="cpu",
                     help="scans without strata may use cuda; strata scans always run on the CPU")
     ap.add_argument("--quick", action="store_true")
     ap.add_argument("--families", default=None, help="comma-separated subset of the four families")
     ap.add_argument("--replicates", type=int, default=None)
-    ap.add_argument("--threads", type=int, default=8)
+    ap.add_argument("--threads", type=int, default=8, help="engine threads of the scans")
+    ap.add_argument("--phylo-jobs", type=int, default=4,
+                    help="FastTree trees built in parallel across families, one thread each "
+                         "(default %(default)s); the trees do not depend on it")
+    ap.add_argument("--cache-dir", default=CACHE_DIR,
+                    help="tool inputs / outputs and parsed alignments (default %(default)s)")
     ap.add_argument("--seed", type=int, default=20261217)
     ap.add_argument("--n-sample", type=int, default=20000)
     ap.add_argument("--md-only", action="store_true")
     args = ap.parse_args()
+    CACHE_DIR = os.path.abspath(args.cache_dir)
     q = args.quick
     stem = os.path.join(RESULTS_DIR, "msa_phylo" + (".quick" if q else ""))
     if args.md_only:
@@ -730,53 +855,23 @@ def main():
         print(m, flush=True)
 
     records, fams = [], {}
-    for fi, fname in enumerate(files):
-        mrow = man[fname]
+    # phylogeny trees first, one single-threaded FastTree per family, in parallel
+    build_trees([prepare_clean(fname, man, q, args.seed, log)[-1] for fname in files],
+                args.phylo_jobs, log)
+    for fname in files:
+        fi = MSA_FILES.index(fname)   # seeds follow the family, not its place in --families
         name = fname.replace(".a3m", "")
         fam = "_".join(name.split("_")[:3])
-        qlen = int(mrow["query_len"])
-        A = load_a3m(fname, qlen)
+        qlen = int(man[fname]["query_len"])
+        A, C, cols, info, _ = prepare_clean(fname, man, q, args.seed, log)
+        log(f"{name}: clean {C.shape[0]} x {C.shape[1]} (q_core {info['core_gap_threshold']})")
         query_seq = A[0].tobytes().decode()
-        rows, cols, q_core = clean_alignment(A)
-        info = dict(M_raw=int(A.shape[0]), query_len=qlen, core_gap_threshold=q_core,
-                    n_core_columns=int(cols.size), n_clean_rows=int(rows.size),
-                    query_row_gaps_at_core_columns=int(sum(query_seq[c] not in AA for c in cols)))
-        if q:
-            rs = np.random.default_rng(args.seed).choice(rows.size, size=min(1500, rows.size), replace=False)
-            rows = rows[np.sort(rs)]
-            info["subsample"] = int(rows.size)
-        C = A[np.ix_(rows, cols)]
         ccodes = aa_codes(C)
         gapmask = ccodes < 0
-        info.update(M_used=int(C.shape[0]), residual_gap_rate=float(gapmask.mean()))
-        log(f"{name}: clean {C.shape[0]} x {C.shape[1]} (q_core {q_core})")
-        work = os.path.join(CACHE_DIR, name + ("_quick" if q else ""))
-        os.makedirs(work, exist_ok=True)
-        fa = os.path.join(work, "clean.fa")
-        if not os.path.exists(fa):
-            write_fasta(fa, C)
-        t0 = time.time()
-        tree, alpha = run_fasttree(fa, work, args.threads, log)
-        info["fasttree_seconds_this_run"] = round(time.time() - t0, 1)
-        fs_ = os.path.join(work, "fasttree.seconds")
-        info["fasttree_seconds_when_built"] = float(open(fs_).read()) if os.path.exists(fs_) else None
-        info["fasttree_alpha"] = alpha
-        if alpha is None:
-            alpha = 1.0
-            info["alpha_note"] = "FastTree log had no alpha; used 1.0"
-        cnt = np.bincount(ccodes[ccodes >= 0].astype(int), minlength=20).astype(float)
-        freqs = {a: cnt[i] / cnt.sum() for i, a in enumerate(AA)}
-        # primary null: LG with the C20 profile mixture (site-specific amino-acid preferences,
-        # no coupling between sites) + Gamma(alpha); sensitivity null: LG+F{empirical}+G4
-        model_c20 = f"LG+C20+G4{{{alpha:.4f}}}"
-        fz = "/".join(f"{freqs[a]:.6f}" for a in IQ_AA)
-        model_f = f"LG+F{{{fz}}}+G4{{{alpha:.4f}}}"
-        sims, _ = run_alisim(tree, work, C.shape[1], model_c20, n_rep, args.seed + fi, log, "alisim_c20")
-        sims_f, _ = run_alisim(tree, work, C.shape[1], model_f, 1, args.seed + 100 + fi, log, "alisim_lgf")
-        info["alisim_model"] = model_c20
-        info["alisim_model_sensitivity"] = model_f
-        info["alisim_files"] = [os.path.relpath(s, REPO) for s in sims + sims_f]
-        info["tree_file"] = os.path.relpath(tree, REPO)
+        nl = phylo_null(fname, man, q, args.seed, n_rep, log)
+        tree, alpha = nl["tree"], nl["alpha"]
+        sims, sims_f = nl["sims"], nl["sims_f"]
+        info.update(nl["info"])
         # data sets: real + replicates (real residual gap pattern re-imposed)
         data = {"real": C}
         for ri, sp in enumerate(sims + sims_f):
@@ -863,7 +958,7 @@ def main():
     out = dict(regime="msa_phylo", quick=q, device=args.device, threads=args.threads, seed=args.seed,
                n_sample=n_sample, replicates=n_rep, windows=WINDOWS, filter_threshold=FILTER_THR,
                clade_min_size=CLADE_MIN, strata_S=list(S_list), min_contact_separation=MIN_SEP,
-               tools=dict(fasttree=tool_version([FASTTREE]), iqtree=tool_version([IQTREE, "--version"])),
+               tools=phylo_settings(),
                families=fams, records=records, provenance=provenance(),
                total_seconds=round(time.time() - T0, 1))
     os.makedirs(RESULTS_DIR, exist_ok=True)
@@ -999,12 +1094,16 @@ def render_md(out):
     w("- **Clean alignment** (as in `validation/msa.py`): a3m match columns; core columns with "
       "gap fraction ≤ q (the smallest of 0.1/0.2/0.3/0.5/0.7 leaving ≥ 60 columns); rows with "
       "≤ 10 % gaps over them; residual gaps imputed with the column's major residue.")
-    w("- **Tree**: FastTree 2 (`-lg -gamma`) on the clean alignment itself. **Phylogeny null**: "
+    w("- **Tree**: FastTree 2 (`-lg -gamma`; single-threaded binary, explicit seed, so the tree is "
+      "the same run to run: FastTreeMP with several threads is not) on the clean alignment "
+      "itself. **Phylogeny null**: "
       "`iqtree3 --alisim` down that tree, same number of sequences and columns, independent "
       "sites (no co-evolution by construction), the real residual gap pattern re-imposed and "
       f"imputed the same way. Primary model `LG+C20+G4{{α}}` (the C20 profile mixture gives each "
       f"site its own amino-acid preferences), {out['replicates']} replicate(s); sensitivity model "
-      "`LG+F{empirical}+G4{α}`, one replicate. α is FastTree's Gamma(20) estimate.")
+      "`LG+F{empirical}+G4{α}`, one replicate, one thread, fixed seeds. α is FastTree's Gamma(20) "
+      "estimate. The SHA-256 of every tree and simulated alignment is in the JSON "
+      "(`families.<family>.phylo_files`): a rebuild from an empty cache gives the same files.")
     w(f"- **Treatments**, applied identically to real and simulated alignments: `plain`; "
       f"`filter{out['filter_threshold']}` (greedy identity filter in input order, identity = "
       f"identical residues / columns where both have one); `random_matched` (random subset of the "

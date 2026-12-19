@@ -86,6 +86,9 @@ CONFIRM_S0 = 100_000             # first set index of the confirmation runs
 TESTABLE_MIN = 0.05              # effective tolerance share at k = 3 needed to test the exception
 PAD = 4100                       # invalid loci between the two chromosome segments (> 16 x 200)
 EPI = "/home/oliver/data/weft_shared/exploratory_atlas"
+MSA_PHYLO_CACHE = [os.path.join(CACHE_DIR, "msa_phylo")]   # --msa-phylo-cache
+MSA_PHYLO_SEED = 20261217        # validation/msa_phylo.py's default --seed (same cached files)
+MSA_PHYLO_JOBS = [4]             # --phylo-jobs
 MSA_FAMS = ["fs_fam_3uyi_3uyi", "fs_fam_4aal_4aan", "fs_fam_1miq_1qs8", "fs_fam_4cmq_4zt0"]
 SELEX_TFS = ["ALX3_TGCAAG20NGA_AE", "ATF7_TGGGCG30NCGT_AI", "BARHL2_TCCAGT40NGAC_AI"]
 
@@ -210,22 +213,32 @@ def load_selex(quick):
 
 
 def load_msa():
+    """Cleaned MSAs and their AliSim phylogeny nulls from validation/msa_phylo.py's cache; a
+    missing tree or null is built there with msa_phylo's deterministic settings (single-threaded
+    FastTree, one-thread AliSim, msa_phylo's default seed), so the same files come out of an
+    empty cache."""
     import msa_phylo
     if "msa" not in D:
+        msa_phylo.CACHE_DIR = MSA_PHYLO_CACHE[0]
+        man = msa_phylo.read_manifest()
+        files = [fam + ".a3m" for fam in MSA_FAMS]
+        msa_phylo.build_trees([msa_phylo.prepare_clean(f, man, False, MSA_PHYLO_SEED)[-1]
+                               for f in files], MSA_PHYLO_JOBS[0], log)
         out = {}
-        for fam in MSA_FAMS:
-            work = os.path.join(CACHE_DIR, "msa_phylo", fam)
+        for fam, fname in zip(MSA_FAMS, files):
+            nl = msa_phylo.phylo_null(fname, man, False, MSA_PHYLO_SEED, 3, log)
+            work = os.path.dirname(nl["tree"])
             fa = os.path.join(work, "clean.fa")
             n = sum(1 for line in open(fa) if line.startswith(">"))
             C = msa_phylo.read_fasta(fa, n)
             gap = msa_phylo.aa_codes(C) < 0
             nulls = []
-            for r in (1, 2, 3):
-                B = msa_phylo.read_fasta(os.path.join(work, f"alisim_c20_{r}.fa"), n).copy()
+            for sp in nl["sims"]:
+                B = msa_phylo.read_fasta(sp, n).copy()
                 B[gap] = b"-"
                 nulls.append(B)
-            A = np.load(os.path.join(CACHE_DIR, "msa_phylo", f"a3m_{fam}.npy"))
-            out[fam] = dict(C=C, nulls=nulls, raw=A)
+            A = np.load(os.path.join(MSA_PHYLO_CACHE[0], f"a3m_{fam}.npy"))
+            out[fam] = dict(C=C, nulls=nulls, raw=A, phylo_files=nl["info"]["phylo_files"])
         D["msa"] = out
     return D["msa"]
 
@@ -704,12 +717,20 @@ def main(argv=None):
     ap.add_argument("--only", default=None, help="comma list of sections: e_synth,e_q1,survey,null,confirm")
     ap.add_argument("--designs", default=None, help="comma list of design keys (survey / null)")
     ap.add_argument("--md-only", action="store_true")
+    ap.add_argument("--msa-phylo-cache", default=MSA_PHYLO_CACHE[0],
+                    help="validation/msa_phylo.py's cache (MSA phylogeny nulls; built there if "
+                         "missing; default %(default)s)")
+    ap.add_argument("--phylo-jobs", type=int, default=MSA_PHYLO_JOBS[0],
+                    help="FastTree trees built in parallel on a cache miss, one thread each")
     args = ap.parse_args(argv)
+    MSA_PHYLO_CACHE[0] = os.path.abspath(args.msa_phylo_cache)
+    MSA_PHYLO_JOBS[0] = args.phylo_jobs
     stem = os.path.join(RESULTS, "twins_k3_exception" + (".quick" if args.quick else ""))
     if args.md_only:
         with open(stem + ".json") as f:
             write_md(json.load(f), stem + ".md")
         return
+    order = {d: i for i, d in enumerate(DESIGNS)}
     if args.designs:
         keep = set(args.designs.split(","))
         for key in list(DESIGNS):
@@ -755,16 +776,21 @@ def main(argv=None):
             surv = [r for r in out.get("survey", []) if r["design"] in DESIGNS]
             nl = nulls(pool, args, surv)
             if args.designs and out.get("null"):
-                old = {(r["design"], r["k"]): r for r in out["null"]}
-                old.update({(r["design"], r["k"]): r for r in nl})
-                nl = list(old.values())
+                nl = [r for r in out["null"] if r["design"] not in DESIGNS] + nl
+                nl.sort(key=lambda r: (order.get(r["design"], len(order)), -r["k"]))
             out["null"] = nl
             timing["null"] = round(time.time() - t0, 1)
             _write(out, stem, args, timing, T0)
         if "confirm" in secs:
             t0 = time.time()
             nl = [r for r in out.get("null", []) if r["design"] in DESIGNS]
-            out["confirm"] = confirm(pool, args, nl)
+            cf = confirm(pool, args, nl)
+            if args.designs and out.get("confirm"):
+                # the re-run designs replace all their old confirm records (a design that now
+                # passes at n_sets has none); the rest keep theirs, in the registry order
+                cf = [r for r in out["confirm"] if r["design"] not in DESIGNS] + cf
+                cf.sort(key=lambda r: (order.get(r["design"], len(order)), -r["k"]))
+            out["confirm"] = cf
             timing["confirm"] = round(time.time() - t0, 1)
     _write(out, stem, args, timing, T0)
     log(f"wrote {stem}.json and {stem}.md in {time.time() - T0:.1f} s")
@@ -782,6 +808,8 @@ def _write(out, stem, args, timing, T0):
                                       for a, w in v] for k, v in ARMS.items()},
                        criterion="z_rank mean within +-0.15 and #(p_rank < 0.05) inside the "
                                  "exact binomial 95% range",
+                       msa_phylo_files=({f: v["phylo_files"] for f, v in D["msa"].items()}
+                                        if "msa" in D else out.get("meta", {}).get("msa_phylo_files")),
                        section_seconds=timing, sum_section_seconds=round(sum(timing.values()), 1),
                        total_seconds_this_invocation=round(time.time() - T0, 1),
                        provenance=provenance())

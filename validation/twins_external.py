@@ -40,8 +40,13 @@ Sections (each step's rule as in validation/twins_k3_exception.py, whose helpers
           n_confirm further, disjoint sets (indices from CONFIRM_S0); rule fixed in advance.
 
 External data are read-only; tool inputs and outputs (FastTree, IQ-TREE/AliSim) and parsed
-slices go under validation/cache/twins_external/ (gitignored). Fixed seeds; every number of the
-write-up is read from the JSON.
+slices go under validation/cache/twins_external/ (gitignored; --cache-dir). Fixed seeds; every
+number of the write-up is read from the JSON. The phylogeny nulls are reproducible from an empty
+cache: single-threaded FastTree with an explicit seed, IQ-TREE fits and AliSim on one thread with
+explicit seeds (FastTreeMP with several threads gives a different tree from run to run); datasets
+are built in parallel instead (--phylo-jobs). The JSON records the tool settings (meta.phylo) and
+the SHA-256 of every tree and null alignment (data.<name>.info.phylo_files), so a rebuild that
+drifts shows up in the comparison.
 """
 
 from __future__ import annotations
@@ -98,7 +103,7 @@ PFAM_ROW_GAP = 0.1                 # rows with gap fraction <= this over the cor
 MLST_LOCI = ("abcZ", "adk", "aroE", "fumC", "gdh", "pdhC", "pgm")
 AVGFP_MIN_MAF = 0.01               # every avGFP position has a mutation frequency <= 0.04
 N_REP = 3                          # AliSim replicates per null; set s uses replicate s % 3
-PHYLO_THREADS = 8
+PHYLO_JOBS = 6                     # trees / fits built in parallel across datasets, 1 thread each
 
 D = {}                             # loaded data, shared with the workers by fork
 _DS = {}                           # per-worker Dataset cache (fixed matrices only)
@@ -159,35 +164,10 @@ def tool_ok():
 
 
 def fasttree(fa, work, args):
-    """FastTreeMP; args e.g. ["-lg", "-gamma"] or ["-nt", "-gtr", "-gamma"]. Returns (tree,
-    gamma alpha or None)."""
-    tree = os.path.join(work, "tree.nwk")
-    if not (os.path.exists(tree) and os.path.getsize(tree) > 0):
-        flog = os.path.join(work, "fasttree.log")
-        env = dict(os.environ, OMP_NUM_THREADS=str(PHYLO_THREADS))
-        t0 = time.time()
-        with open(fa) as fin, open(tree, "w") as fout, open(os.devnull, "w") as ferr:
-            subprocess.run([mp.FASTTREE, *args, "-nosupport", "-log", flog], stdin=fin,
-                           stdout=fout, stderr=ferr, env=env, check=True)
-        with open(flog) as f, open(os.path.join(work, "fasttree.gamma.txt"), "w") as g:
-            for line in f:
-                if line.startswith("Gamma20LogLk"):
-                    g.write(line)
-        os.remove(flog)
-        with open(os.path.join(work, "fasttree.seconds"), "w") as g:
-            g.write(f"{time.time() - t0:.1f}\n")
-    alpha = None
-    p = os.path.join(work, "fasttree.gamma.txt")
-    if os.path.exists(p):
-        for line in open(p):
-            parts = line.split()
-            for i, x in enumerate(parts):
-                if x.lower() == "alpha" and i + 1 < len(parts):
-                    try:
-                        alpha = float(parts[i + 1])
-                    except ValueError:
-                        pass
-    return tree, alpha
+    """Single-threaded FastTree with an explicit seed (validation/msa_phylo.run_fasttree; the
+    tree is the same run to run, unlike FastTreeMP with several threads). args e.g.
+    ["-lg", "-gamma"] or ["-nt", "-gtr", "-gamma"]. Returns (tree, gamma alpha or None)."""
+    return mp.run_fasttree(fa, work, log, tuple(args))
 
 
 def alisim_fixed(tree, work, L, model, seed, name):
@@ -205,7 +185,7 @@ def alisim_mimic(fa, tree, work, model, seed, name):
         t0 = time.time()
         run([mp.IQTREE, "-s", fa, "-te", tree, "-m", model, "--alisim", prefix,
              "--num-alignments", str(N_REP), "--seed", str(seed), "-af", "fasta",
-             "-nt", str(PHYLO_THREADS), "--redo", "-quiet", "--prefix", prefix + "_fit"],
+             "-nt", str(mp.IQ_THREADS), "--redo", "-quiet", "--prefix", prefix + "_fit"],
             cwd=work)
         log(f"    AliSim (mimic {model}): {time.time() - t0:.1f} s")
     missing = [o for o in outs if not os.path.exists(o)]
@@ -283,8 +263,10 @@ def load_pfam_full(fam):
                         "alisim_c20")
     gap = mp.aa_codes(C) < 0
     nulls = [read_sim(o, C.shape[0], gap) for o in outs]
-    info.update(tree="FastTreeMP -lg -gamma on the used rows", alpha=alpha, null_model=model,
-                residual_gap_share=float(gap.mean()))
+    info.update(tree="FastTree -lg -gamma (single-threaded, seed 314159) on the used rows",
+                alpha=alpha, null_model=model, residual_gap_share=float(gap.mean()),
+                phylo_files=mp.phylo_files(tree, outs,
+                                           dict(alisim_c20=SEED + zlib.crc32(acc.encode()) % 1000)))
     return dict(real=C, nulls=nulls, info=info, alpha=alpha)
 
 
@@ -339,7 +321,9 @@ def load_pfam_seed(fam, alpha):
                        "as published)", rows_used=int(C.shape[0]), alignment_columns=int(A.shape[1]),
                 columns_used=int(C.shape[1]),
                 null_model=model + " (alpha from the family's full-alignment FastTree fit)",
-                residual_gap_share=float(gap.mean()))
+                residual_gap_share=float(gap.mean()),
+                phylo_files=mp.phylo_files(tree, outs, dict(
+                    alisim_c20=SEED + 7 + zlib.crc32(acc.encode()) % 1000)))
     return dict(real=C, nulls=nulls, info=info)
 
 
@@ -423,9 +407,13 @@ def load_mlst(locus):
     info = dict(source=f"{locus}.fas (PubMLST unique alleles)", alleles_total=len(seqs),
                 modal_length=int(modal), rows_used=int(C.shape[0]),
                 rows_dropped_other_length_or_ambiguous=len(seqs) - int(C.shape[0]),
-                tree="FastTreeMP -nt -gtr -gamma on the used alleles",
+                tree="FastTree -nt -gtr -gamma (single-threaded, seed 314159) on the used alleles",
                 null_model="GTR+F+I+G4 fitted by IQ-TREE on the fixed FastTree topology "
-                           "(AliSim mimic)", fitted=fitted)
+                           "(AliSim mimic, one thread)", fitted=fitted,
+                phylo_files=dict(mp.phylo_files(tree, outs, dict(
+                    alisim_gtr=SEED + 11 + MLST_LOCI.index(locus))),
+                    fitted_tree_sha256=mp.file_sha256(
+                        os.path.join(work, "alisim_gtr_fit.treefile"))))
     return dict(real=C, nulls=nulls, info=info)
 
 
@@ -499,8 +487,8 @@ def load_mt():
     prefix = os.path.join(work, "fit_asc")
     if not os.path.exists(prefix + ".iqtree"):
         t0 = time.time()
-        run([mp.IQTREE, "-s", fa, "-te", tree, "-m", "GTR+F+G4+ASC", "-nt", str(PHYLO_THREADS),
-             "--redo", "-quiet", "--prefix", prefix], cwd=work)
+        run([mp.IQTREE, "-s", fa, "-te", tree, "-m", "GTR+F+G4+ASC", "-nt", str(mp.IQ_THREADS),
+             "--seed", str(SEED + 20), "--redo", "-quiet", "--prefix", prefix], cwd=work)
         log(f"    IQ-TREE fit GTR+F+G4+ASC: {time.time() - t0:.1f} s")
     rep = open(prefix + ".iqtree").read()
     rates = [float(re.search(rf"{x}: ([0-9.eE+-]+)", rep).group(1))
@@ -521,7 +509,10 @@ def load_mt():
             raise RuntimeError(f"{o}: {var.sum()} variable simulated columns < {A.shape[1]}")
         V = B[:, np.flatnonzero(var)[:A.shape[1]]]
         nulls.append(np.where(miss, b"N", V))
-    info.update(tree="FastTreeMP -nt -gtr -gamma on the SNV columns",
+    info.update(tree="FastTree -nt -gtr -gamma (single-threaded, seed 314159) on the SNV columns",
+                phylo_files=dict(mp.phylo_files(tree, outs, dict(fit_asc=SEED + 20,
+                                                                 alisim_fitted=SEED + 21)),
+                                 fitted_tree_sha256=mp.file_sha256(prefix + ".treefile")),
                 null_model="GTR+F+G4+ASC fitted by IQ-TREE on the fixed FastTree topology; "
                            f"AliSim {model} down the fitted tree, {Lsim} sites, first n_snv "
                            "variable columns kept (conditioning by rejection; AliSim's own +ASC "
@@ -606,6 +597,26 @@ def load_data(name):
     log(f"[data] {name}: {base.shape[0]} rows x {base.shape[1]} cols, "
         f"{json.dumps(d['spectrum']['real'])} ({d['load_seconds']} s)")
     return d
+
+
+def load_parallel(names, jobs):
+    """load_data for every name, datasets in parallel threads (each builds its phylogeny null
+    with single-threaded tools, so at most `jobs` tool threads run at once). A Pfam seed waits
+    for its family's full alignment (it reuses that alpha), so both go in one task."""
+    groups = {}
+    for nm in names:
+        g = f"pfam_{nm[5:-5]}" if nm.startswith("pfam_") else nm
+        groups.setdefault(g, []).append(nm)
+    for g in groups.values():
+        g.sort(key=lambda n: n.endswith("_seed"))
+    if jobs <= 1 or len(groups) <= 1:
+        for nm in names:
+            load_data(nm)
+        return
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(min(jobs, len(groups))) as ex:
+        for f in [ex.submit(lambda g=g: [load_data(n) for n in g]) for g in groups.values()]:
+            f.result()
 
 
 def _permute_within(X, rng, groups=None):
@@ -834,7 +845,7 @@ def provenance():
 
 
 def main(argv=None):
-    global PHYLO_THREADS
+    global PHYLO_JOBS, CACHE
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--quick", action="store_true")
     ap.add_argument("--only", default=None,
@@ -847,10 +858,15 @@ def main(argv=None):
     ap.add_argument("--quick-sets", type=int, default=20)
     ap.add_argument("--quick-survey", type=int, default=4)
     ap.add_argument("--md-only", action="store_true")
-    ap.add_argument("--phylo-threads", type=int, default=PHYLO_THREADS,
-                    help="FastTree / IQ-TREE threads for cache misses (default %(default)s)")
+    ap.add_argument("--phylo-jobs", type=int, default=PHYLO_JOBS,
+                    help="phylogeny nulls built in parallel across datasets on a cache miss, one "
+                         "thread each (single-threaded FastTree / IQ-TREE / AliSim are "
+                         "reproducible; the files do not depend on this; default %(default)s)")
+    ap.add_argument("--cache-dir", default=CACHE,
+                    help="tool inputs / outputs and parsed slices (default %(default)s)")
     args = ap.parse_args(argv)
-    PHYLO_THREADS = args.phylo_threads
+    PHYLO_JOBS = args.phylo_jobs
+    CACHE = os.path.abspath(args.cache_dir)
     stem = os.path.join(RESULTS, "twins_external" + (".quick" if args.quick else ""))
     if args.md_only:
         with open(stem + ".json") as f:
@@ -872,8 +888,7 @@ def main(argv=None):
     os.makedirs(CACHE, exist_ok=True)
     # data first (subprocesses only), then fork the workers
     t0 = time.time()
-    for nm in dict.fromkeys(DESIGNS[k]["data"] for k in keys):
-        load_data(nm)
+    load_parallel(list(dict.fromkeys(DESIGNS[k]["data"] for k in keys)), PHYLO_JOBS)
     data = out.get("data", {})
     for nm in dict.fromkeys(DESIGNS[k]["data"] for k in keys):
         d = D[nm]
@@ -926,7 +941,8 @@ def _write(out, stem, args, timing, T0):
                                       for a, w, _, loose in v] for k, v in ARMS.items()},
                        criterion="z_rank mean within +-0.15 and #(p_rank < 0.05) inside the "
                                  "exact binomial 95% range",
-                       encodings=ENCODINGS, section_seconds=timing,
+                       encodings=ENCODINGS, phylo=mp.phylo_settings(), phylo_jobs=PHYLO_JOBS,
+                       section_seconds=timing,
                        total_seconds_this_invocation=round(time.time() - T0, 1),
                        provenance=provenance())
     clean = cal._clean_json(out)
@@ -1119,11 +1135,27 @@ def write_md(out, path):
              "MAF q10 / q50 / q90 (variable cols)", "missing", "null rep 1: constant / ≥ 0.05 / "
              "median", "load s"], rows))
     for nm, d in out.get("data", {}).items():
-        info = {k_: v for k_, v in d["info"].items() if k_ not in ("fitted",)}
+        info = {k_: v for k_, v in d["info"].items() if k_ not in ("fitted", "phylo_files")}
         w(f"- `{nm}`: " + "; ".join(f"{k_} {v}" for k_, v in info.items()) + "\n")
         if d["info"].get("fitted"):
             w(f"  - fitted: {'; '.join(d['info']['fitted'])}\n")
     w("\n")
+    ph = m.get("phylo")
+    if ph:
+        w(f"**Phylogeny nulls** (reproducible from an empty cache): {ph.get('fasttree')} "
+          f"(`{ph.get('fasttree_binary')}`, {ph.get('fasttree_threads')} thread, `-seed "
+          f"{ph.get('fasttree_seed')}`); {ph.get('iqtree')} (fits and AliSim, "
+          f"{ph.get('iqtree_threads')} thread, explicit `--seed`). SHA-256 (first 12 hex digits) "
+          "of the tree and of the null alignments, full values in the JSON "
+          "(`data.<name>.info.phylo_files`):\n\n")
+        for nm, d in out.get("data", {}).items():
+            pf = d["info"].get("phylo_files")
+            if pf:
+                w(f"- `{nm}`: tree {pf['tree_sha256'][:12]}"
+                  + (f", fitted tree {pf['fitted_tree_sha256'][:12]}"
+                     if pf.get("fitted_tree_sha256") else "")
+                  + "; nulls " + ", ".join(v[:12] for v in pf["null_sha256"].values()) + "\n")
+        w("\n")
     sv = out.get("survey", [])
     if sv:
         w("## 2. Survey: does loosening get used (pure defaults, random targets)\n\n")
