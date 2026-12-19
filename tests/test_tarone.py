@@ -278,3 +278,27 @@ def test_shift_direction_on_sparse_design():
     r = hgsse.scan(ds, hgsse.Topology.window(4, 10), top_k=5, tarone="full",
                    device="cpu", n_threads=4, annotate=False)
     assert r.n_testable_tarone < r.n_testable / 10      # > 1 decade here
+
+
+# ---------------------------------------------------------------------------
+# planning estimate (tuner)
+# ---------------------------------------------------------------------------
+def test_testable_fraction_tarone_estimate():
+    X = _design("rare", 600, 80, seed=8)
+    ds = _ds(X, 0.01)
+    topo = hgsse.Topology.window(4, 8)
+    est = hgsse.tuner.testable_fraction(ds, topo, n_samples=100000)   # enumerated
+    r = hgsse.scan(ds, topo, top_k=5, tarone="full", device="cpu", annotate=False)
+    assert est.exact
+    assert est.tarone_alpha == 0.05
+    # enumerated: exact p_min of every candidate -> the unbinned exact solve
+    assert est.n_testable_tarone <= r.n_testable_tarone
+    # binning counts p_min up to 0.01 decade above alpha / j: bounded by the exact solve at
+    # alpha * 10^0.0101
+    hi = hgsse.tuner.testable_fraction(ds, topo, n_samples=100000,
+                                       tarone_alpha=0.05 * 10 ** 0.0101)
+    assert r.n_testable_tarone <= hi.n_testable_tarone
+    assert est.tarone_shift == pytest.approx(math.log10(est.n_testable / est.n_testable_tarone))
+    est2 = hgsse.tuner.testable_fraction(ds, topo, n_samples=500, seed=1)
+    assert not est2.exact and est2.n_testable_tarone > 0
+    assert 0 <= est2.tarone_fraction <= 1

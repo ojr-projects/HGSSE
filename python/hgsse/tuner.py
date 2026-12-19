@@ -159,7 +159,7 @@ def _draw_candidates(topo, L: int, c: int, col_valid, n: int, rng, candidates: i
     return np.asarray(cl, dtype=np.int64).reshape(-1, k), n_in, n_valid
 
 
-def _score_tables(ds, cols, ss, n_threads, *, tables: bool = True) -> dict:
+def _score_tables(ds, cols, ss, n_threads, *, tables: bool = True, pmin=None) -> dict:
     """g2, unidentifiable and (``tables``) the Woolf variance of θ̂ and the smallest pooled
     cell for candidate columns, in the scan's mode (sample strata / complete-case)."""
     from . import complete_case as _cc
@@ -185,6 +185,16 @@ def _score_tables(ds, cols, ss, n_threads, *, tables: bool = True) -> dict:
             out["V"] = np.where(info > 0, 1.0 / np.maximum(info, 1e-300), np.inf)
     if tables:
         out["min_cell"] = np.asarray(pooled["table"]).min(axis=1).astype(np.float64)
+    if pmin is not None:  # M12: lower bound on log10 p_min, -inf below 10^pmin (planning)
+        from ._native import core
+        if ss is None:
+            t, mss = pooled["table"], 0
+        else:
+            t, mss = sa["strata_table"], int(ss.min_stratum_size)
+        t = np.ascontiguousarray(np.asarray(t, dtype=np.int64))
+        out["l10pmin"] = (np.asarray(core().tarone_log10_p_min(t, mss, 0 if nt is None else nt,
+                                                               float(pmin)))
+                          if t.shape[0] else np.zeros(0))
     return out
 
 
@@ -203,7 +213,7 @@ def wilson_interval(x: int, n: int, confidence: float = 0.95) -> tuple[float, fl
 
 
 def _sample_testable(ds, topo, ss, n: int, rng, candidates: int, rank_space: int,
-                     n_threads, confidence: float = 0.95) -> dict:
+                     n_threads, confidence: float = 0.95, tarone_alpha=None) -> dict:
     """The one pre-flight sample behind :func:`testable_fraction` and the allocator's power
     sample: draw ``n`` uniform random in-bounds candidates (all of them when there are at
     most ``n``), score them in the scan's mode and summarise.
@@ -231,9 +241,13 @@ def _sample_testable(ds, topo, ss, n: int, rng, candidates: int, rank_space: int
                    V_med=np.inf, V_p90=np.inf, min_cell_median=0.0, min_cell_p10=0.0,
                    lambda_q95=float("nan"), n=0)
     else:
-        sc = _score_tables(ds, cols, ss, n_threads)
+        sc = _score_tables(ds, cols, ss, n_threads,
+                           pmin=(None if tarone_alpha is None else
+                                 math.log10(float(tarone_alpha) / max(candidates, 1))))
         ok = ~sc["unid"] & np.isfinite(sc["V"])
         n_test = int(ok.sum())
+        if tarone_alpha is not None:
+            out_pmin = sc["l10pmin"][ok]
         f_test = float(ok.mean())
         if ok.any():
             V = sc["V"][ok]
@@ -264,8 +278,38 @@ def _sample_testable(ds, topo, ss, n: int, rng, candidates: int, rank_space: int
                confidence=float(confidence))
     out["draw_seconds_per_candidate"] = (draw_seconds / cols.shape[0]
                                          if cols.shape[0] and not exact else 0.0)
+    if tarone_alpha is not None:  # M12 planning estimate of the full-Tarone denominator
+        pm = out_pmin if cols.shape[0] else np.zeros(0)
+        out.update(_tarone_estimate(pm, int(cols.shape[0]), out["N_eval"], out["N"],
+                                    float(tarone_alpha), exact))
     out["seconds"] = time.perf_counter() - t0
     return out
+
+
+def _tarone_estimate(l10pmin, n_drawn: int, n_eval: float, n_testable: float, alpha: float,
+                     exact: bool) -> dict:
+    """Full-Tarone denominator estimated from the p_min of the sampled testable candidates:
+    m(d) ~ n_evaluated x share of the drawn candidates with p_min <= d, j = min{j >= 1 :
+    m(alpha / j) <= j}. A planning estimate (it can undercount m): never a Bonferroni
+    denominator; scan(..., tarone="full") counts exactly."""
+    v = np.sort(np.asarray(l10pmin, dtype=np.float64))
+    scale = 1.0 if exact else (n_eval / n_drawn if n_drawn else 0.0)
+    la = math.log10(alpha)
+
+    def m(j: float) -> float:
+        return scale * float(np.searchsorted(v, la - math.log10(j), side="right"))
+
+    lo, hi = 1, max(1, int(math.ceil(max(n_testable, 1.0))))
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if m(mid) <= mid:
+            hi = mid
+        else:
+            lo = mid + 1
+    fam = m(lo)
+    return dict(tarone_alpha=alpha, tarone_j=float(lo), tarone_family=fam,
+                tarone_fraction=fam / n_testable if n_testable > 0 else 0.0,
+                tarone_shift=math.log10(max(n_testable, 1.0) / lo))
 
 
 @dataclass
@@ -304,6 +348,15 @@ class TestableEstimate:
     seconds: float
     strata: int | None = None
     complete_case: bool = False
+    # M12 planning estimate of full Tarone (only with tarone_alpha; an ESTIMATE for
+    # planning, never a Bonferroni denominator: scan(..., tarone="full") counts exactly).
+    # n_testable_tarone: estimated denominator j at tarone_alpha; tarone_fraction: share of
+    # the testable candidates whose p_min can reach alpha / j; tarone_shift: implied
+    # loosening of the exact-Bonferroni threshold, log10(n_testable / j) decades.
+    tarone_alpha: float | None = None
+    n_testable_tarone: float | None = None
+    tarone_fraction: float | None = None
+    tarone_shift: float | None = None
 
     def to_dict(self) -> dict:
         return _finite(asdict(self))
@@ -322,12 +375,17 @@ class TestableEstimate:
                    min_cell_p10=float(ps["min_cell_p10"]),
                    var_theta_median=float(ps["V_med"]), var_theta_p90=float(ps["V_p90"]),
                    confidence=float(ps["confidence"]), seconds=float(ps["seconds"]),
-                   strata=S, complete_case=bool(cc))
+                   strata=S, complete_case=bool(cc),
+                   **({"tarone_alpha": ps["tarone_alpha"],
+                       "n_testable_tarone": ps["tarone_j"],
+                       "tarone_fraction": ps["tarone_fraction"],
+                       "tarone_shift": ps["tarone_shift"]} if "tarone_j" in ps else {}))
 
 
 def testable_fraction(ds, topology, *, strata=None, min_stratum_size: int | None = None,
                       n_samples: int = DEFAULT_PREFLIGHT_SAMPLES, seed=0,
-                      confidence: float = 0.95, n_threads: int | None = 4) -> TestableEstimate:
+                      confidence: float = 0.95, n_threads: int | None = 4,
+                      tarone_alpha: float | None = 0.05) -> TestableEstimate:
     """Pre-flight estimate of the testable fraction of ``topology`` on ``ds`` (M7.11).
 
     Draws ``n_samples`` uniform random in-bounds candidates (rejection sampling of ranks,
@@ -340,6 +398,14 @@ def testable_fraction(ds, topology, *, strata=None, min_stratum_size: int | None
     the estimate is selection-safe. ``n_threads`` (default 4: small batches) is passed to
     the scoring call. The allocator's power sample (:func:`hgsse.allocate`) is the same
     computation.
+
+    M12: with ``tarone_alpha`` (default 0.05; None skips it) the estimate also reports the
+    sampled full-Tarone denominator ``n_testable_tarone``, ``tarone_fraction`` (share of
+    testable candidates whose smallest attainable exact p can reach ``alpha / j``) and
+    ``tarone_shift`` (``log10(n_testable / j)``: how many decades the exact-Bonferroni
+    threshold would loosen with ``scan(..., tarone="full")``). These are **estimates for
+    planning only**: a sample can undercount, so they must never be used as a Bonferroni
+    denominator (the scan's own count is exact or a proven upper bound).
     """
     L, c = int(ds.L), int(ds.c)
     C = topology.count(L, c)
@@ -350,7 +416,7 @@ def testable_fraction(ds, topology, *, strata=None, min_stratum_size: int | None
         ss = _resolve_sample_strata(ds, strata, min_stratum_size, n_threads)
     rng = np.random.default_rng(np.random.SeedSequence(_seed_ints((seed, topology.k))))
     ps = _sample_testable(ds, topology, ss, int(n_samples), rng, C, rs, n_threads,
-                          confidence)
+                          confidence, tarone_alpha=tarone_alpha)
     return TestableEstimate._from_sample(ps, topology, C,
                                          None if ss is None else int(ss.n_counted),
                                          getattr(ds, "presence", None) is not None)
