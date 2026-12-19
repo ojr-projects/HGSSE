@@ -363,16 +363,23 @@ by the data (§21.8).
 - *Twins at k = 4 under dense LD:* 10 % of k = 4 targets are short of 8 twins (Q5), dense
   k = 4 window hits find 0.06–4.3 twins, z_perm fails the k = 4 rows; residual k = 4 bias
   about +0.1 on EUR (M7.10, M7.12).
-- *Allocator planning (M8b, M8c):* the CPU cost model prices long windows from thinned runs
+- *Allocator planning (M8b–M8d, closed):* the CPU cost model prices long windows from thinned runs
   (the fall in cost per candidate is top-K pruning, not prefix reuse) and the split
-  `gap_min` under strata comes from the within-stratum LD decay; M8c brought CPU planning
-  time back near M8 (founders with strata 46.5 s → 14.4 s) with plan totals 31 of 31 within
-  tolerance. Left open: planning time does not shrink with the budget (founders: 50 % of a
-  30-s budget on the CPU, 99 % on the GPU; a `PlanWarning` fires above 25 %, and
-  `bench_seconds="auto"` is opt-in); GPU planning with strata still takes 29 s; four GPU
-  split / dilated scans under 0.4 s are outside the per-scan tolerance (199 of 203); at a
-  0.25× scaled-down benchmark the GPU estimates fail (target time inside the GPU's fixed
-  cost).
+  `gap_min` under strata comes from the within-stratum LD decay. M8d made planning cost
+  follow the budget where it can: on EUR and AFR planning is 10–24 % of a 30-s budget and
+  2–6 % of 2 min on every device (quiet machine); a cost model can be reused across plans
+  (`cost_model=plan`, about 2 s). **Owner decision (2026-12-19): small-budget planning is
+  accepted as it stands; no further work planned.** Known limits, recorded: the five-strata founders still spend 37 %
+  (cpu), 49 % (cuda), 92 % (auto) of a 30-s budget planning and 10–22 % of 2 min, in work
+  that does not depend on the budget (power samples, k = 2 annotation under strata, shape
+  scans, a benchmark on both devices under `auto`); the `PlanWarning` is issued after
+  planning, not before; per-scan estimates were 192 of 199 in tolerance in the loaded full
+  run (all misses GPU scans under 0.53 s; 115 of 115 on a quiet re-run); a tie between
+  equally priced GPU windows is decided by timing noise and changes which window is chosen.
+- *Full Tarone (M12):* `tarone="full"` is opt-in and CPU-only, not available with
+  `contrast=`, and costs 1.6–3.7× a default top-K scan. Its FWER bound is proven for
+  candidates on disjoint sites and rests on null simulations (0.000–0.016 at α = 0.05) for
+  overlapping scan candidates, as does the default `n_testable`. No GPU count.
 - *Contrast (after M9c):* the GPU screen now bounds the contrast statistic on the device and
   host rescoring is no longer the bottleneck (stratified M = 32,768, k = 4: survivors
   478k → 20k); the 10× target over the CPU is met on stratified contrasts and on 4 groups at
