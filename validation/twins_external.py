@@ -834,6 +834,7 @@ def provenance():
 
 
 def main(argv=None):
+    global PHYLO_THREADS
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--quick", action="store_true")
     ap.add_argument("--only", default=None,
@@ -846,7 +847,10 @@ def main(argv=None):
     ap.add_argument("--quick-sets", type=int, default=20)
     ap.add_argument("--quick-survey", type=int, default=4)
     ap.add_argument("--md-only", action="store_true")
+    ap.add_argument("--phylo-threads", type=int, default=PHYLO_THREADS,
+                    help="FastTree / IQ-TREE threads for cache misses (default %(default)s)")
     args = ap.parse_args(argv)
+    PHYLO_THREADS = args.phylo_threads
     stem = os.path.join(RESULTS, "twins_external" + (".quick" if args.quick else ""))
     if args.md_only:
         with open(stem + ".json") as f:
