@@ -4536,3 +4536,139 @@ failures are four wall-clock `test_allocator.py::test_time_estimates_*` cases an
 throughput). Re-run alone: the example passes; the `test_time_estimates_*` set fails a
 different single case on each re-run (strata-size0, then local_null-size0), each of which
 passed on another run, so they are the known load flakes, not this change.
+
+## M12 progress log (opt-in full Tarone testability; top-K buffer rule)
+
+**Shortfalls first.**
+
+- **No GPU path.** `tarone="full"` is CPU-only: `device="auto"` resolves to the CPU (reason
+  `"tarone='full' is CPU-only"`, capability row `tarone='full'`), an explicit
+  `device="cuda"` raises `NotImplementedError`. Step 4 (device-side p_min histogram) was
+  not started.
+- **Not with `contrast=`** (`ValueError`): the contrast's exact test conditions on per-group
+  margins and has no p_min computation.
+- **The FWER claim is only partly proven.** The Tarone union bound is proven when each
+  candidate's exact p is valid conditional on the margins of *all* candidates (for example
+  disjoint, independent site sets). In a scan, overlapping candidates share sites, so the
+  data-dependent denominator is not proven to keep each p valid; that part rests on the
+  null simulations (T2). The minimal count (`n_testable`) has the same caveat.
+- **Cost.** `tarone="full"` makes a top-K CPU scan 1.6–3.7× slower (T4): the p_min of
+  every testable candidate is needed, while the top-K scan skips most candidates with a
+  bound. Opt-in only; the default is unaffected.
+- **The stratified p_min is a lower bound**, exact except when an interior point of the
+  stratified law ties with its least probable endpoint (flat laws); a lower bound only makes
+  the denominator larger (conservative). Supports above 2²⁰ points use a cruder valid
+  bound (never hit in the validation: `bound` = 0 everywhere).
+- **The tuner estimate is not an interval** (sampling noise near the fixed point); it is
+  labelled for planning only. Neither `auto_tune` nor the allocator uses it.
+- **T2 timing:** the stratified real-haplotype null at M = 5,180 needed 1,600 s for 1,000
+  replicates (exact stratified p of the family members); the full validation took 47 min.
+
+**What was built.**
+
+1. *CPU count* (`src/core/tarone.{hpp,cpp}`, hooks in every CPU scan path of
+   `scan_cpu.cpp`: simple, fast, stratified simple / fast, complete-case plain / strata).
+   With `ScanSpec.tarone_full` each thread bins a lower bound on log10 p_min of every
+   testable candidate into a 5,001-bin histogram (0.01 decade over [−50, 0), margin 10⁻⁶
+   decades, rounded down; bin 0 = below −50 or certainly testable); histograms are summed
+   at the merge and solved by binary search for `j = min{j ≥ 1 : count(α/j) ≤ j}`.
+   Unstratified p_min is enumerated with the engine's own formula (two-sided rule at the
+   least probable support point, lgamma table identical to the engine's). A candidate is
+   "certain" (bin 0, no enumeration) when `n · P(e) · (1 + 10⁻⁷) / max_u P(u) ≤ α / C`
+   (C = rank-space size), which proves `p_min ≤ α / C`. Stratified: endpoint formula
+   `P(T_e) (+ P(T_o) on a tie)` with exact per-stratum normalisers. Python:
+   `scan(tarone="full", tarone_alpha=0.05)`, `ScanResult.n_testable_tarone`,
+   `tarone_count(alpha)`, `extra["tarone"]`, `hgsse.scan.tarone_solve`, hit columns
+   `log10_p_min` and `log10_p_exact_tarone_bonf` (only in full mode), `Hits.meta["tarone"]`
+   (sparse histogram) and `multiple_testing.n_testable_tarone`. `_core.tarone_solve`,
+   `tarone_log10_p_min`, `tarone_bin`, `TARONE_*`. Reference: `hgsse.reference.
+   tarone_log10_p_min[_stratified]`, `tarone_histogram`, `tarone_solve_exact/_hist`,
+   `brute_force_tarone`.
+2. *Planning estimate*: `hgsse.tuner.testable_fraction(..., tarone_alpha=0.05)` adds
+   `n_testable_tarone`, `tarone_fraction`, `tarone_shift` to `TestableEstimate` (sample
+   counts scaled to `n_evaluated`, same fixed point). Additive; allocator untouched.
+3. *Docs and warning*: STATISTICS.md "Full Tarone" (rule, proof, what is proven, bins and
+   bounds, strata, scope) and "Ranking by G² and the top-K buffer" (audit Q2 numbers and the
+   rule: `top_k ≥ 2 ×` expected significant hits; 10–50 × n for an exact-p top-n list on
+   sparse designs); API.md entries. `hgsse.hits.annotate` issues one `TopKBufferWarning`
+   when a truncated scan's retained hits are more than half exact-Bonferroni significant.
+
+**Validity argument (short).** With `T = {i : p_min,i ≤ α/j}` and `|T| ≤ j`, only members
+of T can reject, so P(any false rejection) ≤ |T| · α/j ≤ α by the union bound, given valid
+p-values conditional on the margins that fix j. Counting with lower bounds ℓ_i ≤ log10
+p_min,i gives counts c(d) ≥ m(d) at every d, so the solved ĵ satisfies m(α/ĵ) ≤ ĵ and the
+same bound applies at α/ĵ; binning rounds each bound down (another lower bound), and the
+"certain" bin is counted only at thresholds α/j ≥ α/C where it is truly counted. Hence
+`n_testable_tarone ≥ j*` always.
+
+**Gates** (`validation/tarone.py`; `validation/results/tarone.{json,md}`, quick run
+`tarone.quick.*` in ~10 s; full run 2,803 s, at most 4 threads, shared machine).
+
+- **T1 correctness** (proven per case, exact comparison): 30 designs, k = 2–6 × rare / wide /
+  dense spectra × with / without 3 strata (every candidate of a window topology): the
+  scan's denominator equals the brute-force solve on the same bins in 30 / 30, is ≥ the
+  unbinned exact denominator in 30 / 30 (largest gap 0.012 decades), and its cumulative
+  histogram dominates the reference at every bin. (Six of the k = 5–6 rare / wide cells
+  have no testable candidate.) `tests/test_tarone.py` (40 tests) adds bit-identity of
+  p_min with the engine's exact p of the extreme table, stratified p_min vs the
+  convolution reference, thread / path / bound-skip invariance and the annotation columns.
+- **T2 FWER** (empirical; 1,000 replicates per design, α = 0.05; Clopper–Pearson upper 95 %
+  in brackets): the audit's six designs k2_iid_rare 0.016 (0.026), k3_ld_rare 0.015 (0.025),
+  k4_ld_wide 0.014 (0.023), k5_ld_wide 0.010 (0.018), k3_strata4 0.014 (0.023), k4_strata8
+  0.016 (0.026) — the audit's full-Tarone values reproduced; added k4_strata20_thin 0.015
+  (0.025), k3_ld_rare_M1000 0.011 (0.020); LD-structured real-haplotype nulls (k segments of
+  real haplotypes with LD inside, rows permuted independently per segment, one site per
+  segment): 1kG EUR k = 3 0.005 (0.012), k = 4 0.003 (0.009); 1kG five super-populations as
+  strata k = 3 0.008 (0.016), k = 4 0.004 (0.010); coalescent EUR k = 4 0.000 (0.004). At
+  α = 0.2 and 0.5 every design stays ≤ α (0.004–0.072 and 0.009–0.194). Minimal count at
+  0.05: 0.000–0.012. The annotated column gives the same rejections as the direct count in
+  every design (checked on replicate 0).
+- **T3 power** (planted shifts on members of the full-Tarone family, the audit's protocol,
+  power at the minimal-count threshold z_N, minimal → full, max gain over 0.6–2 × z_N; audit
+  values in brackets): syn_ld_wide k = 4 M = 200 shift 0.91 decades, 0.28 → 0.49, gain 0.22
+  (0.92; 0.32 → 0.52, +0.20); syn_ld_rare k = 3 M = 1000 1.32, 0.22 → 0.43, +0.39 (1.34;
+  0.22 → 0.47, +0.42); k = 4 M = 1000 2.29, 0.00 → 0.88, +1.00 (2.29; 0.00 → 0.75, +1.00);
+  k = 4 M = 5000 1.20, 0.23 → 0.54, +0.41 (1.21; 0.21 → 0.53, +0.41); syn_mix_strata20
+  k = 4 1.02, 0.27 → 0.47, +0.28 (1.01; 0.28 → 0.53, +0.33); 1kG EUR founders k = 4 0.71,
+  0.36 → 0.54, +0.21 (0.73; 0.21 → 0.28, +0.21). Shifts agree to 0.04 decades (the audit
+  solved on a sample, here the scan's exact count); gains have the audit's direction and
+  size (replicate noise in the planted candidates explains the single-point differences).
+- **T4 cost** (top-K window scans, 4 threads, medians of 3, base build 6ff2948 CPU-only and
+  this build in the same session, load average 4.1–4.3 at the time): `tarone="full"` /
+  default = 2.14, 2.61, 3.71, 2.75, 1.64 at k = 2–6, M = 1024 (scans of 0.04–0.17 s, 0.4–11 M
+  candidates); 1.93, 1.77, 1.88, 2.11, 1.91 at M = 4096; 1.77 and 1.81 with 4 strata
+  (k = 3, 4, M = 2048). Default mode / base: 0.87–1.14 (median 1.01) on scans of
+  20–180 ms, i.e. within timing noise, with identical hits in every row; the default path
+  only gained untaken branches. A longer check of the default mode (scans of 0.2–0.7 s,
+  0.75–38 M candidates, k = 3–6, one with 4 strata; three alternating base / new rounds,
+  each a median of 3; load average 16–23): ratio of medians 0.98, 1.00, 1.02, 1.02, 1.02,
+  run-to-run spread 0.60–0.73 s on the largest, hits identical: no measurable slowdown.
+  Most candidates are settled by the "certain" shortcut
+  (k = 2: all; k = 4, M = 1024: 57 %).
+- **T5 determinism**: histogram and denominator identical over fast/1, fast/2, fast/4,
+  simple/3 and a repeat on five designs (k = 2–5, with strata).
+- **T6** (GPU): not applicable (no GPU path).
+
+**Proven vs empirical.** Proven: the counting is an exact count of a valid lower bound
+(T1 checks the implementation against brute force); `n_testable_tarone ≥ j*`; FWER ≤ α
+under conditional validity given all margins. Empirical: FWER control for overlapping
+candidates in LD (T2), the stratified bound's tightness (exact in all T1 strata cases), and
+the cost (T4, loaded machine).
+
+**API additions** (backward compatible): `scan(..., tarone=, tarone_alpha=)` and
+`scan_bits(..., tarone=, tarone_alpha=)`; `ScanResult.n_testable_tarone`,
+`ScanResult.tarone_count`; `extra["tarone"]`; `hgsse.scan.TARONE_MODES`, `tarone_solve`;
+`select_device(..., tarone=)`; hit columns `log10_p_min`, `log10_p_exact_tarone_bonf`;
+`Hits.meta["tarone"]`; `hgsse.hits.TopKBufferWarning`, `TOPK_BUFFER_SHARE`;
+`TestableEstimate.tarone_alpha / n_testable_tarone / tarone_fraction / tarone_shift`;
+`testable_fraction(..., tarone_alpha=)`; `_core.tarone_*`; reference functions.
+Behaviour change in the default mode: only the new `TopKBufferWarning` (a warning, no
+output change).
+
+**Shared files touched** (other branches edit them): `src/bindings/module.cpp` (two keyword
+arguments and four outputs in the `scan_cpu` binding, a new `bind_tarone` function and its
+call), `python/hgsse/hits.py` (docstring rows, the warning class, three call sites and new
+functions `_tarone_columns`, `_tarone_meta`, `_topk_buffer_check`), `python/hgsse/tuner.py`
+(an optional argument to `_score_tables` / `_sample_testable` / `testable_fraction`, new
+`_tarone_estimate`, four optional `TestableEstimate` fields). Not touched: `strata.cpp`,
+`strata.hpp`, `strata.py`, `allocator.py`.

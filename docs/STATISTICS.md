@@ -277,8 +277,20 @@ CUDA scans do not compute the histogram: `device="auto"` selects the CPU when
 existing output are unchanged (`n_testable`, `log10_p_exact_testable_bonf` and all other
 columns are bit-identical in both modes).
 
-**Validation** (`validation/tarone.py`, results in `validation/results/tarone.md`): see the
-M12 progress log in `IMPLEMENTATION_PLAN.md`; numbers are summarised there.
+**Validation** (`validation/tarone.py`, `validation/results/tarone.md`; details in the M12
+progress log of `IMPLEMENTATION_PLAN.md`). Correctness: on 30 designs (k = 2–6, rare / wide
+/ dense spectra, with and without 3 strata) the scan's `n_testable_tarone` equals a
+pure-Python brute force on the same bins in every case and is at most 0.012 decades above
+the unbinned exact denominator. FWER at α = 0.05 on null data (1,000 replicates each, every
+candidate enumerated): 0.010–0.016 (Clopper–Pearson upper 95 % ≤ 0.026) on 8 synthetic
+designs (k = 2–5, LD, rare alleles, 4 / 8 / 20 strata) and 0.000–0.008 on 5 LD-structured
+real-haplotype nulls (1000 Genomes EUR and five super-populations as strata, a coalescent
+EUR sample; k = 3, 4); at α = 0.2 and 0.5 all designs stay at or below α. Power at the
+minimal-count detection threshold z_N rises 0.28 → 0.49 (k = 4 LD), 0.22 → 0.43 (k = 3
+rare), 0.00 → 0.88 (k = 4 rare, M = 1000), 0.27 → 0.47 (20 strata) and 0.36 → 0.54 (1000
+Genomes EUR, k = 4), matching the statistical audit. Cost: `tarone="full"` makes a top-K
+CPU scan 1.6–3.7× slower (k = 2–6, M = 1024 / 4096, with and without strata); the default
+mode is unchanged (identical hits, same speed within timing noise).
 
 ### Ranking by G² and the top-K buffer
 
