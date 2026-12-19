@@ -29,6 +29,7 @@
 #include "core/scan_cpu.hpp"
 #include "core/stats.hpp"
 #include "core/strata.hpp"
+#include "core/tarone.hpp"
 #include "core/topology.hpp"
 #if HGSSE_HAS_CUDA
 #include "cuda/scan_cuda.hpp"
@@ -441,8 +442,11 @@ void bind_scan(nb::module_& m) {
            std::int64_t strat_region_size, std::optional<U8Vec> strat_col_maf_bin,
            int strat_n_maf_bins, std::vector<std::int64_t> strat_span_edges,
            const hgsse::StratifiedBits* sample_strata, const std::string& strata_score,
-           const BitMatrix* presence, std::int64_t min_complete) {
+           const BitMatrix* presence, std::int64_t min_complete, bool tarone_full,
+           double tarone_alpha) {
           hgsse::ScanSpec spec;
+          spec.tarone_full = tarone_full;    // M12 (no-op when false)
+          spec.tarone_alpha = tarone_alpha;
           spec.presence = presence;          // M7.3 complete-case (no-op when None)
           spec.min_complete = min_complete;
           spec.metric = hgsse::parse_metric(metric);
@@ -479,6 +483,14 @@ void bind_scan(nb::module_& m) {
             d["histogram"] = nb::none();
           }
           put_strata(d, spec, res);
+          if (tarone_full) {  // M12
+            auto* h = new std::int64_t[hgsse::kTaroneBins];
+            std::copy(res.tarone_hist.begin(), res.tarone_hist.end(), h);
+            d["tarone_hist"] = owned_array<std::int64_t>(h, {static_cast<std::size_t>(hgsse::kTaroneBins)});
+            d["tarone_n_certain"] = res.tarone_n_certain;
+            d["tarone_n_exact"] = res.tarone_n_exact;
+            d["tarone_n_bound"] = res.tarone_n_bound;
+          }
           d["seconds"] = res.seconds;
           d["n_threads"] = res.n_threads;
           d["device"] = res.device;
@@ -492,7 +504,9 @@ void bind_scan(nb::module_& m) {
         "strat_span_edges"_a = std::vector<std::int64_t>{},
         "sample_strata"_a.none() = nb::none(), "strata_score"_a = "common",
         "presence"_a.none() = nb::none(), "min_complete"_a = hgsse::kDefaultMinComplete,
+        "tarone_full"_a = false, "tarone_alpha"_a = 0.05,
         "Exhaustive CPU scan (spec 6). Returns a dict of hit arrays and counters.\n"
+        "tarone_full: also return the M12 full-Tarone p_min histogram ('tarone_hist').\n"
         "presence: a BitMatrix with one column per locus (M7.3 complete-case counting;\n"
         "with sample_strata the stratum-sorted presence); min_complete: the unstratified\n"
         "complete-count floor (see ScanSpec).\n"
@@ -1345,6 +1359,88 @@ void bind_cuda(nb::module_& m) {
 #endif
 }
 
+
+// ---------------------------------------------------------------------------
+// M12 full Tarone testability (core/tarone.hpp)
+// ---------------------------------------------------------------------------
+using I64Any = nb::ndarray<const std::int64_t, nb::device::cpu, nb::c_contig>;
+
+void bind_tarone(nb::module_& m) {
+  m.attr("TARONE_NBINS") = hgsse::kTaroneBins;
+  m.attr("TARONE_LO") = hgsse::kTaroneLo;
+  m.attr("TARONE_BIN_WIDTH") = hgsse::kTaroneBinWidth;
+  m.attr("TARONE_MARGIN") = hgsse::kTaroneMargin;
+  m.def("tarone_bin", &hgsse::tarone_bin, "log10_lower_bound"_a,
+        "Tarone histogram bin of a lower bound on log10 p_min (margin applied).");
+  m.def("tarone_solve",
+        [](I64Any hist, double alpha) {
+          if (hist.ndim() != 1) throw std::invalid_argument("hist must be 1-d");
+          const auto r = hgsse::tarone_solve(hist.data(), static_cast<int>(hist.shape(0)), alpha);
+          return std::make_pair(r.j, r.family);
+        },
+        "hist"_a, "alpha"_a,
+        "(j, family): the full-Tarone denominator j = min{j >= 1 : count(alpha / j) <= j} and "
+        "the count at the final threshold, from a Tarone histogram (TARONE_NBINS counts).");
+  m.def("tarone_log10_p_min",
+        [](I64Any t, std::int64_t min_stratum_size, int n_threads, std::optional<double> log10_cut) {
+          // (n, 2^k): unstratified exact p_min; (n, S, 2^k): stratified (endpoint formula).
+          if (t.ndim() != 2 && t.ndim() != 3)
+            throw std::invalid_argument("tables must have shape (n, 2^k) or (n, S, 2^k)");
+          const std::size_t n = t.shape(0);
+          const bool strat = t.ndim() == 3;
+          const std::size_t S = strat ? t.shape(1) : 1;
+          const std::size_t size = t.shape(t.ndim() - 1);
+          int k = 0;
+          while ((std::size_t{1} << k) < size) ++k;
+          if ((std::size_t{1} << k) != size || k < 1 || k > hgsse::kMaxK)
+            throw std::invalid_argument("last axis must have 2^k entries, k in 1..6");
+          const std::int64_t* p = t.data();
+          auto* out = new double[n + 1];
+          {
+            nb::gil_scoped_release release;
+            std::string err;
+            // log10_cut: scan semantics (lower bounds; -inf = p_min provably <= 10^cut).
+            hgsse::LnFact lf;
+            if (log10_cut) {
+              std::int64_t mx = 0;
+              for (std::size_t i = 0; i < n * S * size; ++i) mx = std::max(mx, p[i]);
+              lf = hgsse::LnFact(std::min<std::int64_t>(mx, std::int64_t{1} << 22));
+            }
+            const double ln_cut = log10_cut ? *log10_cut * std::log(10.0) : 0.0;
+#pragma omp parallel for schedule(dynamic, 8) num_threads(n_threads > 0 ? n_threads : omp_get_max_threads())
+            for (std::size_t i = 0; i < n; ++i) {
+              try {
+                const std::int64_t* row = p + i * S * size;
+                if (log10_cut) {
+                  hgsse::TaroneEval ev(&lf, ln_cut);
+                  out[i] = strat ? ev.strata(row, static_cast<int>(S), k, min_stratum_size).log10_p
+                                 : ev.table(row, k).log10_p;
+                  continue;
+                }
+                out[i] = strat ? hgsse::log10_p_min_stratified(row, static_cast<int>(S), k,
+                                                               min_stratum_size)
+                               : hgsse::log10_p_min(row, k);
+              } catch (const std::exception& e) {
+#pragma omp critical
+                err = e.what();
+                out[i] = std::nan("");
+              }
+            }
+            if (!err.empty()) {
+              delete[] out;
+              throw std::invalid_argument(err);
+            }
+          }
+          return owned_array<double>(out, {n});
+        },
+        "tables"_a, "min_stratum_size"_a = hgsse::kDefaultMinStratumSize, "n_threads"_a = 0,
+        "log10_cut"_a.none() = nb::none(),
+        "log10 of the smallest attainable exact conditional p (M12) per table: (n, 2^k)\n"
+        "unstratified (exact); (n, S, 2^k) per-stratum tables (stratified test).\n"
+        "log10_cut: the scan's evaluation instead (a lower bound; -inf when p_min is provably\n"
+        "<= 10^log10_cut; one-point supports give 0).");
+}
+
 }  // namespace
 
 NB_MODULE(_core, m) {
@@ -1358,5 +1454,6 @@ NB_MODULE(_core, m) {
   bind_strata(m);      // M6 (sample-side strata)
   bind_complete_case(m);  // M7.3 (complete-case counting, CPU)
   bind_contrast(m);       // M9 (group contrast)
+  bind_tarone(m);         // M12 (full Tarone)
   bind_cuda(m);        // M2/M3 (GPU)
 }

@@ -68,6 +68,10 @@ __all__ = [
     "DEFAULT_MIN_COMPLETE", "complete_mask", "m_complete", "complete_case_table",
     "and_monomials_complete_case", "complete_case_stratum_tables", "complete_case_g2",
     "brute_force_scan_complete_case", "brute_force_scan_stratified_complete_case",
+    # M12: full Tarone testability
+    "TARONE_LO", "TARONE_BIN_WIDTH", "TARONE_INNER", "TARONE_NBINS", "TARONE_MARGIN",
+    "tarone_log10_p_min", "tarone_log10_p_min_stratified", "tarone_bin", "tarone_histogram",
+    "tarone_solve_exact", "tarone_solve_hist", "brute_force_tarone",
 ]
 
 METRICS = ("g2", "coinfo", "parity")
@@ -1816,3 +1820,162 @@ def brute_force_scan_stratified_complete_case(
     scored.sort(key=lambda t_: (-t_[0], t_[1]))
     hits = [Hit(cd.rank, cd.loci, cd.columns, sc) for sc, _, cd in scored[:top_k]]
     return ScanResult(hits, n_eval, n_skip, hist, "g2", extra={"n_unidentifiable": n_unid})
+
+
+# ---------------------------------------------------------------------------
+# M12: full Tarone testability (docs/STATISTICS.md "Multiple testing")
+# ---------------------------------------------------------------------------
+#
+# p_min of a candidate = the smallest exact conditional p-value (§4.5 / §15.1, two-sided
+# rule with tie tolerance 1e-7) that any table with the candidate's (k-1)-way margins can
+# reach. The conditional law of u (unstratified) or of T = sum_h u_h (strata) is
+# log-concave, so p(t) is smallest at an endpoint of the support: p_min is the exact p of
+# the extreme table at the lower or the upper end, whichever is smaller. Brute force below
+# computes exactly that, with the same exact-p functions the annotation uses.
+#
+# Full Tarone at level alpha: m(d) = #{testable candidates with p_min <= d};
+# j* = min{j >= 1 : m(alpha / j) <= j}; reject exact p <= alpha / j*.
+#
+# Engine histogram: bin 0 = "counted at every threshold"; bin b >= 1 has lower edge
+# TARONE_LO + (b - 1) * TARONE_BIN_WIDTH; a value v (log10, a lower bound on p_min) goes to
+# bin 1 + floor((v - TARONE_MARGIN - TARONE_LO) / width) (0 below TARONE_LO, clamped at the
+# top). count(t) = candidates in bins whose lower edge is <= t.
+
+TARONE_LO = -50.0
+TARONE_BIN_WIDTH = 0.01
+TARONE_INNER = 5000
+TARONE_NBINS = TARONE_INNER + 1
+TARONE_MARGIN = 1e-6
+
+
+def _extreme_tables(c: np.ndarray, s: np.ndarray):
+    ulo = -int(np.min(c[s < 0]))
+    uhi = int(np.min(c[s > 0]))
+    return c - ulo * s, c - uhi * s
+
+
+def tarone_log10_p_min(table) -> float:
+    """log10 of the smallest attainable exact p (:func:`exact_log10_p`) given the table's
+    (k-1)-way margins: the smaller of the exact p of the two extreme tables (0 for a
+    one-point support)."""
+    c = np.asarray(table, dtype=np.int64)
+    s = sign_vector(_k_of(c))
+    a, b = _extreme_tables(c, s)
+    return min(exact_log10_p(a), exact_log10_p(b))
+
+
+def tarone_log10_p_min_stratified(tables,
+                                  min_stratum_size: int = DEFAULT_MIN_STRATUM_SIZE) -> float:
+    """As :func:`tarone_log10_p_min` for the stratified exact test
+    (:func:`exact_log10_p_stratified`): every informative stratum at its lower (resp.
+    upper) endpoint; uninformative strata are left unchanged (they do not enter the test)."""
+    t = np.asarray(tables, dtype=np.int64)
+    mask = stratum_informative(t, min_stratum_size)
+    if not mask.any():
+        return 0.0
+    s = sign_vector(_k_of(t[0]))
+    lo_t, hi_t = t.copy(), t.copy()
+    for h in np.flatnonzero(mask):
+        lo_t[h], hi_t[h] = _extreme_tables(t[h], s)
+    return min(exact_log10_p_stratified(lo_t, min_stratum_size),
+               exact_log10_p_stratified(hi_t, min_stratum_size))
+
+
+def tarone_bin(v: float) -> int:
+    """Engine histogram bin of a lower bound ``v`` on log10 p_min (margin applied)."""
+    if not (v > -math.inf):
+        return 0
+    x = (v - TARONE_MARGIN - TARONE_LO) / TARONE_BIN_WIDTH
+    if not (x >= 0.0):
+        return 0
+    fl = math.floor(x)
+    if fl >= TARONE_INNER:
+        return TARONE_NBINS - 1
+    return 1 + int(fl)
+
+
+def tarone_histogram(log10_p_min) -> np.ndarray:
+    """Histogram (TARONE_NBINS counts) of the given log10 p_min values."""
+    h = np.zeros(TARONE_NBINS, dtype=np.int64)
+    for v in np.asarray(log10_p_min, dtype=np.float64).reshape(-1):
+        h[tarone_bin(float(v))] += 1
+    return h
+
+
+def tarone_solve_exact(log10_p_min, alpha: float) -> tuple[int, int]:
+    """(j*, m(alpha / j*)) from exact (unbinned) log10 p_min values of the testable
+    candidates."""
+    v = np.sort(np.asarray(log10_p_min, dtype=np.float64).reshape(-1))
+    la = math.log10(alpha)
+
+    def m(j: int) -> int:
+        return int(np.searchsorted(v, la - math.log10(j), side="right"))
+
+    lo, hi = 1, max(1, v.size)
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if m(mid) <= mid:
+            hi = mid
+        else:
+            lo = mid + 1
+    return lo, m(lo)
+
+
+def tarone_solve_hist(hist, alpha: float) -> tuple[int, int]:
+    """(j, count(alpha / j)) from an engine histogram (the engine's tarone_solve)."""
+    h = np.asarray(hist, dtype=np.int64)
+    cum = np.cumsum(h)
+    la = math.log10(alpha)
+
+    def count(j: int) -> int:
+        x = (la - math.log10(j) - TARONE_LO) / TARONE_BIN_WIDTH + 1e-9
+        b = 0 if x < 0 else int(min(h.size - 1, 1 + math.floor(x)))
+        return int(cum[b])
+
+    lo, hi = 1, max(1, int(h.sum()))
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if count(mid) <= mid:
+            hi = mid
+        else:
+            lo = mid + 1
+    return lo, count(lo)
+
+
+def brute_force_tarone(X, topology: Topology, alpha: float = 0.05, c: int = 1,
+                       col_valid=None, labels=None, n_strata: int | None = None,
+                       min_stratum_size: int = DEFAULT_MIN_STRATUM_SIZE) -> dict:
+    """Exact p_min of every testable candidate of ``topology`` on ``X`` (with ``labels``:
+    the stratified test) and the full-Tarone solves. Returns ``log10_p_min`` (testable
+    candidates, rank order), ``n_testable``, ``exact`` = (j*, m) unbinned and ``binned`` =
+    the engine's histogram solve on the same exact values (``hist``)."""
+    X = np.asarray(X)
+    n_cols = X.shape[1]
+    L = n_cols // c
+    valid = np.ones(n_cols, dtype=bool) if col_valid is None else np.asarray(col_valid) != 0
+    Xi = X.astype(np.int64)
+    k = topology.k
+    weights = np.int64(1) << np.arange(k, dtype=np.int64)
+    S = None
+    if labels is not None:
+        labels = np.asarray(labels, dtype=np.int64)
+        S = int(n_strata) if n_strata is not None else int(labels.max()) + 1
+    vals = []
+    for cand in topology.iter_candidates(L, c):
+        cols = list(cand.columns)
+        if not valid[cols].all():
+            continue
+        if S is None:
+            table = np.bincount(Xi[:, cols] @ weights, minlength=1 << k)
+            if g2(table).unidentifiable:
+                continue
+            vals.append(tarone_log10_p_min(table))
+        else:
+            t = stratum_tables(X, cols, labels, S)
+            if not stratum_informative(t, min_stratum_size).any():
+                continue
+            vals.append(tarone_log10_p_min_stratified(t, min_stratum_size))
+    v = np.asarray(vals, dtype=np.float64)
+    hist = tarone_histogram(v)
+    return dict(log10_p_min=v, n_testable=int(v.size), exact=tarone_solve_exact(v, alpha),
+                binned=tarone_solve_hist(hist, alpha), hist=hist)
