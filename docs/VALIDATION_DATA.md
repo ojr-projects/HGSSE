@@ -311,3 +311,34 @@ empirical"), `validation/results/twins_external{,_pathogen}.md`.
 | Hardest combined regime | 3.4 |
 | Is the k = 3 twins tolerance exception safe? (`validation/twins_k3_exception.py`) | short segments of 1.1 and 1.4, 1.3 permuted, 3.1 + 3.3 phylogeny nulls; surveyed and unable to test it: 2.1, 4.1, 5.1 |
 | Does the direction of the tolerance bias follow data type or k? (`validation/twins_external.py`, part 1; `validation/twins_external_pathogen.py`, part 2; plan §21.8) | 7.2–7.6, 7.11, 7.12, 7.1 (RBD), 7.9 (csp, pfcrt), 7.10 (rpoB, k = 2); surveyed and unable to test it: 7.7 (avGFP, every MAF ≤ 0.04), 7.8 (RBD DMS, every MAF ≤ 0.042), 7.1 ORF8 (MAF span 0.031), 7.10 katG (too few twins, no tolerance use) |
+
+## 9. Datasets and comparator software gathered for the publication (2026-12-19)
+
+Gathered by the dataset-hunter process into `PUB = /home/oliver/data/hgsse_pub_data/`
+(13.9 GB, read-only; `PUB/MANIFEST.md` has sizes, checksums, licences and citations).
+**None of it has been used yet.** Purpose: head-to-head comparisons with existing tools and
+positive controls where interactions of order ≥ 3 were measured in the lab
+(`docs/PUBLICATION_PLAN.md`). Comparator software is downloaded source only (never built or
+run); treat every archive as untrusted and build in an isolated scratch directory.
+
+| Section | Directories | For |
+|---|---|---|
+| A. Measured higher-order epistasis | `cr9114_cr6261_phillips2021`, `omicron_rbd_moulana2022`, `fola_dhfr_papkou2023`, `trna_domingo2018`, `splice5_wong2018`, `tem1_weinreich2006`, `fas_exon6_baeza2019`, `extra_combinatorial_landscapes`, `steroid_dbd_thornton` (scripts only) | k ≥ 3 positive controls (with §5) |
+| B. Exhaustive epistasis scanners | `yeast_byxrm_bloom2015` (20 traits matching §2 genotypes, published interaction list), `gametes_benchmarks` (planted pure epistasis, orders 2–3), `arabidopsis_atwell2010`, `rice_44k_zhao2011`, `drosophila_dgrp2` | MPI3SNP, BitEpi, Fiuncho, SNPInt-GPU, PLINK |
+| C. Significant pattern mining | `casmap_benchmarks`, `fastcmh_benchmarks`, `lamp_benchmarks` | CASMAP, FastCMH, LAMP |
+| D. Binding-site and splice-site dependencies | `rbns_encode_rbfox2`, `selex_ctcf_max_jolma2013`, `selex_exdhox_slattery2011`, `inmode_slim_tffm_datasets`, `maxentscan_memset`, `random_library_mpra` | Slim / InMoDe, TFFM, ProBound, MaxEntScan |
+| E. Pairwise co-evolution | `psicov_contact_bench` (15 Pfam families with structures; 4 with full alignments) | plmDCA, GREMLIN, CCMpred, EVcouplings |
+| F. Software | `tool_*` (22 directories) | — |
+
+- **Files that came from the WEFT project** (owner ruling 2026-12-19): the data tables
+  `splice5_wong2018/{psi_9nt.txt, ratios_9nt_ss_locus.txt}` and
+  `maxentscan_memset/{score5_matrix.txt, score3_matrix.txt, chr7_chr9_{5ss,3ss}_L40.tsv.gz}`
+  may be used. `tool_maxentscan/local_maxent_models/` (`maxent.py` and its `.pyc`) is WEFT
+  code and must not be opened; use the public archive `maxentscan_congenica.tar.gz`.
+- **Other-model-class data:** `omicron_rbd_moulana2022` (SARS-CoV-2) follows the same rule
+  as the other pathogen sets.
+- **Not obtained:** WTCCC and other controlled-access human GWAS data (so the epistasis
+  scanners' published benchmarks cannot be reproduced; GAMETES and the inbred panels are
+  the public substitute); pneumococcal Maela alignment (manual Dryad download needed);
+  MaxEntScan MEMset training sets; universal PBM data; PSICOV 150-protein benchmark;
+  Thornton steroid-receptor tables; GPU3SNP; original BOOST / GBOOST; BEEML; InMoDe 1.1 jars.
