@@ -3133,7 +3133,7 @@ instability on the pre-specified reading.
 
 **G6 cost (reported; single thread, machine shared with another agent's benchmarks).** The
 numpy pivot costs 12–400 µs per tuple against 0.4–600 µs for native g2 scoring. That is
-35–87 times the scoring cost at k = 2 and 0.2–3.4 times at k = 5–6. For one `twin_background`
+17–87 times the scoring cost at k = 2 and 0.2–7.4 times at k = 5–6. For one `twin_background`
 call (40 targets, 8 twins), the pivot adds:
 - M 1,000: 1–14 ms.
 - M 20,000: 2–39 ms.
@@ -3141,8 +3141,9 @@ call (40 targets, 8 twins), the pivot adds:
 
 The worst case is MAF 0.5, M 300,000, k 2: the exact support is 150,000 points, and the
 ±14 sd window keeps it to 0.15 s, 18.7 times the call. **By the pre-specified criterion
-(pivot > whole call) a fallback is "needed"**. That happens at k ≤ 4 for every M and at
-k 5–6 only for M ≤ 20,000 with the worst spectrum. Those dense tables are where randomisation
+(pivot > whole call) a fallback is "needed"**. It is flagged in 19 of the 30 cells: at k 2–3 in every one; at k 4 in all but
+the typical spectrum at M 1,000 and 300,000; at k 5–6 only for the worst spectrum at
+M ≤ 20,000. Those dense tables are where randomisation
 does not matter; a native implementation or a dense-table shortcut would be the fix. Neither
 was tested.
 
