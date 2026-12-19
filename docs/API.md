@@ -586,9 +586,26 @@ column. Added columns:
 | `g2_pooled`, `delta_pooled`, `z_pooled`, `log10_p_pooled` | (n,) | unstratified statistics of the pooled table (`table`, `coinfo`, `parity` are pooled too) |
 | `strata_table` | (n, S, 2^k) | per-stratum tables (`strata_tables=True`; flattened per row in Arrow) |
 | `strata_g2`, `strata_delta_null`, `strata_delta_common`, `strata_informative` | (n, S) | per-stratum G², δ_h(0), δ_h(θ̂), informative flag (`strata_tables=True`) |
+| `z_score` | (n,) | M11 conditional score of the common effect, `Σ_h E_h[u] / sqrt(Σ_h Var_h[u])` under each informative stratum's exact conditional null (= (t_obs − E t)/sd t for t = Σ_x s_x c_x; sign of θ̂; 0 without informative strata) |
+| `log10_p_score` | (n,) | its two-sided normal log10 p, `log10 2Φ(−\|z\|)`; **NaN with fewer than 3 informative strata** (not calibrated there: read `log10_p_exact`), 0 without informative strata |
+| `mfc` | (n,) | mean over informative strata of the smallest fitted null cell `min_x (c^h_x − δ_h(0) s_x)` (each stratum's own no-k-way fit) |
+| `sparse_strata` | (n,) bool | k ≥ 3, at least one informative stratum and `mfc` < 3: the χ²₁ `log10_p` (and its Bonferroni / BH columns) is anti-conservative for this hit; read `log10_p_exact` (valid at any size); `log10_p_score` is near nominal at 5 % but anti-conservative at small p (10⁻⁴: up to 15–20× with few informative strata), so it is a diagnostic, not a p to correct |
 
 `meta["sample_strata"]` records `names`, `sizes`, `min_stratum_size`, `n_counted`,
-`score` and `n_unidentifiable`.
+`score`, `n_unidentifiable` and (M11) `n_sparse_strata`, `sparse_strata_rule` and
+`exact_methods` (how many hits' exact p were computed in closed form / by the convolution /
+by the tilted computation; None with `exact=False`). When at least 10 % of the retained hits
+have `sparse_strata`, annotation emits **one** `hgsse.strata.StrataWarning` naming the count
+and the columns to read (not one per hit). Thresholds: `hgsse.strata.SPARSE_MFC` (3),
+`SPARSE_MIN_K` (3), `SCORE_MIN_INFORMATIVE` (3), `SPARSE_WARN_FRACTION` (0.10).
+
+**Cost of the stratified exact p** (`exact=True`, the default). Up to about 10⁶ predicted
+convolution pair terms (the product of the running and the next stratum's support sizes,
+summed) it is the M6 log-space convolution (O(support²): at most about 10 ms per hit); above
+that, the tilted computation of docs/STATISTICS.md ("Exact stratified p: tilted
+computation"), which agrees with the convolution to < 10⁻¹² in log10 p and costs ≤ 25 ms
+per hit at M = 10⁶ (k = 2, 100 strata, balanced alleles; 1–10 ms in most designs). Before M11
+a hit with common alleles at M = 10⁵ took seconds and at M = 10⁶ minutes.
 
 With `contrast` (group contrast) the generic columns refer to the contrast test and the
 contrast columns are added; see [Group contrast](#group-contrast-hgssecontrast).
@@ -603,9 +620,22 @@ boolean, string or integral float labels; None / NaN rejected; at most 1024 stra
 given `bits`, builds the stratum-sorted copy (`native`, a `_core.StratifiedBits`: each
 stratum a contiguous word-aligned range of every column, padding bits zero). Properties
 `n_strata`, `sizes`, `n_counted`; `annotate(columns, exact=True)` returns the per-candidate
-stratified statistics; `describe()` the metadata. `permute_within(codes, rng)` is the
+stratified statistics (M11 also `z_score`, `log10_p_score` (raw: no NaN rule), `mfc` and
+`exact_method` (0 closed form, 1 convolution, 2 tilted, −1 not computed);
+`hgsse.strata.sparse_strata_columns(sa, k)` turns them into the hit columns);
+`describe()` the metadata. `permute_within(codes, rng)` is the
 within-stratum permutation used by `null="block_permute"` with strata. The definitions are
 in `hgsse.reference.g2_stratified` and docs/STATISTICS.md.
+
+Low level (M11), on `(S, 2^k)` int64 tables (any S ≥ 1):
+
+| function | returns |
+|---|---|
+| `_core.exact_log10_p_stratified(tables, min_stratum_size=20, method="auto", switch_pairs=_core.EXACT_TILTED_SWITCH_PAIRS)` | stratified exact log10 p; `method`: `"auto"` (tilted above `switch_pairs` = 10⁶ predicted pair terms, else the convolution), `"convolution"` (M6), `"tilted"` (falls back to the convolution if the error bound cannot be certified) |
+| `_core.exact_stratified_detail(...)` (same arguments) | dict: `log10_p`, `method` (`"closed"` ≤ 1 informative stratum / `"convolution"` / `"tilted"`), `fallback`, `error_bound` (proven bound on \|Δ ln p\| of the tilted computation, ≤ `_core.EXACT_TILTED_MAX_LN_ERROR` = 2·10⁻⁹ (8.7·10⁻¹⁰ in log10); excludes the lgamma rounding shared with the convolution), `pair_terms`, `n_windows` |
+| `_core.exact_stratified_counters()`, `_core.reset_exact_stratified_counters()` | process-wide counts by method (`closed`, `convolution`, `tilted`, `fallback`) |
+| `_core.conditional_score_stratified(tables, min_stratum_size=20)` | dict: `z`, `log10_p`, `sum_mean`, `sum_var`, `n_informative` (no NaN rule) |
+| `hgsse.reference.conditional_score_stratified(tables, min_stratum_size=20)`, `hgsse.reference.mean_min_fitted_cell(tables, min_stratum_size=20)` | executable definitions of the score (full support enumeration) and of `mfc` |
 
 ### Deriving strata
 
@@ -849,6 +879,7 @@ name), `n_candidates`, `n_samples`, `exact`, `valid_fraction`, `fraction`, `frac
 | `testable_fraction`, `testable_fraction_lo`, `testable_fraction_hi` | estimate of `n_testable / n_evaluated` and its 95 % Wilson interval |
 | `n_preflight` | candidates scored by the pre-flight (0: none) |
 | `min_cell_sampled_median`, `min_cell_sampled_p10` | smallest cell of the sampled testable tables |
+| `sparse_strata_fraction` | M11, scans with strata: pre-flight share of testable candidates with sparse strata (k ≥ 3, `mfc` < 3; their exact p, not the χ²₁ p, is the one to read); NaN otherwise |
 | `maf_median`, `maf_p10` | MAF summaries of the valid columns |
 | `min_cell_median`, `min_cell_p10` | expected smallest cell at those MAFs |
 | `underpowered`, `underpowered_p10` | power-check flags |
@@ -884,8 +915,10 @@ the scan's rule. `TestableEstimate` fields: `k`, `topology`, `n_candidates`, `n_
 `n_testable` with `n_testable_lo` / `n_testable_hi`, `min_cell_median` / `min_cell_p10`
 (smallest pooled cell of the testable tables), `var_theta_median` / `var_theta_p90`
 (Woolf variance of the k-way log contrast), `confidence`, `seconds` (cost), `strata`,
-`complete_case`; `to_dict()`. The allocator's power sample (`n_power_samples`) is the same
-computation.
+`complete_case`, `sparse_strata_fraction` (M11: with `strata`, the share of the sampled
+testable candidates that would carry `sparse_strata` — k ≥ 3 and `mfc` < 3 — i.e. whose
+asymptotic p is not to be trusted; 0 at k = 2, NaN without strata); `to_dict()`. The
+allocator's power sample (`n_power_samples`) is the same computation.
 
 Since M12, with `tarone_alpha` (default 0.05; `None` skips it, and `auto_tune` / the
 allocator do not request it) the estimate also carries a sampled **full-Tarone planning

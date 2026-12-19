@@ -3,6 +3,7 @@
 #include <omp.h>
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <cmath>
 #include <limits>
@@ -474,8 +475,10 @@ double g2_stratified_upper_bound(const std::int64_t* cells, int n_strata, int k,
 // ---------------------------------------------------------------------------
 // p-values
 // ---------------------------------------------------------------------------
-double exact_log10_p_stratified(const std::int64_t* cells, int n_strata, int k,
-                                std::int64_t min_stratum_size) {
+// The M6 computation (log-space pairwise convolution of the full supports), unchanged: the
+// convolution method of exact_stratified (M11).
+static double exact_log10_p_stratified_conv(const std::int64_t* cells, int n_strata, int k,
+                                            std::int64_t min_stratum_size) {
   const int size = 1 << k;
   std::vector<int> idx;
   for (int h = 0; h < n_strata; ++h)
@@ -1021,6 +1024,679 @@ ContrastExact exact_log10_p_contrast(const std::int64_t* cells, const SampleStra
   }
   res.log10_p = std::min(0.0, (lp0 + std::log(num) - lden) / std::log(10.0));
   return res;
+}
+
+// ---------------------------------------------------------------------------
+// M11: exact stratified p by tilted, truncated linear-space convolution; conditional score
+// ---------------------------------------------------------------------------
+namespace {
+
+std::atomic<std::int64_t> g_exact_counts[4];  // closed, convolution, tilted, fallback
+
+constexpr double kUnit = 1.1102230246251565e-16;  // unit roundoff 2^-53
+constexpr double kThetaMax = 1.0e4;               // tilt bracket (per unit of u)
+constexpr double kMomentDepth = 50.0;             // nats below the mode kept for moments / Z
+constexpr double kSolveDepth = 30.0;              // windows used only to place tilts
+
+// Lazily evaluated log weight of one informative stratum: v(u) = ln w(u) - ln w(mode),
+// w(u) = prod_x 1 / (c_x - u s_x)!, cached on a growing range [a, a + v.size()).
+struct Law {
+  const std::int64_t* row = nullptr;
+  const int* s = nullptr;
+  int size = 0;
+  std::int64_t lo = 0, hi = 0, mode = 0;
+  double lmax = 0.0;
+  std::int64_t a = 0;
+  std::vector<double> v;
+
+  void init(const std::int64_t* r, const int* sg, int k) {
+    row = r;
+    s = sg;
+    size = 1 << k;
+    interval(r, k, lo, hi);
+    mode = cell_mode(r, sg, size, lo, hi);
+    lmax = cell_lw(r, sg, size, mode);
+    a = mode;
+    v.assign(1, 0.0);
+  }
+  std::int64_t b() const noexcept { return a + static_cast<std::int64_t>(v.size()) - 1; }
+  double raw(std::int64_t u) const { return cell_lw(row, s, size, u) - lmax; }
+  void ensure(std::int64_t ua, std::int64_t ub) {
+    ua = std::max(ua, lo);
+    ub = std::min(ub, hi);
+    const std::int64_t ca = a, cb = b();
+    if (ua >= ca && ub <= cb) return;
+    const std::int64_t len = cb - ca + 1;
+    std::int64_t na = ca, nb = cb;
+    if (ua < ca) na = std::max(lo, std::min(ua, ca - len));
+    if (ub > cb) nb = std::min(hi, std::max(ub, cb + len));
+    std::vector<double> w(static_cast<std::size_t>(nb - na + 1));
+    for (std::int64_t u = na; u < ca; ++u) w[static_cast<std::size_t>(u - na)] = raw(u);
+    std::copy(v.begin(), v.end(), w.begin() + (ca - na));
+    for (std::int64_t u = cb + 1; u <= nb; ++u) w[static_cast<std::size_t>(u - na)] = raw(u);
+    v.swap(w);
+    a = na;
+  }
+  double at(std::int64_t u) {
+    if (u < a || u > b()) ensure(u, u);
+    return v[static_cast<std::size_t>(u - a)];
+  }
+  // v(u) - v(u - 1) from logs (decreasing in u; used only to place windows).
+  double diff(std::int64_t u) const {
+    double d = 0.0;
+    for (int x = 0; x < size; ++x)
+      d += s[x] > 0 ? std::log(static_cast<double>(row[x] - u + 1)) : -std::log(static_cast<double>(row[x] + u));
+    return d;
+  }
+  // Mode of the tilted weight w(u) e^{theta u}: the largest u with diff(u) + theta > 0.
+  std::int64_t tmode(double theta) const {
+    std::int64_t x = lo, y = hi;
+    while (x < y) {
+      const std::int64_t mid = x + (y - x + 1) / 2;
+      if (diff(mid) + theta > 0.0) x = mid;
+      else y = mid - 1;
+    }
+    return x;
+  }
+};
+
+// Window of one stratum at tilt theta and depth B: val(u) = v(u) + theta (u - m), m the
+// tilted mode; [wa, wb] = the points with val >= peak - B plus the first point below on each
+// side. W = sum exp(val - peak) over the window; rho = an upper bound on the mass outside the
+// window divided by W (log-concavity: beyond wa the weights fall at least geometrically with
+// the ratio r = exp(val(wa) - val(wa + 1)), so the left tail is <= exp(val(wa) - peak) *
+// min(r / (1 - r), wa - lo); likewise on the right). mean / var: tilted moments of u over the
+// window.
+struct Win {
+  std::int64_t wa = 0, wb = 0, m = 0;
+  double peak = 0.0, lnW = 0.0, rho = 0.0, mean = 0.0, var = 0.0, abs_sum = 0.0;
+  std::size_t n = 0;
+};
+
+double tail_bound(double x_edge, double x_inner, double peak, std::int64_t count) {
+  if (count <= 0) return 0.0;
+  double r = std::exp(x_edge - x_inner) * (1.0 + 1e-6);  // slack for rounding of the weights
+  const double c = static_cast<double>(count);
+  const double f = (r < 1.0) ? std::min(r / (1.0 - r), c) : c;
+  return std::exp(x_edge - peak) * f;
+}
+
+Win make_window(Law& L, double theta, double B, std::vector<double>* q) {
+  Win w;
+  const std::int64_t m = L.tmode(theta);
+  w.m = m;
+  // pre-fill a likely range: +- (sqrt(2B) sd + 4), sd from the curvature at m
+  {
+    double inv = 0.0;
+    for (int x = 0; x < L.size; ++x) inv += 1.0 / (static_cast<double>(L.row[x] - m * L.s[x]) + 0.5);
+    const double sd = 1.0 / std::sqrt(inv);
+    const auto h = static_cast<std::int64_t>(std::ceil(std::sqrt(2.0 * B) * sd)) + 4;
+    L.ensure(m - h, m + h);
+  }
+  auto val = [&](std::int64_t u) { return L.at(u) + theta * static_cast<double>(u - m); };
+  double peak = val(m);
+  std::int64_t wa = m, wb = m;
+  for (std::int64_t u = m - 1; u >= L.lo; --u) {
+    const double x = val(u);
+    wa = u;
+    if (x > peak) peak = x;
+    if (x < peak - B) break;
+  }
+  for (std::int64_t u = m + 1; u <= L.hi; ++u) {
+    const double x = val(u);
+    wb = u;
+    if (x > peak) peak = x;
+    if (x < peak - B) break;
+  }
+  double W = 0.0, S1 = 0.0, S2 = 0.0;
+  const std::size_t n = static_cast<std::size_t>(wb - wa + 1);
+  if (q) q->resize(n);
+  for (std::int64_t u = wa; u <= wb; ++u) {
+    const double e = std::exp(val(u) - peak);
+    const double d = static_cast<double>(u - m);
+    W += e;
+    S1 += e * d;
+    S2 += e * d * d;
+    if (q) (*q)[static_cast<std::size_t>(u - wa)] = e;
+  }
+  if (q)
+    for (double& e : *q) e /= W;
+  double tail = 0.0;
+  if (wa > L.lo) tail += tail_bound(val(wa), val(wa + 1), peak, wa - L.lo);
+  if (wb < L.hi) tail += tail_bound(val(wb), val(wb - 1), peak, L.hi - wb);
+  w.wa = wa;
+  w.wb = wb;
+  w.n = n;
+  w.peak = peak;
+  w.lnW = std::log(W);
+  w.rho = tail / W;
+  const double m1 = S1 / W;
+  w.mean = static_cast<double>(m) + m1;
+  w.var = std::max(0.0, S2 / W - m1 * m1);
+  w.abs_sum = std::fabs(peak) + std::fabs(w.lnW) +
+              std::fabs(theta) * static_cast<double>(std::max(m - wa, wb - m));
+  return w;
+}
+
+// Sum over strata of the tilted log normaliser K = sum_h ln sum_u w_h(u) e^{theta (u - m_h)}
+// (relative to each stratum's mode weight), tilted mean and variance of T, and ref = sum m_h.
+struct TiltSum {
+  double K = 0.0, mean = 0.0, var = 0.0;
+  std::int64_t ref = 0;
+};
+TiltSum tilt_sum(std::vector<Law>& laws, double theta, double B) {
+  TiltSum t;
+  for (Law& L : laws) {
+    const Win w = make_window(L, theta, B, nullptr);
+    t.K += w.peak + w.lnW;
+    t.mean += w.mean;
+    t.var += w.var;
+    t.ref += w.m;
+  }
+  return t;
+}
+
+// theta with tilted mean of T close to tau (within half a unit or 0.1 sd).
+double solve_mean(std::vector<Law>& laws, double tau) {
+  double lo_b = -kThetaMax, hi_b = kThetaMax, th = 0.0;
+  for (int it = 0; it < 200; ++it) {
+    const TiltSum ts = tilt_sum(laws, th, kSolveDepth);
+    const double f = ts.mean - tau;
+    if (std::fabs(f) <= 0.5 + 0.1 * std::sqrt(ts.var)) return th;
+    if (f > 0.0) hi_b = th;
+    else lo_b = th;
+    if (hi_b - lo_b <= 1e-12 * std::max(1.0, std::fabs(th))) return th;
+    double nt = th - f / std::max(ts.var, 1e-300);
+    if (!(nt > lo_b && nt < hi_b)) {
+      if (f > 0.0) nt = (lo_b <= -kThetaMax) ? std::max(-kThetaMax, th - std::max(1.0, 2.0 * std::fabs(th))) : 0.5 * (lo_b + th);
+      else nt = (hi_b >= kThetaMax) ? std::min(kThetaMax, th + std::max(1.0, 2.0 * std::fabs(th))) : 0.5 * (hi_b + th);
+    }
+    th = nt;
+  }
+  return th;
+}
+
+// Tilted truncated linear-space convolution at theta, depth B. With g_h the window weights of
+// stratum h normalised to sum 1, G~ = g_1 * ... * g_S (ends below e^-B of the running maximum
+// trimmed after each step; trimmed mass delta). The true G (untruncated g_h, same
+// normalisation) satisfies G >= G~ pointwise and sum (G - G~) <= D = expm1(sum rho_h) +
+// sum delta. ln F(t) = ln G(t) - theta (t - ref) + lnscale, F the unnormalised law of T
+// (each stratum's weight relative to its mode).
+struct Conv {
+  double theta = 0.0;
+  std::int64_t t0 = 0, ref = 0;
+  std::vector<double> g;
+  double lnscale = 0.0, D = 0.0, gamma = 0.0, abs_sum = 0.0;
+  bool has(std::int64_t t) const noexcept { return t >= t0 && t < t0 + static_cast<std::int64_t>(g.size()); }
+  double gat(std::int64_t t) const noexcept { return g[static_cast<std::size_t>(t - t0)]; }
+  double lnF(std::int64_t t) const { return std::log(gat(t)) - theta * static_cast<double>(t - ref) + lnscale; }
+  // bound on |ln F~(t) - ln F(t)|: rounding (gamma, constant terms) + truncation (D / G~(t))
+  double err(std::int64_t t) const {
+    const double x = gat(t);
+    if (!(x > 0.0)) return kInf;
+    return 2.0 * gamma + D / x +
+           4.0 * kUnit * (abs_sum + std::fabs(theta * static_cast<double>(t - ref)) + 1.0);
+  }
+};
+
+// out[i + j] += a[i] q[j] (out zeroed, na + nb - 1 entries). Four rows of a per pass, so each
+// output is loaded and stored once per four products; every output is a sum of non-negative
+// terms whose rounding depth is at most nb / 4 + 8 (inside the bound used for gamma).
+void conv_add(const double* a, std::size_t na, const double* q, std::size_t nb, double* out) {
+  auto qv = [&](std::ptrdiff_t j) { return (j >= 0 && j < static_cast<std::ptrdiff_t>(nb)) ? q[j] : 0.0; };
+  std::size_t i = 0;
+  for (; i + 4 <= na; i += 4) {
+    const double a0 = a[i], a1 = a[i + 1], a2 = a[i + 2], a3 = a[i + 3];
+    double* __restrict o = out + i;
+    const std::ptrdiff_t n = static_cast<std::ptrdiff_t>(nb);
+    const std::ptrdiff_t mid_end = n;  // j in [3, nb): all four q indices valid
+    for (std::ptrdiff_t j = 0; j < std::min<std::ptrdiff_t>(3, n + 3); ++j)
+      o[j] += a0 * qv(j) + a1 * qv(j - 1) + a2 * qv(j - 2) + a3 * qv(j - 3);
+    const double* __restrict q0 = q;
+    for (std::ptrdiff_t j = 3; j < mid_end; ++j)
+      o[j] += a0 * q0[j] + a1 * q0[j - 1] + a2 * q0[j - 2] + a3 * q0[j - 3];
+    for (std::ptrdiff_t j = std::max<std::ptrdiff_t>(3, n); j < n + 3; ++j)
+      o[j] += a0 * qv(j) + a1 * qv(j - 1) + a2 * qv(j - 2) + a3 * qv(j - 3);
+  }
+  for (; i < na; ++i) {
+    const double ai = a[i];
+    double* __restrict o = out + i;
+    for (std::size_t j = 0; j < nb; ++j) o[j] += ai * q[j];
+  }
+}
+
+Conv convolve(std::vector<Law>& laws, double theta, double B) {
+  Conv c;
+  c.theta = theta;
+  std::vector<double> q, tmp;
+  double sum_rho = 0.0, delta = 0.0, gam = 0.0;
+  bool first = true;
+  const double cut_rel = std::exp(-B);
+  for (Law& L : laws) {
+    const Win w = make_window(L, theta, B, &q);
+    c.lnscale += w.peak + w.lnW;
+    c.ref += w.m;
+    c.abs_sum += w.abs_sum;
+    sum_rho += w.rho;
+    // per step: window weights (exp, normalisation: <= n + 4 roundings) and the products /
+    // sums of the convolution (<= n + 2 roundings per output, all terms non-negative)
+    gam += (2.0 * static_cast<double>(q.size()) + 8.0) * kUnit;
+    if (first) {
+      c.g = q;
+      c.t0 = w.wa;
+      first = false;
+    } else {
+      tmp.assign(c.g.size() + q.size() - 1, 0.0);
+      conv_add(c.g.data(), c.g.size(), q.data(), q.size(), tmp.data());
+      c.g.swap(tmp);
+      c.t0 += w.wa;
+    }
+    double mx = 0.0;
+    for (double x : c.g) mx = std::max(mx, x);
+    const double cut = mx * cut_rel;
+    std::size_t i0 = 0, i1 = c.g.size();
+    while (i0 < i1 && c.g[i0] < cut) delta += c.g[i0++];
+    while (i1 > i0 && c.g[i1 - 1] < cut) delta += c.g[--i1];
+    if (i0 > 0 || i1 < c.g.size()) {
+      c.g.erase(c.g.begin() + static_cast<std::ptrdiff_t>(i1), c.g.end());
+      c.g.erase(c.g.begin(), c.g.begin() + static_cast<std::ptrdiff_t>(i0));
+      c.t0 += static_cast<std::int64_t>(i0);
+    }
+  }
+  c.D = std::expm1(sum_rho) * (1.0 + 4.0 * kUnit) + delta * (1.0 + 1e-12);
+  c.gamma = gam;
+  return c;
+}
+
+// Saddlepoint location of the far crossing: theta (d * theta >= 0) whose tilted mean c has
+// K - theta (c - ref) - ln(2 pi var) / 2 = thr (the lattice saddlepoint of ln F(c)). Only used
+// to place a window; the crossing itself is located on the computed convolution.
+double solve_far(std::vector<Law>& laws, int d, double thr, double mu, double var0) {
+  auto g = [&](double x) {
+    const TiltSum ts = tilt_sum(laws, d * x, kSolveDepth);
+    return ts.K - d * x * (ts.mean - static_cast<double>(ts.ref)) -
+           0.5 * std::log(2.0 * M_PI * std::max(ts.var, 1e-300)) - thr;
+  };
+  double a = 0.0;
+  double b = 2.0 * std::fabs(mu) / std::max(var0, 1e-300) + 1.0 / std::sqrt(std::max(var0, 1e-300));
+  b = std::min(std::max(b, 1e-9), kThetaMax);
+  double gb = g(b);
+  while (gb > 0.0 && b < kThetaMax) {
+    a = b;
+    b = std::min(4.0 * b, kThetaMax);
+    gb = g(b);
+  }
+  if (gb > 0.0) return d * b;
+  double ga = g(a);
+  for (int it = 0; it < 60; ++it) {
+    if (b - a <= 1e-12 * std::max(1e-12, b)) break;
+    // Illinois-free: bisection in log(theta) for wide brackets, else secant guarded
+    double x = (ga > 0.0 && gb < 0.0) ? a + (b - a) * ga / (ga - gb) : 0.5 * (a + b);
+    if (!(x > a && x < b) || (b > 8.0 * std::max(a, 1e-300) && a > 0.0)) x = (a > 0.0) ? std::sqrt(a * b) : 0.5 * (a + b);
+    const double gx = g(x);
+    if (gx > 0.0) {
+      a = x;
+      ga = gx;
+    } else {
+      b = x;
+      gb = gx;
+    }
+    if (std::fabs(gx) < 1e-3) return d * x;
+  }
+  return d * 0.5 * (a + b);
+}
+
+struct TiltOut {
+  int status = 0;  // 0 failed, 1 ok, 2 p = 1
+  double ln_p = 0.0, err = 0.0;
+  double rounding = 0.0;  // rounding part of the bound of the first window (grows with depth)
+  int n_windows = 0;
+};
+
+// Crossing of the far side on a convolution: the first t (going outward in direction d,
+// beyond tL) with F(t - d) > thr >= F(t), both classified beyond their error bounds.
+// Returns 1 found (tR), 2 window too close to the mode (target farther out), 3 window
+// beyond the crossing (target closer in), 4 crossing in an unresolved gap (target there),
+// 0 nothing resolved.
+int find_cross(const Conv& c, std::int64_t tL, int d, double thr, double e0, std::int64_t& tR,
+               std::int64_t& target) {
+  const std::int64_t first = c.t0, last = c.t0 + static_cast<std::int64_t>(c.g.size()) - 1;
+  std::int64_t start = tL + d;
+  bool have_in = false, have_out = false;
+  std::int64_t last_in = 0, first_out = 0;
+  std::int64_t t = start;
+  if (d > 0 && t < first) t = first;
+  if (d < 0 && t > last) t = last;
+  for (; t >= first && t <= last; t += d) {
+    const double f = c.lnF(t), e = c.err(t);
+    if (!std::isfinite(e) || e > 1e-3) continue;
+    if (f - e > thr + e0) {
+      if (!have_out) {
+        have_in = true;
+        last_in = t;
+      }
+    } else if (f + e < thr - e0) {
+      if (!have_out) {
+        have_out = true;
+        first_out = t;
+        break;
+      }
+    }
+  }
+  if (have_in && have_out) {
+    if (first_out == last_in + d) {
+      tR = first_out;
+      return 1;
+    }
+    target = last_in + (first_out - last_in) / 2;
+    return 4;
+  }
+  if (have_in) {
+    target = last_in;
+    return 2;
+  }
+  if (have_out) {
+    target = first_out;
+    return 3;
+  }
+  return 0;
+}
+
+// Tail sum on a convolution: ln sum over t with d_tail * (t - tb) >= 0 of F(t) (d_tail the
+// direction away from the mode), and its relative error bound. Requires d_tail * theta >= 0
+// so that the tilt factor exp(-theta (t - tb)) is <= 1 on the tail: the mass that truncation
+// removed from the tail is then at most D.
+void tail_sum(const Conv& c, std::int64_t tb, int d_tail, double& ln_sum, double& err) {
+  double sum = 0.0;
+  std::size_t n = 0;
+  for (std::size_t i = 0; i < c.g.size(); ++i) {
+    const std::int64_t t = c.t0 + static_cast<std::int64_t>(i);
+    if (d_tail * (t - tb) < 0) continue;
+    sum += c.g[i] * std::exp(-c.theta * static_cast<double>(t - tb));
+    ++n;
+  }
+  if (!(sum > 0.0)) {
+    ln_sum = -kInf;
+    err = kInf;
+    return;
+  }
+  ln_sum = std::log(sum) - c.theta * static_cast<double>(tb - c.ref) + c.lnscale;
+  err = 2.0 * c.gamma + c.D / sum + (static_cast<double>(n) + 4.0) * 2.0 * kUnit +
+        4.0 * kUnit * (c.abs_sum + std::fabs(c.theta * static_cast<double>(tb - c.ref)) + 1.0);
+}
+
+TiltOut tilted_attempt(std::vector<Law>& laws, double B, double lnZ, double eZ, double mu,
+                       double var0, std::int64_t loT, std::int64_t hiT, double lnF_lo,
+                       double lnF_hi, bool zero_tilt) {
+  TiltOut out;
+  // zero_tilt: one untilted convolution serves both tails (|mu| within a few sd)
+  double th0 = zero_tilt ? 0.0 : solve_mean(laws, 0.0);
+  Conv c0 = convolve(laws, th0, B);
+  ++out.n_windows;
+  out.rounding = 2.0 * c0.gamma;
+  auto lnFat = [&](const Conv& c, std::int64_t t, double& e) -> double {
+    if (t < loT || t > hiT) {
+      e = 0.0;
+      return -kInf;
+    }
+    if (!c.has(t)) {
+      e = kInf;
+      return std::nan("");
+    }
+    e = c.err(t);
+    return c.lnF(t);
+  };
+  int d = 0;
+  double lnF0 = 0.0, e0 = 0.0, thr = 0.0;
+  for (int pass = 0; pass < 2; ++pass) {
+    if (!c0.has(0)) return out;
+    lnF0 = c0.lnF(0);
+    e0 = c0.err(0);
+    if (!(e0 <= 1e-6)) return out;
+    thr = lnF0 + std::log1p(1e-7);
+    double ep, em;
+    const double fp = lnFat(c0, 1, ep), fm = lnFat(c0, -1, em);
+    if (std::isnan(fp) || std::isnan(fm)) return out;
+    if (fp - ep > lnF0 + e0) d = +1;
+    else if (fm - em > lnF0 + e0) d = -1;
+    else if (fp + ep < lnF0 - e0 && fm + em < lnF0 - e0) {
+      out.status = 2;  // 0 is the mode: every point is selected
+      return out;
+    } else {
+      return out;  // ambiguous
+    }
+    if (d * c0.theta <= 0.0) break;
+    // the near tail needs d * theta <= 0: recompute untilted
+    c0 = convolve(laws, 0.0, B);
+    ++out.n_windows;
+  }
+  if (d * c0.theta > 0.0) return out;
+  // near crossing: walk from 0 towards the mode while F <= thr
+  std::int64_t tL = 0;
+  {
+    double prev = lnF0, eprev = e0;
+    for (std::int64_t t = d;; t += d) {
+      double e;
+      const double f = lnFat(c0, t, e);
+      if (f == -kInf) {  // support ends with every point selected
+        out.status = 2;
+        return out;
+      }
+      if (std::isnan(f) || !(e <= 1e-3)) return out;
+      if (f - e > thr + e0) break;
+      if (f + e < thr - e0) {
+        if (f + e < prev - eprev) {  // past the mode without exceeding thr
+          out.status = 2;
+          return out;
+        }
+        tL = t;
+        prev = f;
+        eprev = e;
+        continue;
+      }
+      return out;  // ambiguous
+    }
+  }
+  double ln_near, e_near;
+  tail_sum(c0, tL, -d, ln_near, e_near);
+  if (!std::isfinite(ln_near)) return out;
+  // far side
+  double ln_far = -kInf, e_far = 0.0;
+  const double lnF_end = d > 0 ? lnF_hi : lnF_lo;
+  const double tie = e0 + 1e-12;
+  if (lnF_end > thr + tie) {
+    // the far end of the support is above the threshold: no far tail
+  } else if (lnF_end >= thr - tie) {
+    return out;  // ambiguous
+  } else {
+    bool done = false;
+    std::int64_t tR = 0, target = 0;
+    if (c0.theta == 0.0 && find_cross(c0, tL, d, thr, e0, tR, target) == 1) {
+      tail_sum(c0, tR, d, ln_far, e_far);
+      done = std::isfinite(ln_far);
+    }
+    if (!done) {
+      double thR = solve_far(laws, d, thr, mu, var0);
+      int same = 0;
+      std::int64_t last_target = std::numeric_limits<std::int64_t>::min();
+      for (int it = 0; it < 30 && !done; ++it) {
+        if (d * thR < 0.0) thR = 0.0;
+        const Conv cR = convolve(laws, thR, B);
+        ++out.n_windows;
+        const int st = find_cross(cR, tL, d, thr, e0, tR, target);
+        if (st == 1) {
+          tail_sum(cR, tR, d, ln_far, e_far);
+          if (!std::isfinite(ln_far)) return out;
+          done = true;
+          break;
+        }
+        if (st == 0) return out;
+        if (target == last_target && ++same >= 2) return out;
+        last_target = target;
+        // move the window: centre the tilt at the target (beyond it when the window stays
+        // on the near side of the crossing)
+        thR = solve_mean(laws, static_cast<double>(target));
+      }
+      if (!done) return out;
+    }
+  }
+  const double ln_num = (ln_far == -kInf) ? ln_near
+                        : std::max(ln_near, ln_far) + std::log1p(std::exp(-std::fabs(ln_near - ln_far)));
+  out.ln_p = std::min(0.0, ln_num - lnZ);
+  out.err = std::max(e_near, ln_far == -kInf ? 0.0 : e_far) + eZ + 8.0 * kUnit;
+  out.status = 1;
+  return out;
+}
+
+TiltOut exact_tilted(const std::vector<const std::int64_t*>& rows, int k) {
+  int s[64];
+  const int size = 1 << k;
+  for (int x = 0; x < size; ++x) s[x] = sign_g2(x, k);
+  std::vector<Law> laws(rows.size());
+  for (std::size_t i = 0; i < rows.size(); ++i) laws[i].init(rows[i], s, k);
+  double lnZ = 0.0, eZ = 0.0, mu = 0.0, var0 = 0.0, abs_sum = 0.0;
+  std::int64_t loT = 0, hiT = 0;
+  double lnF_lo = 0.0, lnF_hi = 0.0;
+  for (Law& L : laws) {
+    const Win w = make_window(L, 0.0, kMomentDepth, nullptr);
+    lnZ += w.peak + w.lnW;
+    eZ += w.rho + (2.0 * static_cast<double>(w.n) + 8.0) * kUnit;
+    abs_sum += w.abs_sum;
+    mu += w.mean;
+    var0 += w.var;
+    loT += L.lo;
+    hiT += L.hi;
+    lnF_lo += L.raw(L.lo);
+    lnF_hi += L.raw(L.hi);
+  }
+  eZ += 4.0 * kUnit * (abs_sum + 1.0);
+  // attempts: one untilted window when the observed point is within 3.5 sd of the mean
+  // (both crossings are then well inside it), then tilted windows with growing depth
+  static constexpr double kDepths[] = {40.0, 40.0, 70.0, 110.0, 170.0, 260.0};
+  const bool central = std::fabs(mu) <= 3.5 * std::sqrt(var0);
+  TiltOut best;
+  int nw = 0;
+  for (int ai = central ? 0 : 1; ai < 6; ++ai) {
+    const double B = kDepths[ai];
+    TiltOut r = tilted_attempt(laws, B, lnZ, eZ, mu, var0, loT, hiT, lnF_lo, lnF_hi, ai == 0);
+    nw += r.n_windows;
+    r.n_windows = nw;
+    if (r.status == 2) {
+      r.ln_p = 0.0;
+      r.err = 0.0;
+      return r;
+    }
+    if (r.status == 1 && r.err <= kExactTiltedMaxLnError) return r;
+    best = r;
+    // deeper windows only add rounding: give up once rounding alone exceeds the bound
+    if (r.rounding > 0.5 * kExactTiltedMaxLnError) break;
+  }
+  best.status = 0;
+  best.n_windows = nw;
+  return best;
+}
+
+}  // namespace
+
+StratExactResult exact_stratified(const std::int64_t* cells, int n_strata, int k,
+                                  std::int64_t min_stratum_size, StratExactMethod method,
+                                  double switch_pairs) {
+  StratExactResult r;
+  std::vector<const std::int64_t*> rows;
+  for (int h = 0; h < n_strata; ++h) {
+    const std::int64_t* row = cells + (static_cast<std::size_t>(h) << k);
+    if (informative(row, k, min_stratum_size)) rows.push_back(row);
+  }
+  if (rows.size() <= 1) {
+    r.log10_p = rows.empty() ? 0.0 : exact_log10_p(rows[0], k);
+    g_exact_counts[0].fetch_add(1, std::memory_order_relaxed);
+    return r;
+  }
+  double pairs = 0.0, cum = 0.0;
+  for (const std::int64_t* row : rows) {
+    std::int64_t lo, hi;
+    interval(row, k, lo, hi);
+    const double n = static_cast<double>(hi - lo) + 1.0;
+    if (cum > 0.0) {
+      pairs += cum * n;
+      cum += n - 1.0;
+    } else {
+      cum = n;
+    }
+  }
+  r.pair_terms = pairs;
+  const bool tilt = method == StratExactMethod::tilted ||
+                    (method == StratExactMethod::automatic && pairs > switch_pairs);
+  if (tilt) {
+    const TiltOut t = exact_tilted(rows, k);
+    r.n_windows = t.n_windows;
+    if (t.status != 0) {
+      r.method = 2;
+      r.log10_p = std::min(0.0, t.ln_p / std::log(10.0));
+      r.error_bound = t.err;
+      g_exact_counts[2].fetch_add(1, std::memory_order_relaxed);
+      return r;
+    }
+    r.fallback = true;
+    g_exact_counts[3].fetch_add(1, std::memory_order_relaxed);
+  }
+  r.method = 1;
+  r.log10_p = exact_log10_p_stratified_conv(cells, n_strata, k, min_stratum_size);
+  g_exact_counts[1].fetch_add(1, std::memory_order_relaxed);
+  return r;
+}
+
+double exact_log10_p_stratified(const std::int64_t* cells, int n_strata, int k,
+                                std::int64_t min_stratum_size) {
+  return exact_stratified(cells, n_strata, k, min_stratum_size).log10_p;
+}
+
+void exact_stratified_counters(std::int64_t out[4]) noexcept {
+  for (int i = 0; i < 4; ++i) out[i] = g_exact_counts[i].load(std::memory_order_relaxed);
+}
+
+void reset_exact_stratified_counters() noexcept {
+  for (auto& c : g_exact_counts) c.store(0, std::memory_order_relaxed);
+}
+
+CondScore conditional_score(const std::int64_t* cells, int n_strata, int k,
+                            std::int64_t min_stratum_size) {
+  CondScore c;
+  int s[64];
+  const int size = 1 << k;
+  for (int x = 0; x < size; ++x) s[x] = sign_g2(x, k);
+  for (int h = 0; h < n_strata; ++h) {
+    const std::int64_t* row = cells + (static_cast<std::size_t>(h) << k);
+    if (!informative(row, k, min_stratum_size)) continue;
+    Law L;
+    L.init(row, s, k);
+    const Win w = make_window(L, 0.0, kMomentDepth, nullptr);
+    c.sum_mean += w.mean;
+    c.sum_var += w.var;
+    ++c.n_informative;
+  }
+  if (c.n_informative == 0 || !(c.sum_var > 0.0)) return c;
+  c.z = c.sum_mean / std::sqrt(c.sum_var);
+  c.log10_p = asymptotic_log10_p(c.z * c.z);
+  return c;
+}
+
+double mean_min_fitted_cell(const std::int64_t* cells, int n_strata, int k,
+                            std::int64_t min_stratum_size, const double* delta_null) {
+  const int size = 1 << k;
+  double sum = 0.0;
+  int n = 0;
+  for (int h = 0; h < n_strata; ++h) {
+    const std::int64_t* row = cells + (static_cast<std::size_t>(h) << k);
+    if (!informative(row, k, min_stratum_size)) continue;
+    const double d = delta_null[h];
+    double mn = kInf;
+    for (int x = 0; x < size; ++x)
+      mn = std::min(mn, static_cast<double>(row[x]) - d * static_cast<double>(sign_g2(x, k)));
+    sum += mn;
+    ++n;
+  }
+  return n > 0 ? sum / n : 0.0;
 }
 
 }  // namespace hgsse

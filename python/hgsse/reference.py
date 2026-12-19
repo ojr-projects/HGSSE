@@ -1187,6 +1187,51 @@ def exact_log10_p_stratified(tables, min_stratum_size: int = DEFAULT_MIN_STRATUM
     return min(0.0, float(lp) / math.log(10.0))
 
 
+def conditional_score_stratified(tables, min_stratum_size: int = DEFAULT_MIN_STRATUM_SIZE) -> dict:
+    """Conditional score of the common k-way effect (M11; annotation column ``z_score``).
+
+    For every informative stratum, ``E_h`` / ``V_h`` are the mean and variance of ``u`` under
+    the stratum's exact conditional null ``P_h(u) ∝ prod_x 1/(c^h_x - u s_x)!`` (u = 0 is the
+    observed table; full enumeration of the support here).  ``z = sum_h E_h /
+    sqrt(sum_h V_h)``: the standardised distance of the observed ``t = sum_x s_x c_x`` from
+    its conditional null mean, ``(t_obs - E t) / sd t`` (``t = t_obs - 2^k u``), with the
+    sign of ``theta``.  ``log10_p = log10 2 Phi(-|z|)``.  No informative stratum: z = 0,
+    log10_p = 0.  At k = 2 this is the Cochran–Mantel–Haenszel statistic without continuity
+    correction."""
+    t = np.asarray(tables, dtype=np.int64)
+    mask = stratum_informative(t, min_stratum_size)
+    hidx = np.flatnonzero(mask)
+    out = dict(z=0.0, log10_p=0.0, sum_mean=0.0, sum_var=0.0, n_informative=int(hidx.size))
+    if hidx.size == 0:
+        return out
+    s = sign_vector(_k_of(t[0]))
+    mean = var = 0.0
+    for h in hidx:
+        ulo, lp = _log_pmf_stratum(t[h], s)
+        P = np.exp(lp - special.logsumexp(lp))
+        u = ulo + np.arange(lp.size, dtype=np.float64)
+        m = float(np.sum(P * u))
+        mean += m
+        var += float(np.sum(P * (u - m) ** 2))
+    z = mean / math.sqrt(var) if var > 0 else 0.0
+    out.update(z=z, log10_p=asymptotic_log10_p(z * z), sum_mean=mean, sum_var=var)
+    return out
+
+
+def mean_min_fitted_cell(tables, min_stratum_size: int = DEFAULT_MIN_STRATUM_SIZE) -> float:
+    """``mfc`` (M11): mean over informative strata of the smallest fitted null cell
+    ``min_x (c^h_x - delta_h(0) s_x)`` (each stratum's own no-k-way fit, ``delta_null`` of
+    :func:`g2_stratified`).  0 when no stratum is informative."""
+    t = np.asarray(tables, dtype=np.int64)
+    r = g2_stratified(t, min_stratum_size)
+    hidx = np.flatnonzero(r.informative)
+    if hidx.size == 0:
+        return 0.0
+    s = sign_vector(_k_of(t[0])).astype(np.float64)
+    fit = t[hidx].astype(np.float64) - r.delta_null[hidx][:, None] * s[None, :]
+    return float(fit.min(axis=1).mean())
+
+
 def _log_gammaincc(a: float, x: float) -> float:
     """ln Q(a, x) (regularised upper incomplete gamma), stable for huge x: series for P
     when x < a + 1 (then ln(1 - P)), Lentz continued fraction otherwise."""

@@ -5,11 +5,11 @@
   "argv": [
    "--quick",
    "--threads",
-   "12"
+   "4"
   ],
   "quick": true,
   "device": "cpu",
-  "threads": 12,
+  "threads": 4,
   "seed": 0,
   "n_per_chr": 1500,
   "top_k": 3000,
@@ -53,7 +53,7 @@
       "n_counted": 5
      }
     },
-    "seconds": 2.0
+    "seconds": 5.7
    },
    "AFR": {
     "subset": "AFR",
@@ -92,7 +92,7 @@
       "n_counted": 7
      }
     },
-    "seconds": 3.1
+    "seconds": 8.8
    },
    "POOLED_MAGE": {
     "subset": "POOLED_MAGE",
@@ -127,7 +127,7 @@
       "n_counted": 5
      }
     },
-    "seconds": 2.7
+    "seconds": 7.3
    },
    "ALL": {
     "subset": "ALL",
@@ -232,6 +232,7 @@
       "n_cells": 4,
       "n_small_cells": 0,
       "n_samples_small_cells": 0,
+      "remainders": [],
       "n_pcs": 2,
       "n_bins": [
        2,
@@ -310,7 +311,7 @@
          "oversample": 10,
          "seed": 0
         },
-        "seconds": 0.15552703499997733
+        "seconds": 0.1709882549912436
        },
        "r2_super": [
         0.8684722631993784,
@@ -345,6 +346,7 @@
       "n_cells": 5,
       "n_small_cells": 0,
       "n_samples_small_cells": 0,
+      "remainders": [],
       "n_pcs": 4,
       "n_clusters": 5,
       "inertia": 174.26610864358403,
@@ -423,7 +425,7 @@
          "oversample": 10,
          "seed": 0
         },
-        "seconds": 0.15552703499997733
+        "seconds": 0.1709882549912436
        },
        "r2_super": [
         0.8684722631993784,
@@ -486,7 +488,7 @@
        "oversample": 10,
        "seed": 0
       },
-      "seconds": 0.15552703499997733
+      "seconds": 0.1709882549912436
      },
      "r2_super": [
       0.8684722631993784,
@@ -509,7 +511,7 @@
       0.01955967235718684
      ]
     },
-    "seconds": 23.0
+    "seconds": 58.0
    },
    "FOUNDERS": {
     "subset": "FOUNDERS",
@@ -614,6 +616,7 @@
       "n_cells": 4,
       "n_small_cells": 0,
       "n_samples_small_cells": 0,
+      "remainders": [],
       "n_pcs": 2,
       "n_bins": [
        2,
@@ -692,7 +695,7 @@
          "oversample": 10,
          "seed": 0
         },
-        "seconds": 0.12804964600218227
+        "seconds": 0.19696910100174136
        },
        "r2_super": [
         0.8696470401327118,
@@ -727,6 +730,7 @@
       "n_cells": 5,
       "n_small_cells": 0,
       "n_samples_small_cells": 0,
+      "remainders": [],
       "n_pcs": 4,
       "n_clusters": 5,
       "inertia": 139.0014647909877,
@@ -805,7 +809,7 @@
          "oversample": 10,
          "seed": 0
         },
-        "seconds": 0.12804964600218227
+        "seconds": 0.19696910100174136
        },
        "r2_super": [
         0.8696470401327118,
@@ -868,7 +872,7 @@
        "oversample": 10,
        "seed": 0
       },
-      "seconds": 0.12804964600218227
+      "seconds": 0.19696910100174136
      },
      "r2_super": [
       0.8696470401327118,
@@ -891,26 +895,18 @@
       0.050018515888964735
      ]
     },
-    "seconds": 18.5
+    "seconds": 56.6
    }
   },
   "provenance": {
-   "git_head": "e8a3ae9df601326e49e6625115bbe92034a95577",
-   "engine_tree_dirty": true,
-   "engine_dirty_files": [
-    "M python/hgsse/__init__.py",
-    " M python/hgsse/calibrate.py",
-    " M python/hgsse/hits.py",
-    " M python/hgsse/scan.py",
-    " M python/hgsse/strata.py",
-    " M python/hgsse/synth.py",
-    "?? python/hgsse/rescore.py"
-   ],
+   "git_head": "3fd8f61a834cf5de3e183dbe6742dceaf0cd3fa6",
+   "engine_tree_dirty": false,
+   "engine_dirty_files": [],
    "hgsse_version": "0.1.0",
    "numpy": "2.5.5"
   },
-  "repro_seconds": 0.7,
-  "total_seconds": 113.2,
+  "repro_seconds": 1.9,
+  "total_seconds": 226.8,
   "notes": [
    "lambda_source 'scan histogram': exact over all evaluated candidates; 'random candidate sample': n_sample uniformly drawn candidates (used for cross-chr k > hist_max_k, where a stratified histogram scan is slow).",
    "Bonferroni counts at 0.05 over n_evaluated (exact_testable: over n_testable), counted among hits retained by max_log10_p_bonf, capped at top_k (truncated = lower bound); index = greedy clumps at 5 loci.",
@@ -929,8 +925,8 @@
    "L": 3000,
    "n_strata": 1,
    "n_counted_strata": 1,
-   "seconds": 0.04,
-   "engine_seconds": 0.02,
+   "seconds": 0.08,
+   "engine_seconds": 0.07,
    "n_evaluated": 1125750,
    "n_unidentifiable": 0,
    "n_testable": 1125750,
@@ -970,8 +966,8 @@
    "L": 3000,
    "n_strata": 5,
    "n_counted_strata": 5,
-   "seconds": 0.44,
-   "engine_seconds": 0.44,
+   "seconds": 1.51,
+   "engine_seconds": 1.51,
    "n_evaluated": 1125750,
    "n_unidentifiable": 0,
    "n_testable": 1125750,
@@ -1020,8 +1016,8 @@
    "L": 3000,
    "n_strata": 1,
    "n_counted_strata": 1,
-   "seconds": 0.07,
-   "engine_seconds": 0.07,
+   "seconds": 0.22,
+   "engine_seconds": 0.21,
    "n_evaluated": 5606270,
    "n_unidentifiable": 3534519,
    "n_testable": 2071751,
@@ -1061,8 +1057,8 @@
    "L": 3000,
    "n_strata": 5,
    "n_counted_strata": 5,
-   "seconds": 0.52,
-   "engine_seconds": 0.52,
+   "seconds": 1.67,
+   "engine_seconds": 1.67,
    "n_evaluated": 5606270,
    "n_unidentifiable": 3644649,
    "n_testable": 1961621,
@@ -1111,8 +1107,8 @@
    "L": 3000,
    "n_strata": 1,
    "n_counted_strata": 1,
-   "seconds": 0.15,
-   "engine_seconds": 0.15,
+   "seconds": 0.39,
+   "engine_seconds": 0.39,
    "n_evaluated": 17892180,
    "n_unidentifiable": 17347213,
    "n_testable": 544967,
@@ -1152,8 +1148,8 @@
    "L": 3000,
    "n_strata": 5,
    "n_counted_strata": 5,
-   "seconds": 0.39,
-   "engine_seconds": 0.39,
+   "seconds": 0.97,
+   "engine_seconds": 0.97,
    "n_evaluated": 17892180,
    "n_unidentifiable": 17622008,
    "n_testable": 270172,
@@ -1202,8 +1198,8 @@
    "L": 3000,
    "n_strata": 1,
    "n_counted_strata": 1,
-   "seconds": 0.01,
-   "engine_seconds": 0.01,
+   "seconds": 0.03,
+   "engine_seconds": 0.02,
    "n_evaluated": 567340,
    "n_unidentifiable": 397302,
    "n_testable": 170038,
@@ -1252,8 +1248,8 @@
    "L": 3000,
    "n_strata": 5,
    "n_counted_strata": 5,
-   "seconds": 0.04,
-   "engine_seconds": 0.03,
+   "seconds": 0.12,
+   "engine_seconds": 0.1,
    "n_evaluated": 567340,
    "n_unidentifiable": 429747,
    "n_testable": 137593,
@@ -1315,8 +1311,8 @@
    "L": 3000,
    "n_strata": 1,
    "n_counted_strata": 1,
-   "seconds": 0.02,
-   "engine_seconds": 0.02,
+   "seconds": 0.07,
+   "engine_seconds": 0.07,
    "n_evaluated": 1125750,
    "n_unidentifiable": 0,
    "n_testable": 1125750,
@@ -1356,8 +1352,8 @@
    "L": 3000,
    "n_strata": 7,
    "n_counted_strata": 7,
-   "seconds": 0.61,
-   "engine_seconds": 0.61,
+   "seconds": 1.87,
+   "engine_seconds": 1.87,
    "n_evaluated": 1125750,
    "n_unidentifiable": 0,
    "n_testable": 1125750,
@@ -1408,8 +1404,8 @@
    "L": 3000,
    "n_strata": 1,
    "n_counted_strata": 1,
-   "seconds": 0.08,
-   "engine_seconds": 0.08,
+   "seconds": 0.25,
+   "engine_seconds": 0.24,
    "n_evaluated": 5606270,
    "n_unidentifiable": 2820163,
    "n_testable": 2786107,
@@ -1449,8 +1445,8 @@
    "L": 3000,
    "n_strata": 7,
    "n_counted_strata": 7,
-   "seconds": 1.06,
-   "engine_seconds": 1.06,
+   "seconds": 3.28,
+   "engine_seconds": 3.28,
    "n_evaluated": 5606270,
    "n_unidentifiable": 2893948,
    "n_testable": 2712322,
@@ -1501,8 +1497,8 @@
    "L": 3000,
    "n_strata": 1,
    "n_counted_strata": 1,
-   "seconds": 0.17,
-   "engine_seconds": 0.17,
+   "seconds": 0.49,
+   "engine_seconds": 0.49,
    "n_evaluated": 17892180,
    "n_unidentifiable": 16099517,
    "n_testable": 1792663,
@@ -1542,8 +1538,8 @@
    "L": 3000,
    "n_strata": 7,
    "n_counted_strata": 7,
-   "seconds": 0.53,
-   "engine_seconds": 0.53,
+   "seconds": 1.53,
+   "engine_seconds": 1.53,
    "n_evaluated": 17892180,
    "n_unidentifiable": 16819205,
    "n_testable": 1072975,
@@ -1608,8 +1604,8 @@
    "L": 3000,
    "n_strata": 1,
    "n_counted_strata": 1,
-   "seconds": 0.01,
-   "engine_seconds": 0.01,
+   "seconds": 0.04,
+   "engine_seconds": 0.03,
    "n_evaluated": 567340,
    "n_unidentifiable": 307770,
    "n_testable": 259570,
@@ -1658,8 +1654,8 @@
    "L": 3000,
    "n_strata": 7,
    "n_counted_strata": 7,
-   "seconds": 0.1,
-   "engine_seconds": 0.09,
+   "seconds": 0.32,
+   "engine_seconds": 0.27,
    "n_evaluated": 567340,
    "n_unidentifiable": 343331,
    "n_testable": 224009,
@@ -1723,8 +1719,8 @@
    "L": 3000,
    "n_strata": 1,
    "n_counted_strata": 1,
-   "seconds": 0.04,
-   "engine_seconds": 0.02,
+   "seconds": 0.12,
+   "engine_seconds": 0.08,
    "n_evaluated": 1125750,
    "n_unidentifiable": 0,
    "n_testable": 1125750,
@@ -1772,8 +1768,8 @@
    "L": 3000,
    "n_strata": 5,
    "n_counted_strata": 5,
-   "seconds": 0.42,
-   "engine_seconds": 0.41,
+   "seconds": 1.26,
+   "engine_seconds": 1.26,
    "n_evaluated": 1125750,
    "n_unidentifiable": 0,
    "n_testable": 1125750,
@@ -1822,8 +1818,8 @@
    "L": 3000,
    "n_strata": 1,
    "n_counted_strata": 1,
-   "seconds": 0.1,
-   "engine_seconds": 0.1,
+   "seconds": 0.31,
+   "engine_seconds": 0.29,
    "n_evaluated": 5606270,
    "n_unidentifiable": 2355431,
    "n_testable": 3250839,
@@ -1872,8 +1868,8 @@
    "L": 3000,
    "n_strata": 5,
    "n_counted_strata": 5,
-   "seconds": 0.72,
-   "engine_seconds": 0.72,
+   "seconds": 2.16,
+   "engine_seconds": 2.16,
    "n_evaluated": 5606270,
    "n_unidentifiable": 2454590,
    "n_testable": 3151680,
@@ -1922,8 +1918,8 @@
    "L": 3000,
    "n_strata": 1,
    "n_counted_strata": 1,
-   "seconds": 0.2,
-   "engine_seconds": 0.19,
+   "seconds": 0.55,
+   "engine_seconds": 0.54,
    "n_evaluated": 17892180,
    "n_unidentifiable": 15311517,
    "n_testable": 2580663,
@@ -1973,8 +1969,8 @@
    "L": 3000,
    "n_strata": 5,
    "n_counted_strata": 5,
-   "seconds": 0.46,
-   "engine_seconds": 0.46,
+   "seconds": 1.39,
+   "engine_seconds": 1.38,
    "n_evaluated": 17892180,
    "n_unidentifiable": 16198656,
    "n_testable": 1693524,
@@ -2023,8 +2019,8 @@
    "L": 3000,
    "n_strata": 1,
    "n_counted_strata": 1,
-   "seconds": 0.02,
-   "engine_seconds": 0.01,
+   "seconds": 0.05,
+   "engine_seconds": 0.04,
    "n_evaluated": 567340,
    "n_unidentifiable": 236245,
    "n_testable": 331095,
@@ -2073,8 +2069,8 @@
    "L": 3000,
    "n_strata": 5,
    "n_counted_strata": 5,
-   "seconds": 0.07,
-   "engine_seconds": 0.06,
+   "seconds": 0.22,
+   "engine_seconds": 0.18,
    "n_evaluated": 567340,
    "n_unidentifiable": 278793,
    "n_testable": 288547,
@@ -2136,8 +2132,8 @@
    "L": 3000,
    "n_strata": 1,
    "n_counted_strata": 1,
-   "seconds": 0.05,
-   "engine_seconds": 0.03,
+   "seconds": 0.14,
+   "engine_seconds": 0.07,
    "n_evaluated": 1125750,
    "n_unidentifiable": 0,
    "n_testable": 1125750,
@@ -2185,8 +2181,8 @@
    "L": 3000,
    "n_strata": 5,
    "n_counted_strata": 5,
-   "seconds": 0.39,
-   "engine_seconds": 0.39,
+   "seconds": 1.2,
+   "engine_seconds": 1.2,
    "n_evaluated": 1125750,
    "n_unidentifiable": 0,
    "n_testable": 1125750,
@@ -2235,8 +2231,8 @@
    "L": 3000,
    "n_strata": 26,
    "n_counted_strata": 26,
-   "seconds": 2.32,
-   "engine_seconds": 2.32,
+   "seconds": 7.76,
+   "engine_seconds": 7.76,
    "n_evaluated": 1125750,
    "n_unidentifiable": 0,
    "n_testable": 1125750,
@@ -2306,8 +2302,8 @@
    "L": 3000,
    "n_strata": 4,
    "n_counted_strata": 4,
-   "seconds": 1.04,
-   "engine_seconds": 0.33,
+   "seconds": 2.83,
+   "engine_seconds": 0.97,
    "n_evaluated": 1125750,
    "n_unidentifiable": 0,
    "n_testable": 1125750,
@@ -2367,8 +2363,8 @@
    "L": 3000,
    "n_strata": 5,
    "n_counted_strata": 5,
-   "seconds": 0.43,
-   "engine_seconds": 0.41,
+   "seconds": 1.3,
+   "engine_seconds": 1.23,
    "n_evaluated": 1125750,
    "n_unidentifiable": 0,
    "n_testable": 1125750,
@@ -2429,8 +2425,8 @@
    "L": 3000,
    "n_strata": 1,
    "n_counted_strata": 1,
-   "seconds": 0.13,
-   "engine_seconds": 0.12,
+   "seconds": 0.38,
+   "engine_seconds": 0.36,
    "n_evaluated": 5606270,
    "n_unidentifiable": 1963817,
    "n_testable": 3642453,
@@ -2479,8 +2475,8 @@
    "L": 3000,
    "n_strata": 5,
    "n_counted_strata": 5,
-   "seconds": 0.91,
-   "engine_seconds": 0.91,
+   "seconds": 2.71,
+   "engine_seconds": 2.71,
    "n_evaluated": 5606270,
    "n_unidentifiable": 2097649,
    "n_testable": 3508621,
@@ -2529,8 +2525,8 @@
    "L": 3000,
    "n_strata": 26,
    "n_counted_strata": 26,
-   "seconds": 3.34,
-   "engine_seconds": 3.34,
+   "seconds": 10.35,
+   "engine_seconds": 10.35,
    "n_evaluated": 5606270,
    "n_unidentifiable": 2197320,
    "n_testable": 3408950,
@@ -2613,8 +2609,8 @@
    "L": 3000,
    "n_strata": 4,
    "n_counted_strata": 4,
-   "seconds": 0.89,
-   "engine_seconds": 0.85,
+   "seconds": 3.12,
+   "engine_seconds": 2.98,
    "n_evaluated": 5606270,
    "n_unidentifiable": 2049949,
    "n_testable": 3556321,
@@ -2675,8 +2671,8 @@
    "L": 3000,
    "n_strata": 5,
    "n_counted_strata": 5,
-   "seconds": 3.08,
-   "engine_seconds": 0.98,
+   "seconds": 3.41,
+   "engine_seconds": 3.4,
    "n_evaluated": 5606270,
    "n_unidentifiable": 2062947,
    "n_testable": 3543323,
@@ -2738,8 +2734,8 @@
    "L": 3000,
    "n_strata": 1,
    "n_counted_strata": 1,
-   "seconds": 0.34,
-   "engine_seconds": 0.33,
+   "seconds": 1.04,
+   "engine_seconds": 1.03,
    "n_evaluated": 17892180,
    "n_unidentifiable": 14252035,
    "n_testable": 3640145,
@@ -2789,8 +2785,8 @@
    "L": 3000,
    "n_strata": 5,
    "n_counted_strata": 5,
-   "seconds": 0.63,
-   "engine_seconds": 0.63,
+   "seconds": 1.94,
+   "engine_seconds": 1.94,
    "n_evaluated": 17892180,
    "n_unidentifiable": 15514169,
    "n_testable": 2378011,
@@ -2839,8 +2835,8 @@
    "L": 3000,
    "n_strata": 26,
    "n_counted_strata": 26,
-   "seconds": 1.81,
-   "engine_seconds": 1.8,
+   "seconds": 5.32,
+   "engine_seconds": 5.32,
    "n_evaluated": 17892180,
    "n_unidentifiable": 16486126,
    "n_testable": 1406054,
@@ -2923,8 +2919,8 @@
    "L": 3000,
    "n_strata": 4,
    "n_counted_strata": 4,
-   "seconds": 0.57,
-   "engine_seconds": 0.57,
+   "seconds": 1.62,
+   "engine_seconds": 1.59,
    "n_evaluated": 17892180,
    "n_unidentifiable": 15235414,
    "n_testable": 2656766,
@@ -2986,8 +2982,8 @@
    "L": 3000,
    "n_strata": 5,
    "n_counted_strata": 5,
-   "seconds": 0.63,
-   "engine_seconds": 0.63,
+   "seconds": 1.94,
+   "engine_seconds": 1.94,
    "n_evaluated": 17892180,
    "n_unidentifiable": 15466557,
    "n_testable": 2425623,
@@ -3036,8 +3032,8 @@
    "L": 3000,
    "n_strata": 1,
    "n_counted_strata": 1,
-   "seconds": 0.02,
-   "engine_seconds": 0.01,
+   "seconds": 0.06,
+   "engine_seconds": 0.04,
    "n_evaluated": 567340,
    "n_unidentifiable": 187222,
    "n_testable": 380118,
@@ -3086,8 +3082,8 @@
    "L": 3000,
    "n_strata": 5,
    "n_counted_strata": 5,
-   "seconds": 0.12,
-   "engine_seconds": 0.09,
+   "seconds": 0.36,
+   "engine_seconds": 0.28,
    "n_evaluated": 567340,
    "n_unidentifiable": 231051,
    "n_testable": 336289,
@@ -3149,8 +3145,8 @@
    "L": 3000,
    "n_strata": 26,
    "n_counted_strata": 26,
-   "seconds": 0.3,
-   "engine_seconds": 0.26,
+   "seconds": 0.99,
+   "engine_seconds": 0.81,
    "n_evaluated": 567340,
    "n_unidentifiable": 277078,
    "n_testable": 290262,
@@ -3233,8 +3229,8 @@
    "L": 3000,
    "n_strata": 5,
    "n_counted_strata": 5,
-   "seconds": 0.13,
-   "engine_seconds": 0.1,
+   "seconds": 0.47,
+   "engine_seconds": 0.37,
    "n_evaluated": 567340,
    "n_unidentifiable": 220174,
    "n_testable": 347166,
@@ -3296,8 +3292,8 @@
    "L": 3000,
    "n_strata": 1,
    "n_counted_strata": 1,
-   "seconds": 0.04,
-   "engine_seconds": 0.02,
+   "seconds": 0.15,
+   "engine_seconds": 0.08,
    "n_evaluated": 1125750,
    "n_unidentifiable": 0,
    "n_testable": 1125750,
@@ -3345,8 +3341,8 @@
    "L": 3000,
    "n_strata": 5,
    "n_counted_strata": 5,
-   "seconds": 0.4,
-   "engine_seconds": 0.4,
+   "seconds": 1.23,
+   "engine_seconds": 1.23,
    "n_evaluated": 1125750,
    "n_unidentifiable": 0,
    "n_testable": 1125750,
@@ -3395,8 +3391,8 @@
    "L": 3000,
    "n_strata": 26,
    "n_counted_strata": 26,
-   "seconds": 2.35,
-   "engine_seconds": 2.35,
+   "seconds": 7.64,
+   "engine_seconds": 7.63,
    "n_evaluated": 1125750,
    "n_unidentifiable": 0,
    "n_testable": 1125750,
@@ -3466,8 +3462,8 @@
    "L": 3000,
    "n_strata": 4,
    "n_counted_strata": 4,
-   "seconds": 0.75,
-   "engine_seconds": 0.32,
+   "seconds": 2.38,
+   "engine_seconds": 1.14,
    "n_evaluated": 1125750,
    "n_unidentifiable": 0,
    "n_testable": 1125750,
@@ -3527,8 +3523,8 @@
    "L": 3000,
    "n_strata": 5,
    "n_counted_strata": 5,
-   "seconds": 0.41,
-   "engine_seconds": 0.41,
+   "seconds": 1.22,
+   "engine_seconds": 1.21,
    "n_evaluated": 1125750,
    "n_unidentifiable": 0,
    "n_testable": 1125750,
@@ -3577,8 +3573,8 @@
    "L": 3000,
    "n_strata": 1,
    "n_counted_strata": 1,
-   "seconds": 0.13,
-   "engine_seconds": 0.12,
+   "seconds": 0.35,
+   "engine_seconds": 0.34,
    "n_evaluated": 5606270,
    "n_unidentifiable": 1969531,
    "n_testable": 3636739,
@@ -3627,8 +3623,8 @@
    "L": 3000,
    "n_strata": 5,
    "n_counted_strata": 5,
-   "seconds": 0.9,
-   "engine_seconds": 0.9,
+   "seconds": 2.96,
+   "engine_seconds": 2.96,
    "n_evaluated": 5606270,
    "n_unidentifiable": 2102625,
    "n_testable": 3503645,
@@ -3677,8 +3673,8 @@
    "L": 3000,
    "n_strata": 26,
    "n_counted_strata": 26,
-   "seconds": 3.33,
-   "engine_seconds": 3.33,
+   "seconds": 11.25,
+   "engine_seconds": 11.24,
    "n_evaluated": 5606270,
    "n_unidentifiable": 2206626,
    "n_testable": 3399644,
@@ -3748,8 +3744,8 @@
    "L": 3000,
    "n_strata": 4,
    "n_counted_strata": 4,
-   "seconds": 0.84,
-   "engine_seconds": 0.82,
+   "seconds": 2.63,
+   "engine_seconds": 2.56,
    "n_evaluated": 5606270,
    "n_unidentifiable": 2060563,
    "n_testable": 3545707,
@@ -3810,8 +3806,8 @@
    "L": 3000,
    "n_strata": 5,
    "n_counted_strata": 5,
-   "seconds": 0.97,
-   "engine_seconds": 0.97,
+   "seconds": 2.92,
+   "engine_seconds": 2.92,
    "n_evaluated": 5606270,
    "n_unidentifiable": 2084209,
    "n_testable": 3522061,
@@ -3860,8 +3856,8 @@
    "L": 3000,
    "n_strata": 1,
    "n_counted_strata": 1,
-   "seconds": 0.3,
-   "engine_seconds": 0.29,
+   "seconds": 0.79,
+   "engine_seconds": 0.78,
    "n_evaluated": 17892180,
    "n_unidentifiable": 14441463,
    "n_testable": 3450717,
@@ -3911,8 +3907,8 @@
    "L": 3000,
    "n_strata": 5,
    "n_counted_strata": 5,
-   "seconds": 0.59,
-   "engine_seconds": 0.59,
+   "seconds": 1.9,
+   "engine_seconds": 1.9,
    "n_evaluated": 17892180,
    "n_unidentifiable": 15687251,
    "n_testable": 2204929,
@@ -3961,8 +3957,8 @@
    "L": 3000,
    "n_strata": 26,
    "n_counted_strata": 26,
-   "seconds": 1.73,
-   "engine_seconds": 1.73,
+   "seconds": 5.7,
+   "engine_seconds": 5.69,
    "n_evaluated": 17892180,
    "n_unidentifiable": 16654875,
    "n_testable": 1237305,
@@ -4031,8 +4027,8 @@
    "L": 3000,
    "n_strata": 4,
    "n_counted_strata": 4,
-   "seconds": 0.54,
-   "engine_seconds": 0.53,
+   "seconds": 1.65,
+   "engine_seconds": 1.63,
    "n_evaluated": 17892180,
    "n_unidentifiable": 15432806,
    "n_testable": 2459374,
@@ -4094,8 +4090,8 @@
    "L": 3000,
    "n_strata": 5,
    "n_counted_strata": 5,
-   "seconds": 0.6,
-   "engine_seconds": 0.6,
+   "seconds": 1.71,
+   "engine_seconds": 1.71,
    "n_evaluated": 17892180,
    "n_unidentifiable": 15676206,
    "n_testable": 2215974,
@@ -4144,8 +4140,8 @@
    "L": 3000,
    "n_strata": 1,
    "n_counted_strata": 1,
-   "seconds": 0.02,
-   "engine_seconds": 0.01,
+   "seconds": 0.05,
+   "engine_seconds": 0.04,
    "n_evaluated": 567340,
    "n_unidentifiable": 189081,
    "n_testable": 378259,
@@ -4194,8 +4190,8 @@
    "L": 3000,
    "n_strata": 5,
    "n_counted_strata": 5,
-   "seconds": 0.11,
-   "engine_seconds": 0.09,
+   "seconds": 0.33,
+   "engine_seconds": 0.27,
    "n_evaluated": 567340,
    "n_unidentifiable": 233020,
    "n_testable": 334320,
@@ -4257,8 +4253,8 @@
    "L": 3000,
    "n_strata": 26,
    "n_counted_strata": 26,
-   "seconds": 0.29,
-   "engine_seconds": 0.26,
+   "seconds": 0.96,
+   "engine_seconds": 0.82,
    "n_evaluated": 567340,
    "n_unidentifiable": 278537,
    "n_testable": 288803,
@@ -4341,8 +4337,8 @@
    "L": 3000,
    "n_strata": 5,
    "n_counted_strata": 5,
-   "seconds": 0.12,
-   "engine_seconds": 0.1,
+   "seconds": 0.37,
+   "engine_seconds": 0.31,
    "n_evaluated": 567340,
    "n_unidentifiable": 225467,
    "n_testable": 341873,
@@ -4424,7 +4420,7 @@
    "lambda_gc_censored": false,
    "lambda_q95": 1.027306752216217,
    "lambda_q95_censored": false,
-   "seconds": 0.4
+   "seconds": 1.3
   },
   {
    "design": "window",
@@ -4439,7 +4435,7 @@
    "lambda_gc_censored": false,
    "lambda_q95": 20.308524753866774,
    "lambda_q95_censored": false,
-   "seconds": 0.0
+   "seconds": 0.1
   },
   {
    "design": "window",
@@ -4454,7 +4450,7 @@
    "lambda_gc_censored": false,
    "lambda_q95": 13.136138801138536,
    "lambda_q95_censored": false,
-   "seconds": 0.1
+   "seconds": 0.3
   }
  ],
  "structure_report_real": {
@@ -4731,6 +4727,7 @@
     "lambda_q95": 28.28675765718271,
     "lambda_median": 14.291328807337264,
     "target_lambda_q95": 36.99457568359364,
+    "z_rank": 0.8487048957087499,
     "z_paired": 1.4218906668242914
    },
    {
@@ -4741,6 +4738,7 @@
     "lambda_q95": 1.250674103314013,
     "lambda_median": 1.345272261719065,
     "target_lambda_q95": 1.0782485908055972,
+    "z_rank": 0.5542562584220407,
     "z_paired": -1.140036651427549
    },
    {
@@ -4751,6 +4749,7 @@
     "lambda_q95": 1.2193821962146816,
     "lambda_median": 1.2210764107599859,
     "target_lambda_q95": 1.0533870598845774,
+    "z_rank": 0.2598076211353316,
     "z_paired": -1.0217002576806646
    },
    {
@@ -4761,6 +4760,7 @@
     "lambda_q95": 1.3754937337339828,
     "lambda_median": 1.4415263433233985,
     "target_lambda_q95": 1.142482394710746,
+    "z_rank": 0.34641016151377546,
     "z_paired": -1.0999006248869299
    },
    {
@@ -4768,80 +4768,88 @@
     "labeling": "none",
     "n_targets": 500,
     "n_used": 342,
-    "lambda_q95": 7.534427544742104,
-    "lambda_median": 3.1814691931080903,
+    "lambda_q95": 7.4510231577729895,
+    "lambda_median": 3.126106286452672,
     "target_lambda_q95": 8.042926596462241,
-    "z_paired": 0.9335022107483002
+    "z_rank": 0.41885390829169555,
+    "z_paired": 0.9625532867441602
    },
    {
     "k": 3,
     "labeling": "super",
     "n_targets": 500,
     "n_used": 331,
-    "lambda_q95": 1.2868168416090204,
-    "lambda_median": 1.426868228502266,
+    "lambda_q95": 1.2865086991356047,
+    "lambda_median": 1.4417690022809215,
     "target_lambda_q95": 1.273985320927874,
-    "z_paired": 0.44311491818701215
+    "z_rank": 1.5114367626908158,
+    "z_paired": 0.39961697463543927
    },
    {
     "k": 3,
     "labeling": "pop",
     "n_targets": 500,
     "n_used": 323,
-    "lambda_q95": 1.301763401148755,
-    "lambda_median": 1.5047620476699823,
+    "lambda_q95": 1.3020314216212294,
+    "lambda_median": 1.520036945910018,
     "target_lambda_q95": 1.156060131323864,
-    "z_paired": -0.38204060769860954
+    "z_rank": 0.2370484137563386,
+    "z_paired": -0.3911537963266922
    },
    {
     "k": 3,
     "labeling": "km5",
     "n_targets": 500,
     "n_used": 336,
-    "lambda_q95": 1.2794276305838586,
-    "lambda_median": 1.4404195684841152,
+    "lambda_q95": 1.2762251901734925,
+    "lambda_median": 1.4412684638890523,
     "target_lambda_q95": 1.362703530518963,
-    "z_paired": 1.0470924682731428
+    "z_rank": 2.197401062294143,
+    "z_paired": 1.0922025168767946
    },
    {
     "k": 4,
     "labeling": "none",
     "n_targets": 500,
-    "n_used": 81,
-    "lambda_q95": 2.076340465175243,
-    "lambda_median": 1.6512396441750017,
-    "target_lambda_q95": 4.78949201740647,
-    "z_paired": 0.5824721602041665
+    "n_used": 89,
+    "lambda_q95": 2.363181640541376,
+    "lambda_median": 1.3997906772354591,
+    "target_lambda_q95": 4.479441140305627,
+    "z_rank": 1.3137133236095362,
+    "z_paired": 0.3742294401514034
    },
    {
     "k": 4,
     "labeling": "super",
     "n_targets": 500,
-    "n_used": 48,
-    "lambda_q95": 1.009001924224636,
-    "lambda_median": 1.1482193510622805,
-    "target_lambda_q95": 1.1799257797150915,
-    "z_paired": 0.5815515372512514
+    "n_used": 57,
+    "lambda_q95": 1.236841717061806,
+    "lambda_median": 1.4052187353535637,
+    "target_lambda_q95": 1.1153025123658074,
+    "z_rank": -0.30779350562554625,
+    "z_paired": 0.05801744774226278
    },
    {
     "k": 4,
     "labeling": "pop",
     "n_targets": 500,
-    "n_used": 25,
-    "lambda_q95": 1.5378731926301903,
-    "lambda_median": 3.0985702178196486,
-    "target_lambda_q95": 1.3423686402588018,
-    "z_paired": -0.7636214581656462
+    "n_used": 33,
+    "lambda_q95": 1.6666252325505093,
+    "lambda_median": 2.8748076944034926,
+    "target_lambda_q95": 1.193316978645335,
+    "z_rank": -0.26967994498529685,
+    "z_paired": -1.1564107262064751
    },
    {
     "k": 4,
     "labeling": "km5",
     "n_targets": 500,
-    "n_used": 49,
-    "lambda_q95": 1.0660668665662283,
-    "lambda_median": 1.4379374430482403,
-    "target_lambda_q95": 1.5771695293905204,
-    "z_paired": 1.1163455181154776
+    "n_used": 57,
+    "lambda_q95": 1.289470208831036,
+    "lambda_median": 1.644736880866275,
+    "target_lambda_q95": 1.4480234447966183,
+    "z_rank": 0.6668859288553503,
+    "z_paired": 0.34806875031009976
    }
   ],
   "design": {
@@ -4849,21 +4857,20 @@
    "3": "Topology.split(blocks=(1, 2), inner_w=5, inner_g_max=None, gap_min=1500, gap_max=None)",
    "4": "Topology.split(blocks=(2, 2), inner_w=4, inner_g_max=None, gap_min=1500, gap_max=None)"
   },
-  "recommendation": "De-duplicate / one sample per related group first. Strata reduce but do not remove the inflation (best 'super': max \u03bb_q95 1.26): structure remains within strata (admixture, gradients, relatedness). Try finer labels or PC strata (hgsse.strata.strata_from_pcs), a two-stage rescoring with covariates (hgsse.rescore.logistic_kway), and use twins / \u03bb_q95 rescaling for the bulk only.",
+  "recommendation": "Strata reduce but do not remove the inflation (best 'super': max \u03bb_q95 1.26): structure remains within strata (admixture, gradients, relatedness). Try finer labels or PC strata (hgsse.strata.strata_from_pcs), a two-stage rescoring with covariates (hgsse.rescore.logistic_kway), and use twins / \u03bb_q95 rescaling for the bulk only.",
   "treatments": [
-   "dedup",
    "strata",
    "twins"
   ],
   "findings": [
-   "1.2 % of samples duplicate an earlier sample on 2,000 evenly spaced columns: collapse duplicates first (hgsse.samples.collapse_duplicates)",
+   "identity-by-state on 600 samples x 3000 columns: median 0.632, robust SD 0.0643; 0 pairs above 1.000 and 0 below 0.246 (normal bulk expects 0.00018 each); no relatedness tail",
    "without strata \u03bb_q95 = 29.26 (k=2), 7.60 (k=3), 2.15 (k=4); 5 % rejection = 62.4 %, 26.3 %, 14.5 %",
    "strata 'super' (5 counted): \u03bb_q95 = 1.26, 1.18, 1.14; testable 100 %, 62 %, 13 %",
    "strata 'pop' (26 counted): \u03bb_q95 = 1.15, 1.26, 1.64; testable 100 %, 60 %, 7 %",
    "strata 'km5' (5 counted): \u03bb_q95 = 1.31, 1.19, 1.22; testable 100 %, 63 %, 13 %",
    "k=2: pooled-twin \u03bb_q95 28.29 vs targets' 36.99 (ratio 1.31)",
-   "k=3: pooled-twin \u03bb_q95 7.53 vs targets' 8.04 (ratio 1.07)",
-   "k=4: pooled-twin \u03bb_q95 2.08 vs targets' 4.79 (ratio 2.31)"
+   "k=3: pooled-twin \u03bb_q95 7.45 vs targets' 8.04 (ratio 1.08)",
+   "k=4: pooled-twin \u03bb_q95 2.36 vs targets' 4.48 (ratio 1.90)"
   ],
   "params": {
    "ks": [
@@ -4980,11 +4987,31 @@
      "min_stratum_size": 20,
      "n_counted": 5
     }
-   }
+   },
+   "remainder_checks": {}
   },
-  "seconds": 0.2269497439992847
+  "seconds": 2.209554943998228,
+  "relatedness": {
+   "source": "ibs",
+   "n_samples": 600,
+   "n_markers": 3000,
+   "ibs_median": 0.63165,
+   "ibs_robust_sd": 0.0642698295033358,
+   "high": 0.999999,
+   "low": 0.24603102297998525,
+   "n_pairs": 179700,
+   "n_pairs_high": 0,
+   "n_pairs_low": 0,
+   "n_pairs_expected_each": 0.00017728979979092507,
+   "freq_sd_ratio": null,
+   "high_flag": false,
+   "low_flag": false,
+   "dispersion_flag": false,
+   "flag": false,
+   "finding": "identity-by-state on 600 samples x 3000 columns: median 0.632, robust SD 0.0643; 0 pairs above 1.000 and 0 below 0.246 (normal bulk expects 0.00018 each); no relatedness tail"
+  }
  },
- "structure_report_real_text": "structure report: 12 rows, design k=2: Topology.split(blocks=(1, 1), inner_w=1, inner_g_max=None, gap_min=1500, gap_max=None); k=3: Topology.split(blocks=(1, 2), inner_w=5, inner_g_max=None, gap_min=1500, gap_max=None); k=4: Topology.split(blocks=(2, 2), inner_w=4, inner_g_max=None, gap_min=1500, gap_max=None)\nk  labeling          strata  \u03bb_gc     \u03bb_q95    testable  rej5%   rej1%   rej0.1%  Bonf    twin \u03bb_q95\n2  none                   1    16.13    29.26   100.00%  62.36%  52.44%   42.22%   n/a      28.29\n2  super                  5     1.29     1.26   100.00%   7.64%   2.08%    0.26%   n/a       1.25\n2  pop                   26     1.22     1.15   100.00%   6.74%   1.84%    0.16%   n/a       1.22\n2  km5                    5     1.38     1.31   100.00%   8.92%   2.66%    0.64%   n/a       1.38\n3  none                   1     2.78     7.60    64.92%  26.28%  17.44%   12.05%   n/a       7.53\n3  super                  5     1.49     1.18    62.36%   7.09%   1.99%    0.19%   n/a       1.29\n3  pop                   26     1.56     1.26    60.24%   8.40%   1.99%    0.30%   n/a       1.30\n3  km5                    5     1.50     1.19    62.90%   7.22%   1.88%    0.22%   n/a       1.28\n4  none                   1     1.35     2.15    19.68%  14.53%   6.81%    3.56%   n/a       2.08\n4  super                  5     1.66     1.14    13.02%   7.68%   1.23%    0.46%   n/a       1.01\n4  pop                   26     2.68     1.64     7.40%  18.11%   4.05%    0.54%   n/a       1.54\n4  km5                    5     1.69     1.22    13.44%   7.74%   1.34%    0.45%   n/a       1.07\n\nFindings:\n  - 1.2 % of samples duplicate an earlier sample on 2,000 evenly spaced columns: collapse duplicates first (hgsse.samples.collapse_duplicates)\n  - without strata \u03bb_q95 = 29.26 (k=2), 7.60 (k=3), 2.15 (k=4); 5 % rejection = 62.4 %, 26.3 %, 14.5 %\n  - strata 'super' (5 counted): \u03bb_q95 = 1.26, 1.18, 1.14; testable 100 %, 62 %, 13 %\n  - strata 'pop' (26 counted): \u03bb_q95 = 1.15, 1.26, 1.64; testable 100 %, 60 %, 7 %\n  - strata 'km5' (5 counted): \u03bb_q95 = 1.31, 1.19, 1.22; testable 100 %, 63 %, 13 %\n  - k=2: pooled-twin \u03bb_q95 28.29 vs targets' 36.99 (ratio 1.31)\n  - k=3: pooled-twin \u03bb_q95 7.53 vs targets' 8.04 (ratio 1.07)\n  - k=4: pooled-twin \u03bb_q95 2.08 vs targets' 4.79 (ratio 2.31)\n\nRecommendation (dedup, strata, twins): De-duplicate / one sample per related group first. Strata reduce but do not remove the inflation (best 'super': max \u03bb_q95 1.26): structure remains within strata (admixture, gradients, relatedness). Try finer labels or PC strata (hgsse.strata.strata_from_pcs), a two-stage rescoring with covariates (hgsse.rescore.logistic_kway), and use twins / \u03bb_q95 rescaling for the bulk only.",
+ "structure_report_real_text": "structure report: 12 rows, design k=2: Topology.split(blocks=(1, 1), inner_w=1, inner_g_max=None, gap_min=1500, gap_max=None); k=3: Topology.split(blocks=(1, 2), inner_w=5, inner_g_max=None, gap_min=1500, gap_max=None); k=4: Topology.split(blocks=(2, 2), inner_w=4, inner_g_max=None, gap_min=1500, gap_max=None)\nk  labeling          strata  \u03bb_gc     \u03bb_q95    testable  rej5%   rej1%   rej0.1%  Bonf    twin \u03bb_q95\n2  none                   1    16.13    29.26   100.00%  62.36%  52.44%   42.22%   n/a      28.29\n2  super                  5     1.29     1.26   100.00%   7.64%   2.08%    0.26%   n/a       1.25\n2  pop                   26     1.22     1.15   100.00%   6.74%   1.84%    0.16%   n/a       1.22\n2  km5                    5     1.38     1.31   100.00%   8.92%   2.66%    0.64%   n/a       1.38\n3  none                   1     2.78     7.60    64.92%  26.28%  17.44%   12.05%   n/a       7.45\n3  super                  5     1.49     1.18    62.36%   7.09%   1.99%    0.19%   n/a       1.29\n3  pop                   26     1.56     1.26    60.24%   8.40%   1.99%    0.30%   n/a       1.30\n3  km5                    5     1.50     1.19    62.90%   7.22%   1.88%    0.22%   n/a       1.28\n4  none                   1     1.35     2.15    19.68%  14.53%   6.81%    3.56%   n/a       2.36\n4  super                  5     1.66     1.14    13.02%   7.68%   1.23%    0.46%   n/a       1.24\n4  pop                   26     2.68     1.64     7.40%  18.11%   4.05%    0.54%   n/a       1.67\n4  km5                    5     1.69     1.22    13.44%   7.74%   1.34%    0.45%   n/a       1.29\n\nFindings:\n  - identity-by-state on 600 samples x 3000 columns: median 0.632, robust SD 0.0643; 0 pairs above 1.000 and 0 below 0.246 (normal bulk expects 0.00018 each); no relatedness tail\n  - without strata \u03bb_q95 = 29.26 (k=2), 7.60 (k=3), 2.15 (k=4); 5 % rejection = 62.4 %, 26.3 %, 14.5 %\n  - strata 'super' (5 counted): \u03bb_q95 = 1.26, 1.18, 1.14; testable 100 %, 62 %, 13 %\n  - strata 'pop' (26 counted): \u03bb_q95 = 1.15, 1.26, 1.64; testable 100 %, 60 %, 7 %\n  - strata 'km5' (5 counted): \u03bb_q95 = 1.31, 1.19, 1.22; testable 100 %, 63 %, 13 %\n  - k=2: pooled-twin \u03bb_q95 28.29 vs targets' 36.99 (ratio 1.31)\n  - k=3: pooled-twin \u03bb_q95 7.45 vs targets' 8.04 (ratio 1.08)\n  - k=4: pooled-twin \u03bb_q95 2.36 vs targets' 4.48 (ratio 1.90)\n\nRecommendation (strata, twins): Strata reduce but do not remove the inflation (best 'super': max \u03bb_q95 1.26): structure remains within strata (admixture, gradients, relatedness). Try finer labels or PC strata (hgsse.strata.strata_from_pcs), a two-stage rescoring with covariates (hgsse.rescore.logistic_kway), and use twins / \u03bb_q95 rescaling for the bulk only.",
  "structure_report_synthetic": {
   "format": "hgsse.structure_report/1",
   "rows": [
@@ -5011,7 +5038,7 @@
     "lambda_q95_censored": false,
     "n_bonferroni": 3847,
     "bonferroni_truncated": false,
-    "scan_seconds": 0.00558285
+    "scan_seconds": 0.003208219
    },
    {
     "k": 2,
@@ -5037,7 +5064,7 @@
     "lambda_q95_censored": false,
     "n_bonferroni": 1,
     "bonferroni_truncated": false,
-    "scan_seconds": 0.00833203
+    "scan_seconds": 0.025632352
    },
    {
     "k": 2,
@@ -5063,7 +5090,7 @@
     "lambda_q95_censored": false,
     "n_bonferroni": 1,
     "bonferroni_truncated": false,
-    "scan_seconds": 0.008366713
+    "scan_seconds": 0.025964288
    },
    {
     "k": 2,
@@ -5089,7 +5116,7 @@
     "lambda_q95_censored": false,
     "n_bonferroni": 1644,
     "bonferroni_truncated": false,
-    "scan_seconds": 0.005572833
+    "scan_seconds": 0.017100405
    },
    {
     "k": 3,
@@ -5114,7 +5141,7 @@
     "lambda_q95_censored": false,
     "n_bonferroni": 24,
     "bonferroni_truncated": false,
-    "scan_seconds": 0.008762609
+    "scan_seconds": 0.027690118
    },
    {
     "k": 3,
@@ -5140,7 +5167,7 @@
     "lambda_q95_censored": false,
     "n_bonferroni": 0,
     "bonferroni_truncated": false,
-    "scan_seconds": 0.09475511
+    "scan_seconds": 0.144962692
    },
    {
     "k": 3,
@@ -5166,7 +5193,7 @@
     "lambda_q95_censored": false,
     "n_bonferroni": 0,
     "bonferroni_truncated": false,
-    "scan_seconds": 0.092925586
+    "scan_seconds": 0.005567761
    },
    {
     "k": 3,
@@ -5192,7 +5219,7 @@
     "lambda_q95_censored": false,
     "n_bonferroni": 3,
     "bonferroni_truncated": false,
-    "scan_seconds": 0.059309554
+    "scan_seconds": 0.004177473
    },
    {
     "k": 4,
@@ -5217,7 +5244,7 @@
     "lambda_q95_censored": false,
     "n_bonferroni": 0,
     "bonferroni_truncated": false,
-    "scan_seconds": 0.012012902
+    "scan_seconds": 0.042108495
    },
    {
     "k": 4,
@@ -5243,7 +5270,7 @@
     "lambda_q95_censored": false,
     "n_bonferroni": 1,
     "bonferroni_truncated": false,
-    "scan_seconds": 0.109860783
+    "scan_seconds": 0.068184482
    },
    {
     "k": 4,
@@ -5269,7 +5296,7 @@
     "lambda_q95_censored": false,
     "n_bonferroni": 1,
     "bonferroni_truncated": false,
-    "scan_seconds": 0.111100624
+    "scan_seconds": 0.053225331
    },
    {
     "k": 4,
@@ -5295,7 +5322,7 @@
     "lambda_q95_censored": false,
     "n_bonferroni": 1,
     "bonferroni_truncated": false,
-    "scan_seconds": 0.077091795
+    "scan_seconds": 0.034486758
    }
   ],
   "twins": [
@@ -5307,6 +5334,7 @@
     "lambda_q95": 9.712552965810177,
     "lambda_median": 6.126692406852696,
     "target_lambda_q95": 10.265838186260998,
+    "z_rank": 0.8328265125462805,
     "z_paired": 1.697079420147113
    },
    {
@@ -5317,6 +5345,7 @@
     "lambda_q95": 1.0246589528356336,
     "lambda_median": 1.0194270369937033,
     "target_lambda_q95": 0.8979254369658439,
+    "z_rank": 0.9553009996854394,
     "z_paired": -1.2668100441542238
    },
    {
@@ -5327,6 +5356,7 @@
     "lambda_q95": 1.0246589528356336,
     "lambda_median": 1.0194270369937033,
     "target_lambda_q95": 0.897925436965844,
+    "z_rank": 0.9553009996854394,
     "z_paired": -1.2668100441532755
    },
    {
@@ -5337,6 +5367,7 @@
     "lambda_q95": 5.640882833886833,
     "lambda_median": 3.2830736174355932,
     "target_lambda_q95": 6.68124672737692,
+    "z_rank": 0.30618621784789724,
     "z_paired": 1.9817618859709427
    },
    {
@@ -5347,6 +5378,7 @@
     "lambda_q95": 1.2370046536944117,
     "lambda_median": 1.2057105174067617,
     "target_lambda_q95": 1.2046628253487646,
+    "z_rank": -1.530931089239486,
     "z_paired": -0.8069845534356338
    },
    {
@@ -5357,6 +5389,7 @@
     "lambda_q95": 1.0323978080051501,
     "lambda_median": 0.9989694046989186,
     "target_lambda_q95": 0.9548949720232589,
+    "z_rank": -0.15921683328090655,
     "z_paired": -0.4868453494590967
    },
    {
@@ -5367,6 +5400,7 @@
     "lambda_q95": 1.0323978080051506,
     "lambda_median": 0.9989694046989113,
     "target_lambda_q95": 0.954894972023259,
+    "z_rank": -0.15921683328090655,
     "z_paired": -0.48684534945867103
    },
    {
@@ -5377,6 +5411,7 @@
     "lambda_q95": 1.111309240942589,
     "lambda_median": 1.0628098780537727,
     "target_lambda_q95": 1.0540000425561769,
+    "z_rank": 0.39191835884530846,
     "z_paired": 0.2401119967140023
    },
    {
@@ -5384,40 +5419,44 @@
     "labeling": "none",
     "n_targets": 1000,
     "n_used": 996,
-    "lambda_q95": 1.0727750952470982,
-    "lambda_median": 1.044049035113801,
+    "lambda_q95": 0.9985446004095742,
+    "lambda_median": 1.0645427654624595,
     "target_lambda_q95": 1.0706453281572321,
-    "z_paired": 0.4315283524020631
+    "z_rank": 0.9940334046894774,
+    "z_paired": 0.9745707774365108
    },
    {
     "k": 4,
     "labeling": "true",
     "n_targets": 1000,
-    "n_used": 987,
-    "lambda_q95": 1.0873022295376669,
-    "lambda_median": 1.0344535608045151,
-    "target_lambda_q95": 1.1219295543887329,
-    "z_paired": 0.9875160437075408
+    "n_used": 988,
+    "lambda_q95": 1.0986517275113326,
+    "lambda_median": 1.04673221773736,
+    "target_lambda_q95": 1.1213773200519492,
+    "z_rank": 1.3553761597478964,
+    "z_paired": 1.3621585800734985
    },
    {
     "k": 4,
     "labeling": "pc_km3",
     "n_targets": 1000,
-    "n_used": 987,
-    "lambda_q95": 1.0873022295376669,
-    "lambda_median": 1.034453560804523,
-    "target_lambda_q95": 1.1219295543887329,
-    "z_paired": 0.9875160437077564
+    "n_used": 988,
+    "lambda_q95": 1.0986517275113326,
+    "lambda_median": 1.04673221773736,
+    "target_lambda_q95": 1.1213773200519492,
+    "z_rank": 1.3553761597478964,
+    "z_paired": 1.3621585800738985
    },
    {
     "k": 4,
     "labeling": "pc_bins2",
     "n_targets": 1000,
     "n_used": 994,
-    "lambda_q95": 1.08869108751287,
-    "lambda_median": 1.035040966623883,
+    "lambda_q95": 1.0431491737514638,
+    "lambda_median": 1.0667560122496615,
     "target_lambda_q95": 1.0765997824915678,
-    "z_paired": 0.738548710614681
+    "z_rank": 0.9950329357662274,
+    "z_paired": 1.3294287348910376
    }
   ],
   "design": {
@@ -5430,13 +5469,14 @@
    "strata"
   ],
   "findings": [
+   "identity-by-state on 600 samples x 566 columns: median 0.618, robust SD 0.0288; 0 pairs above 0.791 and 0 below 0.446 (normal bulk expects 0.00018 each); no relatedness tail",
    "without strata \u03bb_q95 = 9.31 (k=2), 1.25 (k=3), 1.06 (k=4); 5 % rejection = 43.1 %, 7.9 %, 5.5 %",
    "strata 'true' (3 counted): \u03bb_q95 = 1.00, 1.02, 1.11; testable 100 %, 100 %, 98 %",
    "strata 'pc_km3' (3 counted): \u03bb_q95 = 1.00, 1.02, 1.11; testable 100 %, 100 %, 98 %",
    "strata 'pc_bins2' (2 counted): \u03bb_q95 = 5.36, 1.07, 1.08; testable 100 %, 100 %, 99 %",
    "k=2: pooled-twin \u03bb_q95 9.71 vs targets' 10.27 (ratio 1.06)",
    "k=3: pooled-twin \u03bb_q95 1.24 vs targets' 1.20 (ratio 0.97)",
-   "k=4: pooled-twin \u03bb_q95 1.07 vs targets' 1.07 (ratio 1.00)"
+   "k=4: pooled-twin \u03bb_q95 1.00 vs targets' 1.07 (ratio 1.07)"
   ],
   "params": {
    "ks": [
@@ -5497,11 +5537,44 @@
      "min_stratum_size": 20,
      "n_counted": 2
     }
+   },
+   "remainder_checks": {
+    "pc_km3": {
+     "fst_between": null,
+     "remainders": [],
+     "flag": false,
+     "message": null
+    },
+    "pc_bins2": {
+     "fst_between": null,
+     "remainders": [],
+     "flag": false,
+     "message": null
+    }
    }
   },
-  "seconds": 0.943978226998297
+  "seconds": 1.6133004930015886,
+  "relatedness": {
+   "source": "ibs",
+   "n_samples": 600,
+   "n_markers": 566,
+   "ibs_median": 0.61835,
+   "ibs_robust_sd": 0.028762045959970308,
+   "high": 0.7909222757598218,
+   "low": 0.44577772424017814,
+   "n_pairs": 179700,
+   "n_pairs_high": 0,
+   "n_pairs_low": 0,
+   "n_pairs_expected_each": 0.00017728979979092507,
+   "freq_sd_ratio": null,
+   "high_flag": false,
+   "low_flag": false,
+   "dispersion_flag": false,
+   "flag": false,
+   "finding": "identity-by-state on 600 samples x 566 columns: median 0.618, robust SD 0.0288; 0 pairs above 0.791 and 0 below 0.446 (normal bulk expects 0.00018 each); no relatedness tail"
+  }
  },
- "structure_report_synthetic_text": "structure report: 12 rows, design k=2: Topology(k=2, blocks=(1, 1), rows=(1, 1), gaps=((282, 3816),)); k=3: Topology(k=3, blocks=(1, 1, 1), rows=(1, 1, 1), gaps=((188, 247), (188, 247))); k=4: Topology(k=4, blocks=(2, 1, 1), rows=(16, 1, 1), gaps=((141, 156), (141, 156)))\nk  labeling          strata  \u03bb_gc     \u03bb_q95    testable  rej5%   rej1%   rej0.1%  Bonf    twin \u03bb_q95\n2  none                   1     5.89     9.31   100.00%  43.12%  31.66%   21.64%  3847       9.71\n2  true                   3     0.99     1.00   100.00%   5.10%   0.94%    0.08%     1       1.02\n2  pc_km3                 3     0.99     1.00   100.00%   5.10%   0.94%    0.08%     1       1.02\n2  pc_bins2               2     3.16     5.36   100.00%  29.60%  19.66%   12.18%  1644       5.64\n3  none                   1     1.21     1.25   100.00%   7.86%   2.12%    0.32%    24       1.24\n3  true                   3     1.02     1.02   100.00%   5.26%   0.90%    0.14%     0       1.03\n3  pc_km3                 3     1.02     1.02   100.00%   5.26%   0.90%    0.14%     0       1.03\n3  pc_bins2               2     1.07     1.07   100.00%   5.56%   1.36%    0.16%     3       1.11\n4  none                   1     1.09     1.06    99.27%   5.53%   1.39%    0.14%     0       1.07\n4  true                   3     1.14     1.11    98.12%   6.22%   1.28%    0.10%     1       1.09\n4  pc_km3                 3     1.14     1.11    98.12%   6.22%   1.28%    0.10%     1       1.09\n4  pc_bins2               2     1.11     1.08    98.86%   6.18%   1.15%    0.10%     1       1.09\n\nFindings:\n  - without strata \u03bb_q95 = 9.31 (k=2), 1.25 (k=3), 1.06 (k=4); 5 % rejection = 43.1 %, 7.9 %, 5.5 %\n  - strata 'true' (3 counted): \u03bb_q95 = 1.00, 1.02, 1.11; testable 100 %, 100 %, 98 %\n  - strata 'pc_km3' (3 counted): \u03bb_q95 = 1.00, 1.02, 1.11; testable 100 %, 100 %, 98 %\n  - strata 'pc_bins2' (2 counted): \u03bb_q95 = 5.36, 1.07, 1.08; testable 100 %, 100 %, 99 %\n  - k=2: pooled-twin \u03bb_q95 9.71 vs targets' 10.27 (ratio 1.06)\n  - k=3: pooled-twin \u03bb_q95 1.24 vs targets' 1.20 (ratio 0.97)\n  - k=4: pooled-twin \u03bb_q95 1.07 vs targets' 1.07 (ratio 1.00)\n\nRecommendation (strata): Stratify at every order with 'pc_km3' (\u03bb_q95 \u2264 1.15 at k = 2, 3, 4); the inflation is sample structure.",
+ "structure_report_synthetic_text": "structure report: 12 rows, design k=2: Topology(k=2, blocks=(1, 1), rows=(1, 1), gaps=((282, 3816),)); k=3: Topology(k=3, blocks=(1, 1, 1), rows=(1, 1, 1), gaps=((188, 247), (188, 247))); k=4: Topology(k=4, blocks=(2, 1, 1), rows=(16, 1, 1), gaps=((141, 156), (141, 156)))\nk  labeling          strata  \u03bb_gc     \u03bb_q95    testable  rej5%   rej1%   rej0.1%  Bonf    twin \u03bb_q95\n2  none                   1     5.89     9.31   100.00%  43.12%  31.66%   21.64%  3847       9.71\n2  true                   3     0.99     1.00   100.00%   5.10%   0.94%    0.08%     1       1.02\n2  pc_km3                 3     0.99     1.00   100.00%   5.10%   0.94%    0.08%     1       1.02\n2  pc_bins2               2     3.16     5.36   100.00%  29.60%  19.66%   12.18%  1644       5.64\n3  none                   1     1.21     1.25   100.00%   7.86%   2.12%    0.32%    24       1.24\n3  true                   3     1.02     1.02   100.00%   5.26%   0.90%    0.14%     0       1.03\n3  pc_km3                 3     1.02     1.02   100.00%   5.26%   0.90%    0.14%     0       1.03\n3  pc_bins2               2     1.07     1.07   100.00%   5.56%   1.36%    0.16%     3       1.11\n4  none                   1     1.09     1.06    99.27%   5.53%   1.39%    0.14%     0       1.00\n4  true                   3     1.14     1.11    98.12%   6.22%   1.28%    0.10%     1       1.10\n4  pc_km3                 3     1.14     1.11    98.12%   6.22%   1.28%    0.10%     1       1.10\n4  pc_bins2               2     1.11     1.08    98.86%   6.18%   1.15%    0.10%     1       1.04\n\nFindings:\n  - identity-by-state on 600 samples x 566 columns: median 0.618, robust SD 0.0288; 0 pairs above 0.791 and 0 below 0.446 (normal bulk expects 0.00018 each); no relatedness tail\n  - without strata \u03bb_q95 = 9.31 (k=2), 1.25 (k=3), 1.06 (k=4); 5 % rejection = 43.1 %, 7.9 %, 5.5 %\n  - strata 'true' (3 counted): \u03bb_q95 = 1.00, 1.02, 1.11; testable 100 %, 100 %, 98 %\n  - strata 'pc_km3' (3 counted): \u03bb_q95 = 1.00, 1.02, 1.11; testable 100 %, 100 %, 98 %\n  - strata 'pc_bins2' (2 counted): \u03bb_q95 = 5.36, 1.07, 1.08; testable 100 %, 100 %, 99 %\n  - k=2: pooled-twin \u03bb_q95 9.71 vs targets' 10.27 (ratio 1.06)\n  - k=3: pooled-twin \u03bb_q95 1.24 vs targets' 1.20 (ratio 0.97)\n  - k=4: pooled-twin \u03bb_q95 1.00 vs targets' 1.07 (ratio 1.07)\n\nRecommendation (strata): Stratify at every order with 'pc_km3' (\u03bb_q95 \u2264 1.15 at k = 2, 3, 4); the inflation is sample structure.",
  "gradient_two_stage": {
   "M": 4000,
   "L": 300,
@@ -5523,7 +5596,7 @@
     "k": 2,
     "treatment": "two-stage logistic (PC1, degree 1)",
     "n_rescored": 5000,
-    "rescore_seconds": 9.36,
+    "rescore_seconds": 9.4,
     "n_bonferroni": 0,
     "random_rej_05": 0.057,
     "random_lambda_q95": 1.0553520288497458,
@@ -5533,7 +5606,7 @@
     "k": 2,
     "treatment": "two-stage logistic (PC1, degree 2)",
     "n_rescored": 5000,
-    "rescore_seconds": 8.18,
+    "rescore_seconds": 10.48,
     "n_bonferroni": 0,
     "random_rej_05": 0.0568,
     "random_lambda_q95": 1.0544891747885834,

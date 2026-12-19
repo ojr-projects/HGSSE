@@ -60,6 +60,16 @@ output keep working and select on the stratified test:
 ``n_informative``          strata that contributed
 ``log10_p_sum``,           χ²_{n_inf} of ``g2_sum``, χ²_{n_inf-1} of ``g2_het``
 ``log10_p_het``
+``z_score``,               M11 conditional score of the common effect: ``Σ_h E_h[u] /
+``log10_p_score``          sqrt(Σ_h Var_h[u])`` under each informative stratum's exact
+                           conditional null (sign of theta) and its two-sided normal
+                           log10 p (NaN with fewer than 3 informative strata)
+``mfc``                    mean over informative strata of the smallest fitted null cell
+                           ``min_x (c_x − δ_h(0) s_x)``
+``sparse_strata``          k ≥ 3 and ``mfc`` < 3: the χ²₁ ``log10_p`` is anti-conservative;
+                           read ``log10_p_exact`` (``log10_p_score`` is near nominal at
+                           5 % but anti-conservative at small p).  One
+                           ``StrataWarning`` when ≥ 10 % of the hits are flagged
 ``g2_pooled``,             the unstratified (pooled-table) statistics for comparison;
 ``delta_pooled``,          ``table``, ``coinfo`` and ``parity`` are also pooled
 ``z_pooled``,
@@ -542,6 +552,8 @@ def annotate(res, ds=None, *, exact: bool = True, local_null=None, permutation_n
         for key in ("g2_common", "theta", "g2_sum", "g2_het", "n_informative", "log10_p_sum",
                     "log10_p_het"):
             data[key] = sa[key]
+        from .strata import sparse_strata_columns  # M11: conditional score, sparse strata
+        data.update(sparse_strata_columns(sa, k))
         data["g2_pooled"] = pooled["g2"]
         data["delta_pooled"] = pooled["delta"]
         data["z_pooled"] = pooled["z"]
@@ -629,10 +641,22 @@ def annotate(res, ds=None, *, exact: bool = True, local_null=None, permutation_n
                              "group with the largest g2_g (G > 2: descriptive)"),
             carried_by_counts=_counts(data.get("carried_by")))
     elif sample_ss is not None:
+        from . import strata as _st
+        n_sparse = int(np.count_nonzero(data["sparse_strata"]))
+        meth = np.asarray(sa.get("exact_method", np.zeros(0, np.int8)))
         meta["sample_strata"] = dict(
             sample_ss.describe(), score=extra.get("strata_score", "common"),
             n_unidentifiable=int(extra.get("n_unidentifiable", 0)),
-            multiple_testing="Bonferroni / BH on the common-effect p-values")
+            multiple_testing="Bonferroni / BH on the common-effect p-values",
+            n_sparse_strata=n_sparse,
+            sparse_strata_rule=(f"k >= {_st.SPARSE_MIN_K} and mfc < {_st.SPARSE_MFC:g} (mean "
+                                "smallest fitted null cell per informative stratum)"),
+            exact_methods=dict(closed=int(np.sum(meth == 0)), convolution=int(np.sum(meth == 1)),
+                               tilted=int(np.sum(meth == 2))) if exact else None)
+        msg = _st.sparse_strata_message(n_sparse, n, k)
+        if msg is not None:
+            import warnings as _w
+            _w.warn(msg, _st.StrataWarning, stacklevel=3)
     if cc:
         meta["complete_case"] = _cc.describe(ds, extra.get("min_complete"),
                                              extra.get("n_unidentifiable"))
