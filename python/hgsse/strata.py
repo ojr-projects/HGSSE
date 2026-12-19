@@ -43,7 +43,10 @@ __all__ = ["SampleStrata", "encode_labels", "MAX_STRATA", "DEFAULT_MIN_STRATUM_S
            # M6b helpers: deriving labels (see "Deriving strata" below)
            "LabelStrata", "strata_from_labels", "PCA", "principal_components",
            "strata_from_pcs", "strata_from_clades", "unpack_columns", "PCStrata",
-           "CladeStrata", "StrataWarning", "remainder_heterogeneity"]
+           "CladeStrata", "StrataWarning", "remainder_heterogeneity",
+           # M11 sparse strata
+           "sparse_strata_columns", "SPARSE_MFC", "SPARSE_MIN_K", "SCORE_MIN_INFORMATIVE",
+           "SPARSE_WARN_FRACTION"]
 
 MAX_STRATA = 1024
 DEFAULT_MIN_STRATUM_SIZE = 20
@@ -56,9 +59,49 @@ REMAINDER_HETEROGENEITY_RATIO = 0.5
 REMAINDER_HETEROGENEITY_FLOOR = 0.005
 
 
+#: M11 sparse strata: g2_common's χ²₁ p is anti-conservative at k >= SPARSE_MIN_K when the
+#: hit's ``mfc`` (mean over informative strata of the smallest fitted null cell) is below
+#: SPARSE_MFC (docs/STATISTICS.md "Sparse strata").
+SPARSE_MFC = 3.0
+SPARSE_MIN_K = 3
+#: ``log10_p_score`` is NaN with fewer informative strata (its normal tail is not calibrated
+#: there; read ``log10_p_exact``).
+SCORE_MIN_INFORMATIVE = 3
+#: annotate emits one :class:`StrataWarning` when at least this share of the retained hits
+#: has ``sparse_strata``.
+SPARSE_WARN_FRACTION = 0.10
+
+
 class StrataWarning(UserWarning):
     """A stratum labelling pools different groups into a merged remainder of small cells
-    (:func:`strata_from_labels`, :func:`remainder_heterogeneity`)."""
+    (:func:`strata_from_labels`, :func:`remainder_heterogeneity`); M11: many retained hits
+    have sparse strata (:func:`sparse_strata_columns`)."""
+
+
+def sparse_strata_columns(sa: dict, k: int) -> dict:
+    """M11 annotation columns from a stratified annotation dict (``_core.annotate_strata``):
+    ``z_score`` (conditional score z, sign of theta), ``log10_p_score`` (its two-sided normal
+    log10 p; NaN with fewer than :data:`SCORE_MIN_INFORMATIVE` informative strata, 0 with
+    none), ``mfc`` and ``sparse_strata`` (k >= :data:`SPARSE_MIN_K`, at least one
+    informative stratum and ``mfc`` < :data:`SPARSE_MFC`)."""
+    ninf = np.asarray(sa["n_informative"], dtype=np.int64)
+    z = np.asarray(sa["z_score"], dtype=np.float64)
+    lp = np.asarray(sa["log10_p_score"], dtype=np.float64).copy()
+    lp[(ninf > 0) & (ninf < SCORE_MIN_INFORMATIVE)] = np.nan
+    mfc = np.asarray(sa["mfc"], dtype=np.float64)
+    sparse = (int(k) >= SPARSE_MIN_K) & (ninf > 0) & (mfc < SPARSE_MFC)
+    return dict(z_score=z, log10_p_score=lp, mfc=mfc, sparse_strata=sparse)
+
+
+def sparse_strata_message(n_sparse: int, n: int, k: int) -> str | None:
+    """The one summary warning of annotate (None below :data:`SPARSE_WARN_FRACTION`)."""
+    if n <= 0 or n_sparse <= 0 or n_sparse < SPARSE_WARN_FRACTION * n:
+        return None
+    return (f"{n_sparse} of {n} retained hits (k = {k}) have sparse strata (mfc < "
+            f"{SPARSE_MFC:g}: mean smallest fitted null cell per informative stratum): their "
+            "asymptotic log10_p (g2_common, chi2_1) is anti-conservative; read log10_p_exact "
+            "(valid at any size) or log10_p_score (calibrated with >= 10 informative strata). "
+            "Columns: sparse_strata, mfc, log10_p_score.")
 
 
 def encode_labels(labels, M: int | None = None) -> tuple[np.ndarray, np.ndarray]:

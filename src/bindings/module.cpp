@@ -610,6 +610,25 @@ std::pair<int, int> strata_tables_shape(const I64Mat& t) {
   return {static_cast<int>(S), k};
 }
 
+// (S, 2^k) tables for the exact p / score functions: any S >= 1 (M11; the scan's layout
+// limit of 1024 strata does not apply to these table functions).
+std::pair<int, int> strata_tables_shape_any(const I64Mat& t) {
+  const std::size_t S = t.shape(0), n = t.shape(1);
+  int k = 0;
+  while ((std::size_t{1} << k) < n) ++k;
+  if (n < 2 || (std::size_t{1} << k) != n || k > hgsse::kMaxK)
+    throw std::invalid_argument("tables must have shape (S, 2**k) with 1 <= k <= 6");
+  if (S < 1 || S > (std::size_t{1} << 24)) throw std::invalid_argument("need 1 <= S <= 2^24 strata");
+  return {static_cast<int>(S), k};
+}
+
+hgsse::StratExactMethod exact_method(const std::string& m) {
+  if (m == "auto") return hgsse::StratExactMethod::automatic;
+  if (m == "convolution") return hgsse::StratExactMethod::convolution;
+  if (m == "tilted") return hgsse::StratExactMethod::tilted;
+  throw std::invalid_argument("method must be 'auto', 'convolution' or 'tilted'");
+}
+
 void bind_strata(nb::module_& m) {
   m.attr("MAX_SAMPLE_STRATA") = hgsse::kMaxSampleStrata;
   m.attr("DEFAULT_MIN_STRATUM_SIZE") = hgsse::kDefaultMinStratumSize;
@@ -736,11 +755,65 @@ void bind_strata(nb::module_& m) {
         "tables"_a, "min_stratum_size"_a = hgsse::kDefaultMinStratumSize,
         "Concavity upper bound on g2_common from the per-stratum null fits (scan skipping).");
   m.def("exact_log10_p_stratified",
-        [](I64Mat t, std::int64_t min_stratum_size) {
-          const auto [S, k] = strata_tables_shape(t);
-          return hgsse::exact_log10_p_stratified(t.data(), S, k, min_stratum_size);
+        [](I64Mat t, std::int64_t min_stratum_size, const std::string& method, double switch_pairs) {
+          const auto [S, k] = strata_tables_shape_any(t);
+          return hgsse::exact_stratified(t.data(), S, k, min_stratum_size, exact_method(method),
+                                         switch_pairs).log10_p;
         },
-        "tables"_a, "min_stratum_size"_a = hgsse::kDefaultMinStratumSize);
+        "tables"_a, "min_stratum_size"_a = hgsse::kDefaultMinStratumSize, "method"_a = "auto",
+        "switch_pairs"_a = hgsse::kExactTiltedSwitchPairs,
+        "Exact conditional stratified log10 p. method: 'auto' (tilted computation above\n"
+        "switch_pairs predicted convolution pair terms), 'convolution' or 'tilted' (M11).");
+  m.attr("EXACT_TILTED_SWITCH_PAIRS") = hgsse::kExactTiltedSwitchPairs;
+  m.attr("EXACT_TILTED_MAX_LN_ERROR") = hgsse::kExactTiltedMaxLnError;
+  m.def("exact_stratified_detail",
+        [](I64Mat t, std::int64_t min_stratum_size, const std::string& method, double switch_pairs) {
+          const auto [S, k] = strata_tables_shape_any(t);
+          const hgsse::StratExactResult r = hgsse::exact_stratified(
+              t.data(), S, k, min_stratum_size, exact_method(method), switch_pairs);
+          nb::dict d;
+          d["log10_p"] = r.log10_p;
+          d["method"] = r.method == 2 ? "tilted" : r.method == 1 ? "convolution" : "closed";
+          d["fallback"] = r.fallback;
+          d["error_bound"] = r.error_bound;
+          d["pair_terms"] = r.pair_terms;
+          d["n_windows"] = r.n_windows;
+          return d;
+        },
+        "tables"_a, "min_stratum_size"_a = hgsse::kDefaultMinStratumSize, "method"_a = "auto",
+        "switch_pairs"_a = hgsse::kExactTiltedSwitchPairs,
+        "exact_log10_p_stratified with the computation used ('closed': <= 1 informative\n"
+        "stratum), the tilted path's proven error bound on ln p, predicted convolution pair\n"
+        "terms and the number of tilted convolutions.");
+  m.def("exact_stratified_counters",
+        []() {
+          std::int64_t c[4];
+          hgsse::exact_stratified_counters(c);
+          nb::dict d;
+          d["closed"] = c[0];
+          d["convolution"] = c[1];
+          d["tilted"] = c[2];
+          d["fallback"] = c[3];
+          return d;
+        },
+        "Process-wide counts of exact stratified p computations by method (fallback: tilted\n"
+        "not certified, convolution used; also counted under convolution).");
+  m.def("reset_exact_stratified_counters", &hgsse::reset_exact_stratified_counters);
+  m.def("conditional_score_stratified",
+        [](I64Mat t, std::int64_t min_stratum_size) {
+          const auto [S, k] = strata_tables_shape_any(t);
+          const hgsse::CondScore c = hgsse::conditional_score(t.data(), S, k, min_stratum_size);
+          nb::dict d;
+          d["z"] = c.z;
+          d["log10_p"] = c.log10_p;
+          d["sum_mean"] = c.sum_mean;
+          d["sum_var"] = c.sum_var;
+          d["n_informative"] = c.n_informative;
+          return d;
+        },
+        "tables"_a, "min_stratum_size"_a = hgsse::kDefaultMinStratumSize,
+        "Conditional score of the common effect (M11): z = sum_h E_h[u] / sqrt(sum_h Var_h[u])\n"
+        "under each informative stratum's exact conditional null; log10_p = log10 2 Phi(-|z|).");
   m.def("chi2_log10_sf", &hgsse::chi2_log10_sf, "x"_a, "df"_a);
   m.def("annotate_strata",
         [](const hgsse::StratifiedBits& sb, I64Mat cols, bool exact, int n_threads) {
@@ -770,6 +843,10 @@ void bind_strata(nb::module_& m) {
           auto* sd0 = new double[n * SS + 1];
           auto* sd1 = new double[n * SS + 1];
           auto* sinf = new std::uint8_t[n * SS + 1];
+          auto* zsc = new double[n + 1];
+          auto* lsc = new double[n + 1];
+          auto* mfc = new double[n + 1];
+          auto* emeth = new std::int8_t[n + 1];
           {
             nb::gil_scoped_release release;
             const int nt = n_threads > 0 ? n_threads : omp_get_max_threads();
@@ -793,7 +870,18 @@ void bind_strata(nb::module_& m) {
                 lc[i] = hgsse::asymptotic_log10_p(r.g2_common);
                 ls[i] = hgsse::chi2_log10_sf(r.g2_sum, r.n_informative);
                 lh[i] = hgsse::chi2_log10_sf(r.g2_het, r.n_informative - 1);
-                le[i] = exact ? hgsse::exact_log10_p_stratified(t, S, k, mins) : std::nan("");
+                if (exact) {
+                  const hgsse::StratExactResult er = hgsse::exact_stratified(t, S, k, mins);
+                  le[i] = er.log10_p;
+                  emeth[i] = static_cast<std::int8_t>(er.method);
+                } else {
+                  le[i] = std::nan("");
+                  emeth[i] = -1;
+                }
+                const hgsse::CondScore cs = hgsse::conditional_score(t, S, k, mins);  // M11
+                zsc[i] = cs.z;
+                lsc[i] = cs.log10_p;
+                mfc[i] = hgsse::mean_min_fitted_cell(t, S, k, mins, sd0 + ii * SS);
               }
             }
           }
@@ -813,12 +901,18 @@ void bind_strata(nb::module_& m) {
           d["strata_delta_null"] = owned_array<double>(sd0, {n, SS});
           d["strata_delta_common"] = owned_array<double>(sd1, {n, SS});
           d["strata_informative"] = owned_array<std::uint8_t>(sinf, {n, SS});
+          d["z_score"] = owned_array<double>(zsc, {n});
+          d["log10_p_score"] = owned_array<double>(lsc, {n});
+          d["mfc"] = owned_array<double>(mfc, {n});
+          d["exact_method"] = owned_array<std::int8_t>(emeth, {n});
           return d;
         },
         "strata"_a, "columns"_a, "exact"_a = true, "n_threads"_a = 0,
         "Stratified annotation of (n, k) candidates: g2_common, theta, z, g2_sum, g2_het,\n"
         "n_informative, asymptotic log10 p (common / sum / het), exact stratified log10 p\n"
-        "(NaN when exact=False) and per-stratum tables / G2 / deltas.");
+        "(NaN when exact=False) and per-stratum tables / G2 / deltas; M11: conditional score\n"
+        "z_score / log10_p_score, mfc (mean smallest fitted null cell per informative stratum)\n"
+        "and exact_method (0 closed, 1 convolution, 2 tilted, -1 not computed).");
 }
 
 // ---------------------------------------------------------------------------
@@ -976,6 +1070,10 @@ void bind_complete_case(nb::module_& m) {
           auto* sd0 = new double[n * SS + 1];
           auto* sd1 = new double[n * SS + 1];
           auto* sinf = new std::uint8_t[n * SS + 1];
+          auto* zsc = new double[n + 1];
+          auto* lsc = new double[n + 1];
+          auto* mfc = new double[n + 1];
+          auto* emeth = new std::int8_t[n + 1];
           {
             nb::gil_scoped_release release;
             const int nt = n_threads > 0 ? n_threads : omp_get_max_threads();
@@ -1000,7 +1098,18 @@ void bind_complete_case(nb::module_& m) {
                 lc[i] = hgsse::asymptotic_log10_p(r.g2_common);
                 ls[i] = hgsse::chi2_log10_sf(r.g2_sum, r.n_informative);
                 lh[i] = hgsse::chi2_log10_sf(r.g2_het, r.n_informative - 1);
-                le[i] = exact ? hgsse::exact_log10_p_stratified(t, S, k, mins) : std::nan("");
+                if (exact) {
+                  const hgsse::StratExactResult er = hgsse::exact_stratified(t, S, k, mins);
+                  le[i] = er.log10_p;
+                  emeth[i] = static_cast<std::int8_t>(er.method);
+                } else {
+                  le[i] = std::nan("");
+                  emeth[i] = -1;
+                }
+                const hgsse::CondScore cs = hgsse::conditional_score(t, S, k, mins);  // M11
+                zsc[i] = cs.z;
+                lsc[i] = cs.log10_p;
+                mfc[i] = hgsse::mean_min_fitted_cell(t, S, k, mins, sd0 + ii * SS);
               }
             }
           }
@@ -1020,6 +1129,10 @@ void bind_complete_case(nb::module_& m) {
           d["strata_delta_null"] = owned_array<double>(sd0, {n, SS});
           d["strata_delta_common"] = owned_array<double>(sd1, {n, SS});
           d["strata_informative"] = owned_array<std::uint8_t>(sinf, {n, SS});
+          d["z_score"] = owned_array<double>(zsc, {n});
+          d["log10_p_score"] = owned_array<double>(lsc, {n});
+          d["mfc"] = owned_array<double>(mfc, {n});
+          d["exact_method"] = owned_array<std::int8_t>(emeth, {n});
           return d;
         },
         "strata"_a, "presence_strata"_a, "c"_a, "columns"_a, "exact"_a = true, "n_threads"_a = 0,

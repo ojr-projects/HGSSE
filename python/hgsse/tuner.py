@@ -183,6 +183,7 @@ def _score_tables(ds, cols, ss, n_threads, *, tables: bool = True) -> dict:
             Vs = np.sum(1.0 / (st + 0.5), axis=2)
             info = np.where(inf, 1.0 / Vs, 0.0).sum(axis=1)
             out["V"] = np.where(info > 0, 1.0 / np.maximum(info, 1e-300), np.inf)
+        out["mfc"] = np.asarray(sa["mfc"], dtype=np.float64)  # M11 sparse strata
     if tables:
         out["min_cell"] = np.asarray(pooled["table"]).min(axis=1).astype(np.float64)
     return out
@@ -246,6 +247,12 @@ def _sample_testable(ds, topo, ss, n: int, rng, candidates: int, rank_space: int
         else:
             out = dict(V_med=np.inf, V_p90=np.inf, min_cell_median=0.0, min_cell_p10=0.0,
                        lambda_q95=float("nan"))
+        # M11: share of the testable candidates whose strata are sparse (k >= 3, mfc < 3)
+        if "mfc" in sc:
+            from .strata import SPARSE_MFC, SPARSE_MIN_K
+            out["sparse_strata_fraction"] = (
+                float(np.mean(sc["mfc"][ok] < SPARSE_MFC))
+                if ok.any() and int(topo.k) >= SPARSE_MIN_K else 0.0)
         N = candidates * f_valid * f_test
         if exact:
             N = float(n_test)
@@ -304,6 +311,9 @@ class TestableEstimate:
     seconds: float
     strata: int | None = None
     complete_case: bool = False
+    #: M11: estimated share of the testable candidates with sparse strata (k >= 3 and
+    #: mfc < 3; see hgsse.strata.sparse_strata_columns); NaN without strata.
+    sparse_strata_fraction: float = float("nan")
 
     def to_dict(self) -> dict:
         return _finite(asdict(self))
@@ -322,7 +332,8 @@ class TestableEstimate:
                    min_cell_p10=float(ps["min_cell_p10"]),
                    var_theta_median=float(ps["V_med"]), var_theta_p90=float(ps["V_p90"]),
                    confidence=float(ps["confidence"]), seconds=float(ps["seconds"]),
-                   strata=S, complete_case=bool(cc))
+                   strata=S, complete_case=bool(cc),
+                   sparse_strata_fraction=float(ps.get("sparse_strata_fraction", float("nan"))))
 
 
 def testable_fraction(ds, topology, *, strata=None, min_stratum_size: int | None = None,
@@ -795,6 +806,8 @@ _PROFILE_NAN_FIELDS = ("z_threshold", "eps_detectable", "maf_median", "maf_p10",
                        "n_testable", "n_testable_lo", "n_testable_hi", "testable_fraction",
                        "testable_fraction_lo", "testable_fraction_hi",
                        "min_cell_sampled_median", "min_cell_sampled_p10")
+_PROFILE_FIELDS += ("sparse_strata_fraction",)  # M11
+_PROFILE_NAN_FIELDS += ("sparse_strata_fraction",)
 
 
 @dataclass
@@ -850,6 +863,7 @@ class Profile:
     n_preflight: int = 0
     min_cell_sampled_median: float = float("nan")
     min_cell_sampled_p10: float = float("nan")
+    sparse_strata_fraction: float = float("nan")  # M11: pre-flight share, strata only
 
     def topology(self):
         from .topology import Topology
@@ -1382,6 +1396,7 @@ def auto_tune(ds, budget_minutes: float = 15.0, device: str = "auto",
         p.n_preflight = est.n_samples
         p.min_cell_sampled_median = est.min_cell_median
         p.min_cell_sampled_p10 = est.min_cell_p10
+        p.sparse_strata_fraction = est.sparse_strata_fraction
         p.n_tests = float(max(est.n_testable if count == "testable" else est.n_evaluated,
                               1.0))
         pw = power(M_pow, maf, p.k, int(math.ceil(p.n_tests)), alpha=alpha,

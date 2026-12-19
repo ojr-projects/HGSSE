@@ -139,6 +139,59 @@ double g2_stratified_upper_bound(const std::int64_t* cells, int n_strata, int k,
 double exact_log10_p_stratified(const std::int64_t* cells, int n_strata, int k,
                                 std::int64_t min_stratum_size);
 
+// M11: the same p by one of two computations (docs/STATISTICS.md "Exact stratified p:
+// tilted computation").
+//   convolution: the per-stratum supports convolved pairwise in log space (the M6 code,
+//                O(support^2)); used whenever the predicted number of pair terms
+//                sum_h |running support| * |support_h| is at most `switch_pairs`, so small and
+//                rare tables are bit-identical to the M6 result.
+//   tilted:      exponentially tilted, truncated linear-space convolutions centred on the
+//                observed point and on the far crossing of the two-sided rule, with an
+//                a-posteriori bound on the truncation and rounding error that is enforced
+//                (truncation tightened until the bound is <= kExactTiltedMaxLnError in ln p);
+//                when it cannot be certified the convolution is used (counted as a fallback).
+// One informative stratum: exact_log10_p of its table (method closed). The error bound does
+// not include the rounding of the per-point log weights (sums of lgamma), which both
+// computations share.
+enum class StratExactMethod : int { automatic = 0, convolution = 1, tilted = 2 };
+inline constexpr double kExactTiltedSwitchPairs = 1.0e6;
+inline constexpr double kExactTiltedMaxLnError = 1.0e-10;
+struct StratExactResult {
+  double log10_p = 0.0;
+  int method = 0;            // 0 closed form / none informative, 1 convolution, 2 tilted
+  bool fallback = false;     // tilted requested or chosen but not certified: convolution used
+  double error_bound = 0.0;  // tilted: proven bound on |ln p_computed - ln p| (see above)
+  double pair_terms = 0.0;   // predicted pair terms of the convolution
+  int n_windows = 0;         // tilted convolutions computed
+};
+StratExactResult exact_stratified(const std::int64_t* cells, int n_strata, int k,
+                                  std::int64_t min_stratum_size,
+                                  StratExactMethod method = StratExactMethod::automatic,
+                                  double switch_pairs = kExactTiltedSwitchPairs);
+// Process-wide counters of the computations used (closed, convolution, tilted, fallback).
+void exact_stratified_counters(std::int64_t out[4]) noexcept;
+void reset_exact_stratified_counters() noexcept;
+
+// M11: conditional score statistic of the common effect (annotation only). For every
+// informative stratum, E_h and V_h are the mean and variance of u under its exact conditional
+// null law P_h(u) ∝ prod_x 1 / (c^h_x - u s_x)! (u = 0 is the observed table);
+//   z = sum_h E_h / sqrt(sum_h V_h)   (= (t_obs - E t) / sd t for t = sum_x s_x c_x; same sign
+//   as theta), log10_p = log10 of 2 Phi(-|z|).
+// Moments are summed over the points with ln P_h >= max - 50 (the rest is < e^-50 relative,
+// bounded geometrically). mfc = mean over informative strata of the smallest fitted null cell
+// min_x (c^h_x - delta_h(0) s_x) (needs delta_null: delta_h(0) per stratum, as StratDetail).
+struct CondScore {
+  double z = 0.0;
+  double log10_p = 0.0;
+  double sum_mean = 0.0;
+  double sum_var = 0.0;
+  int n_informative = 0;
+};
+CondScore conditional_score(const std::int64_t* cells, int n_strata, int k,
+                            std::int64_t min_stratum_size);
+double mean_min_fitted_cell(const std::int64_t* cells, int n_strata, int k,
+                            std::int64_t min_stratum_size, const double* delta_null);
+
 // log10 of the chi^2_df survival function (df = 1: asymptotic_log10_p exactly; df <= 0: 0).
 double chi2_log10_sf(double x, int df);
 
