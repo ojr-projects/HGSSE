@@ -104,7 +104,7 @@ from .tuner import (DEFAULT_MIN_CELL, Profile, _candidate_configs, _draw_candida
                     ld_decay)
 
 __all__ = ["allocate", "Plan", "PlanScan", "PlanResult", "marginal_return", "MarginalReturn",
-           "PlanWarning", "ALPHA_SPLITS", "SEED_RATES", "DEFAULT_EPS_CAP"]
+           "CostModel", "PlanWarning", "ALPHA_SPLITS", "SEED_RATES", "DEFAULT_EPS_CAP"]
 
 ALPHA_SPLITS = ("union", "equal", "weights")
 #: Default cap on the detectable parity strength ε (median testable profile, joint
@@ -186,7 +186,20 @@ class _Config:
     reach: int
     candidates: int
     rank_space: int
-    topo: object = field(repr=False)
+    #: the :class:`hgsse.Topology`, or a zero-argument callable that builds it (M8d: window
+    #: and dilated topologies are built on first use; their candidate counts come from
+    #: :func:`_offset_set_counts`)
+    _topo: object = field(repr=False)
+
+    @property
+    def topo(self):
+        if callable(self._topo):
+            self._topo = self._topo()
+        return self._topo
+
+    @property
+    def topo_built(self) -> bool:
+        return not callable(self._topo)
 
     @property
     def key(self) -> tuple:
@@ -342,6 +355,14 @@ class Plan:
     gpu_warmup_seconds: float = 0.0
     _strata: object = field(default=None, repr=False, compare=False)
     _local_null: object = field(default=None, repr=False, compare=False)
+    _costs: object = field(default=None, repr=False, compare=False)
+
+    @property
+    def costs(self) -> "CostModel | None":
+        """The measured :class:`CostModel` behind this plan (M8d): pass it (or the plan)
+        as ``allocate(..., cost_model=...)`` to plan again on the same data without the
+        benchmark. None for a plan read from JSON."""
+        return self._costs
 
     @property
     def est_seconds(self) -> float:
@@ -757,6 +778,134 @@ class PlanResult:
 
 
 # ---------------------------------------------------------------------------
+# Reusable cost model (M8d)
+# ---------------------------------------------------------------------------
+#: what a cost model depends on besides the entries' own (device, order, family, shape)
+_COST_FINGERPRINT_KEYS = ("M", "L", "c", "data", "complete_case", "strata", "histogram",
+                          "local_null", "n_threads", "split_decay", "bench_seconds",
+                          "gpu_bench_floor", "long_windows")
+
+
+def _cm_public(cm: dict) -> dict:
+    """A cost-model entry without its benchmark objects (topologies), JSON-friendly."""
+    out = {}
+    for k, v in cm.items():
+        if k == "_hi":
+            continue
+        if isinstance(v, tuple):
+            v = list(v)
+        out[k] = v
+    return out
+
+
+@dataclass
+class CostModel:
+    """The benchmark-measured cost model of a planner (M8d): one entry per (device, k,
+    family, block shape), as priced by the plan (``Plan.cost_model`` is its summary).
+
+    Obtain it from ``plan.costs`` (or ``marginal_return(...).costs``) and pass it back as
+    ``allocate(ds, ..., cost_model=plan.costs)`` (a :class:`Plan` or
+    :class:`MarginalReturn` is accepted too): a re-plan on the same data then costs the set-up
+    and the power samples only. It is used only when its ``fingerprint`` matches the new
+    planner's: the dataset (shape and a digest of its bits, complete-case), the sample strata,
+    histogram / local-null mode, ``n_threads``, the split decay length, ``bench_seconds``
+    (and its GPU floor) and the long-window model; otherwise it is ignored with a note and a
+    :class:`PlanWarning` saying which field differed, and the planner benchmarks afresh.
+    Entries for a device, order or shape the model does not have are measured and added (to
+    the new plan's model, not this one). A long-window entry measured for a smaller budget
+    (``budget_seconds``) is measured again, further, when the new budget is larger.
+    ``to_dict`` / ``from_dict`` (and ``to_json`` / ``from_json``) keep it across sessions;
+    a model read back prices plans as the original did."""
+
+    fingerprint: dict
+    entries: dict
+    budget_seconds: float | None = None
+    bench_seconds_spent: float = 0.0
+    #: candidates per second of the calibration-sample scoring (None: not measured)
+    cal_rate: float | None = None
+    #: seconds per drawn candidate of each configuration's random draw (by name; part of
+    #: the calibration price)
+    draw_seconds: dict = field(default_factory=dict)
+
+    def __len__(self) -> int:
+        return len(self.entries)
+
+    def matches(self, fingerprint: dict) -> tuple:
+        """(True, "") or (False, "<field>: this model <a>, planner <b>")."""
+        for k in _COST_FINGERPRINT_KEYS:
+            a, b = self.fingerprint.get(k), fingerprint.get(k)
+            if a != b:
+                return False, f"{k}: cost model {a!r}, planner {b!r}"
+        return True, ""
+
+    def summary(self) -> str:
+        fp = self.fingerprint
+        lines = [f"HGSSE cost model: {len(self.entries)} entries, M={fp.get('M')} "
+                 f"L={fp.get('L')} c={fp.get('c')} strata={fp.get('strata_desc')} "
+                 f"n_threads={fp.get('n_threads')} bench_seconds={fp.get('bench_seconds')}; "
+                 f"measured for budgets up to {self.budget_seconds} s in "
+                 f"{self.bench_seconds_spent:.3g} s of benchmark"]
+        for (d, k, fam, blocks), cm in sorted(self.entries.items(), key=lambda kv: str(kv[0])):
+            extra = []
+            if cm.get("curve"):
+                extra.append(f"long windows to W={max(c['W'] for c in cm['curve'])}")
+            if cm.get("truncated"):
+                extra.append(f"stopped at W={cm['truncated']['W_measured']} "
+                             f"(budget {cm['truncated']['budget_seconds']:.3g} s)")
+            if cm.get("size_curve"):
+                extra.append(f"large scans to C={max(c['C'] for c in cm['size_curve']):.3g}")
+            lines.append(f"  {d:4s} {_key_label((k, fam, blocks)):16s} fixed "
+                         f"{cm['overhead']:.3g} s, rate {cm['rate']:.3g}/s ({cm['source']})"
+                         + ("; " + ", ".join(extra) if extra else ""))
+        return "\n".join(lines)
+
+    def to_dict(self) -> dict:
+        return dict(format="hgsse.cost_model/1", fingerprint=dict(self.fingerprint),
+                    budget_seconds=self.budget_seconds, cal_rate=self.cal_rate,
+                    draw_seconds=dict(self.draw_seconds),
+                    bench_seconds_spent=self.bench_seconds_spent,
+                    entries=[dict(device=d, k=k, family=f, blocks=list(b), model=_cm_public(cm))
+                             for (d, k, f, b), cm in self.entries.items()])
+
+    def to_json(self, **kwargs) -> str:
+        return json.dumps(self.to_dict(), default=_json_default, **kwargs)
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "CostModel":
+        if d.get("format") != "hgsse.cost_model/1":
+            raise ValueError("not an hgsse cost model (format hgsse.cost_model/1)")
+        ent = {}
+        for e in d["entries"]:
+            cm = dict(e["model"])
+            for key in ("parts_last", "parts_hi"):
+                if cm.get(key) is not None:
+                    cm[key] = tuple(cm[key])
+            if cm.get("points") is not None:
+                cm["points"] = [tuple(p) for p in cm["points"]]
+            ent[(e["device"], int(e["k"]), e["family"], tuple(int(b) for b in e["blocks"]))] = cm
+        fp = dict(d["fingerprint"])
+        return cls(fingerprint=fp, entries=ent, budget_seconds=d.get("budget_seconds"),
+                   bench_seconds_spent=float(d.get("bench_seconds_spent", 0.0)),
+                   cal_rate=d.get("cal_rate"), draw_seconds=dict(d.get("draw_seconds", {})))
+
+    @classmethod
+    def from_json(cls, s: str) -> "CostModel":
+        return cls.from_dict(json.loads(s))
+
+
+def _as_cost_model(obj):
+    if obj is None or isinstance(obj, CostModel):
+        return obj
+    c = getattr(obj, "costs", None)
+    if isinstance(c, CostModel):
+        return c
+    if isinstance(obj, dict):
+        return CostModel.from_dict(obj)
+    raise TypeError("cost_model: a CostModel, a Plan or MarginalReturn with .costs, or a "
+                    "CostModel.to_dict() dict")
+
+
+# ---------------------------------------------------------------------------
 # Planner
 # ---------------------------------------------------------------------------
 _BENCH_CACHE: dict = {}
@@ -780,6 +929,70 @@ _THIN_MIN_GROUP = 8
 #: projection of a cheap annotation upward).
 _ANNOT_SAMPLE = 1000
 _ANNOT_PROJECT_MIN = 0.5
+#: M8d: the planner counts window / dilated configurations in closed form and builds their
+#: topologies on first use (False: built up front, as before M8d)
+_LAZY_TOPOLOGIES = True
+#: M8d: a benchmark point whose first engine-only run takes at least max(this, 2 x
+#: ``bench_seconds``) seconds is timed once (no best-of-two repeat; on either device the
+#: two runs of such a scan agreed within 1-3 % on the 1000 Genomes founders); its hits are
+#: annotated directly
+_SINGLE_RUN_MIN = 0.25
+#: M8d: GPU window ladder cap (target times) on the predicted time of the next point
+_GPU_LADDER_CAP = 10.0
+#: M8d: floor on the GPU benchmark's bench_seconds (target 3x): validation/allocator_cost.py
+#: at 0.25x (GPU target 0.075 s) priced long k = 3 windows 3x over (M8b), the target sat
+#: inside the GPU's fixed-cost range
+_GPU_BENCH_FLOOR = 0.1
+#: M8d: an annotation whose projection from ``_ANNOT_SAMPLE_SMALL`` evenly spaced hits
+#: reaches ``_ANNOT_SMALL_MIN`` seconds is priced by that projection (founders, five
+#: strata, k = 2, 3.1-6.4 s for 10,000 hits: projection / full 1.01-1.12 from 300 hits,
+#: 0.96-1.04 from 1,000; cheap annotations project 1.2-1.8x over from 300 hits, hence the
+#: floor); below it the ``_ANNOT_SAMPLE`` rule of M8c applies
+_ANNOT_SAMPLE_SMALL = 300
+_ANNOT_SMALL_MIN = 2.0
+
+
+def _offset_set(family: str, params: dict) -> list | None:
+    """The sorted offsets a one-block window / dilated topology draws its (k-1)-subsets
+    from (window: 1..W; dilated: 1..W_local and the multiples of stride up to W_far), or
+    None for other families / a window with ``g_max``."""
+    if family == "window" and params.get("g_max") is None:
+        return list(range(1, int(params["W"]) + 1))
+    if family == "dilated":
+        wl, st, wf = int(params["W_local"]), int(params["stride"]), int(params["W_far"])
+        return sorted(set(range(1, wl + 1)) | set(range(st, wf + 1, st)))
+    return None
+
+
+def _offset_set_counts(offsets, k: int, L: int, c: int) -> tuple:
+    """(candidates, rank-space size) of the one-block topology whose pattern rows are all
+    (k-1)-subsets of ``offsets`` (sorted, positive), for ``L`` loci and ``c`` channels,
+    without building it (M8d; :meth:`Topology.count` / :meth:`Topology.rank_space_size`
+    build the pattern table, up to millions of rows for long windows). A row whose largest
+    offset is the j-th smallest (1-based) can be completed in C(j-1, k-2) ways and placed at
+    L - o_j anchors; the rank space is L · C(n, k-1) · c^k (radices [L, P, c^k]).
+    Raises OverflowError when the rank space reaches 2^63, as the native method does."""
+    n = len(offsets)
+    ck = int(c) ** int(k)
+    C = sum(math.comb(j, k - 2) * max(0, int(L) - int(o))
+            for j, o in enumerate(offsets)) * ck
+    rs = int(L) * math.comb(n, k - 1) * ck
+    if rs >= 2 ** 63:
+        raise OverflowError("rank space too large")
+    return int(C), int(rs)
+
+
+def _offset_set_prefix_count(offsets, k: int, L: int, c: int) -> int:
+    """:func:`prefix_count` of the one-block topology whose pattern rows are all
+    (k-1)-subsets of ``offsets`` (sorted), in closed form (M8d): a (k-1)-prefix row is a
+    (k-2)-subset whose largest offset o_j is not the last one, its shortest completion is
+    o_(j+1), and it can be placed at L - o_(j+1) anchors."""
+    n = len(offsets)
+    if k == 2:
+        return int(c) * max(0, int(L) - int(offsets[0])) if n else 0
+    P = sum(math.comb(j, k - 3) * max(0, int(L) - int(offsets[j + 1]))
+            for j in range(k - 3, n - 1))
+    return int(P) * int(c) ** (k - 1)
 
 
 def _native_topology(patterns, gaps):
@@ -896,6 +1109,11 @@ def _ds_fingerprint(ds) -> tuple:
             getattr(ds, "presence", None) is not None)
 
 
+def _digest(a) -> str:
+    import hashlib
+    return hashlib.sha1(np.ascontiguousarray(a).tobytes()).hexdigest()[:16]
+
+
 def _interp_log(table: dict, x: float) -> float:
     xs = sorted(table)
     if x <= xs[0]:
@@ -914,7 +1132,7 @@ class _Planner:
                  order_weights, eps_cap, min_cell, powered_at, strata, min_stratum_size,
                  strata_score, structure, local_null, calibration, n_calibration,
                  n_power_samples, benchmark, n_threads, seed, count, retain_factor,
-                 bench_seconds, split_gap="auto"):
+                 bench_seconds, split_gap="auto", cost_model=None):
         from .hits import dataset_summary
         from .scan import DEVICES
         from . import scan_cuda
@@ -953,8 +1171,10 @@ class _Planner:
         self.bench_seconds = float(bench_seconds)
         #: CPU long-window benchmark (M8b); False reproduces the M8 affine cost model
         self.long_windows = True
-        #: M8c: the GPU benchmark target is at least 3x this (bench_seconds="auto")
-        self.gpu_bench_floor = None
+        #: the GPU benchmark target is at least 3x this (M8c: bench_seconds="auto" only;
+        #: M8d: always, so an explicit bench_seconds below it no longer puts the GPU
+        #: target inside the GPU's fixed-cost range)
+        self.gpu_bench_floor = _GPU_BENCH_FLOOR
         self.notes: list = []
         ks_all = (2, 3, 4, 5, 6) if orders is None else tuple(int(k) for k in orders)
         if any(k < 2 or k > 6 for k in ks_all):
@@ -1039,14 +1259,23 @@ class _Planner:
         builders = {"window": Topology.window, "split": Topology.split,
                     "dilated": Topology.dilated}
         self.families = tuple(families)
+        #: M8d: window / dilated topologies of the grid built on first use
+        self.lazy_topologies = _LAZY_TOPOLOGIES
         self.ladders: dict = {}
         for family, k, params, reach in _candidate_configs(
                 L, ks_all, self.decay, set(families), split_shapes,
                 dilated_decay=self.decay_pooled):
+            offs = _offset_set(family, params)
             try:
-                topo = builders[family](**params)
-                C = topo.count(L, c)
-                rs = topo.rank_space_size(L, c)
+                if offs is not None and self.lazy_topologies:
+                    # M8d: counted in closed form, built on first use (building every
+                    # window and dilated table of the grid took 1-1.8 s per planner)
+                    C, rs = _offset_set_counts(offs, k, L, c)
+                    topo = (lambda f=builders[family], p=dict(params): f(**p))
+                else:
+                    topo = builders[family](**params)
+                    C = topo.count(L, c)
+                    rs = topo.rank_space_size(L, c)
             except (ValueError, OverflowError):
                 continue
             if C == 0:
@@ -1084,6 +1313,30 @@ class _Planner:
         #: M8c: (topology, engine s, annotation s, hits) of each benchmark scan _time ran
         self._time_parts: dict = {}
         self._scan_parts = None
+        self._last_res = None
+        self._topos: dict = {}
+        #: M8d: long engine-only benchmark runs are not repeated (False: always best of two)
+        self.single_long_runs = True
+        #: M8d: dear annotations projected from _ANNOT_SAMPLE_SMALL hits (False: M8c rule)
+        self.small_annotation_sample = True
+        #: M8d: GPU window ladder points predicted above _GPU_LADDER_CAP x the target are
+        #: not taken (False: 20x, as before)
+        self.gpu_ladder_cap = True
+        #: M8d: the GPU window ladder annotates the hits of its first point and of the two
+        #: points the fit uses, not of every point (False: every point, as before)
+        self.gpu_deferred_annotation = True
+        #: M8d: the long-window benchmark of an order stops at the first measured length
+        #: priced above this many seconds (the largest budget planned for; None: no bound)
+        self.budget_hint = None
+        #: M8d: bound the long-window benchmark by budget_hint (False: always the whole grid)
+        self.budget_bounded = True
+        #: M8d: a CostModel to reuse (checked against the fingerprint at allocate)
+        self._reuse = _as_cost_model(cost_model)
+        self._reuse_checked = False
+        #: M8d: seconds spent measuring cost-model entries (the benchmark)
+        self.bench_spent = 0.0
+        self._cost_depth = 0
+        self._draw_rates: dict = {}
         # small batches: a few threads are much faster than spinning up all of them
         self.nt_sample = 4 if n_threads is None else int(n_threads)
         self.setup_seconds = time.perf_counter() - t0
@@ -1188,6 +1441,8 @@ class _Planner:
         if annotate:
             ta = self._time_annotation(res)
         self._scan_parts = (te, ta, len(res.hits))
+        # M8d: the result of an engine-only run, for _time to annotate without a re-run
+        self._last_res = None if annotate else res
         return (te + ta, len(res.hits)) if with_hits else te + ta
 
     def _time_annotation(self, res) -> float:
@@ -1206,14 +1461,23 @@ class _Planner:
             return time.perf_counter() - t1
 
         H = len(res.hits)
-        if H > 2 * _ANNOT_SAMPLE:
-            idx = np.unique(((np.arange(_ANNOT_SAMPLE) + 0.5) * H
-                             / _ANNOT_SAMPLE).astype(np.int64))
+
+        def projected(n):
+            idx = np.unique(((np.arange(n) + 0.5) * H / n).astype(np.int64))
             h = res.hits
             sub = dataclasses.replace(res, hits=HitArrays(
                 np.asarray(h.rank)[idx], np.asarray(h.loci)[idx],
                 np.asarray(h.columns)[idx], np.asarray(h.score)[idx]))
-            proj = run(sub) * H / idx.size
+            return run(sub) * H / idx.size
+
+        if self.small_annotation_sample and H > 2 * _ANNOT_SAMPLE_SMALL:
+            # M8d: a dear annotation (exact p with sample strata, k = 2: 3-6 s for 10,000
+            # hits on the founders) is projected from fewer hits
+            proj = projected(_ANNOT_SAMPLE_SMALL)
+            if proj >= _ANNOT_SMALL_MIN:
+                return float(proj)
+        if H > 2 * _ANNOT_SAMPLE:
+            proj = projected(_ANNOT_SAMPLE)
             if proj >= _ANNOT_PROJECT_MIN:
                 return float(proj)
         return float(run(res))
@@ -1243,15 +1507,30 @@ class _Planner:
         time (the GPU rate of a 3+1 split is half that of a 1+3 split of the same size)."""
         k = int(key[0])
         bkey = (device, k, key[1], tuple(key[2]))
-        if bkey in self._bench:
+        if bkey in self._bench and self._covers(self._bench[bkey]):
             return self._bench[bkey]
+        tb = time.perf_counter()
+        self._cost_depth += 1
+        try:
+            out = self._cost_entry(device, key, k, bkey)
+        finally:
+            self._cost_depth -= 1
+        self._bench[bkey] = out
+        if self._cost_depth == 0:          # nested calls (a shape's window rate) count once
+            self.bench_spent += time.perf_counter() - tb
+        return out
+
+    def _cost_entry(self, device, key, k, bkey) -> dict:
         if not self.benchmark:
             out = self._seed_cost(device, k)
+        elif self._reuse is not None and bkey in self._reuse.entries \
+                and self._covers(self._reuse.entries[bkey]):
+            out = self._reuse.entries[bkey]          # M8d: a reused cost model
         else:
             ck = (self._fp, bkey, self._mode_key(), self.n_threads, self.decay,
                   self.bench_seconds, self.gpu_bench_floor, self.long_windows,
                   None if self.ss is None else hash(self.ss.codes.tobytes()))
-            if ck in _BENCH_CACHE:
+            if ck in _BENCH_CACHE and self._covers(_BENCH_CACHE[ck]):
                 out = _BENCH_CACHE[ck]
             elif key[1] == "window":
                 out = self._measure_window(device, k)
@@ -1261,8 +1540,95 @@ class _Planner:
             else:
                 out = self._measure_key(device, bkey)
                 _BENCH_CACHE[ck] = out
-        self._bench[bkey] = out
         return out
+
+    def _ladder_cap(self, device) -> float:
+        """The window ladder takes no point predicted to exceed this many target times
+        (M8d: 10 on the GPU, whose target is 3x the CPU one; 20 before M8d and on the CPU).
+        With sample strata the GPU's time per candidate settles only beyond about 1 s, and
+        the rule let the k = 3 ladder of the 1000 Genomes founders take a 3-3.4-s point
+        (W = 1,000) in some runs and stop at W = 500 in others; the slope of the two is the
+        same within 4 %."""
+        return _GPU_LADDER_CAP if (device == "cuda" and self.gpu_ladder_cap) else 20.0
+
+    def _budget_seconds_hint(self):
+        """The largest budget the planner has been asked to plan for (None: not known,
+        e.g. a cost model requested directly): bounds the long-window benchmark (M8d)."""
+        return self.budget_hint
+
+    def _window_topo(self, k: int, W: int):
+        """``Topology.window(k, W)``, built once per planner (M8d: the ladder's own
+        configuration when it is on the grid; the benchmark used to rebuild it)."""
+        key = (int(k), int(W))
+        t = self._topos.get(key)
+        if t is None:
+            from .topology import Topology
+            cfg = next((c for c in self.ladders.get((int(k), "window", ()), [])
+                        if c.params["W"] == W and c.params.get("g_max") is None), None)
+            t = cfg.topo if cfg is not None else Topology.window(int(k), int(W))
+            self._topos[key] = t
+        return t
+
+    def _window_prefixes(self, k: int, W: int) -> int:
+        """:func:`prefix_count` of ``window(k, W)`` (closed form, M8d)."""
+        return _offset_set_prefix_count(list(range(1, int(W) + 1)), int(k), self.L, self.c)
+
+    def fingerprint(self) -> dict:
+        """What the measured cost model depends on (M8d, :class:`CostModel`)."""
+        w = np.asarray(self.ds.words)
+        step = max(1, w.shape[0] // 64)
+        return dict(M=self.M, L=self.L, c=self.c, data=_digest(w[::step]),
+                    complete_case=bool(self.cc),
+                    strata=None if self.ss is None else _digest(self.ss.codes),
+                    strata_desc=None if self.strata_desc is None else str(self.strata_desc),
+                    histogram=bool(self.hist),
+                    local_null=None if self.local_null is None else json.dumps(
+                        self.local_null.to_dict(), sort_keys=True, default=_json_default),
+                    n_threads=self.n_threads, split_decay=int(self.decay),
+                    bench_seconds=float(self.bench_seconds),
+                    gpu_bench_floor=self.gpu_bench_floor, long_windows=bool(self.long_windows))
+
+    def cost_model_object(self) -> CostModel:
+        """The entries measured (or reused) so far, as a :class:`CostModel`."""
+        ent = dict(self._reuse.entries) if self._reuse is not None else {}
+        ent.update(self._bench)
+        return CostModel(fingerprint=self.fingerprint(), entries=ent,
+                         budget_seconds=self.budget_hint, cal_rate=self._cal_rate,
+                         draw_seconds=dict(self._draw_rates),
+                         bench_seconds_spent=float(self.bench_spent + (
+                             self._reuse.bench_seconds_spent if self._reuse is not None
+                             else 0.0)))
+
+    def _check_reuse(self) -> None:
+        if self._reuse is None or self._reuse_checked:
+            return
+        self._reuse_checked = True
+        if not self.benchmark:
+            self.notes.append("cost_model ignored: benchmark=False prices from SEED_RATES")
+            self._reuse = None
+            return
+        ok, why = self._reuse.matches(self.fingerprint())
+        if ok:
+            if self._reuse.cal_rate is not None and self._cal_rate is None:
+                self._cal_rate = float(self._reuse.cal_rate)
+            self.notes.append(f"cost model reused ({len(self._reuse)} entries, measured for "
+                              f"budgets up to {self._reuse.budget_seconds} s): no benchmark "
+                              "for those keys")
+        else:
+            msg = (f"cost_model not used ({why}): the cost model was measured on other data "
+                   "or settings; benchmarked afresh")
+            self.notes.append(msg)
+            warnings.warn(msg, PlanWarning, stacklevel=4)
+            self._reuse = None
+
+    def _covers(self, cm: dict) -> bool:
+        """True unless ``cm``'s long-window benchmark stopped below the budget now
+        planned for (M8d): then it is measured again, further."""
+        tr = cm.get("truncated")
+        if tr is None:
+            return True
+        hint = self._budget_seconds_hint()
+        return hint is not None and hint <= tr["budget_seconds"]
 
     def _seed_cost(self, device, k) -> dict:
         mode = "hist" if self.hist else "topk"
@@ -1287,7 +1653,16 @@ class _Planner:
         :meth:`_measure_large_key`, which used to re-run the scan without the annotation."""
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
+            self._last_res = None
             e1 = self._run_bench_scan(topo, device, top_k, annotate=False)
+            res1, self._last_res = self._last_res, None
+            if res1 is not None and e1 >= self._single_run_seconds(device):
+                # M8d: a long engine run is not repeated (the repeat guards against the
+                # one-off set-up and timing noise of short scans; at >= 0.25 s and 2x
+                # bench_seconds both are small): its own hits are annotated
+                a = self._time_annotation(res1)
+                self._time_parts[id(topo)] = (topo, float(e1), float(a), len(res1.hits))
+                return e1 + a
             t2, parts = self._scan_split(lambda: self._run_bench_scan(topo, device, top_k))
             if parts is None:     # a replaced timing hook: best of two annotated scans
                 return min(t2, self._run_bench_scan(topo, device, top_k))
@@ -1295,6 +1670,31 @@ class _Planner:
         e = min(e1, e2)
         self._time_parts[id(topo)] = (topo, float(e), float(a), int(H))
         return e + a
+
+    def _hooks_replaced(self) -> bool:
+        """True when a timing hook was replaced on the instance (tests with fake timing):
+        the M8d deferred paths then fall back to the hooks."""
+        return any(n in self.__dict__ for n in ("_time", "_time_engine", "_run_bench_scan"))
+
+    def _time_engine_res(self, topo, device, top_k: int = DEFAULT_TOP_K) -> tuple:
+        """(engine seconds, the scan result) of a benchmark point without annotation: best
+        of two engine runs, or one when it is long (``_single_run_seconds``)."""
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            self._last_res = None
+            e = self._run_bench_scan(topo, device, top_k, annotate=False)
+            res, self._last_res = self._last_res, None
+            if e < self._single_run_seconds(device):
+                e = min(e, self._run_bench_scan(topo, device, top_k, annotate=False))
+                self._last_res = None
+        return float(e), res
+
+    def _single_run_seconds(self, device) -> float:
+        """M8d: an engine-only benchmark run at least this long is not repeated (not with a
+        replaced timing hook: the M8c sequence is kept, whatever the run's length)."""
+        if not self.single_long_runs or self._hooks_replaced():
+            return float("inf")
+        return max(_SINGLE_RUN_MIN, 2.0 * self.bench_seconds)
 
     def _parts_of(self, topo) -> tuple | None:
         """(engine seconds, annotation seconds, hits) that :meth:`_time` measured for
@@ -1333,6 +1733,12 @@ class _Planner:
         Ws = [W for W in _W_BENCH if k - 1 <= W <= self.L - 1 and math.comb(W, k - 1) <= LIM]
         pts = []
         last = None
+        W_last = None
+        deferred = (device == "cuda" and self.gpu_deferred_annotation
+                    and not self._hooks_replaced())
+        h_ref = None
+        kept: list = []          # deferred: (topology, engine s, scan result) per point
+        done: set = set()        # deferred: points whose annotation was measured
         for i, W in enumerate(Ws):
             # candidates of window(k, W) without building it: L·C(W, k-1) minus the tail
             approx = self.L * self.c ** k * math.comb(W, k - 1)
@@ -1342,14 +1748,31 @@ class _Planner:
                 C0, t0 = pts[-1]
                 if approx < 2.5 * C0:
                     continue
-                if t0 * approx / C0 > 20.0 * target:
+                if t0 * approx / C0 > self._ladder_cap(device) * target:
                     break
-            topo = Topology.window(k, W)
+            topo = self._window_topo(k, W)
             C = topo.count(self.L, self.c)
             if C == 0:
                 continue
-            pts.append((C, self._time(topo, device)))
-            last = self._parts_of(topo)
+            if deferred:
+                # M8d (GPU): the engine time now, the annotation of the retained hits
+                # measured at the first point and at the two points the fit uses (after
+                # the ladder stops); between them it is priced at the last measured
+                # seconds per hit, for the stop rule only
+                e, res = self._time_engine_res(topo, device)
+                H = len(res.hits)
+                if h_ref is None:
+                    a = self._time_annotation(res)
+                    h_ref = a / max(H, 1)
+                    done.add(len(pts))
+                else:
+                    a = h_ref * H
+                kept.append((topo, e, res))
+                pts.append((C, e + a))
+            else:
+                pts.append((C, self._time(topo, device)))
+                last = self._parts_of(topo)
+            W_last = W
             # stop at the target time, but not while the fixed cost still dominates (the
             # largest point must take at least twice the smallest) and not while the time
             # per candidate is still falling (> 20 % between the last two segments): the
@@ -1363,9 +1786,19 @@ class _Planner:
             if pts[-1][1] >= target and ((len(pts) == 1 and device != "cuda") or (
                     pts[-1][1] >= 2.0 * pts[0][1] and _slope_settled(pts))):
                 break
+        if deferred and pts:
+            for j in range(max(0, len(pts) - 2), len(pts)):
+                topo_j, e_j, res_j = kept[j]
+                a_j = (pts[j][1] - e_j) if j in done else self._time_annotation(res_j)
+                pts[j] = (pts[j][0], e_j + a_j)
+                last = (float(e_j), float(a_j), len(res_j.hits))
+                self._time_parts[id(topo_j)] = (topo_j,) + last
+            kept.clear()
         out = self._fit(pts, device, k, "measured")
         if pts and last is not None:
             out["parts_last"] = last       # (engine s, annotation s, hits) of the last point
+        if pts:
+            out["W_last"] = int(W_last)    # M8d: the last point's window length
         return out
 
     def _measure_long_windows(self, device: str, k: int, cm: dict) -> dict:
@@ -1394,8 +1827,10 @@ class _Planner:
         if not pts or not lad or not np.isfinite(cm.get("rate", np.nan)) or cm["rate"] <= 0:
             return cm
         C_b = pts[-1][0]
-        W_b = next((W for W in _W_BENCH if k - 1 <= W <= self.L - 1
-                    and Topology.window(k, W).count(self.L, self.c) == C_b), None)
+        W_b = cm.get("W_last")
+        if W_b is None:
+            W_b = next((W for W in _W_BENCH if k - 1 <= W <= self.L - 1
+                        and Topology.window(k, W).count(self.L, self.c) == C_b), None)
         if W_b is None:
             return cm
         W_max = max(cfg.params["W"] for cfg in lad)
@@ -1409,13 +1844,13 @@ class _Planner:
         target = self._target(device)
         m_ref = 1.0 / cm["rate"]
 
-        def x_of(topo, C):
-            return prefix_count(topo, self.L, self.c) / max(C, 1)
+        def x_of(W, C):
+            return self._window_prefixes(k, W) / max(C, 1)
 
         # the ladder's last window without the hit annotation: the engine's cost per
         # candidate there, and the annotation cost per retained hit (exact p; with sample
         # strata 0.3-0.6 ms per hit at k = 2), which a scan pays for at most top_k hits
-        topo_b = Topology.window(k, W_b)
+        topo_b = self._window_topo(k, W_b)
         if cm.get("parts_last") is not None:
             # M8c: the ladder's last scan was timed in parts (engine, annotation): no re-run
             e_b, _, H_b = cm["parts_last"]
@@ -1423,11 +1858,12 @@ class _Planner:
         else:
             e_b, H_b = self._time_engine(topo_b, device)
             spent = 2 * e_b
-        curve = [dict(W=int(W_b), x=float(x_of(topo_b, C_b)), m=float(e_b / C_b),
+        curve = [dict(W=int(W_b), x=float(x_of(W_b, C_b)), m=float(e_b / C_b),
                       h=float(max(0.0, pts[-1][1] - e_b) / max(H_b, 1)),
                       hits=float(max(H_b, 1)), source="ladder (engine)")]
+        truncated = None
         for W in Ws:
-            full = Topology.window(k, W)
+            full = self._window_topo(k, W)
             C_full = full.count(self.L, self.c)
             thin = _thin_window(full, min(1.0, target / max(C_full * m_ref, 1e-12)))
             if thin is None:
@@ -1489,14 +1925,29 @@ class _Planner:
                                                    with_hits=True)[0])
                         spent += 0.0 if ka == tk else te
                 spent += ta
-            curve.append(dict(W=int(W), x=float(x_of(full, C_full)), m=float(m),
+            curve.append(dict(W=int(W), x=float(x_of(W, C_full)), m=float(m),
                               h=float(max(0.0, ta - te) / max(Ha, 1)),
                               hits=float(max(1.0, min(DEFAULT_TOP_K, Ha / frac))),
                               source="thinned", candidates=int(C), fraction=float(frac),
                               points=pts_w, top_k=int(tk)))
             m_ref = m          # size the next (longer) window from this one
+            cap = self._budget_seconds_hint() if self.budget_bounded else None
+            if cap is not None and W < Ws[-1]:
+                # M8d: a scan's time does not fall when its window grows (a longer window
+                # does all of a shorter one's work and more), so once a measured length is
+                # priced above the largest budget planned for, every longer window is
+                # unaffordable too: its price (the last m, flat) stays above the budget, and
+                # the longer lengths are not benchmarked
+                d = curve[-1]
+                if d["h"] * d["hits"] + C_full * m > cap:
+                    truncated = dict(budget_seconds=float(cap), W_measured=int(W),
+                                     W_skipped=[int(w) for w in Ws if w > W])
+                    break
         curve.sort(key=lambda d: -d["x"])
-        return dict(cm, curve=curve, W_ladder=int(W_b), long_bench_seconds=spent)
+        out = dict(cm, curve=curve, W_ladder=int(W_b), long_bench_seconds=spent)
+        if truncated is not None:
+            out["truncated"] = truncated
+        return out
 
     def _seconds(self, cm: dict, cfg) -> float:
         """Estimated scan seconds of configuration ``cfg`` under cost model ``cm``: the
@@ -1518,7 +1969,10 @@ class _Planner:
             return float(t)
         x = getattr(cfg, "_x", None)
         if x is None:
-            x = prefix_count(cfg.topo, self.L, self.c) / max(cfg.candidates, 1)
+            offs = _offset_set(cfg.family, cfg.params)
+            P = (_offset_set_prefix_count(offs, cfg.k, self.L, self.c) if offs is not None
+                 else prefix_count(cfg.topo, self.L, self.c))
+            x = P / max(cfg.candidates, 1)
             cfg._x = x
         xs = np.log([d["x"] for d in curve][::-1])        # ascending
         lx = math.log(max(x, 1e-300))
@@ -1685,7 +2139,7 @@ class _Planner:
         """(device, est scan seconds, est calibration seconds, reason)."""
         cal = self.cal_seconds()
         if cal > 0:   # drawing random candidates of this topology (rejection sampling)
-            cal += self.n_calibration * self.power_sample(cfg)["draw_seconds_per_candidate"]
+            cal += self.n_calibration * self._draw_rate(cfg)
         devs = []
         if self.device in ("cpu", "auto"):
             devs.append("cpu")
@@ -1709,6 +2163,18 @@ class _Planner:
             reason = (f"planned: est. {t:.3g} s on {d} vs "
                       f"{self._seconds(self.cost(other, cfg.key), cfg):.3g} s on {other}")
         return d, float(t), float(cal), reason
+
+    def _draw_rate(self, cfg) -> float:
+        """Seconds per candidate of drawing ``cfg``'s random calibration candidates (from
+        its power sample; M8d: from a reused cost model when it has it)."""
+        nm = cfg.name
+        if nm not in self._draw_rates:
+            if self._reuse is not None and nm in self._reuse.draw_seconds:
+                self._draw_rates[nm] = float(self._reuse.draw_seconds[nm])
+            else:
+                self._draw_rates[nm] = float(
+                    self.power_sample(cfg)["draw_seconds_per_candidate"])
+        return self._draw_rates[nm]
 
     # -- power -----------------------------------------------------------------
     def power_sample(self, cfg: _Config) -> dict:
@@ -1771,6 +2237,10 @@ class _Planner:
     def allocate(self, budget_seconds: float, objective="marginal") -> Plan:
         t0 = time.perf_counter()
         budget = float(budget_seconds)
+        if self.budget_hint is None or budget > self.budget_hint:
+            self.budget_hint = budget
+        self._check_reuse()
+        bench0 = self.bench_spent
         if isinstance(objective, dict):
             fixed = {int(k): float(v) for k, v in objective.items()}
             if any(v < 0 for v in fixed.values()) or sum(fixed.values()) <= 0:
@@ -2034,17 +2504,21 @@ class _Planner:
         summ = dict(self.summary)
         plan_s = self.setup_seconds + time.perf_counter() - t0
         notes = list(self.notes)
+        bench_s = self.bench_spent - bench0
         if budget_all > 0 and plan_s > PLAN_TIME_WARN_FRACTION * budget_all:
             # M8c budget guard: the cost-model benchmark is a fixed cost of the planner
             # (every order and shape, whatever the budget); say so when it is a large part
-            # of a small budget
+            # of a small budget. M8d: with the smallest budget planning fits and what to do
             msg = (f"planning took {plan_s:.3g} s, {100.0 * plan_s / budget_all:.0f} % of the "
                    f"{budget_all:.3g}-s budget (more than "
-                   f"{100.0 * PLAN_TIME_WARN_FRACTION:.0f} %): the benchmark scans "
-                   f"(bench_seconds={self.bench_seconds:g}) are paid once per planner, "
-                   "whatever the budget; plan several budgets at once with "
-                   "marginal_return, or for small budgets lower bench_seconds or pass "
-                   "benchmark=False")
+                   f"{100.0 * PLAN_TIME_WARN_FRACTION:.0f} %), {bench_s:.3g} s of it the "
+                   f"benchmark (bench_seconds={self.bench_seconds:g}), which this data and "
+                   "mode need for accurate estimates whatever the budget: planning is within "
+                   f"{100.0 * PLAN_TIME_WARN_FRACTION:.0f} % from budgets of about "
+                   f"{plan_s / PLAN_TIME_WARN_FRACTION:.3g} s. To plan again on this data "
+                   f"pass cost_model=plan (about {max(plan_s - bench_s, 0.0):.3g} s, no "
+                   "benchmark); for several budgets use marginal_return (one benchmark); "
+                   "lower bench_seconds or benchmark=False plan faster but less accurately")
             notes.append(msg)
             warnings.warn(msg, PlanWarning, stacklevel=3)
         return Plan(scans=scans, budget_seconds=budget_all, alpha=self.alpha,
@@ -2054,14 +2528,15 @@ class _Planner:
                     not_covered=not_cov, mode=mode, cost_model=cost,
                     order_weights=dict(self.order_weights), notes=notes,
                     plan_seconds=plan_s,
-                    dataset_summary=summ, _strata=self.ss, _local_null=self.local_null)
+                    dataset_summary=summ, _strata=self.ss, _local_null=self.local_null,
+                    _costs=self.cost_model_object())
 
 
 def _planner_kwargs(orders, families, split_shapes, device, alpha, alpha_split,
                     order_weights, eps_cap, min_cell, powered_at, strata, min_stratum_size,
                     strata_score, structure, local_null, calibration, n_calibration,
                     n_power_samples, benchmark, n_threads, seed, count, retain_factor,
-                    bench_seconds, split_gap="auto") -> dict:
+                    bench_seconds, split_gap="auto", cost_model=None) -> dict:
     return dict(orders=orders, families=families, split_shapes=split_shapes, device=device,
                 alpha=alpha, alpha_split=alpha_split, order_weights=order_weights,
                 eps_cap=eps_cap, min_cell=min_cell, powered_at=powered_at, strata=strata,
@@ -2070,7 +2545,7 @@ def _planner_kwargs(orders, families, split_shapes, device, alpha, alpha_split,
                 n_calibration=n_calibration, n_power_samples=n_power_samples,
                 benchmark=benchmark, n_threads=n_threads, seed=seed, count=count,
                 retain_factor=retain_factor, bench_seconds=bench_seconds,
-                split_gap=split_gap)
+                split_gap=split_gap, cost_model=cost_model)
 
 
 def allocate(ds, budget_minutes: float = 15.0, *, orders: Sequence[int] | None = None,
@@ -2085,7 +2560,7 @@ def allocate(ds, budget_minutes: float = 15.0, *, orders: Sequence[int] | None =
              n_calibration: int = 20000, n_power_samples: int = 1000,
              benchmark: bool = True, bench_seconds: float | str = 0.1,
              retain_factor: float = DEFAULT_RETAIN_FACTOR, n_threads: int | None = None,
-             seed=0, split_gap: str = "auto") -> Plan:
+             seed=0, split_gap: str = "auto", cost_model=None) -> Plan:
     """Budget allocator (spec §17): a :class:`Plan` of scans that together fit
     ``budget_minutes``, tested at one family-wise ``alpha`` (see the module docstring for
     the objective, the joint threshold and the power model).
@@ -2138,7 +2613,7 @@ def allocate(ds, budget_minutes: float = 15.0, *, orders: Sequence[int] | None =
                          order_weights, eps_cap, min_cell, powered_at, strata,
                          min_stratum_size, strata_score, structure, local_null, calibration,
                          n_calibration, n_power_samples, benchmark, n_threads, seed, count,
-                         retain_factor, bench, split_gap)
+                         retain_factor, bench, split_gap, cost_model)
     pl = _Planner(ds, **kw)
     _apply_auto_bench(pl, floor)
     return pl.allocate(float(budget_minutes) * 60.0, objective)
@@ -2171,6 +2646,11 @@ class MarginalReturn:
     rows: list
     steps: list
     stops_paying_at: float | None
+
+    @property
+    def costs(self) -> "CostModel | None":
+        """The cost model of the ladder's planner (the largest plan's, M8d)."""
+        return self.plans[-1].costs if self.plans else None
 
     def summary(self) -> str:
         lines = ["budget (s)  scans  orders        log10 ΣN  buys"]
@@ -2223,7 +2703,7 @@ def marginal_return(ds, budget_minutes: float = 15.0, *,
                strata_score="common", structure=None, local_null=None,
                calibration="sample", n_calibration=20000, n_power_samples=1000,
                benchmark=True, bench_seconds=0.1, retain_factor=DEFAULT_RETAIN_FACTOR,
-               n_threads=None, seed=0, split_gap="auto")
+               n_threads=None, seed=0, split_gap="auto", cost_model=None)
     unknown = set(kwargs) - set(sig)
     if unknown:
         raise TypeError(f"unknown arguments {sorted(unknown)}")
@@ -2233,6 +2713,8 @@ def marginal_return(ds, budget_minutes: float = 15.0, *,
     sig["bench_seconds"], floor = _resolve_bench(sig["bench_seconds"], max(budgets))
     pl = _Planner(ds, **sig)
     _apply_auto_bench(pl, floor)
+    # M8d: the benchmark is bounded by the largest budget of the ladder (measured once)
+    pl.budget_hint = max(budgets)
     plans = [pl.allocate(b, objective) for b in budgets]
     rows = [_plan_row(p) for p in plans]
     steps = []

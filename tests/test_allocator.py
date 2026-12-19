@@ -1018,3 +1018,334 @@ def test_bench_seconds_auto_scales_the_cpu_benchmark_with_the_budget():
                            calibration=None, n_power_samples=100, bench_seconds="auto")
     assert any("CPU benchmark target 0.1 s" in n for n in mr.plans[0].notes)
     A._BENCH_CACHE.clear()
+
+
+# ---------------------------------------------------------------------------
+# M8d: planning cost proportionate to the budget
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("L,c", [(300, 1), (3000, 1), (300, 2)])
+def test_offset_set_counts_match_the_native_topology(L, c):
+    """M8d: window / dilated configurations are counted in closed form (candidates, rank
+    space, prefix groups) without building their pattern tables; every one of the grid
+    equals the native count."""
+    from hgsse.topology import Topology
+    n = 0
+    for fam, k, params, _ in T._candidate_configs(L, (2, 3, 4, 5, 6), 120,
+                                                  {"window", "dilated"}, None):
+        if fam == "window" and math.comb(params["W"], k - 1) > 300_000:
+            continue
+        offs = A._offset_set(fam, params)
+        topo = {"window": Topology.window, "dilated": Topology.dilated}[fam](**params)
+        try:
+            ref = (topo.count(L, c), topo.rank_space_size(L, c))
+        except OverflowError:
+            ref = None
+        try:
+            got = A._offset_set_counts(offs, k, L, c)
+        except OverflowError:
+            got = None
+        assert got == ref, (fam, k, params)
+        assert A._offset_set_prefix_count(offs, k, L, c) == A.prefix_count(topo, L, c)
+        n += 1
+    assert n > 40
+    assert A._offset_set("split", dict(blocks=(1, 2))) is None
+    assert A._offset_set("window", dict(W=5, g_max=2)) is None
+
+
+def test_lazy_topologies_give_the_same_ladders(monkeypatch):
+    """M8d: the planner builds window / dilated topologies on first use; the ladders
+    (configurations, candidates, rank spaces) and the topologies are those of the eager
+    planner."""
+    ds, _ = ld_ds(M=200, L=400)
+    kw = A._planner_kwargs(None, ("window", "split", "dilated"), None, "cpu", 0.05,
+                           "union", None, 0.5, 5.0, "median", None, None, "common", None,
+                           None, None, 20000, 100, False, None, 0, "testable", 100.0, 0.1)
+    lazy = A._Planner(ds, **kw)
+    monkeypatch.setattr(A, "_LAZY_TOPOLOGIES", False)
+    eager = A._Planner(ds, **kw)
+    assert sorted(lazy.ladders) == sorted(eager.ladders)
+    built = 0
+    for key in lazy.ladders:
+        a = sorted(lazy.ladders[key], key=lambda x: x.name)
+        b = sorted(eager.ladders[key], key=lambda x: x.name)
+        assert [(x.name, x.candidates, x.rank_space) for x in a] == \
+            [(x.name, x.candidates, x.rank_space) for x in b]
+        built += sum(x.topo_built for x in a if x.family != "split")
+    assert built == 0                      # nothing built before it is used
+    for x, y in zip(lazy.ladders[(3, "window", ())], eager.ladders[(3, "window", ())]):
+        np.testing.assert_array_equal(np.asarray(x.topo.patterns[0]),
+                                      np.asarray(y.topo.patterns[0]))
+        assert x.topo_built
+    # the benchmark reuses the ladder's own topology
+    assert lazy._window_topo(3, 10) is next(
+        c for c in lazy.ladders[(3, "window", ())] if c.params["W"] == 10).topo
+
+
+def test_long_benchmark_runs_are_timed_once(monkeypatch):
+    """M8d: a benchmark point whose engine-only run takes at least _single_run_seconds is
+    not repeated; its own hits are annotated (no second, annotated scan). Short points keep
+    the M8c sequence (engine, then engine + annotation). With a timing hook replaced on the
+    instance the M8c sequence is kept whatever the length."""
+    ds, _ = ld_ds(M=300, L=2000, rho=0.7)
+    pl = A._Planner(ds, **A._planner_kwargs(
+        (3,), ("window",), None, "cpu", 0.05, "union", None, 0.5, 5.0, "median", None,
+        None, "common", None, None, None, 20000, 100, True, None, 0, "testable", 100.0,
+        0.02))
+    calls = []
+    orig = A._Planner._run_bench_scan
+
+    def counted(self, topo, device, top_k=A.DEFAULT_TOP_K, annotate=True, with_hits=False):
+        calls.append(bool(annotate))
+        return orig(self, topo, device, top_k, annotate, with_hits)
+
+    pl._run_bench_scan = counted.__get__(pl)
+    assert pl._single_run_seconds("cpu") == float("inf")      # a replaced hook: M8c
+    del pl._run_bench_scan
+    monkeypatch.setattr(A._Planner, "_run_bench_scan", counted)  # counted, not replaced
+    assert pl._single_run_seconds("cpu") == pytest.approx(A._SINGLE_RUN_MIN)
+    topo = hgsse.Topology.window(3, 20)
+    pl._time(topo, "cpu")
+    assert calls == [False, True]
+    calls.clear()
+    pl._single_run_seconds = lambda device: 0.0
+    t = pl._time(topo, "cpu")
+    assert calls == [False]
+    e, a, H = pl._parts_of(topo)
+    assert t == pytest.approx(e + a) and e > 0 and a >= 0 and H >= 0
+    pl.single_long_runs = False
+    del pl._single_run_seconds
+    assert pl._single_run_seconds("cpu") == float("inf")
+
+
+def test_dear_annotation_is_projected_from_fewer_hits(monkeypatch):
+    """M8d: an annotation projected to at least _ANNOT_SMALL_MIN seconds from
+    _ANNOT_SAMPLE_SMALL hits is priced by that projection; a cheap one follows the M8c rule
+    (1,000-hit projection when it reaches 0.5 s, else every hit)."""
+    import hgsse.hits as H
+    ds, _ = ld_ds(M=300, L=2000, rho=0.7)
+    pl = A._Planner(ds, **A._planner_kwargs(
+        (2,), ("window",), None, "cpu", 0.05, "union", None, 0.5, 5.0, "median", None,
+        None, "common", None, None, None, 20000, 100, True, None, 0, "testable", 100.0,
+        0.02))
+    import dataclasses
+    from hgsse.scan import HitArrays
+    pl._last_res = None
+    pl._run_bench_scan(hgsse.Topology.window(2, 50), "cpu", annotate=False)
+    res = pl._last_res
+    h = res.hits
+    assert len(h) > 0
+    rep = int(np.ceil(5000 / len(h)))      # the fake annotation only counts the hits
+    res = dataclasses.replace(res, hits=HitArrays(*(np.concatenate([np.asarray(x)] * rep)
+                                                    for x in (h.rank, h.loci, h.columns,
+                                                              h.score))))
+    n = len(res.hits)
+    assert n > 2 * A._ANNOT_SAMPLE
+    seen = []
+    per_hit = {"s": 1e-3}
+
+    def fake(r, ds_, **kw):
+        seen.append(len(r.hits))
+        import time as _t
+        _t.sleep(per_hit["s"] * len(r.hits))
+        return r
+
+    monkeypatch.setattr(H, "annotate", fake)
+    t = pl._time_annotation(res)          # dear: 300 hits, projected
+    assert seen == [A._ANNOT_SAMPLE_SMALL]
+    assert 0.8 <= t / (per_hit["s"] * n) <= 1.5
+    seen.clear()
+    per_hit["s"] = 2e-5                    # cheap: projection < 2 s -> the M8c rule
+    pl._time_annotation(res)
+    assert seen[0] == A._ANNOT_SAMPLE_SMALL and seen[-1] == n and len(seen) == 3
+    seen.clear()
+    pl.small_annotation_sample = False
+    per_hit["s"] = 1e-3
+    pl._time_annotation(res)
+    assert seen == [A._ANNOT_SAMPLE]
+
+
+def _fake_falling(pl, topo, top_k=A.DEFAULT_TOP_K):
+    return _fake_cpu_seconds(pl, topo, top_k)
+
+
+def _fake_planner(ds, budget_hint):
+    pl = A._Planner(ds, **A._planner_kwargs(
+        (3,), ("window",), None, "cpu", 0.05, "union", None, 0.5, 5.0, "median", None,
+        None, "common", None, None, None, 20000, 300, True, None, 0, "testable",
+        100.0, 0.1))
+    pl._time = lambda topo, device: _fake_cpu_seconds(pl, topo)
+    pl._time_engine = lambda topo, device, top_k=A.DEFAULT_TOP_K: (
+        _fake_cpu_seconds(pl, topo, top_k), 100)
+    pl._run_bench_scan = lambda topo, device, top_k=A.DEFAULT_TOP_K, annotate=True, \
+        with_hits=False: ((_fake_cpu_seconds(pl, topo, top_k), 100) if with_hits
+                          else _fake_cpu_seconds(pl, topo, top_k))
+    pl.budget_hint = budget_hint
+    return pl
+
+
+def test_long_window_benchmark_stops_at_the_budget():
+    """M8d: the long-window curve is measured in ascending window length and stops at the
+    first length priced above the largest budget planned for (a longer window does all of a
+    shorter one's work); the longer windows are then priced above that budget, every window
+    up to it as with the whole curve, and a larger budget measures the curve again."""
+    ds, _ = ld_ds(M=200, L=3000)
+    A._BENCH_CACHE.clear()
+    full = _fake_planner(ds, None)
+    cm_full = full.cost("cpu", (3, "window", ()))
+    assert "truncated" not in cm_full and len(cm_full["curve"]) >= 3
+    lad = sorted(full.ladders[(3, "window", ())], key=lambda c: c.candidates)
+    long_W = sorted(c["W"] for c in cm_full["curve"])[1:]
+    # a budget below the first long length's price: the longer lengths are not measured
+    p1 = full._seconds(cm_full, next(c for c in lad if c.params["W"] == long_W[0]))
+    hint = 0.8 * p1
+    A._BENCH_CACHE.clear()
+    pl = _fake_planner(ds, hint)
+    cm = pl.cost("cpu", (3, "window", ()))
+    tr = cm.get("truncated")
+    assert tr is not None and tr["budget_seconds"] == pytest.approx(hint)
+    assert tr["W_skipped"] and max(c["W"] for c in cm["curve"]) < max(long_W)
+    for cfg in lad:
+        a, b = pl._seconds(cm, cfg), full._seconds(cm_full, cfg)
+        if b <= hint:
+            assert a == pytest.approx(b, rel=1e-9), cfg.name
+        else:
+            assert a > hint, (cfg.name, a, hint)
+    # the cached entry does not cover a larger budget: measured again, whole
+    pl.budget_hint = 1e9
+    cm2 = pl.cost("cpu", (3, "window", ()))
+    assert "truncated" not in cm2 and len(cm2["curve"]) == len(cm_full["curve"])
+    pl.budget_bounded = False
+    A._BENCH_CACHE.clear()
+    pl3 = _fake_planner(ds, hint)
+    pl3.budget_bounded = False
+    assert "truncated" not in pl3.cost("cpu", (3, "window", ()))
+    A._BENCH_CACHE.clear()
+
+
+def test_marginal_return_benchmarks_once_for_its_largest_budget():
+    ds, _ = ld_ds(M=200, L=300)
+    A._BENCH_CACHE.clear()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", A.PlanWarning)
+        mr = A.marginal_return(ds, 0.05, factors=(1, 4), orders=(2, 3), device="cpu",
+                               calibration=None, n_power_samples=100, bench_seconds=0.02)
+    assert isinstance(mr.costs, A.CostModel)
+    assert mr.costs.budget_seconds == pytest.approx(max(mr.budgets))
+    assert all(p.costs.budget_seconds == pytest.approx(max(mr.budgets)) for p in mr.plans)
+    A._BENCH_CACHE.clear()
+
+
+def test_cost_model_reuse_round_trip_and_invalidation(monkeypatch):
+    """M8d: plan.costs re-plans the same data without a benchmark scan and gives the same
+    plan; it survives a JSON round trip; a model of other settings (thread count, data) is
+    not used (note + PlanWarning) and the planner benchmarks afresh."""
+    ds, _ = ld_ds(M=300, L=400, rho=0.7)
+    kw = dict(orders=(2, 3), device="cpu", n_power_samples=150, bench_seconds=0.02,
+              n_threads=2)
+    A._BENCH_CACHE.clear()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", A.PlanWarning)
+        p1 = hgsse.allocate(ds, 0.05, **kw)
+    cmod = p1.costs
+    assert isinstance(cmod, A.CostModel) and len(cmod) >= 2
+    assert cmod.fingerprint["n_threads"] == 2 and cmod.bench_seconds_spent > 0
+    assert "k=3 window" in cmod.summary()
+    calls = []
+    orig = A._Planner._run_bench_scan
+
+    def counted(self, *a, **k):
+        calls.append(1)
+        return orig(self, *a, **k)
+
+    monkeypatch.setattr(A._Planner, "_run_bench_scan", counted)
+    A._BENCH_CACHE.clear()
+    for model in (p1, cmod, A.CostModel.from_json(cmod.to_json()), cmod.to_dict()):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", A.PlanWarning)
+            p2 = hgsse.allocate(ds, 0.05, cost_model=model, **kw)
+        assert calls == []
+        assert p2.names == p1.names
+        np.testing.assert_allclose([s.est_seconds for s in p2.scans],
+                                   [s.est_seconds for s in p1.scans], rtol=1e-12)
+        assert any(n.startswith("cost model reused") for n in p2.notes)
+    # other settings: not used, benchmarked afresh
+    with pytest.warns(A.PlanWarning, match="cost_model not used .*n_threads"):
+        p3 = hgsse.allocate(ds, 0.05, cost_model=cmod, **dict(kw, n_threads=1))
+    assert calls and p3.costs.fingerprint["n_threads"] == 1
+    calls.clear()
+    ds2, _ = ld_ds(M=300, L=400, rho=0.7, seed=9)
+    with pytest.warns(A.PlanWarning, match="cost_model not used .*data"):
+        hgsse.allocate(ds2, 0.05, cost_model=cmod, **kw)
+    assert calls
+    with pytest.raises(TypeError):
+        hgsse.allocate(ds, 0.05, cost_model=3.0, **kw)
+    A._BENCH_CACHE.clear()
+
+
+def test_planning_time_guard_says_what_to_do():
+    """M8d: the guard states the benchmark's share, the budget from which planning is
+    within the fraction, and the re-plan with cost_model=plan (no benchmark), which is
+    itself within the fraction."""
+    ds, _ = ld_ds(M=200, L=300)
+    A._BENCH_CACHE.clear()
+    with pytest.warns(A.PlanWarning, match="planning took") as rec:
+        p = hgsse.allocate(ds, budget_minutes=0.002, orders=(2, 3), device="cpu",
+                           calibration=None, n_power_samples=100, bench_seconds=0.02)
+    msg = [str(w.message) for w in rec if "planning took" in str(w.message)][0]
+    assert "cost_model=plan" in msg and "from budgets of about" in msg
+    assert "of it the benchmark" in msg
+    A._BENCH_CACHE.clear()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", A.PlanWarning)
+        p2 = hgsse.allocate(ds, budget_minutes=0.002, orders=(2, 3), device="cpu",
+                            calibration=None, n_power_samples=100, bench_seconds=0.02,
+                            cost_model=p)
+    assert p2.plan_seconds < p.plan_seconds
+    A._BENCH_CACHE.clear()
+
+
+def test_gpu_benchmark_target_has_a_floor_and_the_ladder_a_cap():
+    """M8d: the GPU benchmark target is 3x max(bench_seconds, 0.1) (below that it sits in
+    the GPU's fixed-cost range); the GPU window ladder takes no point predicted above 10x
+    its target (CPU: 20x, unchanged)."""
+    ds, _ = ld_ds(M=200, L=300)
+    for b, want in ((0.025, 0.3), (0.1, 0.3), (0.2, 0.6)):
+        pl = A._Planner(ds, **A._planner_kwargs(
+            (3,), ("window",), None, "cpu", 0.05, "union", None, 0.5, 5.0, "median",
+            None, None, "common", None, None, None, 20000, 100, True, None, 0, "testable",
+            100.0, b))
+        assert pl._target("cuda") == pytest.approx(want)
+        assert pl._target("cpu") == pytest.approx(b)
+    assert pl._ladder_cap("cuda") == A._GPU_LADDER_CAP == 10.0
+    assert pl._ladder_cap("cpu") == 20.0
+    pl.gpu_ladder_cap = False
+    assert pl._ladder_cap("cuda") == 20.0
+
+
+@pytest.mark.skipif(not __import__("hgsse.scan_cuda").scan_cuda.cuda_usable(),
+                    reason="CUDA not usable")
+def test_gpu_ladder_annotates_only_its_first_and_fit_points():
+    """M8d: the GPU window ladder annotates the retained hits of its first point and of the
+    two points the affine fit uses; the fit points carry their measured annotation."""
+    ds, _ = ld_ds(M=2000, L=3000, rho=0.7)
+    pl = A._Planner(ds, **A._planner_kwargs(
+        (3,), ("window",), None, "cuda", 0.05, "union", None, 0.5, 5.0, "median", None,
+        None, "common", None, None, None, 20000, 100, True, None, 0, "testable", 100.0,
+        0.1))
+    seen = []
+    orig = A._Planner._time_annotation
+
+    def counted(self, res):
+        t = orig(self, res)
+        seen.append(t)
+        return t
+
+    pl._time_annotation = counted.__get__(pl)
+    A._BENCH_CACHE.clear()
+    cm = pl._measure_window("cuda", 3)
+    n = len(cm["points"])
+    assert n >= 2
+    assert len(seen) <= min(n, 3)
+    e, a, H = cm["parts_last"]
+    assert cm["points"][-1][1] == pytest.approx(e + a) and a in seen
+    A._BENCH_CACHE.clear()

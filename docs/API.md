@@ -861,11 +861,12 @@ plan = hgsse.allocate(ds, budget_minutes=15.0, *, orders=None, eps_cap=0.5,
                       n_power_samples=1000, benchmark=True,
                       bench_seconds=0.1,  # or "auto" (M8c)
                       retain_factor=100.0, n_threads=None, seed=0,
-                      split_gap="auto") -> Plan
+                      split_gap="auto", cost_model=None) -> Plan
 plan.print_summary()
 res = plan.run(ds)                  # -> PlanResult
 res.significant()                   # rows with plan-level adjusted p <= alpha
 curve = hgsse.allocator.marginal_return(ds, 15.0)   # what each doubling buys
+plan2 = hgsse.allocate(ds, 2.0, cost_model=plan)    # M8d: re-plan, no benchmark
 ```
 
 **Keys and ladders.** Every (order k, family, block shape) is a *key* (`window`,
@@ -1018,6 +1019,57 @@ the budget, budget / 1200 within [0.025, 0.1] s, and keeps the GPU target at 0.3
 target inside the GPU's fixed-cost range is not representative: M8b,
 `validation/results/allocator_cost.md`); `marginal_return` sizes it for the largest budget
 of its ladder. Its effect on planning time and accuracy is in the M8c progress log.
+
+*Planning cost and the budget (M8d).* What the benchmark measures is unchanged (the same
+terms and formulas); M8d removes work that cannot change a plan for the budget at hand and
+repeats that bought nothing:
+- the long-window curve of an order is measured in ascending window length and stops at the
+  first measured length priced above the largest budget the planner plans for
+  (`allocate`'s budget; `marginal_return`'s largest). A scan's time does not fall when its
+  window grows (a longer window does all of a shorter one's work), so every longer window
+  is unaffordable too; it is priced at the last measured cost per candidate (flat, above
+  the budget). The entry records `truncated` (`budget_seconds`, `W_measured`,
+  `W_skipped`); a later, larger budget on the same planner or cost model measures it
+  again, further;
+- a benchmark scan whose engine-only run takes at least max(0.25 s, 2 × `bench_seconds`) is
+  timed once (no best-of-two repeat) and its own hits are annotated;
+- an annotation projected to at least 2 s from 300 evenly spaced hits is priced by that
+  projection (founders, five strata, k = 2: 1.01–1.12 of the full annotation; the M8c
+  1,000-hit rule applies below 2 s);
+- on the GPU the window ladder annotates the hits of its first point and of the two points
+  the fit uses (the others are priced at the last measured seconds per hit for the stop
+  rule only), takes no point predicted above 10× its target (was 20×: with strata the k = 3
+  ladder of the founders took a 3.2–3.4-s point in some runs; the slope matched the
+  shorter ladder's within 4 %), and its target is 3 × max(`bench_seconds`, 0.1) (a smaller
+  explicit `bench_seconds` no longer shortens the GPU benchmark into its fixed-cost range;
+  the default is unchanged);
+- window and dilated configurations of the grid are counted in closed form and their
+  topologies built on first use; the benchmark reuses the ladder's own topologies.
+
+*Reusing the cost model (M8d).* `plan.costs` (and `marginal_return(...).costs`) is a
+`hgsse.allocator.CostModel`: the measured entry per (device, k, family, shape), the
+calibration-scoring rate and the per-configuration draw rate, with a `fingerprint` of what
+they depend on — the dataset (M, L, c and a digest of its bits; complete-case), the sample
+strata (digest), histogram / local-null mode, `n_threads`, the split decay length,
+`bench_seconds` and its GPU floor, the long-window model. `allocate(ds, ...,
+cost_model=plan)` (a `Plan`, a `MarginalReturn`, a `CostModel` or its `to_dict()`) uses the
+entries when the fingerprint matches — no benchmark scan for them, the same estimates, so
+the same plan for the same budget — and otherwise ignores the model with a note and a
+`PlanWarning` naming the field that differs. Devices, orders or shapes the model lacks are
+measured; a long-window entry measured for a smaller budget is measured again. The
+seed-dependent power samples are not part of it (a re-plan draws them again).
+`CostModel.summary()`, `to_dict()` / `from_dict()`, `to_json()` / `from_json()` keep and
+inspect it (format `hgsse.cost_model/1`). The module-level benchmark cache of a session
+(M8) still applies when no model is passed.
+
+*Planning-time guard (M8c, M8d).* A plan whose `plan_seconds` exceed
+`PLAN_TIME_WARN_FRACTION` (0.25) of its budget carries the note and `PlanWarning`
+"planning took X s, Y % of the B-s budget …", which since M8d states the benchmark's part,
+the budget from which planning is within 25 % (about 4 × X), and what to do: re-plan with
+`cost_model=plan` (the planning time without the benchmark is given), plan several budgets
+with `marginal_return` (one benchmark), or trade accuracy for time with a lower
+`bench_seconds` / `benchmark=False`. Measured planning shares per arm, device and budget
+are in the M8d progress log (`validation/allocator_plan_time.py --single`).
 
 **Structure input.** `structure=` a `StructureReport`: with `treatments` "strata" the plan
 takes the labeling it recommends from a dict `strata={name: labels}` (fewest counted

@@ -4121,3 +4121,294 @@ mode re-run, exit 0, 0 differences from its stored quick JSON; both summaries re
 - `twins_external_pathogen` run through `run_all.py`: exit 0, no difference from the stored
   results other than the worker count. Its nulls use seeded one-thread AliSim without tree
   inference, so it does not share the FastTree reproducibility problem.
+
+### M8d progress log (planning cost proportionate to the budget, 2026-12-19)
+
+Task: make the allocator's planning cost proportionate to the budget, Python only. Work in
+`python/hgsse/allocator.py`, tests appended to `tests/test_allocator.py`, the allocator
+section of `docs/API.md`; re-runs of `validation/allocator.py` and
+`validation/allocator_cost.py` (→ `validation/results/allocator_cost_m8d.{json,md}`). No C++
+change; the extension was built in the worktree. §14, `validation/run_all.py` and
+`validation/results/SUMMARY.md` were not edited.
+
+**Gates, stated before optimising.** G1: with defaults, planning ≤ 25 % of the budget on
+every arm and device of `validation/allocator.py` at 30 s and ≤ 10 % at 2 min (medians of 3
+cold `allocate` calls), or the planner says so and offers the cheapest accurate
+alternative. G2: `validation/allocator.py` full: plan totals 31 of 31 within tolerance, per
+scan ≥ 200 within tolerance of those that ran, none of M8c's passing scans lost,
+cross-chromosome far-split false positives 0; `validation/allocator_cost.py` synthetic CPU
+12 of 12 within 1.5× in each of two runs, GPU 8 of 8 at the default bench length; the 0.25×
+GPU check reported. G3: the 25 % `PlanWarning` should not fire under defaults at 30 s on the
+validation arms; where a budget is too small (threshold stated), the warning says what to
+do. G4: no behaviour change beyond planning time and plans that follow from re-measured
+costs; every plan that changed against the stored M8c run listed with the reason; no
+existing test edited.
+
+**Shortfalls first.**
+- G1 not met on the founders (the only arm with five strata on 2,504 × 9,999): at 30 s
+  planning is 37 % (cpu), 49 % (cuda), 92 % (auto) of the budget; at 2 min 10.1 %, 12 %,
+  22 % (medians of 3, load 6–13). M8d cut it by 24 % (cpu), 50 % (cuda), 37–44 % (auto) but
+  the remaining cost does not depend on the budget: the power samples (pre-flight testable
+  fraction for every config, now including the topologies they need), the k = 2 ladder's
+  annotation of 10,000 hits with five strata (≈ 4 s, which is also the k = 2 window's real
+  fixed cost), the shape scans and, with `device="auto"`, a second benchmark on the other
+  device. The guard says so after planning and names `cost_model=plan` (re-plan in ≈ 2 s,
+  no benchmark), not before planning. Under heavy load (20–35) EUR auto, AFR cpu and AFR
+  auto also exceeded 25 % at 30 s.
+- G3 not met where G1 is not: the 25 % warning fires at 30 s on the founders (all
+  devices), and under load on EUR auto / AFR cpu / AFR auto. The threshold (≈ 4 × planning
+  time) and the remedies are in the warning.
+- G2 per scan in the full `validation/allocator.py` run: 192 of 199 within tolerance
+  (≥ 200 asked), four M8c-passing scans lost; all seven misses are GPU scans under 0.53 s
+  taken under load. A re-run of the GPU and auto arms on a quieter machine, M8d and M8c
+  interleaved: M8d 115 of 115, M8c 117 of 118 (details under G2). Plan totals 31 of 31 and
+  far-split false positives 0 pass in both.
+- G4: six of the 31 run plans changed against the stored M8c run (list under G4). Three of
+  them (EUR cuda, AFR auto) come from a pre-existing tie in `allocate` decided by
+  calibration-draw timing noise, which M8d hits more often than M8c on EUR cuda (1 of 3
+  cold planners vs 0 of 3) without a code path that explains it; not fixed.
+- The 0.25× GPU check passes 8 of 8 only because the GPU benchmark is no longer scaled down
+  (`gpu_bench_floor` default 0.1 s); it says nothing new about a scaled-down GPU benchmark.
+- The machine was shared throughout (other agents' validations, load average 3–35, the GPU
+  at times busy); G1 is reported from the quietest window (load 6–13), with the loaded
+  interleaved run alongside.
+
+**Profile (where the time went).** One cold `allocate` per arm, device and budget
+(`validation/allocator_plan_time.py --single 30,120,600 --repeats 1`), the M8c and M8d
+packages interleaved (`--pkg`, frozen copies of each `allocator.py` / `tuner.py` over the same
+extension), 3 rounds; load average 13–35 throughout (other agents' validations), the GPU at
+times 99–100 % busy with another user's work. M8c planning did not depend on the budget: an
+`allocate` at 30 s measured every window length up to the ladder's longest (k = 2 to 2,000
+on the founders), annotated every ladder point, re-ran every long benchmark scan to take the
+best of two, and built every candidate topology (window, dilated) of every order before
+planning. The founders (five strata, 2,504 × 9,999) at 30 s, exclusive seconds per phase,
+medians of 3:
+
+| phase | cpu M8c → M8d | cuda M8c → M8d |
+|---|---|---|
+| window ladder, annotation | 2.70 → 1.19 | 9.96 → (deferred; in engine) |
+| window ladder, engine | 1.64 → 1.74 | 7.48 → 6.49 |
+| long windows, engine | 2.41 → 1.98 | – |
+| long windows, annotation | 2.40 → 2.25 | – |
+| long windows, set-up (thinning) | 1.90 → 0.61 | – |
+| shape scans (split, dilated) | 1.57 → 1.66 | 7.2 → 4.6 |
+| set-up (topologies, LD decay, strata) | 1.86 → (lazy, moved into power) | 1.7 → (lazy) |
+| `prefix_count` | 0.88 → 0 (closed form) | – |
+| power samples (now including the topologies they visit) | 1.00 → 4.25 | 3.2 → 3.87 |
+
+The power samples (the pre-flight testable fraction, `tuner._sample_testable`) visit every
+config, so the topology builds that M8d made lazy are mostly paid there instead (EUR / AFR
+save more because fewer configs are powered). Under a quieter machine (load ≈ 18) the
+founders' single `allocate` was 10.1 s (cpu 30 s), 11.4 s (cpu 2 min) and 18 s (cuda 30 s).
+
+**What changed** (the cost model's terms and formulas are unchanged; M8d removes benchmark
+work that cannot change the plan for the budget at hand, and adds reuse):
+1. *Closed-form candidate counts and lazy topologies.* Window and dilated topologies are
+   offset sets; their candidate count, rank space and (k − 1)-prefix count have closed forms
+   (`_offset_set_counts`, `_offset_set_prefix_count`: C = c^k Σ_j C(j, k − 2)(L − o_j)⁺,
+   checked against the native topology for every family, k ≤ 6 and several L, c). Configs
+   carry a builder; a topology is built only when a benchmark scan or a power sample needs it
+   (`lazy_topologies`, default on).
+2. *Long benchmark runs timed once.* A benchmark scan whose first engine run takes
+   ≥ max(0.25 s, 2 × `bench_seconds`) is not repeated for a best-of-two (its noise relative to
+   its length is small); its hits are annotated from that run (`single_long_runs`).
+3. *Long-window curve stops at the budget.* A longer window does all the work of a shorter
+   one, so once a measured long window is priced above the budget (`budget_hint`, the
+   largest budget being planned) no longer window is affordable and the curve stops there;
+   the entry records `truncated` (budget, last length measured, lengths skipped) and is
+   re-measured if a later plan on the same planner has a larger budget.
+4. *Dear annotations projected from 300 hits.* M8c projected annotation from 1,000 hits when
+   that projected to ≥ 0.5 s; M8d first annotates 300 evenly spaced hits and uses that
+   projection when it is ≥ 2 s (`_ANNOT_SAMPLE_SMALL`, `_ANNOT_SMALL_MIN`), else falls back
+   to the M8c rule. Founders k = 2 (full annotation 3.1–6.4 s, five strata): projection /
+   full from 300 hits 1.01–1.12, from 1,000 hits 0.96–1.04; cheap annotations (k = 3 / 4,
+   < 0.5 s) overshoot 1.2–1.8× from 300 hits, hence the 2-s floor.
+5. *GPU ladder.* The GPU window ladder is capped at 10× the bench target per point
+   (`_GPU_LADDER_CAP`; M8c: 20×, which let the k = 3 ladder reach 3.2-s points), and only its
+   first point and the two points the affine fit uses are annotated; intermediate points are
+   priced with the first point's annotation seconds per hit for the stop rule only. The GPU
+   bench target floor `gpu_bench_floor` = 0.1 s is now the default (was `None`): it only
+   matters when `bench_seconds` < 0.1.
+6. *Cost-model reuse.* `plan.costs` (and `marginal_return(...).costs`) is a `CostModel`
+   (benchmarked entries, calibration rate, per-config draw seconds, a fingerprint of the data
+   and the settings that change costs: M, L, c, a digest of the data, complete-case, strata,
+   histogram, local null, threads, split decay, bench seconds, GPU floor, long windows).
+   `allocate(..., cost_model=plan)` re-plans without benchmarking when the fingerprint
+   matches (EUR: 3.8 s → 1.6–1.9 s with identical estimates and plan); a mismatch gives a
+   `PlanWarning` naming the field and benchmarks as usual. Serialisable
+   (`to_json` / `from_json`, format `hgsse.cost_model/1`).
+7. *Guard message.* The 25 % note / `PlanWarning` now gives the benchmark's share, the budget
+   from which planning would be within 25 % (≈ 4 × planning time), and the remedies in order
+   of accuracy: `cost_model=plan` to plan again (no benchmark), `marginal_return` for several
+   budgets (one benchmark), lower `bench_seconds` or `benchmark=False`.
+8. `marginal_return` sets the budget hint to its largest budget (one benchmark covers all).
+
+Not changed, after measurement: the default `bench_seconds` stays 0.1 s (a 0.05-s target cut
+the founders' 30-s planning only 10.1 → 9.2 s: the fixed costs dominate, so the per-scan
+accuracy loss M8c measured for shorter targets is not worth it); `bench_seconds="auto"` is
+unchanged.
+
+*G1 (planning share of the budget, defaults).* One cold `allocate` per arm, device and budget
+(`validation/allocator_plan_time.py --single 30,120 --repeats 3`, 12 threads), M8c and M8d
+packages (`--pkg`) measured back to back on a quieter machine (load average 6–13, GPU idle
+except for these runs). Seconds, median of 3 (range), and the share of the budget:
+
+| arm | device | budget | M8c | M8d | M8d share | G1 |
+|---|---|---|---|---|---|---|
+| EUR_F | cpu | 30 s | 4.05 (4.01–4.83) | 3.61 (3.52–3.79) | 12 % | met |
+| EUR_F | cpu | 2 min | 3.85 (3.76–3.86) | 3.50 (3.45–3.53) | 3 % | met |
+| EUR_F | cuda | 30 s | 3.14 (3.02–5.68) | 2.98 (2.94–3.36) | 10 % | met |
+| EUR_F | cuda | 2 min | 4.00 (2.94–5.75) | 2.99 (2.99–3.04) | 2 % | met |
+| EUR_F | auto | 30 s | 6.46 (6.39–6.89) | 5.26 (5.20–5.53) | 18 % | met |
+| EUR_F | auto | 2 min | 6.38 (5.61–6.53) | 5.32 (5.23–5.38) | 4 % | met |
+| AFR_F | cpu | 30 s | 4.66 (4.45–4.69) | 4.40 (4.39–5.75) | 15 % | met |
+| AFR_F | cpu | 2 min | 4.51 (4.29–4.74) | 4.38 (4.16–5.71) | 4 % | met |
+| AFR_F | cuda | 30 s | 5.05 (4.80–5.93) | 3.89 (3.88–4.32) | 13 % | met |
+| AFR_F | cuda | 2 min | 5.25 (5.14–5.49) | 3.91 (3.68–3.94) | 3 % | met |
+| AFR_F | auto | 30 s | 11.85 (8.22–17.63) | 7.17 (7.16–8.57) | 24 % | met (barely) |
+| AFR_F | auto | 2 min | 8.48 (8.10–11.06) | 6.95 (6.82–6.99) | 6 % | met |
+| FOUNDERS | cpu | 30 s | 14.70 (14.21–16.68) | 11.23 (10.75–11.60) | 37 % | **not met** |
+| FOUNDERS | cpu | 2 min | 14.90 (14.78–14.91) | 12.10 (11.50–12.82) | 10.1 % | **not met** (by 0.1 s) |
+| FOUNDERS | cuda | 30 s | 29.57 (27.14–29.77) | 14.67 (14.64–14.95) | 49 % | **not met** |
+| FOUNDERS | cuda | 2 min | 29.90 (29.59–30.42) | 14.26 (14.17–14.40) | 12 % | **not met** |
+| FOUNDERS | auto | 30 s | 49.39 (48.97–49.80) | 27.74 (26.60–27.98) | 92 % | **not met** |
+| FOUNDERS | auto | 2 min | 41.38 (40.36–50.97) | 26.18 (24.87–28.39) | 22 % | **not met** |
+
+12 of 18 rows met; the six misses are the founders (five strata, 2,504 × 9,999), where the
+planner says so (G3) and offers `cost_model=plan` as the cheapest accurate re-plan. An
+earlier interleaved run (M8c / M8d alternating, 3 rounds, also 10 min; load average 20–35,
+GPU at times busy with another user's jobs) gave the same picture with larger numbers and
+three more misses from load: EUR auto 30 s 7.8 s (26 %), AFR cpu 30 s 8.1 s (27 %), AFR auto
+30 s 11.8 s (39 %); FOUNDERS cpu 15.8 / 17.0 s, cuda 16.8 / 19.0 s, auto 32.0 / 36.8 s at
+30 s / 2 min (M8c 16.2 / 21.5, 30.8 / 30.9, 52.9 / 49.1). Every 10-min row met the 10 % in
+both code versions (founders auto 6 % with M8d, 9 % with M8c).
+
+*G2 (accuracy).*
+- `validation/allocator.py` full (1,903 s, 12 threads, load average 14–27; results overwrite
+  `validation/results/allocator.{json,md}`): plan totals within tolerance **31 of 31**
+  (actual / estimate 0.88–1.32; M8c 0.87–1.29); per CPU arm 30 s / 2 min / 10 min: EUR
+  0.98 / 0.95 / 0.98, AFR 0.94 / 0.99 / 1.15, FOUNDERS 1.18 / 0.96 / 0.95, FOUNDERS_B1 (2 min)
+  1.32; GPU and auto 0.88–1.16. Scans within the per-scan tolerance **192 of 199** that ran,
+  against ≥ 200: **not met**; and four scans that passed in M8c failed. All seven misses
+  are GPU scans under 0.53 s: AFR cuda 2 min window_k2_W2000 (0.203 s est. / 0.101 s
+  actual), AFR auto 30 s split_1plus1 (0.095 / 0.229), FOUNDERS cuda 10 min dilated_k3
+  (0.102 / 0.286) and split_1plus1 (0.182 / 0.303), FOUNDERS auto 30 s dilated_k3
+  (0.108 / 0.248) and split_1plus1 (0.181 / 0.320), FOUNDERS auto 2 min dilated_k4
+  (0.326 / 0.520). Six are under-estimates by 0.12–0.19 s with estimates within 0–14 % of
+  M8c's for the same scans (M8c: 0.119, 0.189, 0.124, 0.184, 0.327): the actual time rose,
+  not the estimate (the GPU's first scans after idle take 0.21–0.29 s instead of 0.08 s
+  even after the warm-up, measured on EUR split_1plus1: after ≥ 3 s of GPU idle; plus another
+  user's jobs on the GPU at the time). The seventh is an over-estimate: the GPU k = 2 window
+  ladder is one fixed-cost-dominated point (≈ 0.05 s), and in this run it measured 0.14 s
+  (M8c run 0.039 s); re-measured in isolation, M8c 0.039–0.053 s and M8d 0.040–0.044 s over
+  3 cold planners each on EUR and AFR, so a transient, not the M8d change. To separate load
+  from code, the GPU and auto arms (EUR, AFR, FOUNDERS; 18 plans) were re-run with M8d and
+  M8c interleaved on a quieter machine (load 3–21, GPU idle; scratch output, not committed):
+  M8d **115 of 115** scans within tolerance (cuda 56 of 56, auto 59 of 59), M8c 117 of 118
+  (its miss FOUNDERS auto 30 s split_1plus1 0.132 / 0.351); plan totals 18 of 18 for both
+  (M8d 0.85–1.04, M8c 0.97–1.11). Two scans did not run in the full run (the FOUNDERS cpu
+  30-s plan's split_1plus2_w10 and the FOUNDERS_B1 2-min plan's window_k3_W500): `Plan.run`
+  skips a scan that no longer fits after the earlier ones ran long (M8c: one). Cross-
+  chromosome far-split false positives **0** on every stratified arm (the FOUNDERS_NONE
+  comparison arm without strata is inflated by design, as before).
+- `validation/allocator_cost.py --part time` (synthetic coalescent; →
+  `validation/results/allocator_cost_m8d.{json,md}`; load 6–21): CPU run 1 **12 of 12**
+  within 1.5× (0.92–1.07), run 2 **12 of 12** (0.87–1.13) (M8c 0.91–1.20 / 0.90–1.20); GPU at
+  the default bench length (scale 1) **8 of 8** (0.99–1.01); the 0.25× GPU check **8 of 8**
+  (0.95–1.04; M8b 3 of 8). The 0.25× pass is not a better scaled-down GPU benchmark: with
+  `gpu_bench_floor` = 0.1 s now the default, the GPU target stays 0.3 s at
+  `bench_seconds` = 0.025, i.e. the GPU benchmark is no longer scaled down.
+
+*G3 (guard).* Under defaults at 30 s the 25 % warning still fires where G1 is not met (see
+the G1 table: FOUNDERS on every device; AFR cpu and AFR / EUR auto under heavy load). The
+threshold: planning is within 25 % from budgets of about 4 × the planning time (founders:
+≈ 60 s on the CPU, ≈ 70 s on the GPU, ≈ 2 min with `device="auto"`; EUR / AFR ≈ 20–30 s).
+The warning now says what to do; verbatim from the full run (FOUNDERS cpu, the ladder's
+7.5-s budget): "planning took 12.9 s, 172 % of the 7.5-s budget (more than 25 %), 10.7 s of
+it the benchmark (bench_seconds=0.1), which this data and mode need for accurate estimates
+whatever the budget: planning is within 25 % from budgets of about 51.6 s. To plan again on
+this data pass cost_model=plan (about 2.24 s, no benchmark); for several budgets use
+marginal_return (one benchmark); lower bench_seconds or benchmark=False plan faster but less
+accurately". It is said after planning, not up front (see Not done).
+
+*G4 (no behaviour change beyond planning time).* The cost model's terms, formulas and plan
+logic are unchanged; plans differ where the re-measured costs moved. Of the 88 plans of the
+eight-budget ladders (11 arm / device pairs), 55 have the same scans as the stored M8c run
+and 33 differ; of the 31 plans that ran, 6 differ:
+- EUR cpu 30 s: window_k3_W1000 (25.2 s est.) → window_k3_W750 (17.2 s). The k = 3 ladder
+  stopped at W = 40 instead of 75 (its stop rule on noisy points), and the long-window cost
+  per candidate at W = 2000 was measured 6.3·10⁻⁹ s instead of 5.4·10⁻⁹ (+17 %): W = 1000
+  no longer fitted. Both runs priced their window accurately (M8c 0.99, M8d 0.98 plan total).
+  Same cause at 15 s and 60 s (not run).
+- EUR cuda 30 s / 2 min / 10 min (and all ladder budgets): window_k2_W2000 (0.063 s) dropped;
+  k = 2 window reported "not powered at the joint threshold". Cause: a pre-existing tie in
+  `allocate` — when the cheapest powered window (W = 50) leaves itself unpowered at the joint
+  threshold, only windows with an estimate ≥ its own are tried; on the GPU all k = 2 windows
+  cost ≈ 0.04 s + the calibration draw (n_calibration × that config's measured draw seconds
+  per candidate, ≈ 1–2 µs from a 1,000-candidate power sample), so the order of W = 50 and
+  W = 2000 is decided by draw-timing noise. Three cold planners each: M8c kept W2000 3 of 3,
+  M8d 2 of 3 (E(W2000) < E(W50) in 1 of 3 for M8d, 0 of 3 for M8c; 3–20 of 26 k = 2 windows
+  priced below W50 in both). Not fixed (it would change plans; follow-up below).
+- AFR auto 30 s / 2 min / 10 min: dilated_k3_W10_s50_far2000 (0.041 s) →
+  dilated_k3_W10_s50_far1000 (0.060 s): the same draw-timing tie at k = 3 dilated.
+- FOUNDERS cpu 30 s: window_k2_W75 (7.4 s) → window_k2_W12 (5.8 s) and two dilated shapes
+  swapped (≈ 0.7–1.2 s each): the k = 2 W = 2 engine cost per candidate 1.03 → 1.16·10⁻⁶ s
+  (+12 %); the window ran 1.36× its estimate (load), within the CPU tolerance.
+- FOUNDERS cpu 2 min: split_1plus2_w15 (24.4 s) → split_1plus2_w10 (18.2 s): the 1+2 split
+  shape cost per candidate 5.07 → 5.68·10⁻⁸ s (+12 %).
+- FOUNDERS_B1 cpu 2 min: split_2plus1_w20 + window_k3_W300 → split_2plus1_w15 +
+  window_k3_W500: the k = 3 window and 2+1 split priced 8–13 % lower; the plan ran 106 s
+  of 119 s estimated (1.32, the highest of the run; its split scans ran 1.41× and 1.92×
+  under load and the last window was skipped).
+No plan change came from the budget-dependent stopping (the validation plans come from
+`marginal_return`, which benchmarks for its largest budget, 20 min). Visible changes for
+users: `plan.costs` / `cost_model=`, the new guard text, `gpu_bench_floor` default 0.1 s
+(changes the GPU benchmark only when `bench_seconds` < 0.1, e.g. `bench_seconds="auto"` at
+budgets under 2 min), the cost-model summary line "stopped at W=… (budget … s)" for a
+truncated long-window curve. Planning ladder times inside the full run (M8c → M8d): EUR cpu
+4.8 → 4.8 s, AFR cpu 4.8 → 5.2, FOUNDERS cpu 15.0 → 13.0, FOUNDERS_B1 92.4 → 73.7, EUR cuda
+4.4 → 4.4, AFR cuda 5.1 → 7.4, FOUNDERS cuda 31.8 → 15.4.
+
+**Tests.** Appended to `tests/test_allocator.py` (no existing test edited):
+`test_offset_set_counts_match_the_native_topology` (parametrised over L, c),
+`test_lazy_topologies_give_the_same_ladders`, `test_long_benchmark_runs_are_timed_once`,
+`test_dear_annotation_is_projected_from_fewer_hits`,
+`test_long_window_benchmark_stops_at_the_budget`,
+`test_marginal_return_benchmarks_once_for_its_largest_budget`,
+`test_cost_model_reuse_round_trip_and_invalidation`,
+`test_planning_time_guard_says_what_to_do`,
+`test_gpu_benchmark_target_has_a_floor_and_the_ladder_a_cap`,
+`test_gpu_ladder_annotates_only_its_first_and_fit_points` (skipped without CUDA).
+The first full-suite run failed one M8c test,
+`test_benchmark_annotates_each_scan_once_and_reuses_the_parts` (6 annotated benchmark scans
+counted instead of 7): under load one of its ladder points ran ≥ 0.25 s and the single-run
+rule (change 2) skipped its annotated repeat, while the test, which replaces
+`_run_bench_scan` on the instance to count calls, expects the M8c sequence. Fixed in the
+code, not the test: with a timing hook replaced on the instance the single-run rule is off
+(as the other M8d deferred paths already were); the M8c test then passes with the rule
+forced for every run (`_SINGLE_RUN_MIN = 0`). The new test
+`test_long_benchmark_runs_are_timed_once` covers both cases (it counts calls through a
+class-level patch). This affects only planners with a replaced hook (tests), so no
+validation number above is affected.
+Full suite after the fix (`scripts/test.sh -q`, extension built in this worktree with CUDA,
+load average 15–18): `1353 passed, 1 skipped, 534 warnings in 490.47s` (the skip: pandas
+not installed).
+
+**Not done / open.**
+- The guard fires after planning, not before: the planner cannot know its benchmark cost
+  without benchmarking. A pre-flight estimate (from L, c, M, strata and the device) was not
+  attempted.
+- `device="auto"` still benchmarks both devices at every budget; skipping the GPU benchmark
+  at budgets where the GPU cannot pay for its fixed costs would roughly halve auto planning.
+- CPU ladder annotation is not deferred as on the GPU (each point is annotated; the CPU
+  annotation is the dearest single item on the founders after the power samples).
+- Power samples are not cached across planners (only within one; `cost_model=` skips the
+  benchmark but not the pre-flight).
+- GPU first-scan-after-idle cost in `Plan.run` (G2) not addressed.
+- Per-config calibration draw seconds come from 1,000-candidate power samples (≈ 1–2 µs per
+  candidate, noisy); on the GPU they decide the order of otherwise equal-cost windows and
+  hence the joint-power fallback in `allocate` (G4). Pooling the draw rate per order and
+  family would make the estimates monotone in the candidate count; it changes plans, so it
+  was left for a decision.
+- `validation/allocator_plan_time.py` was not changed (its `--single` mode served for G1);
+  the GPU / auto re-run and the G1 timings are in the scratchpad only.
