@@ -396,6 +396,17 @@ by the data (§21.8).
   bound it. Exact p exists for every contrast design (cap: see M15 below). Contrast histogram still CPU-only and
   two-group only. The real-data contrast gates (GB1, SELEX) were re-run on the M9c engine
   with unchanged hits and verdicts (2026-12-19).
+- *Positive controls at order ≥ 3 (M13): gates not met.* On complete landscapes with
+  published higher-order coefficients (CH65 ×3, CR9114 ×2, Omicron ACE2), none of the three
+  pre-registered recovery gates passed (order 3: 0 of 6 landscapes in every mode; order 4:
+  0 of 3; order 5: 0 of 2). With phenotype-weighted resampling, what HGSSE calls at order 3
+  is right (precision 86–100 %, sign agreement 83–100 %, lower-order-only controls 0–2
+  calls) but it finds only 9–18 % of the published terms, and almost none at orders 4–5.
+  High/low contrasts recover more (recall 14–35 %) but the first+second-order control
+  produces 5–24 calls and signs agree only 42–68 %: the thresholding trap. Reading: a
+  continuous phenotype on a complete library is not HGSSE's ground; regression on the
+  phenotype uses information that counting rows discards. No positive control at order ≥ 3
+  exists yet for the setting HGSSE is built for (counts of sequences).
 - *Contrast exact p (M15):* two-group contrasts are no longer capped: 138 of 480 dense test
   tables were `exact_capped` before, 0 now, at ≤ 40 ms per hit at M = 10⁶ per group; tables
   the M9c enumeration already computed are bit-identical. Left open: three or more groups
@@ -5482,3 +5493,75 @@ selected set is its complement, not two tails.
 
 **Tests.** `scripts/test.sh -q` (CUDA build, OMP 4 threads, load ≈ 5): `1537 passed, 1 skipped`, no
 failures (the allocator wall-clock flake did not occur). `tests/test_contrast_m15.py`: 14 tests.
+
+
+## M13 progress log (positive controls at order k >= 3)
+
+**Status:** Complete (validation only; no change to `python/hgsse/`, `src/`, `tests/`, section 14,
+`validation/run_all.py`, or `SUMMARY.md`).
+
+**Files added/updated:**
+- `validation/higher_order_controls.py` (public API only; BLAS-free exact integer/fixed-order
+  Cholesky OLS and FWHT for all controls and computed truth; pre-registered gates frozen in
+  script header before running).
+- `validation/results/higher_order_controls.{json,md}` (full, 14 landscapes, 67.7 s at 6 threads)
+  and `validation/results/higher_order_controls.quick.{json,md}` (quick, 17.25 s at 6 threads).
+- `docs/VALIDATION_DATA.md` (notes on Sections 5.1 and 9, including `CH65_SI06` `N176H == 1`
+  and `CR9114_H3` sites 4/9/10 `== 1` sub-library slices).
+
+**Parametrisation & entry modes:** Primary truth uses the statistical (±1) basis matching
+HGSSE's log-linear interaction term (CH65 provides only `*_3order_biochem.txt`, where top order
+`biochem_3 == 8 * stat_3` on a complete grid; secondary `biochem` comparisons are reported for
+`CR9114_H1`, `CR9114_H3`, and `Omicron_ACE2`). Entry modes: `contrast_q50` (top 50 % vs bottom
+50 %), `contrast_q25` (top 25 % vs bottom 75 %), `weighted_exp` (β = 1 Boltzmann weighting,
+`M_draw = M_observed` rows resampled with replacement; row-counting convention stated), and
+`phenocol_q25` (phenotype column appended, `k = d + 1`) on `CH65_MA90`, `CR9114_H1`, and
+`Omicron_ACE2`. Matched lower-order controls: `ctrl_ord1`, `ctrl_ord12`, `ctrl_ord1_ge` (1D
+monotone global epistasis on `y1`), and `ctrl_ord123` (published statistical orders 0–3 where
+available), each with residual Gaussian noise. Exact conditional p is the reported p (`exact_capped
+= 0` everywhere on M15).
+
+**Pre-registered gate verdicts (full run, commit `18ee8ff`, not loosened after running):**
+- **M13-G1 (`d = 3`, 6 large published-truth landscapes): FAIL** (`contrast_q50`: 0/6,
+  `contrast_q25`: 0/6, `weighted_exp`: 0/6).
+- **M13-G2 (`d = 4`, 3 large published-truth landscapes): FAIL** (`contrast_q50`: 0/3,
+  `contrast_q25`: 0/3, `weighted_exp`: 0/3).
+- **M13-G3 (`d = 5`, `CR9114_H1`, `Omicron_ACE2`): FAIL** (`contrast_q50`: 0/2,
+  `contrast_q25`: 0/2, `weighted_exp`: 0/2).
+- **M13-G4 (specificity on `ctrl_ord1`, `weighted_exp` FP frac ≤ 0.01): PASS** (`8 / 14,147 =
+  0.06 %`).
+- **M13-G5 (`phenocol_q25` vs `contrast_q25` exact equivalence): PASS** (7 checks across
+  `CH65_MA90`, `CR9114_H1`, `Omicron_ACE2`, `d = 3..5`; max |Δz| = `2.57e-09`,
+  max |Δlog10 p_exact| = `1.24e-10`).
+
+**What the data actually show (key honest findings):**
+- **Thresholding trap vs weighting trade-off:** Across 11 gated cells (14,147 tuples),
+  `ctrl_ord1` exact-Bonf false positives are `34` (`contrast_q50`), `2` (`contrast_q25`), and
+  `8` (`weighted_exp`), while `ctrl_ord12` false positives are **`102`** (`contrast_q50`),
+  **`68`** (`contrast_q25`), and only **`2`** (`weighted_exp`). `contrast_q50` achieves the
+  highest `d = 3` rank correlation (`ρ = 0.400–0.517`, AUROC `0.798–0.879`, precision
+  `73.1–85.7 %`, recall `13.7–35.0 %`), but thresholding flips the sign of strong diminishing-
+  returns terms (e.g. `CR9114_H1` `(0,3,9)`: published `coef = -0.0465`, `weighted_exp z = -7.62`,
+  `contrast_q50 z = +7.10`), dropping TP sign agreement to `41.7–68.0 %`, and inflates
+  `ctrl_ord12` ρ up to `0.352` (`CH65_G189E`). Conversely, `weighted_exp` avoids the trap
+  (`80.0–100.0 %` precision, `83.3–100.0 %` TP sign agreement across all 6 `G1` landscapes,
+  `0–2` `ctrl_ord12` FPs), beats `ctrl_ord1` / `ctrl_ord12` in ρ by `+0.124` to `+0.331`, yet
+  misses M13-G1's absolute ρ ≥ 0.30 and recall ≥ 0.15 gates (`ρ = 0.194–0.304`, recall
+  `8.9–17.5 %`).
+- **Orders 4 and 5:** At `d = 4`, `weighted_exp` retains `100 %` precision and `100 %` sign
+  agreement on `CR9114_H1` (`8/118`, `0` `ctrl_ord12` FP) but hits `0/32` on `CR9114_H3` and
+  `0/87` on `Omicron_ACE2`; `contrast_q50` gets `ρ = 0.104–0.140` (`12/118` and `2/87` TP).
+  At `d = 5`, signal is below finite-M power (`ρ = -0.044` to `0.008`, `0–1` TP).
+- **Exploratory / constrained datasets:** `folA_DHFR` (`R/Y`, 261k rows) shows clear `d = 3, 4`
+  recovery (`weighted_exp` recall `72.2 % / 75.0 %`, 100 % sign agreement, `1–2` `ctrl_ord12`
+  FPs; precision `28.9 % / 20.0 %` against the conservative cell-mean WH SE). `splice5`
+  `psi_9nt.txt` contains extreme unclipped values (`max = 166.5 / 263.5`; 99th pct `94.3 / 118.0`),
+  producing low linear R² (`0.06–0.07`) and negative ρ (`-0.22` to `-0.50`) in observed *and*
+  control runs alike. `tRNA_2to10` (`.RData` unreadable; 955/1,024 cube recomputed) and
+  `fas_exon6` (3,072 rows) have 0–6 truth-sig terms and near-zero power; `TEM1_Weinreich2006`
+  (`M = 32`) cleanly triggers the `min_group_size=20` `ValueError` under contrast modes and
+  recovers 1/10 at `d = 3` under `weighted_exp` (`100 %` precision, `1` `ctrl_ord12` FP).
+
+**Determinism:** `higher_order_controls.py --quick` run at `--threads 6` (`17.25 s`) vs
+`--threads 2` (`39.59 s`, `OMP/OPENBLAS/MKL_NUM_THREADS` matched) gave **0 differences** under
+`run_all.json_diff` (`IGNORE_KEY` applied).

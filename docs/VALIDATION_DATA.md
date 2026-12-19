@@ -170,9 +170,14 @@ Path prefixes used below:
 
 ## 5. Complete combinatorial libraries with published epistasis
 
-### 5.1 CH65, eqFP611, *Tetrahymena* — used (`validation/epistasis.py`)
+### 5.1 CH65, eqFP611, *Tetrahymena* — used (`validation/epistasis.py`, `validation/higher_order_controls.py`)
 - `ATLAS/ch65/CH65.csv` (2^16 genotypes; `MA90_log10Kd`, `SI06_log10Kd`, `G189E_log10Kd`) and
   `ATLAS/ch65/CH65_{MA90,SI06,G189E}_3order_biochem.txt` (published third-order terms).
+  **Sub-library note (`CH65_SI06`):** `CH65_SI06_3order_biochem.txt` was fit on the 2^15
+  sub-library where `N176H` (site 11, 0-indexed 10) `== 1` (13.5 % at floor −6 vs 82.8 % when
+  `== 0`), with the remaining 15 sites indexed `1..15` (`r = 0.9984` against `8 × WH₃`);
+  because order 3 is the highest order of the published model, `biochem_3 == 8 × stat_3` on a
+  complete binary grid.
 - `ATLAS/eqfp611/Poelwijk2019.csv` (2^13 genotypes + fitness).
 - `ATLAS/tetrahymena/Soo2021_30C.csv`, `Soo2021_37C.csv` (4^8 sequences + fitness).
 - **Role:** positive controls; complete libraries are exact nulls, selected subsets carry
@@ -325,10 +330,35 @@ empirical"), `validation/results/twins_external{,_pathogen}.md`.
 
 Gathered by the dataset-hunter process into `PUB = /home/oliver/data/hgsse_pub_data/`
 (13.9 GB, read-only; `PUB/MANIFEST.md` has sizes, checksums, licences and citations).
-**None of it has been used yet.** Purpose: head-to-head comparisons with existing tools and
-positive controls where interactions of order ≥ 3 were measured in the lab
-(`docs/PUBLICATION_PLAN.md`). Comparator software is downloaded source only (never built or
-run); treat every archive as untrusted and build in an isolated scratch directory.
+Section A (except `extra_combinatorial_landscapes` and `steroid_dbd_thornton`) is now **used**
+by `validation/higher_order_controls.py` (M13; results in
+`validation/results/higher_order_controls{,.quick}.{json,md}`); Sections B–F have not been
+used yet. Purpose: head-to-head comparisons with existing tools and positive controls where
+interactions of order ≥ 3 were measured in the lab (`docs/PUBLICATION_PLAN.md`). Comparator
+software is downloaded source only (never built or run); treat every archive as untrusted and
+build in an isolated scratch directory.
+
+**M13 Section A usage notes (`validation/higher_order_controls.py`):**
+- `cr9114_cr6261_phillips2021`: `CR9114_H1` (65,094/2^16 finite, `H1_5order_stat.txt`),
+  `CR9114_H3` (sliced to the exact 2^13 = 8,192 sub-library where sites 4, 9, 10 `== 1`,
+  `r = 1.000000`, max diff `2.7e-15` vs `H3_4order_stat.txt`), `CR6261_H1` (1,887/2^11) and
+  `CR6261_H9` (1,842/2^11, `*_4order_stat.txt`). Secondary `*_biochem.txt` comparisons confirm
+  the statistical (±1) basis aligns better below the top order.
+- `omicron_rbd_moulana2022`: `Omicron_ACE2` (complete 32,768 = 2^15, `ACE2_5order_stat.txt`,
+  `ACE2_5order_biochem.txt`).
+- `trna_domingo2018`: `.RData` truth files could not be read (`Rscript`, `rdata`, `pyreadr`
+  absent); fitness was recomputed from `tRNA_Phylo_varcounts.tab` following R script 001 and
+  order ≤ 4 statistical truth was fit on the most complete 2^10 biallelic cube (955/1,024).
+- `splice5_wong2018`: `psi_9nt.txt` (`brca2_9nt`, `smn1_9nt`; pos 4 fixed `G`, 8 variable nt
+  collapsed to binary `R/Y`: `C/U=1, A/G=0`). Note: values in `psi_9nt.txt` contain extreme
+  outliers > 1 (99th pct 94.3 / 118.0, max 166.5 / 263.5; 4,133 / 11,995 rows > 1), which
+  drive low linear R² (0.06–0.07) and negative Spearman ρ against WH cell-mean truth.
+- `fas_exon6_baeza2019`: `Centurion2019.csv` (3,072 = 3 × 2^10; 10 biallelic sites with
+  pos-1 `{C, G, T}` treated as 3 replicates per genotype for exact WH truth and SE).
+- `fola_dhfr_papkou2023`: `fitness_data_science_papkou2023.tsv` (261,332 of 4^9, collapsed
+  to 9-site binary `R/Y`; exact WH truth computed on 512 cell means with propagated SE).
+- `tem1_weinreich2006`: `Weinreich2006Tan2011_Weinreich2006.csv` (32 = 2^5); documents the
+  `min_group_size=20` floor (contrast rejected cleanly with `ValueError`) and small-M power.
 
 | Section | Directories | For |
 |---|---|---|
