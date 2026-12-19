@@ -100,7 +100,10 @@ groups?); docs/STATISTICS.md "Group contrast" has the definitions:
                                when capped or with ``exact_p=False``
 ``exact_capped``               the exact p exceeded its work cap
                                (``hgsse.contrast.EXACT_MAX_POINTS``): log10_p_exact is
-                               NaN, use the asymptotic log10_p
+                               NaN, use the asymptotic log10_p (M15: G >= 3 only, or
+                               a two-group table whose tilted bound is not certified;
+                               ``meta["contrast"]["exact_methods"]`` counts how the
+                               exact p of the hits was computed)
 ``n_informative_groups``,      groups / (group × stratum) cells that contributed
 ``n_informative_cells``
 ``g2_sum, g2_common,``         the per-cell statistics over all cells (§ sample strata)
@@ -640,6 +643,12 @@ def annotate(res, ds=None, *, exact: bool = True, local_null=None, permutation_n
                              f"|z_g| >= {CARRIED_BY_Z:g} with opposite signs; otherwise the "
                              "group with the largest g2_g (G > 2: descriptive)"),
             carried_by_counts=_counts(data.get("carried_by")))
+        if exact:  # M15: how each hit's exact p was computed
+            meth = np.asarray(ca.get("exact_method", np.zeros(0, np.int8)))
+            meta["contrast"]["exact_methods"] = dict(
+                trivial=int(np.sum(meth == 0)),
+                enumeration=int(np.sum((meth == 1) & ~data["exact_capped"])),
+                tilted=int(np.sum(meth == 2)), capped=int(np.sum(data["exact_capped"])))
     elif sample_ss is not None:
         from . import strata as _st
         n_sparse = int(np.count_nonzero(data["sparse_strata"]))

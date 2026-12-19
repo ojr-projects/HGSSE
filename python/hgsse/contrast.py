@@ -33,15 +33,22 @@ from ._native import core
 from .strata import DEFAULT_MIN_STRATUM_SIZE, MAX_STRATA, SampleStrata, _jsonable, _labels_of, \
     encode_labels
 
-__all__ = ["ContrastStrata", "DEFAULT_MIN_GROUP_SIZE", "EXACT_MAX_POINTS", "build_contrast"]
+__all__ = ["ContrastStrata", "DEFAULT_MIN_GROUP_SIZE", "EXACT_MAX_POINTS", "EXACT_METHODS",
+           "build_contrast"]
 
 #: Default ``min_group_size``: the stratum minimum (20 samples).
 DEFAULT_MIN_GROUP_SIZE = DEFAULT_MIN_STRATUM_SIZE
 
 #: Work cap of the exact conditional contrast p-value per hit (M9c): weights evaluated +
 #: convolution products + enumerated lattice points. Beyond it ``log10_p_exact`` is NaN and
-#: ``exact_capped`` True (use the asymptotic ``log10_p``). Read at annotation time.
+#: ``exact_capped`` True (use the asymptotic ``log10_p``). Read at annotation time. Since M15
+#: two groups (with or without strata) switch to the tilted computation instead when the
+#: predicted enumeration work exceeds the cap, so only three or more groups (or a two-group
+#: table whose tilted bound cannot be certified) are still capped.
 EXACT_MAX_POINTS = 20_000_000
+
+#: Exact-p computations of a contrast annotation (``exact_method`` codes, M15).
+EXACT_METHODS = {-1: "not computed", 0: "trivial", 1: "enumeration", 2: "tilted"}
 
 
 @dataclass
@@ -105,18 +112,23 @@ class ContrastStrata(SampleStrata):
         return self.native
 
     def annotate(self, columns, *, exact: bool = True, n_threads: int | None = None,
-                 presence_strata=None, c: int = 1, max_points: int | None = None) -> dict:
+                 presence_strata=None, c: int = 1, max_points: int | None = None,
+                 exact_method: str = "auto", switch_work: float | None = None) -> dict:
         """Per-candidate contrast statistics (``_core.annotate_contrast``). ``max_points``:
-        work cap of the exact p per candidate (default :data:`EXACT_MAX_POINTS`)."""
+        work cap of the exact p per candidate (default :data:`EXACT_MAX_POINTS`).
+        ``exact_method`` ("auto", "enumeration", "tilted") and ``switch_work`` (default: the
+        cap) choose the two-group computation (M15); the result's ``exact_method`` array
+        records the one used per candidate (:data:`EXACT_METHODS`)."""
         if self.native is None:
             raise RuntimeError("ContrastStrata.build(bits) has not been called")
         cols = np.ascontiguousarray(np.asarray(columns, dtype=np.int64))
         mp = EXACT_MAX_POINTS if max_points is None else int(max_points)
         if mp < 1:
             raise ValueError("max_points must be >= 1")
+        sw = -1.0 if switch_work is None else float(switch_work)
         return core().annotate_contrast(self.native, cols, bool(exact) and self.exact_available,
                                         0 if n_threads is None else int(n_threads),
-                                        presence_strata, int(c), mp)
+                                        presence_strata, int(c), mp, str(exact_method), sw)
 
     def describe(self) -> dict:
         S = 1 if self.strata_names is None else int(self.strata_names.shape[0])
@@ -128,7 +140,10 @@ class ContrastStrata(SampleStrata):
                  min_stratum_size=int(self.min_stratum_size),
                  n_cells_counted=self.n_counted,
                  exact_p=self.exact_kind,
-                 exact_max_points=int(EXACT_MAX_POINTS))
+                 exact_max_points=int(EXACT_MAX_POINTS),
+                 exact_computation=("enumeration below the work cap, tilted windows with a "
+                                    "certified bound above it (M15)" if self.n_groups == 2 else
+                                    "enumeration (capped beyond exact_max_points)"))
         if self.stratified:
             used = np.asarray(self.stratum_used, dtype=bool)
             d.update(strata=[_jsonable(x) for x in self.strata_names.tolist()],

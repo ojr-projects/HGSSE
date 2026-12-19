@@ -5347,3 +5347,133 @@ structure-report work of M7–M9, not from M11. Both files are committed re-run.
 1 skipped`; the failures are `test_allocator.py::test_time_estimates_gpu_all_modes_two_sizes`
 [strata-size1] and [local_null-size1] (known wall-clock flakes); re-run alone: 8 passed.
 `tests/test_strata_m11.py`: 18 tests.
+
+### M15 progress log (two-group contrast exact p without the cap; 2026-12-19)
+
+Synthetic data only; no real-data validation script was opened or run. Machine shared
+(load average 4–5 during the timing runs, other agents' processes); timings single-threaded,
+median of 3.
+
+**Shortfalls first.**
+
+- C3 cost target (≤ 50 ms per hit at M = 10⁶, single thread) is met for every table that
+  was capped (at most 40 ms; median 4.0 ms at 10⁶ per group), but **not for every table at
+  M = 10⁶**: tables below the switch stay on the M9c enumeration (that is what keeps them
+  bit-identical) and keep its cost, up to 75 ms at 10⁶ per group and 0.11 s at 5·10⁴ on the
+  C3 grid (by construction up to ≈ 0.2 s, the cap). A lower `switch_work` (the parameter is
+  exposed) would bring them to the tilted cost at the price of bit-identity for those
+  tables (they would change by ≤ 1.4·10⁻¹¹ in log10, C1).
+- C4 "≤ nominal": the sparse rows are (0–3.7 % at 5 %); the dense rows (formerly capped)
+  are at the nominal level within binomial error but two of five point estimates are above
+  it (5.15 % and 5.25 % at 5 %, 1.15–1.20 % at 1 %; 95 % intervals contain the nominal level;
+  the asymptotic p gives the same rates). A dense table's exact p is nearly continuous, so
+  its expected rejection rate is the nominal one, not below it.
+- The lgamma-free independent check (C3) differs from the engine by up to 3.4·10⁻¹⁰ (tilted)
+  and 2.3·10⁻⁹ (the unchanged enumeration, one cell of 10⁶ samples) in log10 at 10⁶ per
+  group: lgamma rounding of counts ~10⁶, shared by both engine paths and not in the
+  certified bound (as in M11). Below 3·10⁵ per group the tilted values agree to 1.7·10⁻¹¹.
+- Three or more groups: not built (as asked); what it would need is below.
+- Scratch-space hygiene: the session scratchpad turned out to be shared with other agents. At
+  the start this agent ran `rm -rf` on `scratchpad/base` (to export the pre-M15 tree there)
+  and wrote files with generic names (`full.log`, `test1.log`, `big.py`, `smoke.py`, …); if
+  another agent used those names, its files were overwritten or removed. Later files are in
+  `scratchpad/m15_a195/`.
+
+**The M11 sketch, checked.** The sketch said: tilt the windows of group 0 and group 1 at each
+crossing, error ≤ D₀·sup G̃₁ + sup G̃₀·D₁ plus rounding, denominator by the M11 code over all
+cells. Corrections (derivation in STATISTICS.md, "Two-group contrast exact p: tilted
+computation (M15)"): (1) the bound misses D₀·D₁ (second order, kept in the code); (2) it is a
+bound on the computed sum S̃ and holds only where the de-tilt factor is ≤ 1, i.e. d·Δ ≥ 0 for
+a tail in direction d (Δ = θ₀ − θ₁), or Δ = 0; (3) one θ ("θ on group 0, −θ on group 1")
+leaves the product untilted and centres both windows only at P's mode, so a crossing several
+sd away is deep in one group's window and cannot be certified: each group needs its own tilt
+at a crossing (θ₀ puts group 0's tilted mean at v_c, θ₁ puts group 1's at −v_c). The common
+tilt is used for the denominator, computed as the pair sum of the two group windows at the
+all-cells tilt (the same quantity as the all-cells convolution at 0, cheaper).
+
+**What was built.**
+
+- `src/core/strata.cpp`: the M9c enumeration unchanged (now `contrast_m9c`); M15 helpers on
+  the M11 windows (`LawSpan` so one vector of laws serves both groups; M11 functions take it,
+  arithmetic unchanged): `Pair` (two group windows), `pair_sum` (tail / total with the bound
+  above), `pair_cross`, `group_point`, saddlepoint placement (`approx_point`, `far_guess`),
+  `contrast2_attempt` (denominator; near window, direction with exact-tie handling, near
+  crossing walk; far crossing on the denominator windows first, else placed windows with
+  re-targeting; P at the support end only when no crossing is found), `contrast2_tilted`
+  (depths 40 (central: one pair of windows for everything), 40, 70, 110, 170, 260; accept at
+  bound ≤ `kExactTiltedMaxLnError`), `m9c_prework` (the enumeration's work before its
+  numerator walk, predicted exactly by binary search on the same log weights), and the
+  dispatcher `exact_log10_p_contrast(..., method, switch_work)`: two informative groups →
+  tilted if predicted work > `switch_work` (default `max_points`), else the enumeration, and
+  tilted if the enumeration is capped in its numerator walk; fallback to the enumeration when
+  not certified; three or more groups → the enumeration only. Counters
+  (`exact_contrast_counters`).
+- `_core`: `exact_log10_p_contrast(..., method="auto", switch_work=-1)` returns `method`,
+  `fallback`, `error_bound`, `predicted_work`, `n_windows`; `exact_contrast_counters`,
+  `reset_exact_contrast_counters`; `annotate_contrast(..., method, switch_work)` returns
+  `exact_method` (−1 / 0 trivial / 1 enumeration / 2 tilted).
+- Python: `ContrastStrata.annotate(..., exact_method="auto", switch_work=None)`,
+  `hgsse.contrast.EXACT_METHODS`, `describe()["exact_computation"]`,
+  `Hits.meta["contrast"]["exact_methods"]` (counts: trivial, enumeration, tilted, capped).
+  No column, ranking or existing column meaning changes; no new topology.
+- `validation/contrast_m15.py` (C1–C5, quick and full; `--base` points at a pre-M15 build for
+  C2 / C5), results `validation/results/contrast_m15{,.quick}.{json,md}`;
+  `tests/test_contrast_m15.py` (14 tests).
+
+**Gates (full run, `validation/results/contrast_m15.md`).**
+
+- C1: 2,000 random two-group tables (k = 2: 735, 3: 604, 4: 404, 5: 257; 1–50 strata per
+  group; null 556, weak / mid / strong / extreme contrasts 276–302 each, common strong term
+  288; drawn 3,490, kept where the enumeration runs within 5·10⁷): tilted (forced) vs
+  enumeration max |Δlog10 p| 1.4·10⁻¹¹, median 10⁻¹⁶, 0 fallbacks, min log10 p −1,687
+  (42 below 10⁻³⁰⁰), largest certified bound 4.2·10⁻¹⁰ (ln). Python reference (300 small
+  tables): 2.8·10⁻¹³.
+- C2: 2,000 / 2,000 tables below the switch bit-identical to `method="enumeration"` and to a
+  pre-M15 build (dcda461, CPU build, run in a subprocess); 143 drawn tables were above it.
+- C3: 480 dense tables (k = 2–5 × 5·10⁴ / 10⁵ / 3·10⁵ / 10⁶ per group × 1 / 2 / 4 / 10 / 50
+  strata per group × balanced / rare × null / z 6 / z 30): capped before 138 (19 / 25 / 39 /
+  55 by size), capped after 0; vs the lgamma-free independent computation: tilted ≤ 1.7·10⁻¹¹
+  up to 3·10⁵, ≤ 3.4·10⁻¹⁰ at 10⁶; tilted vs enumeration where the enumeration was not capped
+  identical (those stay on the enumeration). Cost of formerly capped hits: median 1.2 / 2.0 /
+  3.1 / 4.0 ms, max 40 ms (k = 2, 50 strata per group, planted, 10⁶ per group); a capped
+  enumeration took 65 ms median to give up (M9c log: 110–190 ms). Profile of the worst case:
+  six group convolutions of 50 cells ≈ 5.5 ms each dominate.
+- C4: sparse (tilted forced, 18 rows, 32–2,000 testable replicates): 5 % 0–3.7 %, 1 % 0–0.9 %,
+  0.1 % 0–0.15 %, |Δ| vs enumeration ≤ 5.6·10⁻¹⁴, 0 fallbacks. Dense formerly capped (2,000
+  replicates each): 2 × 4 strata k = 2, 10⁵: 4.90 / 1.15 / 0.10 %; k = 3: 4.65 / 1.20 / 0.05 %;
+  2 × 10 strata k = 2, 2·10⁵: 5.15 / 1.20 / 0.10 %; 2 × 4 k = 4, 10⁵ (all on the enumeration):
+  4.55 / 0.60 / 0 %; 2 × 2 k = 2, 10⁶: 5.25 / 1.05 / 0.10 %; KS p 0.08–0.74.
+- C5: seven contrast scans (two groups k = 2 / 3, two groups × 2–3 strata, three groups, two
+  dense stratified designs with 10⁵–2·10⁵ samples), every column against the pre-M15 build:
+  identical except `log10_p_exact`, `log10_p_exact_bonf`, `log10_p_exact_testable_bonf` and
+  `exact_capped` on the 22 hits that were capped (now exact); existing contrast tests
+  unchanged and passing.
+
+**Three or more groups: what it would need (not built).** The law of the group totals is on
+the (G − 1)-dimensional lattice {Σ V_g = 0}, `P(V) ∝ Π_g W_g(V_g)`, log-concave (each W_g
+extends log-concavely), so {P > threshold} is the lattice points of a convex set and the
+selected set is its complement, not two tails.
+
+1. Windows: one tilt per group; the product of the group windows is P(V)·e^{Σ_g θ_g V_g},
+   a linear tilt on the hyperplane, and the de-tilt factor is ≤ 1 only on a half-space. The
+   complement of the convex region must be covered by pieces, each inside a half-space that
+   supports the region at a boundary point, with windows centred there; pieces must not
+   double-count (a partition, e.g. by cones from the mode), and their number grows with
+   G − 2 and with the depth of the tail.
+2. Bound: Π_g(G̃_g + E_g) − Π_g G̃_g summed over a piece ≤ Σ_g D_g Π_{h≠g} sup G̃_h plus higher
+   products (the two-group bound generalises directly).
+3. Boundary: the threshold surface has O(r^{G−2}) lattice points near it (r its radius in
+   lattice units), all of which must be classified beyond their bounds; the two-group
+   crossing search becomes a surface search.
+4. Denominator: unchanged in kind (the all-cells convolution at 0, or the product of group
+   windows at the common tilt).
+5. A cheaper route for G = 3: keep the M9c structure (enumerate V_1, and treat the last two
+   groups as a one-dimensional log-concave slice for each V_1) but replace the full-support
+   log-space convolutions (the cap driver) by tilted group windows, and sum each slice with
+   the two-group pair-sum bound; the outer enumeration is over a window of group 1 (thousands
+   of points at M = 10⁶), each slice costing a pair sum over the overlap. Cost and the bound
+   for the union over slices (Σ of slice bounds) would need measuring; ≥ 4 groups would still
+   need item 1.
+
+**Tests.** `scripts/test.sh -q` (CUDA build, OMP 4 threads, load ≈ 5): `1537 passed, 1 skipped`, no
+failures (the allocator wall-clock flake did not occur). `tests/test_contrast_m15.py`: 14 tests.

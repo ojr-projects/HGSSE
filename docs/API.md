@@ -688,16 +688,34 @@ group × stratum cell, −1 for left-out strata), `group_sizes`, `min_group_size
 `stratum_used`, `warnings`, `n_groups`, `stratified`, `exact_available` (True for every
 design since M9c; before, two groups without strata only), `exact_kind` (which conditional
 test applies, also `describe()["exact_p"]`), `annotate(columns, exact=True,
-max_points=None)` (`_core.annotate_contrast`; `max_points` = the work cap of the exact p
-per candidate, default `hgsse.contrast.EXACT_MAX_POINTS` = 2·10⁷, read at call time) and
-`describe()` (recorded as `Hits.meta["contrast"]` with `n_untestable` / `n_testable`;
-`exact_max_points` records the cap).
+max_points=None, exact_method="auto", switch_work=None)` (`_core.annotate_contrast`;
+`max_points` = the work cap of the exact p per candidate, default
+`hgsse.contrast.EXACT_MAX_POINTS` = 2·10⁷, read at call time; `exact_method` / `switch_work`
+choose the two-group computation (M15, below); the result's `exact_method` array (int8)
+records it per candidate: −1 not computed, 0 trivial (fewer than two informative groups,
+p = 1), 1 enumeration (M9c), 2 tilted (M15); `hgsse.contrast.EXACT_METHODS` names the codes)
+and `describe()` (recorded as `Hits.meta["contrast"]` with `n_untestable` / `n_testable`;
+`exact_max_points` records the cap, `exact_computation` which computations the design uses).
+With `exact_p=True` `Hits.meta["contrast"]["exact_methods"]` counts the hits by computation
+(`trivial`, `enumeration`, `tilted`, `capped`) (M15).
 
-Low level (M9c): `_core.exact_log10_p_contrast(tables, group, n_groups, min_size=20,
-max_points=2e7)` returns `dict(log10_p, capped, work)` for (S, 2^k) cell tables with
-`group[h]` in `[0, n_groups)` or −1 (left out); `_core.g2_contrast(...)` takes the same
-`max_points` and now also returns `exact_capped` and `g2_het` (over all cells), and its
-`log10_p_exact` is defined for every design.
+Low level (M9c, M15): `_core.exact_log10_p_contrast(tables, group, n_groups, min_size=20,
+max_points=2e7, method="auto", switch_work=-1)` for (S, 2^k) cell tables with `group[h]` in
+`[0, n_groups)` or −1 (left out) returns a dict: `log10_p`, `capped`, `work` (enumeration
+work), `method` (`"trivial"` / `"enumeration"` / `"tilted"`), `fallback` (the tilted
+computation was tried and its bound not certified, so the enumeration ran), `error_bound`
+(tilted: proven bound on \|Δ ln p\|, ≤ `_core.EXACT_TILTED_MAX_LN_ERROR` = 2·10⁻⁹; excludes
+the lgamma rounding shared with the enumeration), `predicted_work` (two groups: the
+enumeration's work before its numerator walk, the switch measure; 0 for ≥ 3 groups) and
+`n_windows`. `method`: `"auto"` — two informative groups (with or without strata) use the
+tilted computation when `predicted_work` > `switch_work` (negative: `max_points`) or when
+the enumeration is capped in its numerator walk, else the enumeration (bit-identical to
+M9c); three or more groups always the enumeration (capped as before); `"enumeration"` — M9c
+only; `"tilted"` — two groups: tilted, falling back to the enumeration if not certified.
+`_core.exact_contrast_counters()` / `reset_exact_contrast_counters()`: process-wide counts
+(`trivial`, `enumeration`, `tilted`, `fallback`, `capped`). `_core.g2_contrast(...)` takes the
+same `max_points` (automatic method) and also returns `exact_capped` and `g2_het` (over all
+cells), and its `log10_p_exact` is defined for every design.
 
 Hits columns of a contrast scan (the generic `g2`, `z`, `unidentifiable`, `log10_p`,
 `log10_p_exact` and the Bonferroni / BH columns refer to the contrast):
@@ -709,7 +727,7 @@ Hits columns of a contrast scan (the generic `g2`, `z`, `unidentifiable`, `log10
 | `log10_p_contrast` | (n,) | χ²_df p (= `log10_p`) |
 | `z_contrast`, `theta_diff` | (n,) | two groups: `sign(theta_diff)·√g2_contrast`, `θ̂_other − θ̂_reference` (±inf under separation, NaN if not informative); NaN for G > 2 |
 | `log10_p_exact` | (n,) | exact conditional p (two groups without strata: Zelen-type; M9c: also two groups within strata and G > 2, on the group totals; STATISTICS.md); 0 when untestable, NaN when capped or with `exact_p=False` |
-| `exact_capped` | (n,) bool | M9c: the exact p exceeded its work cap (`hgsse.contrast.EXACT_MAX_POINTS`); `log10_p_exact` is NaN, use `log10_p` |
+| `exact_capped` | (n,) bool | M9c: the exact p exceeded its work cap (`hgsse.contrast.EXACT_MAX_POINTS`); `log10_p_exact` is NaN, use `log10_p`. Since M15 only three or more groups (or a two-group table whose tilted bound is not certified) can be capped |
 | `n_informative_groups`, `n_informative_cells` | (n,) | groups / cells that contributed; < 2 groups = untestable (`unidentifiable`) |
 | `g2_sum`, `g2_common`, `theta_common` | (n,) | stratified statistics over all cells (null fit) |
 | `theta_group`, `g2_group`, `log10_p_group`, `n_informative_cells_group` | (n, G) | within-group common fit, its 1-df test and χ²₁ p, informative cells per group |

@@ -1331,7 +1331,10 @@ is capped per hit at `hgsse.contrast.EXACT_MAX_POINTS` (2·10⁷, at most about 
 `log10_p_exact` is NaN and `exact_capped` is True, and the asymptotic χ²_df p
 (`log10_p`) is the one to use. The cap is reached only with large dense tables, where the
 asymptotic p is accurate: at M = 50,000 and k = 2–4 with three or more groups or with strata
-(below).
+(below). Since M15 two groups (with or without strata) are no longer capped: where this
+enumeration would exceed the cap the p is computed by tilted windows with a certified error
+bound ([next section](#two-group-contrast-exact-p-tilted-computation-m15)); three or more
+groups still are.
 
 **Multiple testing.** `log10_p_bonf` / `log10_p_exact_bonf` use `n_evaluated`;
 `log10_p_exact_testable_bonf` uses `n_testable`, the candidates informative in at least
@@ -1425,6 +1428,134 @@ minimum size is `min_group_size`.
   groups 154 / 135 ms (k = 2, all capped), 49 / 121 ms (k = 3, 7 of 14), 5 / 60 ms (k = 4,
   6 of 14), ≤ 7 ms (k ≥ 5). A capped table costs 110–190 ms. Two groups without strata
   (unchanged): ≤ 0.7 ms.
+
+### Two-group contrast exact p: tilted computation (M15)
+
+For two informative groups (cells A of group 0, B of group 1; one cell each without strata)
+the M9c law is one-dimensional: `P(v) ∝ W_0(v) W_1(−v)`, `W_g` the convolution of the cell
+weights `w_i` of group g, observed point v = 0, and the denominator
+`Z = Σ_v W_0(v) W_1(−v) = F(0)`, F the convolution of every cell (A and B) evaluated at a
+total shift of 0. `P` is log-concave in v (each `W_g` is a convolution of log-concave weights,
+and reflecting `W_1` keeps that), so the selected set `P(v) ≤ P(0)(1 + 10⁻⁷)` is two tails
+outside an interval around the mode, as in the stratified case. The computation reuses the
+M11 windows ([Exact stratified p: tilted computation](#exact-stratified-p-tilted-computation))
+per group.
+
+**Group windows.** For group g at tilt θ and depth B, M11 gives the normalised, truncated
+linear-space convolution `G̃_g` of its tilted cell windows with: `G_g ≥ G̃_g` pointwise, with
+`G_g` the untruncated convolution under the same normalisation; `Σ (G_g − G̃_g) ≤ D_g =
+expm1(Σρ) + Σδ`; per entry relative rounding ≤ γ_g; and
+`ln F_g(t) = ln G_g(t) − θ (t − r_g) + c_g`. Group 0 is tilted by θ_a in v, group 1 by θ_b in
+its own total u = −v. Then
+
+    G_a(v) G_b(−v) = P(v) · e^{Δ (v − v_b)} · K(v_b),   Δ = θ_a − θ_b,
+    ln K(v_b) = θ_a (v_b − r_a) + θ_b (−v_b − r_b) − c_a − c_b.
+
+**Bounds.**
+
+- *Point:* `ln P = ln F_a + ln F_b`, so `|ln P̃(v) − ln P(v)| ≤ ε_a(v) + ε_b(−v)`, ε_g the
+  M11 point bound (`2γ_g + D_g / G̃_g(t)` plus rounding of the constants).
+- *Sum:* for a range R = {v : d (v − v_b) ≥ 0} with **d·Δ ≥ 0** (or R = all v with Δ = 0),
+  the de-tilt factor τ(v) = e^{−Δ (v − v_b)} is ≤ 1 on R. Write `G_g = G̃_g + E_g`, E_g ≥ 0,
+  `Σ E_g ≤ D_g` (hence also `E_g ≤ D_g` pointwise). Then
+
+      0 ≤ Σ_R (G_a G_b − G̃_a G̃_b) τ = Σ_R (E_a G̃_b + G̃_a E_b + E_a E_b) τ
+        ≤ D_a · sup G̃_b + D_b · sup G̃_a + D_a · D_b,
+
+  so `0 ≤ ln(S / S̃) ≤ (D_a sup G̃_b + D_b sup G̃_a + D_a D_b) / S̃` with `S̃ = Σ_R G̃_a G̃_b τ`
+  the computed sum. Rounding adds 2γ_a + 2γ_b (window entries), `(2|x| + 4) u` per term for
+  the product, the exponential and its argument x = −Δ(v − v_b) (accumulated term by term),
+  `(n + 4)·2u` for the summation and `4u` times the sum of the magnitudes of the constant
+  terms (u = 2⁻⁵³).
+
+**What the M11 sketch had wrong.** The M11 log proposed "tilt θ on group 0 and −θ on group 1
+… error ≤ D₀·sup G̃₁ + sup G̃₀·D₁ plus rounding". Three corrections: (1) the bound misses the
+second-order term D₀·D₁ (negligible in practice, D ≲ e⁻⁴⁰, but needed for a bound);
+(2) it holds for a sum only where the de-tilt factor is ≤ 1, i.e. d·Δ ≥ 0 for a tail in
+direction d (or Δ = 0), and it is relative to the computed sum S̃, not to P; (3) with a single
+θ (θ on group 0 in v, −θ on group 1 in v, i.e. the same θ for both in their own totals) the
+product is untilted (Δ = 0) and the two windows coincide only at P's mode: at a crossing
+v_c several standard deviations from the mode one group sees v_c deep in its own window's
+tail, where `D_g / G̃_g` grows like exp((v_c − m_g)² / 2σ_g²) and no practical depth
+certifies it. One common tilt is right for the denominator only; at a crossing the two groups
+need their own tilts (θ_a puts group 0's tilted mean at v_c, θ_b puts group 1's at −v_c), and
+the sum is then de-tilted with Δ ≠ 0 under the sign condition. At such a placement Δ ≈
+−(ln P)′(v_c), which has the sign of d beyond the mode (and of −d on the near side of it), so
+the condition holds; the code checks it and otherwise uses Δ = 0 (θ_b = θ_a).
+
+**Steps** (one attempt at depth B):
+
+1. Denominator: θ_z with the all-cells tilted mean 0 (both groups' windows then sit at P's
+   mode, Δ = 0); `Z = Σ_v G̃_a(v) G̃_b(−v) / K` with the sum bound. This is the same quantity
+   as M11's all-cells convolution at 0 (the sketch's suggestion) and the same kind of bound,
+   but costs one pass over the overlap instead of another convolution.
+2. Near side: θ_a, θ_b put each group's tilted mean at 0. From P(±1) against P(0) (beyond
+   their bounds) the direction d of the mode; an exact tie of P(±1) with P(0) (a two-point
+   mode, which small integer tables can have) walks towards the tied side. The near crossing
+   t_L is found by walking from 0 while P ≤ threshold (requires −d·Δ ≥ 0); the near tail is
+   the sum over v beyond t_L away from the mode.
+3. Far side: P at the end of the support in direction d decides whether a far tail exists
+   (closed form where the end is a group's support end, else a window tilted to it). The far
+   crossing is located on the saddlepoint approximation of ln P (quadratic from the mode,
+   then Newton; ln P is concave), windows are placed there with their own tilts, the first
+   point below the threshold next to one above it is the crossing (both classified beyond
+   their bounds), and the far tail is summed from it. A window that does not contain the
+   crossing moves (up to 30 times).
+4. `p = (near + far) / Z`; bound = max(bound near, bound far) + bound Z + 8u.
+
+An attempt fails when anything is ambiguous within its bounds. Attempts: one at depth 40 that
+uses the θ_z windows for everything when 0 is within 3.5 sd of P's mode (as M11's untilted
+first attempt), then 40, 70, 110, 170, 260 nats. The result is accepted when its bound is
+≤ `EXACT_TILTED_MAX_LN_ERROR` = 2·10⁻⁹ in ln p (8.7·10⁻¹⁰ in log10); otherwise the M9c
+enumeration runs (`fallback`), and is capped as before if it exceeds the cap. Not covered by
+the bound, as in M11: the rounding of `lgamma` itself, which the enumeration shares (about
+10⁻¹⁰ in log10 at 10⁶ samples per group).
+
+**Switch.** The enumeration's work before its numerator walk is predicted exactly without
+running it (per cell 64 + the points its truncation walks evaluate, found by binary search
+on the same log weights, + the convolution products; two single cells: the support size). If
+it exceeds `switch_work` (default: the cap `max_points`) the tilted computation runs;
+otherwise the enumeration runs unchanged, and if it is capped in its numerator walk the
+tilted computation is tried then. So every table the enumeration finished within its cap
+before M15 still gets the identical bits, and every table it capped is computed by the
+tilted path. `exact_method` (annotation) / `meta["contrast"]["exact_methods"]` record which.
+
+**Agreement, calibration, cost** (`validation/results/contrast_m15.md`; single thread,
+median of 3, machine shared).
+
+- On 2,000 random two-group tables (k = 2–5, 1–50 strata per group, group sizes equal or
+  3 : 1; null, a contrast planted in one group, a strong k-way term common to both groups;
+  log10 p down to −1,687, 42 below 10⁻³⁰⁰) the tilted p agrees with the M9c enumeration to
+  1.4·10⁻¹¹ in log10 (median 10⁻¹⁶), every one certified (no fallback); with
+  `reference.exact_log10_p_contrast_cells` on 300 small tables to 2.8·10⁻¹³.
+- Below the switch 2,000 / 2,000 tables are bit-identical to the enumeration and to a
+  pre-M15 build; contrast scans give identical hits and columns except `log10_p_exact` (and
+  its Bonferroni columns, `exact_capped`) on the hits that were capped.
+- 480 dense tables (k = 2–5, 5·10⁴–10⁶ samples per group, 1–50 strata per group, balanced
+  and rare alleles, null and planted): 138 were capped before, none now. Against an
+  independent computation without lgamma (long-double log ratios accumulated from each
+  cell's mode, numpy linear-space convolution) the tilted values agree to 1.7·10⁻¹¹ up to
+  3·10⁵ samples per group and 3.4·10⁻¹⁰ at 10⁶ (lgamma rounding; the unchanged enumeration
+  itself differs by up to 2.3·10⁻⁹ when one cell holds 10⁶ samples).
+- Cost of a formerly capped hit: median 1.2 / 2.0 / 3.1 / 4.0 ms at 5·10⁴ / 10⁵ / 3·10⁵ / 10⁶
+  samples per group, at most 40 ms (k = 2, 50 strata per group, planted, 10⁶ per group); a
+  capped enumeration had taken 65 ms (median) to give up. Tables below the switch keep the
+  enumeration's cost (up to 0.11 s on this grid; by construction up to about 0.2 s).
+- Null calibration: sparse two-group designs (tilted forced; 1, 4 or 10 strata per group,
+  k = 2–4, mean count 2 or 6, up to 2,000 testable replicates per row) reject 0–3.7 % at
+  5 %, 0–0.9 % at 1 %, ≤ 0.15 % at 0.1 %; dense designs that were capped (2–10 strata per
+  group, 10⁵–10⁶ per group, 2,000 replicates) 4.55–5.25 % at 5 %, 0.6–1.2 % at 1 %,
+  0–0.10 % at 0.1 % (every rate within its binomial interval of the nominal level; a dense
+  table's exact p is nearly continuous, so its expected rate is the nominal one, and the
+  asymptotic p gives the same rates there), uniform by Kolmogorov–Smirnov (p 0.08–0.74).
+
+**Three or more groups (not built).** The law is (G − 1)-dimensional and the selected set is
+the complement of a convex region (P is log-concave on the lattice), not two tails: it would
+need a tilt vector (one θ per group, the sum over the region de-tilted with a factor ≤ 1 only
+on a half-space, so the region must be cut into pieces each bounded by a supporting
+hyperplane), a lattice analogue of the crossing search (the boundary of the region, not two
+points), and a bound for the boundary points that cannot be classified. The enumeration
+(capped) stays the method there; see the M15 log in IMPLEMENTATION_PLAN.md.
 
 ## Two-stage correction (`hgsse.rescore`)
 
