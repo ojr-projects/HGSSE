@@ -672,6 +672,7 @@ ContrastResult ContrastSolver::finish(ContrastDetail* detail, bool need_thetas) 
   r.g2_sum = ra.g2_sum;
   r.g2_common = ra.g2_common;
   r.theta_common = ra.theta;
+  r.g2_het = ra.g2_het;
   if (ng_inf_ < 2) return r;
   r.df = ng_inf_ - 1;
   r.g2_contrast = std::max(0.0, ra.g2_het - het_groups);
@@ -742,6 +743,284 @@ double exact_log10_p_contrast2(const std::int64_t* c0, const std::int64_t* c1, i
     if (v <= thr) s_sel += std::exp(v - max_sel);
   }
   return std::min(0.0, (max_sel + std::log(s_sel) - mx - std::log(s_all)) / std::log(10.0));
+}
+
+namespace {
+
+// Truncated log weights of one informative cell: ln w(u) - max for u = lo .. lo + size - 1.
+struct CellWeights {
+  std::int64_t lo = 0;
+  std::vector<double> lw;
+};
+
+struct ExactCell {
+  const std::int64_t* row;
+  std::int64_t ilo, ihi;  // support of u
+  std::int64_t mode;
+  double lmax;            // ln w(mode)
+};
+
+inline double cell_lw(const std::int64_t* row, const int* s, int size, std::int64_t u) {
+  double v = 0.0;
+  for (int x = 0; x < size; ++x) v -= lgamma_safe(static_cast<double>(row[x] - u * s[x]) + 1.0);
+  return v;
+}
+
+// Mode of the log-concave cell weight: the largest u in [lo, hi] with ln w(u) > ln w(u - 1),
+// i.e. diff(u) = sum_{s=+1} ln(c - u + 1) - sum_{s=-1} ln(c + u) > 0 (decreasing in u).
+std::int64_t cell_mode(const std::int64_t* row, const int* s, int size, std::int64_t lo, std::int64_t hi) {
+  auto diff = [&](std::int64_t u) {
+    double d = 0.0;
+    for (int x = 0; x < size; ++x)
+      d += s[x] > 0 ? std::log(static_cast<double>(row[x] - u + 1)) : -std::log(static_cast<double>(row[x] + u));
+    return d;
+  };
+  std::int64_t a = lo, b = hi;  // invariant: mode in [a, b]
+  while (a < b) {
+    const std::int64_t mid = a + (b - a + 1) / 2;
+    if (diff(mid) > 0.0) a = mid;
+    else b = mid - 1;
+  }
+  return a;
+}
+
+// Log-space convolution (as exact_log10_p_stratified).
+void log_convolve(const std::vector<double>& a, const std::vector<double>& b, std::vector<double>& out) {
+  const std::size_t na = a.size(), nb = b.size();
+  out.assign(na + nb - 1, -kInf);
+  for (std::size_t t = 0; t < na + nb - 1; ++t) {
+    const std::size_t i0 = t + 1 > nb ? t + 1 - nb : 0, i1 = std::min(t, na - 1);
+    double m = -kInf;
+    for (std::size_t i = i0; i <= i1; ++i) m = std::max(m, a[i] + b[t - i]);
+    if (m == -kInf) continue;
+    double sum = 0.0;
+    for (std::size_t i = i0; i <= i1; ++i) sum += std::exp(a[i] + b[t - i] - m);
+    out[t] = m + std::log(sum);
+  }
+}
+
+}  // namespace
+
+ContrastExact exact_log10_p_contrast(const std::int64_t* cells, const SampleStrata& st, int k,
+                                     std::int64_t max_points) {
+  ContrastExact res;
+  const int size = 1 << k;
+  const int G = st.n_groups;
+  std::vector<std::vector<int>> rows(static_cast<std::size_t>(G));
+  for (int h = 0; h < st.n_strata(); ++h) {
+    const int g = st.group[static_cast<std::size_t>(h)];
+    if (g < 0) continue;
+    if (informative(cells + (static_cast<std::size_t>(h) << k), k, st.min_stratum_size))
+      rows[static_cast<std::size_t>(g)].push_back(h);
+  }
+  std::vector<int> gid;
+  for (int g = 0; g < G; ++g)
+    if (!rows[static_cast<std::size_t>(g)].empty()) gid.push_back(g);
+  if (gid.size() < 2) return res;
+  if (gid.size() == 2 && rows[static_cast<std::size_t>(gid[0])].size() == 1 &&
+      rows[static_cast<std::size_t>(gid[1])].size() == 1) {
+    const std::int64_t* c0 = cells + (static_cast<std::size_t>(rows[static_cast<std::size_t>(gid[0])][0]) << k);
+    const std::int64_t* c1 = cells + (static_cast<std::size_t>(rows[static_cast<std::size_t>(gid[1])][0]) << k);
+    std::int64_t lo0, hi0, lo1, hi1;
+    interval(c0, k, lo0, hi0);
+    interval(c1, k, lo1, hi1);
+    const std::int64_t n = std::min(hi0, -lo1) - std::max(lo0, -hi1) + 1;
+    res.work = n;
+    if (n > max_points) {
+      res.capped = true;
+      res.log10_p = std::numeric_limits<double>::quiet_NaN();
+      return res;
+    }
+    res.log10_p = exact_log10_p_contrast2(c0, c1, k, st.min_stratum_size);
+    return res;
+  }
+  int s[64];
+  for (int x = 0; x < size; ++x) s[x] = sign_g2(x, k);
+  auto cap = [&]() {
+    res.capped = true;
+    res.log10_p = std::numeric_limits<double>::quiet_NaN();
+    return res;
+  };
+  // Cells: support, mode, gap of the observed point, truncation level.
+  std::vector<ExactCell> ec;
+  double D = 0.0, Lam = 0.0;
+  for (int g : gid)
+    for (int h : rows[static_cast<std::size_t>(g)]) {
+      ExactCell e;
+      e.row = cells + (static_cast<std::size_t>(h) << k);
+      interval(e.row, k, e.ilo, e.ihi);
+      e.mode = cell_mode(e.row, s, size, e.ilo, e.ihi);
+      e.lmax = cell_lw(e.row, s, size, e.mode);
+      D += e.lmax - cell_lw(e.row, s, size, 0);
+      Lam += std::log(static_cast<double>(e.ihi - e.ilo + 1));
+      res.work += 64;
+      ec.push_back(e);
+    }
+  const double T = D + Lam + std::log(static_cast<double>(ec.size())) + 40.0;
+  // Groups: truncated cell weights, convolved.
+  std::vector<std::int64_t> glo;
+  std::vector<std::vector<double>> gw;
+  std::vector<double> tmp;
+  std::size_t ci = 0;
+  for (int g : gid) {
+    std::int64_t lo = 0;
+    std::vector<double> dist;
+    for (std::size_t r = 0; r < rows[static_cast<std::size_t>(g)].size(); ++r, ++ci) {
+      const ExactCell& e = ec[ci];
+      // Walk out from the mode while ln w >= lmax - T (log-concave: monotone on each side).
+      std::vector<double> left, right;
+      for (std::int64_t u = e.mode; u >= e.ilo; --u) {
+        const double v = cell_lw(e.row, s, size, u) - e.lmax;
+        if (++res.work > max_points) return cap();
+        if (v < -T) break;
+        left.push_back(v);
+      }
+      for (std::int64_t u = e.mode + 1; u <= e.ihi; ++u) {
+        const double v = cell_lw(e.row, s, size, u) - e.lmax;
+        if (++res.work > max_points) return cap();
+        if (v < -T) break;
+        right.push_back(v);
+      }
+      std::vector<double> w(left.rbegin(), left.rend());
+      w.insert(w.end(), right.begin(), right.end());
+      const std::int64_t wlo = e.mode - static_cast<std::int64_t>(left.size()) + 1;
+      if (dist.empty()) {
+        dist.swap(w);
+        lo = wlo;
+      } else {
+        res.work += static_cast<std::int64_t>(dist.size()) * static_cast<std::int64_t>(w.size());
+        if (res.work > max_points) return cap();
+        log_convolve(dist, w, tmp);
+        dist.swap(tmp);
+        lo += wlo;
+      }
+    }
+    glo.push_back(lo);
+    gw.push_back(std::move(dist));
+  }
+  const int Gp = static_cast<int>(gw.size());
+  std::vector<double> gmax(static_cast<std::size_t>(Gp));
+  double LamG = 0.0;
+  for (int j = 0; j < Gp; ++j) {
+    double m = -kInf;
+    for (double v : gw[static_cast<std::size_t>(j)]) m = std::max(m, v);
+    gmax[static_cast<std::size_t>(j)] = m;
+    LamG += std::log(static_cast<double>(gw[static_cast<std::size_t>(j)].size()));
+  }
+  auto lwg = [&](int j, std::int64_t v) -> double {  // -inf outside the (truncated) support
+    const std::int64_t i = v - glo[static_cast<std::size_t>(j)];
+    const auto& w = gw[static_cast<std::size_t>(j)];
+    return (i < 0 || i >= static_cast<std::int64_t>(w.size())) ? -kInf : w[static_cast<std::size_t>(i)];
+  };
+  double lp0 = 0.0;
+  for (int j = 0; j < Gp; ++j) lp0 += lwg(j, 0);
+  const double thr = lp0 + std::log1p(1e-7);
+  const double prune = lp0 - LamG - 40.0;
+  // suffix bounds: sum of maxima of groups j..Gp-1
+  std::vector<double> suf(static_cast<std::size_t>(Gp) + 1, 0.0);
+  for (int j = Gp - 1; j >= 0; --j) suf[static_cast<std::size_t>(j)] = suf[static_cast<std::size_t>(j) + 1] + gmax[static_cast<std::size_t>(j)];
+  // Denominator: the convolution of all groups at 0 (every point of the truncated supports).
+  double lden;
+  {
+    std::vector<double> dist = gw[0];
+    std::int64_t lo = glo[0];
+    for (int j = 1; j < Gp; ++j) {
+      res.work += static_cast<std::int64_t>(dist.size()) * static_cast<std::int64_t>(gw[static_cast<std::size_t>(j)].size());
+      if (res.work > max_points) return cap();
+      log_convolve(dist, gw[static_cast<std::size_t>(j)], tmp);
+      dist.swap(tmp);
+      lo += glo[static_cast<std::size_t>(j)];
+    }
+    const std::int64_t i0 = -lo;
+    lden = (i0 >= 0 && i0 < static_cast<std::int64_t>(dist.size())) ? dist[static_cast<std::size_t>(i0)] : -kInf;
+  }
+  // Numerator: points with prune <= ln P(V) <= thr (the "shell"). Levels 0 .. Gp-3 are
+  // enumerated (subtrees below `prune` skipped); the last two groups a, b form a slice
+  // f(v) = ln W_a(v) + ln W_b(-s - v), log-concave in v (convolutions of log-concave
+  // weights are log-concave), so {part + f > thr} is an interval around the slice's mode:
+  // binary searches find it and only the two flanks are walked, outwards, until below prune.
+  double num = 0.0;
+  bool over = false;
+  const int ja = Gp - 2, jb = Gp - 1;
+  auto slice = [&](std::int64_t s, double part) {
+    const std::int64_t alo = glo[static_cast<std::size_t>(ja)], ahi = alo + static_cast<std::int64_t>(gw[static_cast<std::size_t>(ja)].size()) - 1;
+    const std::int64_t blo = glo[static_cast<std::size_t>(jb)], bhi = blo + static_cast<std::int64_t>(gw[static_cast<std::size_t>(jb)].size()) - 1;
+    const std::int64_t dlo = std::max(alo, -s - bhi), dhi = std::min(ahi, -s - blo);
+    if (dlo > dhi) return;
+    auto f = [&](std::int64_t v) { return part + lwg(ja, v) + lwg(jb, -s - v); };
+    // mode: the largest v with f(v) > f(v - 1)
+    std::int64_t a = dlo, b = dhi;
+    while (a < b) {
+      const std::int64_t mid = a + (b - a + 1) / 2;
+      if (f(mid) > f(mid - 1)) a = mid;
+      else b = mid - 1;
+    }
+    const std::int64_t mode = a;
+    res.work += 64;
+    auto walk = [&](std::int64_t v, int dir) {
+      for (; v >= dlo && v <= dhi; v += dir) {
+        const double lp = f(v);
+        if (lp < prune) break;
+        if (++res.work > max_points) {
+          over = true;
+          return;
+        }
+        if (lp <= thr) num += std::exp(lp - lp0);
+      }
+    };
+    if (f(mode) <= thr) {
+      walk(mode, -1);
+      if (!over) walk(mode + 1, +1);
+      return;
+    }
+    // left flank: the largest v in [dlo, mode) with f(v) <= thr (f increasing there)
+    if (f(dlo) <= thr) {
+      std::int64_t x = dlo, y = mode - 1;  // f(x) <= thr; find the last such
+      while (x < y) {
+        const std::int64_t mid = x + (y - x + 1) / 2;
+        if (f(mid) <= thr) x = mid;
+        else y = mid - 1;
+      }
+      walk(x, -1);
+    }
+    if (over) return;
+    if (f(dhi) <= thr) {
+      std::int64_t x = mode + 1, y = dhi;  // f(y) <= thr; find the first such
+      while (x < y) {
+        const std::int64_t mid = x + (y - x) / 2;
+        if (f(mid) <= thr) y = mid;
+        else x = mid + 1;
+      }
+      walk(y, +1);
+    }
+  };
+  auto rec = [&](auto&& self, int j, std::int64_t vsum, double part) -> void {
+    if (over) return;
+    if (j == ja) {
+      slice(vsum, part);
+      return;
+    }
+    const auto& w = gw[static_cast<std::size_t>(j)];
+    const std::int64_t lo = glo[static_cast<std::size_t>(j)];
+    for (std::size_t i = 0; i < w.size(); ++i) {
+      const double p2 = part + w[i];
+      if (p2 + suf[static_cast<std::size_t>(j) + 1] < prune) continue;
+      if (++res.work > max_points) {
+        over = true;
+        return;
+      }
+      self(self, j + 1, vsum + lo + static_cast<std::int64_t>(i), p2);
+      if (over) return;
+    }
+  };
+  rec(rec, 0, 0, 0.0);
+  if (over) return cap();
+  if (!(num > 0.0) || lden == -kInf) {
+    res.log10_p = 0.0;
+    return res;
+  }
+  res.log10_p = std::min(0.0, (lp0 + std::log(num) - lden) / std::log(10.0));
+  return res;
 }
 
 }  // namespace hgsse

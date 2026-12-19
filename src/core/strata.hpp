@@ -189,6 +189,7 @@ struct ContrastResult {
   double g2_sum = 0.0;        // sum of the informative cells' G2
   double g2_common = 0.0;     // null-model fit over all informative cells (1 df vs theta = 0)
   double theta_common = 0.0;  // its theta_hat
+  double g2_het = 0.0;        // its heterogeneity (g2_het over all informative cells; M9c)
 };
 
 // Optional per-group outputs (n_groups entries each; any pointer may be null).
@@ -240,5 +241,32 @@ StratScore score_columns_contrast(const BitMatrix& bits, const SampleStrata& st,
 // either table is not informative under min_size.
 double exact_log10_p_contrast2(const std::int64_t* c0, const std::int64_t* c1, int k,
                                std::int64_t min_size);
+
+// M9c: exact conditional two-sided log10 p of homogeneity for any number of groups, with or
+// without strata (executable definition: hgsse.reference.exact_log10_p_contrast_cells).
+// Conditional on every informative cell's (k-1)-way margins and on sum_i u_i = 0, the group
+// totals V_g = sum_{i in g} u_i have P(V) ∝ prod_g W_g(V_g) on sum_g V_g = 0 (W_g the
+// convolution of the group's cell weights w_i(u) = prod_x 1 / (c_ix - u s_x)!); p = sum of
+// P(V) over P(V) <= P(0) (1 + 1e-7). Groups without an informative cell drop out; fewer than
+// two informative groups: 0 (p = 1). Two groups of one cell each: exactly
+// exact_log10_p_contrast2.
+// Computation: each cell's weights are kept where ln w_i >= max - T (T = D + Lambda + ln S + 40;
+// D = sum_i (max ln w_i - ln w_i(0)), Lambda = sum_i ln(support size_i); the dropped mass is
+// < e^-40 P(0)); groups are log-space convolutions of their cells; the denominator is the
+// convolution of all groups at 0; the numerator sums the points with ln P(0) - Lambda_G - 40
+// <= ln P(V) <= ln P(0) + ln(1 + 1e-7) (Lambda_G = sum_g ln(group support size); the skipped
+// tail is < e^-40 P(0)): the first G' - 2 totals are enumerated with subtree bounds, and the
+// last two form a log-concave slice whose interval above the threshold is found by binary
+// search, so only its flanks are walked. The relative error of p is below 1e-15 plus
+// rounding. `max_points` caps the work (weights evaluated + convolution products +
+// enumerated points): beyond it the result is NaN with capped = true.
+struct ContrastExact {
+  double log10_p = 0.0;
+  bool capped = false;
+  std::int64_t work = 0;  // weights + convolution products + enumerated points
+};
+inline constexpr std::int64_t kDefaultContrastExactMaxPoints = 20'000'000;
+ContrastExact exact_log10_p_contrast(const std::int64_t* cells, const SampleStrata& st, int k,
+                                     std::int64_t max_points = kDefaultContrastExactMaxPoints);
 
 }  // namespace hgsse

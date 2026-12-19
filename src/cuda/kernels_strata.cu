@@ -625,6 +625,396 @@ struct PrefixCols {
   const unsigned int* c[K - 1];
 };
 
+// ---------------------------------------------------------------------------
+// M9c: certified screen of the group contrast (CONTRAST kernels only; the other kernels
+// contain none of this code). Notation: one table c (a group x stratum cell), N = 2^K,
+// D(c; theta) = 2 D(c || m) minimised over the tables m with c's (K-1)-way margins and
+// k-way log contrast sum_x s_x ln m_x = theta (the deviance of the cell's fit with its
+// k-way term fixed at theta; D(c; 0) = G2).
+//
+// UPPER BOUND (primal). For any positive table q with sum_x s_x ln q_x = theta,
+// 2 D(c || q) >= D(c; theta) (the minimum over a family containing q; q need not have c's
+// margins). As in the g2 screen (kernels.cu header), q = b exp(-lambda s) with
+// lambda = (sum_x s_x ln b_x - theta) / N for a positive base b, and 2 D(c || q) is
+// evaluated in the phi form with a certified float error. Then
+//   g2_het(all cells) = min_theta sum_h D(c_h; theta) <= sum_h 2 D(c_h || q_h(theta*))
+// for ANY common theta* (the q_h all have log contrast theta*, so (q_h) is a point of the
+// common-theta model), and g2_contrast = g2_het(all) - sum_g g2_het(g) <= g2_het(all).
+//
+// LOWER BOUND (dual, stratified contrasts). For the within-group model "lower-order terms
+// free per cell, one k-way term shared by the group's cells" with design matrix A (log m =
+// A beta), weak duality of the Poisson deviance gives, for every p >= 0 with A^T p = A^T c,
+//   deviance(beta) = 2 [sum c ln c - sum c] + 2 sum (m - p ln m) >= 2 sum (c ln c - p ln p)
+// (sum c ln m = sum p ln m because ln m is in the column space of A; m - p ln m >= p - p ln p
+// termwise; sum p = sum c). Feasible p: p_h = c_h - u_h s with sum_{h in g} u_h = 0 (s is
+// orthogonal to every lower-order margin, and the shared column sums s . p_h). Per cell,
+// with p > 0,  sum_x (c ln c - p ln p) = sum_x [c ln(c/p) - c + p] + u sum_x s_x ln p_x, and
+// with sum_h u_h = 0 the second terms may be written u_h (f_h - theta_g) for any common
+// theta_g (f_h = sum_x s_x ln p_hx), so
+//   g2_het(g) >= 2 sum_{h in g} [ sum_x c phi(ln(p/c)) (zero cells: p) + u_h (f_h - theta_g) ]
+// (non-negative D terms; the product is small near the optimum). Equality at the MLE
+// (u_h = delta_h(theta_hat_g)). The u_h are float roots rounded to multiples of 2^-12 for all
+// but the group's last cell, whose u is minus their sum, exactly (double; |u| < 2^40); p is
+// formed exactly in double and rounded to float before the logs (counted in the error).
+//
+// Hence  g2_contrast <= UB(all) - sum_g LB_g  with UB certified >= g2_het(all) and LB_g
+// certified <= g2_het(g) (groups with one informative cell: g2_het = 0, LB = 0).
+// ---------------------------------------------------------------------------
+
+// Pass 1 of a cheap bound: f0 = sum s ln c', S = sum r_x (r_x ~ 1/c'), Lm (g2_cheap's).
+template <int K>
+__device__ __forceinline__ void cheap_pass1(const int* c, float& f0, float& S, float& Lm) {
+  constexpr int N = 1 << K;
+  f0 = 0.0f;
+  S = 0.0f;
+  Lm = 1.0f;
+#pragma unroll
+  for (int x = 0; x < N; ++x) {
+    const float cp = c[x] > 0 ? static_cast<float>(c[x]) : 0.5f;
+    const float l = __logf(cp);
+    f0 += spos<K>(x) ? l : -l;
+    S += rcp_approx<K>(cp);
+    Lm = fmaxf(Lm, fabsf(l));
+  }
+}
+
+// Pass 2 of g2_cheap with target theta: base ln b = ln c' - d s r (d = (f0 - theta) / S), tilt
+// lambda = (f0 - theta - d S) / N. g2_cheap's error bound with Lm replaced by
+// Lt = max(Lm, |theta|) and doubled (the subtraction of theta adds at most 2 u Lt to lambda).
+// theta = 0 is g2_cheap's bound with a doubled error term.
+template <int K>
+__device__ float cheap_theta(const int* c, float f0, float S, float Lm, float theta, float eps_abs) {
+  constexpr int N = 1 << K;
+  const float fd = f0 - theta;
+  const float Lt = fmaxf(Lm, fabsf(theta));
+  const float d = fd / S;
+  const float lam = (fd - d * S) * (1.0f / static_cast<float>(N));
+  const float dlam = 2.0f * static_cast<float>(3 * N + 16) * kU * Lt;
+  float D = 0.0f, E = 0.0f;
+#pragma unroll
+  for (int x = 0; x < N; ++x) {
+    const float cp = c[x] > 0 ? static_cast<float>(c[x]) : 0.5f;
+    const float dr = d * rcp_approx<K>(cp);
+    const float t = spos<K>(x) ? dr + lam : -(dr + lam);
+    const float dt = dlam + 2.0f * kU * fabsf(t);
+    if (c[x] == 0) {
+      const float q = 0.5f * __expf(-t);
+      D += q;
+      E += q * (dt + (4.0f + 2.0f * fabsf(t)) * kU);
+    } else {
+      const float ph = phi(-t);
+      D += cp * ph;
+      E += cp * (fabsf(ph - t) * dt + dt * dt);
+    }
+  }
+  E += static_cast<float>(N + 128) * kU * D;
+  const float U = 2.0f * (D + 2.0f * E) * (1.0f + 1e-6f) + eps_abs;
+  return (U == U && U < 3.0e38f) ? U : __int_as_float(0x7f800000);
+}
+
+// Bracketed float Newton for the root of sum_x s ln(c - d s) = theta on (lo, hi) (strat_refined's
+// iteration with a target); returns d (any value inside the interval is acceptable: callers
+// only use it to build a base table or a dual point). I = sum 1 / (c - d s) at the result.
+template <int K>
+__device__ float newton_theta(const float* cf, float lo, float hi, float theta) {
+  constexpr int N = 1 << K;
+  float a = lo, bb = hi;
+  float d = (lo < 0.0f && 0.0f < hi) ? 0.0f : 0.5f * (lo + hi);
+  const float width = hi - lo;
+  for (int it = 0; it < 24; ++it) {
+    float f = -theta, fp = 0.0f;
+#pragma unroll
+    for (int x = 0; x < N; ++x) {
+      const float m = spos<K>(x) ? cf[x] - d : cf[x] + d;
+      const float l = __logf(m);
+      f += spos<K>(x) ? l : -l;
+      fp -= __frcp_rn(m);
+    }
+    if (f == 0.0f) break;
+    if (f > 0.0f) a = d;
+    else bb = d;
+    float dn = d - f / fp;
+    if (!(a < dn && dn < bb)) dn = 0.5f * (a + bb);
+    const float step = fabsf(dn - d);
+    d = dn;
+    if (step <= 1e-6f * width) break;
+  }
+  return d;
+}
+
+// Refined primal bound at target theta: base b = c - d s (d from newton_theta), tilt
+// lambda = (sum s ln b - theta) / N; tilt_bound's error analysis with Lm >= |theta| and the
+// subtraction of theta (<= 2 u Lm per lambda) added to dlam. +inf without a valid base.
+template <int K>
+__device__ float refined_theta(const int* c, float theta, float eps_abs) {
+  constexpr int N = 1 << K;
+  float cf[N];
+  float lo_min = 3.0e38f, hi_min = 3.0e38f;
+#pragma unroll
+  for (int x = 0; x < N; ++x) {
+    cf[x] = static_cast<float>(c[x]);
+    if (spos<K>(x)) hi_min = fminf(hi_min, cf[x]);
+    else lo_min = fminf(lo_min, cf[x]);
+  }
+  const float d = newton_theta<K>(cf, -lo_min, hi_min, theta);
+  float b[N], lb[N], lc[N];
+  float Lm = fmaxf(1.0f, fabsf(theta));
+#pragma unroll
+  for (int x = 0; x < N; ++x) {
+    b[x] = spos<K>(x) ? cf[x] - d : cf[x] + d;
+    if (!(b[x] > 0.0f)) return __int_as_float(0x7f800000);
+    lb[x] = logf(b[x]);
+    lc[x] = c[x] > 0 ? logf(cf[x]) : 0.0f;
+    Lm = fmaxf(Lm, fmaxf(fabsf(lb[x]), fabsf(lc[x])));
+  }
+  float lam = -theta;
+#pragma unroll
+  for (int x = 0; x < N; ++x) lam += spos<K>(x) ? lb[x] : -lb[x];
+  lam *= 1.0f / static_cast<float>(N);
+  const float dlam = static_cast<float>(N + 12) * kU * Lm;
+  const float dt = dlam + 16.0f * kU * Lm;
+  const float ep = __expf(-lam), em = __expf(lam);
+  const float dq = dlam + (4.0f + 2.0f * fabsf(lam)) * kU;
+  float D = 0.0f, E = 0.0f;
+#pragma unroll
+  for (int x = 0; x < N; ++x) {
+    const float q = b[x] * (spos<K>(x) ? ep : em);
+    if (c[x] == 0) {
+      D += q;
+      E += q * dq;
+    } else {
+      const float cx = cf[x];
+      const float t = (lc[x] - lb[x]) + (spos<K>(x) ? lam : -lam);
+      D += cx * phi(-t);
+      E += fabsf(cx - q) * dt + cx * dt * dt;
+    }
+  }
+  E += static_cast<float>(N + 128) * kU * D;
+  const float U = 2.0f * (D + 2.0f * E) * (1.0f + 1e-6f) + eps_abs;
+  return (U == U && U < 3.0e38f) ? U : __int_as_float(0x7f800000);
+}
+
+// Dual terms of one cell at the exact dual point u (see LOWER BOUND above): val ~
+// sum_x [c phi(ln(p/c)) or p] + u (f - theta_g), err >= |val - exact value|. Returns false if
+// some p_x <= 0 (no feasible dual point).
+template <int K>
+__device__ bool dual_cell(const int* c, double u, float theta_g, float& val, float& err) {
+  constexpr int N = 1 << K;
+  float pf[N], lp[N];
+  float Lm = fmaxf(1.0f, fabsf(theta_g));
+#pragma unroll
+  for (int x = 0; x < N; ++x) {
+    const double pd = spos<K>(x) ? static_cast<double>(c[x]) - u : static_cast<double>(c[x]) + u;
+    if (!(pd > 0.0)) return false;
+    pf[x] = static_cast<float>(pd);  // relative rounding <= u
+    if (!(pf[x] > 0.0f)) return false;
+    lp[x] = logf(pf[x]);
+    Lm = fmaxf(Lm, fabsf(lp[x]));
+  }
+  float D = 0.0f, E = 0.0f, f = 0.0f;
+#pragma unroll
+  for (int x = 0; x < N; ++x) {
+    f += spos<K>(x) ? lp[x] : -lp[x];
+    if (c[x] == 0) {
+      D += pf[x];
+      E += 2.0f * kU * pf[x];
+    } else {
+      const float cx = static_cast<float>(c[x]);
+      const float lc = logf(cx);
+      Lm = fmaxf(Lm, fabsf(lc));
+      const float t = lc - lp[x];  // ln(c / p): c phi(-t) = c ln(c/p) - c + p
+      // |ln p' - ln p| <= u (rounding of p) + 2 u Lm (logf); |ln c' - ln c| <= 2 u Lm.
+      const float dt = 8.0f * kU * Lm + 2.0f * kU * fabsf(t);
+      const float ph = phi(-t);
+      D += cx * ph;
+      E += cx * (fabsf(ph - t) * dt + dt * dt);  // |c - p| = c |phi(-t) - t|
+    }
+  }
+  E += static_cast<float>(N + 128) * kU * D;
+  const float uf = static_cast<float>(u);
+  const float fm = f - theta_g;
+  const float prod = uf * fm;
+  // f: N logs (3 u Lm each, incl. the rounding of p) + recursive summation (N - 1) u N Lm;
+  // minus theta_g: u (|f| + |theta_g|); u rounded to float: u |u| |fm|; product: u |prod|.
+  const float df = static_cast<float>(N) * 3.0f * kU * Lm + static_cast<float>((N - 1) * N) * kU * Lm +
+                   kU * (fabsf(f) + fabsf(theta_g));
+  E += fabsf(uf) * df * 1.01f + 3.0f * kU * fabsf(prod);
+  val = D + prod;
+  err = E;
+  return val == val && err == err && fabsf(val) < 1e37f && err < 1e37f;
+}
+
+// Recount one cell's table for option (pc, lc) into n[]; returns false if unidentifiable.
+template <int K>
+__device__ __forceinline__ bool recount_cell(const StratumRange& sr, std::int64_t ncp, const PrefixCols<K>& pc,
+                                             const unsigned int* lc, int* n) {
+  constexpr int H = 1 << (K - 1);
+  constexpr int NC = 1 << K;
+  unsigned int ap[H], ao[H];
+#pragma unroll
+  for (int T = 0; T < H; ++T) ap[T] = ao[T] = 0;
+  const int w1 = sr.w0 + sr.nw;
+  for (int w = sr.w0; w < w1; ++w) {
+    const std::int64_t off = static_cast<std::int64_t>(w) * ncp;
+    unsigned int pm[H];
+    pm[0] = 0xffffffffu;
+#pragma unroll
+    for (int j = 0; j < K - 1; ++j) {
+      const unsigned int v = __ldg(pc.c[j] + off);
+#pragma unroll
+      for (int T = 0; T < (1 << j); ++T) pm[T | (1 << j)] = pm[T] & v;
+    }
+#pragma unroll
+    for (int T = 1; T < H; ++T) ap[T] += __popc(pm[T]);
+    const unsigned int v = __ldg(lc + off);
+#pragma unroll
+    for (int T = 0; T < H; ++T) ao[T] += __popc(pm[T] & v);
+  }
+  n[0] = sr.size;
+#pragma unroll
+  for (int T = 1; T < H; ++T) n[T] = static_cast<int>(ap[T]);
+#pragma unroll
+  for (int T = 0; T < H; ++T) n[H | T] = static_cast<int>(ao[T]);
+#pragma unroll
+  for (int j = 0; j < K; ++j)
+#pragma unroll
+    for (int T = 0; T < NC; ++T)
+      if (!(T & (1 << j))) n[T] -= n[T | (1 << j)];
+  return !unidentifiable<K>(n);
+}
+
+// append() of the CONTRAST kernels: also stores the screen value (an upper bound on the exact
+// g2_contrast; 0 for untestable candidates, whose score is 0 exactly) in surv_bound, for the
+// host's ordered rescoring. Debug values: v0 = screen value, v1 = bound on g2_sum, v2 = stage-1
+// primal bound (>= g2_het over all cells), v3 = informative cells.
+__device__ __forceinline__ void append_bound(const Params& p, std::uint64_t rank, float bound,
+                                             double v1, double v2, double v3) {
+  const unsigned long long idx = atomicAdd(p.counters, 1ULL);
+  if (static_cast<std::int64_t>(idx) < p.capacity) {
+    p.surv_rank[idx] = rank;
+    if (p.surv_bound) p.surv_bound[idx] = bound;
+    if (p.debug) {
+      for (int x = 0; x < 64; ++x) p.surv_cells[idx * 64 + x] = -1;
+      p.surv_value[idx * 4] = bound;
+      p.surv_value[idx * 4 + 1] = v1;
+      p.surv_value[idx * 4 + 2] = v2;
+      p.surv_value[idx * 4 + 3] = v3;
+    }
+  }
+}
+
+constexpr int kMaxContrastLB = 64;  // cells (and group ids) for the stage-2 dual lower bound
+
+// Stage 2 of the contrast screen for one option: pass 1 recounts every counted cell and sums
+// the refined primal bounds at theta1 (the caller's inverse-variance weighted mean of the
+// cells' observed log contrasts); if some group has >= 2 informative cells (stratified
+// contrast) and at most kMaxContrastLB cells are informative, pass 2 recounts and subtracts
+// the groups' dual lower bounds at theta_g (the weighted mean over the group's cells) with
+// u_h = newton roots. Returns a certified upper bound on g2_contrast (>= 0).
+template <int K>
+__device__ __noinline__ float contrast_stage2(const StratumRange* ss, int ss_n, std::int64_t ncp,
+                                              float eps_abs, float theta1, PrefixCols<K> pc,
+                                              const unsigned int* lc) {
+  constexpr int NC = 1 << K;
+  float f0c[kMaxContrastLB], wc[kMaxContrastLB];
+  int gc[kMaxContrastLB];
+  float ub = 0.0f;
+  int m = 0;
+  bool lb_ok = true;
+  for (int h = 0; h < ss_n; ++h) {
+    int n[NC];
+    if (!recount_cell<K>(ss[h], ncp, pc, lc, n)) continue;
+    ub += refined_theta<K>(n, theta1, eps_abs);
+    if (m < kMaxContrastLB && ss[h].group < kMaxContrastLB) {
+      float f0, S, Lm;
+      cheap_pass1<K>(n, f0, S, Lm);
+      f0c[m] = f0;
+      wc[m] = 1.0f / S;
+      gc[m] = ss[h].group;
+    } else {
+      lb_ok = false;
+    }
+    ++m;
+  }
+  ub = ub * (1.0f + 2e-4f) + eps_abs * static_cast<float>(m);
+  if (!(ub < 3.0e38f)) return __int_as_float(0x7f800000);
+  if (!lb_ok || m < 3) return ub;
+  // Groups with >= 2 informative cells: theta_g and the index of their last cell.
+  float thg[kMaxContrastLB];
+  int cnt[kMaxContrastLB], last[kMaxContrastLB];
+  bool any = false;
+  for (int g = 0; g < kMaxContrastLB; ++g) cnt[g] = 0;
+  for (int i = 0; i < m; ++i) {
+    ++cnt[gc[i]];
+    last[gc[i]] = i;
+  }
+  for (int g = 0; g < kMaxContrastLB; ++g) {
+    if (cnt[g] < 2) continue;
+    float sw = 0.0f, sf = 0.0f;
+    for (int i = 0; i < m; ++i)
+      if (gc[i] == g) {
+        sw += wc[i];
+        sf += wc[i] * f0c[i];
+      }
+    thg[g] = sw > 0.0f ? sf / sw : 0.0f;
+    if (!(thg[g] == thg[g]) || fabsf(thg[g]) > 1e30f) thg[g] = 0.0f;
+    any = true;
+  }
+  if (!any) return ub;
+  double usum[kMaxContrastLB];
+  float val[kMaxContrastLB], aval[kMaxContrastLB], err[kMaxContrastLB];
+  bool ok[kMaxContrastLB];
+  for (int g = 0; g < kMaxContrastLB; ++g) {
+    usum[g] = 0.0;
+    val[g] = 0.0f;
+    aval[g] = 0.0f;
+    err[g] = 0.0f;
+    ok[g] = cnt[g] >= 2;
+  }
+  int i = 0;
+  for (int h = 0; h < ss_n; ++h) {
+    int n[NC];
+    if (!recount_cell<K>(ss[h], ncp, pc, lc, n)) continue;
+    const int g = gc[i];
+    if (ok[g]) {
+      double u;
+      if (i == last[g]) {
+        u = -usum[g];
+      } else {
+        float cf[NC];
+        float lo_min = 3.0e38f, hi_min = 3.0e38f;
+#pragma unroll
+        for (int x = 0; x < NC; ++x) {
+          cf[x] = static_cast<float>(n[x]);
+          if (spos<K>(x)) hi_min = fminf(hi_min, cf[x]);
+          else lo_min = fminf(lo_min, cf[x]);
+        }
+        const float d = newton_theta<K>(cf, -lo_min, hi_min, thg[g]);
+        u = rint(static_cast<double>(d) * 4096.0) * (1.0 / 4096.0);
+        usum[g] += u;
+      }
+      float v, e;
+      if (dual_cell<K>(n, u, thg[g], v, e)) {
+        val[g] += v;
+        aval[g] += fabsf(v);
+        err[g] += e;
+      } else {
+        ok[g] = false;
+      }
+    }
+    ++i;
+  }
+  float lb = 0.0f;
+  for (int g = 0; g < kMaxContrastLB; ++g) {
+    if (!ok[g]) continue;
+    // Float sums of <= 64 terms: rounding <= 63 u sum |terms| < 1e-4 (aval + err).
+    const float v = 2.0f * (val[g] - err[g] - 1e-4f * (aval[g] + err[g]));
+    if (v > 0.0f) lb += v;
+  }
+  lb *= (1.0f - 2e-4f);
+  return fmaxf(0.0f, ub - lb);
+}
+
 // Stage 2 of the top-K strata kernels: recount one option's per-stratum tables (prefix
 // columns pc, last column lc) and return stage2_value. Not inlined: it runs for the stage-1
 // survivors only and must not add to the registers of the counting loop.
@@ -737,10 +1127,17 @@ __device__ __noinline__ float stage2_tables(const int* T, int n, float eps_abs, 
 // declines. STRAT adds the site-side stratified histogram exactly as scan_kernel.
 //
 // CONTRAST (M9, top-K only, ss_score == 2): every StratumRange is a (group x stratum) cell and
-// carries its group in `group`. The score g2_contrast <= g2_het(all cells) <= g2_sum, so the
-// screen value is the sum score's (sum_h U_h, stage 2 sum_h U'_h) compared with thr_lo; a
-// candidate with fewer than two groups that have an informative cell is untestable: it
-// scores 0 exactly and is counted in counters[3], as on the CPU (ContrastSolver).
+// carries its group in `group`. A candidate with fewer than two groups that have an
+// informative cell is untestable: it scores 0 exactly and is counted in counters[3], as on
+// the CPU (ContrastSolver). Screen (M9c; see "certified screen of the group contrast" above):
+//   stage 1 (every candidate; one pass over the cells, the tables are not kept):
+//     min(sum_h cheap D(c_h; 0), sum_h cheap D(c_h; theta_a)) >= g2_sum or g2_het(all),
+//     theta_a = the first informative cell's observed log contrast (host order: largest
+//     cell first), each term g2_cheap's construction with the target theta;
+//   stage 2 (stage-1 survivors, and every candidate in mode All so that the host can rescore
+//     in bound order): contrast_stage2, refined primal bounds at the weighted mean theta1
+//     minus the groups' dual lower bounds (stratified contrasts).
+// The screen value min(stage 1, stage 2) is compared with thr_lo and stored in surv_bound.
 template <int K, int R, bool HIST, bool STRAT, bool CONTRAST = false>
 __global__ void __launch_bounds__(256) strata_kernel(const Params p) {
   static_assert(!STRAT || HIST, "site-side stratified histogram needs HIST");
@@ -759,7 +1156,8 @@ __global__ void __launch_bounds__(256) strata_kernel(const Params p) {
   const std::int64_t ncp = p.ncp;
   const int L = p.L;
   const int cc = p.c;
-  const bool need_bound = p.debug || p.mode == kModeThreshold;
+  // CONTRAST: bounds also in mode All, for the host's ordered rescoring (surv_bound).
+  const bool need_bound = p.debug || p.mode == kModeThreshold || (CONTRAST && p.mode == kModeAll);
   int tabs[HIST ? kMaxHistStrata * NC : 1];
   (void)tabs;
 
@@ -826,8 +1224,14 @@ __global__ void __launch_bounds__(256) strata_kernel(const Params p) {
     int ninf[R];
     int gfirst[CONTRAST ? R : 1];
     bool gmulti[CONTRAST ? R : 1];
+    // CONTRAST (M9c): upos = primal bound at the anchor theta tha (the first informative cell's
+    // observed log contrast; the host puts the largest cell first), uneg = sum of the cells'
+    // inverse-variance weights 1 / S_h, wf = sum of weight x observed log contrast.
+    float tha[CONTRAST ? R : 1], wf[CONTRAST ? R : 1];
     (void)gfirst;
     (void)gmulti;
+    (void)tha;
+    (void)wf;
 #pragma unroll
     for (int r = 0; r < R; ++r) {
       usum[r] = upos[r] = uneg[r] = 0.0f;
@@ -835,6 +1239,8 @@ __global__ void __launch_bounds__(256) strata_kernel(const Params p) {
       if constexpr (CONTRAST) {
         gfirst[r] = -1;
         gmulti[r] = false;
+        tha[r] = __int_as_float(0x7fffffff);
+        wf[r] = 0.0f;
       }
     }
     for (int h = 0; h < p.ss_n; ++h) {
@@ -894,7 +1300,18 @@ __global__ void __launch_bounds__(256) strata_kernel(const Params p) {
           for (int x = 0; x < NC; ++x) tabs[ninf[r] * NC + x] = n[x];
         }
         ++ninf[r];
-        if (need_bound) {
+        if constexpr (CONTRAST) {
+          if (need_bound) {
+            float f0, S, Lm;
+            cheap_pass1<K>(n, f0, S, Lm);
+            usum[r] += cheap_theta<K>(n, f0, S, Lm, 0.0f, p.eps_abs);
+            if (!(tha[r] == tha[r])) tha[r] = f0;
+            upos[r] += cheap_theta<K>(n, f0, S, Lm, tha[r], p.eps_abs);
+            const float w = 1.0f / S;
+            uneg[r] += w;
+            wf[r] += w * f0;
+          }
+        } else if (need_bound) {
           int sg;
           const float U = strat_cheap<K>(n, p.eps_abs, &sg);
           usum[r] += U;
@@ -916,6 +1333,11 @@ __global__ void __launch_bounds__(256) strata_kernel(const Params p) {
       // common score, the concavity bound) for the stage-1 survivors (all with debug).
       // CONTRAST: the sum bound against thr_lo (p.ss_score == 2, so stage 2 is sum_h U'_h).
       float vs = (!CONTRAST && p.ss_score == 0) ? vcom : vsum;
+      float vc = vsum;  // CONTRAST: the stage-1 primal bound (debug value v2)
+      if constexpr (CONTRAST) {
+        vc = upos[r] * (1.0f + 2e-4f);
+        vs = fminf(vsum, vc);
+      }
       const float cut = (CONTRAST || p.ss_score == 0)
                             ? p.thr_lo
                             : (p.mode == kModeThreshold ? p.ss_sum_thr[ninf[r]] : 0.0f);
@@ -924,9 +1346,20 @@ __global__ void __launch_bounds__(256) strata_kernel(const Params p) {
         pass = exact_pass(p, 0.0);
         ++n_unid;
       } else {
-        if (p.debug || (p.mode == kModeThreshold && !(vs < cut))) {
+        if (p.debug || (p.mode == kModeThreshold && !(vs < cut)) || (CONTRAST && p.mode == kModeAll)) {
           float v2;
-          if constexpr (HIST) {
+          if constexpr (CONTRAST) {
+            const unsigned int* lc = lcol[0];
+#pragma unroll
+            for (int q = 1; q < R; ++q)
+              if (q == r) lc = lcol[q];
+            PrefixCols<K> pc;
+#pragma unroll
+            for (int j = 0; j < K - 1; ++j) pc.c[j] = pcol[j];
+            float th1 = uneg[r] > 0.0f ? wf[r] / uneg[r] : 0.0f;
+            if (!(th1 == th1) || fabsf(th1) > 1e30f) th1 = 0.0f;
+            v2 = contrast_stage2<K>(p.ss, p.ss_n, ncp, p.eps_abs, th1, pc, lc);
+          } else if constexpr (HIST) {
             v2 = stage2_tables<K>(tabs, ninf[r], p.eps_abs, p.ss_score);
           } else {
             const unsigned int* lc = lcol[0];
@@ -966,7 +1399,11 @@ __global__ void __launch_bounds__(256) strata_kernel(const Params p) {
         atomicAdd(p.strat_hist + stratum * kHistBins + hb, 1ULL);
         if (unid) atomicAdd(p.strat_unid + stratum, 1ULL);
       }
-      if (pass) append(p, rank, nullptr, 0, vs, vsum, z, static_cast<double>(ninf[r]));
+      if constexpr (CONTRAST) {
+        if (pass) append_bound(p, rank, unid ? 0.0f : vs, vsum, vc, static_cast<double>(ninf[r]));
+      } else {
+        if (pass) append(p, rank, nullptr, 0, vs, vsum, z, static_cast<double>(ninf[r]));
+      }
     }
   }
 

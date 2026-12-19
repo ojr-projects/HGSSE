@@ -324,7 +324,7 @@ values `True`, `False` or `"limited"`):
 | `local_null` | yes | limited | at most 31 span edges on the GPU (more: CPU) |
 | `sample_strata`, `strata_score` | yes | yes | top-K with any number of strata, both scores |
 | `sample_strata+histogram` | yes | limited | at most 64 counted strata on the GPU; `"auto"` runs larger ones on the CPU (explicit `"cuda"` falls back internally: `device == "cpu"`, warning, reason recorded) |
-| `contrast` | yes | yes | top-K / `min_score`; the GPU screens with the certified `g2_sum` bound (`g2_contrast ≤ g2_sum`) and the host rescores exactly: identical hits and counters |
+| `contrast` | yes | yes | top-K / `min_score`; the GPU screens with a certified upper bound on `g2_contrast` itself (M9c: primal bound on `g2_het` over all cells minus dual lower bounds on each group's `g2_het`) and the host rescores the survivors exactly in descending bound order, stopping once no remaining bound can enter the top-K: identical hits and counters |
 | `contrast+histogram` | limited | no | two groups only (signed `z_contrast`); explicit `"cuda"` raises `NotImplementedError`, `"auto"` runs on the CPU |
 | `contrast+complete_case` | yes | no | as `complete_case` |
 | `complete_case` | yes | no | explicit `"cuda"` raises `NotImplementedError` |
@@ -372,7 +372,9 @@ Results under `"auto"` are those of the device it reports.
   proved they could not enter the top-K. This never changes results.
 - `strat_histogram` and `strat_unidentifiable`: with `local_null`.
 - GPU only: `cuda_stats` (survivors, launches, overflows, kernel and rescore seconds,
-  device name), `histogram_exact` and `histogram_fraction`.
+  device name; contrast scans also `n_rescore_skipped`, the survivors the host did not
+  rescore because their certified bound could not enter the top-K, M9c),
+  `histogram_exact` and `histogram_fraction`.
 
 **Methods:** `to_arrow()`, `to_parquet(path, **kw)` and `to_pandas()` delegate to the
 annotated hits. `twins(n_twins=8, *, ds=None, **kw)` draws the matched local background
@@ -610,7 +612,8 @@ haplotype blocks rather than ancestry.
 `scan(ds, topology, contrast=labels, strata=None, min_group_size=None, reference=None)`
 tests whether the k-way term differs between groups of samples (definitions, exact test
 and limits: docs/STATISTICS.md "Group contrast"; executable definitions:
-`hgsse.reference.g2_contrast`, `exact_log10_p_contrast`, `brute_force_scan_contrast`).
+`hgsse.reference.g2_contrast`, `exact_log10_p_contrast`, `exact_log10_p_contrast_cells`,
+`brute_force_scan_contrast`).
 The groups (× strata) are laid out as engine strata, so both CPU paths, complete-case
 counting (CPU) and the CUDA strata kernel are reused; `ScanResult.extra["sample_strata"]`
 is a `ContrastStrata`.
@@ -621,9 +624,19 @@ min_stratum_size=None, reference=None, n_threads=None)` builds it directly (and
 ordered reference first, then sorted. `ContrastStrata` adds to `SampleStrata`:
 `group_names`, `reference`, `strata_names` (or None), `cell_group` (group of each
 group × stratum cell, −1 for left-out strata), `group_sizes`, `min_group_size`,
-`stratum_used`, `warnings`, `n_groups`, `stratified`, `exact_available` (two groups, no
-strata), `annotate(columns, exact=True)` (`_core.annotate_contrast`) and `describe()`
-(recorded as `Hits.meta["contrast"]` with `n_untestable` / `n_testable`).
+`stratum_used`, `warnings`, `n_groups`, `stratified`, `exact_available` (True for every
+design since M9c; before, two groups without strata only), `exact_kind` (which conditional
+test applies, also `describe()["exact_p"]`), `annotate(columns, exact=True,
+max_points=None)` (`_core.annotate_contrast`; `max_points` = the work cap of the exact p
+per candidate, default `hgsse.contrast.EXACT_MAX_POINTS` = 2·10⁷, read at call time) and
+`describe()` (recorded as `Hits.meta["contrast"]` with `n_untestable` / `n_testable`;
+`exact_max_points` records the cap).
+
+Low level (M9c): `_core.exact_log10_p_contrast(tables, group, n_groups, min_size=20,
+max_points=2e7)` returns `dict(log10_p, capped, work)` for (S, 2^k) cell tables with
+`group[h]` in `[0, n_groups)` or −1 (left out); `_core.g2_contrast(...)` takes the same
+`max_points` and now also returns `exact_capped` and `g2_het` (over all cells), and its
+`log10_p_exact` is defined for every design.
 
 Hits columns of a contrast scan (the generic `g2`, `z`, `unidentifiable`, `log10_p`,
 `log10_p_exact` and the Bonferroni / BH columns refer to the contrast):
@@ -634,7 +647,8 @@ Hits columns of a contrast scan (the generic `g2`, `z`, `unidentifiable`, `log10
 | `df` | (n,) | informative groups − 1 |
 | `log10_p_contrast` | (n,) | χ²_df p (= `log10_p`) |
 | `z_contrast`, `theta_diff` | (n,) | two groups: `sign(theta_diff)·√g2_contrast`, `θ̂_other − θ̂_reference` (±inf under separation, NaN if not informative); NaN for G > 2 |
-| `log10_p_exact` | (n,) | two groups without strata: exact conditional (Zelen-type) p; NaN otherwise |
+| `log10_p_exact` | (n,) | exact conditional p (two groups without strata: Zelen-type; M9c: also two groups within strata and G > 2, on the group totals; STATISTICS.md); 0 when untestable, NaN when capped or with `exact_p=False` |
+| `exact_capped` | (n,) bool | M9c: the exact p exceeded its work cap (`hgsse.contrast.EXACT_MAX_POINTS`); `log10_p_exact` is NaN, use `log10_p` |
 | `n_informative_groups`, `n_informative_cells` | (n,) | groups / cells that contributed; < 2 groups = untestable (`unidentifiable`) |
 | `g2_sum`, `g2_common`, `theta_common` | (n,) | stratified statistics over all cells (null fit) |
 | `theta_group`, `g2_group`, `log10_p_group`, `n_informative_cells_group` | (n, G) | within-group common fit, its 1-df test and χ²₁ p, informative cells per group |

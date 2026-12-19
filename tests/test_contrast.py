@@ -366,15 +366,27 @@ def test_annotation_columns_and_exact_availability():
     # Parquet round trip
     tbl = h.to_arrow()
     assert "theta_selected" in tbl.column_names and "group_table" in tbl.column_names
-    # three groups and strata: asymptotic only
+    # three groups and strata: since M9c the exact conditional p exists for every design
+    # (group totals; reference.exact_log10_p_contrast_cells), z_contrast stays two-group only
+    from hgsse import reference as R
     three = np.array(["a", "b", "c"])[groups % 2 + (np.arange(ds.M) % 5 == 0)]
-    h3 = hgsse.scan(ds, Topology.window(3, 3), contrast=three, top_k=5, device="cpu").hits
-    assert np.all(np.isnan(h3.log10_p_exact)) and np.all(np.isnan(h3.z_contrast))
+    h3 = hgsse.scan(ds, Topology.window(3, 3), contrast=three, top_k=5, device="cpu",
+                    strata_tables=True).hits
+    assert np.all(np.isfinite(h3.log10_p_exact)) and np.all(np.isnan(h3.z_contrast))
+    assert not np.any(h3.exact_capped)
     assert set(np.unique(h3.df)) <= {1, 2}
     st = np.arange(ds.M) % 2
     hs = hgsse.scan(ds, Topology.window(3, 3), contrast=lab, strata=st, top_k=5,
-                    device="cpu").hits
-    assert np.all(np.isnan(hs.log10_p_exact)) and np.all(np.isfinite(hs.z_contrast))
+                    device="cpu", strata_tables=True).hits
+    assert np.all(np.isfinite(hs.log10_p_exact)) and np.all(np.isfinite(hs.z_contrast))
+    for hh in (h3, hs):
+        cs = hh.meta["contrast"]
+        assert not cs.get("strata_skipped")   # every stratum used: cells g * S + h
+        cg = np.repeat(np.arange(len(cs["groups"])), cs.get("n_strata", 1))
+        for i in range(len(hh)):
+            ref = R.exact_log10_p_contrast_cells(hh.cell_table[i], cg, len(cs["groups"]),
+                                                 cs["min_stratum_size"])
+            assert abs(ref - hh.log10_p_exact[i]) <= 1e-9
 
 
 def test_unsafe_group_names_fall_back_to_array_columns():

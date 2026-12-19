@@ -127,6 +127,9 @@ struct Params {
   // sum score, mode Threshold: ss_sum_thr[n] (n = 0..ss_n) = float lower bound on the g2_sum
   // that a candidate with n informative strata needs to reach the threshold (host-computed).
   const float* ss_sum_thr = nullptr;
+  // M9c contrast (top-K kernels with ss_score == 2): per survivor, the screen value (a
+  // certified upper bound on the exact g2_contrast), for the host's ordered rescoring; or null.
+  float* surv_bound = nullptr;
 };
 
 // Kernel organisation (benchmarking knob; results are identical for every variant):
