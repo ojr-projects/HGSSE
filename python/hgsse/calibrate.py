@@ -1627,8 +1627,10 @@ class TwinResult:
             f"exclude_targets={prm.get('exclude_targets')}",
             f"  twins found: mean {f(float(np.mean(self.n_found)) if len(self) else None)}; "
             f"{int(self.shortfall.sum())} targets short, {int((self.n_found == 0).sum())} "
-            f"with none, {int((self.widen_level > 0).sum())} widened; "
-            f"{int(self.used.sum())} used in the aggregate"
+            f"with none, {int((self.widen_level > 0).sum())} widened"
+            + (f" ({int(prm.get('n_widen_tol') or 0)} with a loosened MAF tolerance)"
+               if int(prm.get('n_widen_tol') or 0) > 0 else "")
+            + f"; {int(self.used.sum())} used in the aggregate"
             + (f"; median eligible shifts {f(g['median_n_eligible'])}, min_shift fallback "
                f"levels {g['min_shift_level_counts']}" if g else ""),
             f"  aggregate ({a.get('alternative')}): z_rank {f(a.get('z_rank'), '.2f')} "
