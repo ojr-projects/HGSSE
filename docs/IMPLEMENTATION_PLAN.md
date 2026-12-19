@@ -4121,3 +4121,305 @@ mode re-run, exit 0, 0 differences from its stored quick JSON; both summaries re
 - `twins_external_pathogen` run through `run_all.py`: exit 0, no difference from the stored
   results other than the worker count. Its nulls use seeded one-thread AliSim without tree
   inference, so it does not share the FastTree reproducibility problem.
+
+### Statistical audit investigation (full Tarone, top-K ranking, sparse strata, exact stratified p cost)
+
+Owner request (2026-12-19), prompted by an external statistical audit. Measurement and
+prototypes only: no library behaviour, default or test changed. Script
+`validation/audit_stats.py` (`--quick` 8 s, full about 6 min for Q1–Q3 on 4 threads plus
+about 20 min for Q4 single-threaded; `--only q1,q2,q3,q4`), results in
+`validation/results/audit_stats.{json,md}` (+ `.quick.*`). Data: `hgsse.synth`, the 1000
+Genomes founders slice (EUR founders; all 2,590 founders with 5 super-population or 26
+population strata) and the coalescent OOA simulation cached by `human_ld.py` /
+`coalescent.py` (read-only). At most 4 threads; machine shared with three other jobs (Q4
+timings are medians of 3 single-threaded repeats under that load). Self-check: p_min
+computed from the margins equals the engine's exact p of the extreme table (max |Δlog10|
+8e-11 over 157 tables; stratified 2e-13 over 52).
+
+Facts used below. The conditional support of a k-table is u in [ulo, uhi] with log-concave
+P(u), so the smallest attainable exact p (engine two-sided rule) is the mass of the less
+likely endpoint: p_min depends on the (k−1)-margins only. With strata T = Σ_h u_h is a
+convolution of log-concave laws, so p_min = min(Π_h P_h(ulo_h), Π_h P_h(uhi_h)): no
+convolution needed. Full Tarone: j* = min{j ≥ 1 : #{p_min ≤ α/j} ≤ j}, reject when exact
+p ≤ α/j*. "Shift" below = log10(n_testable / j*), the decades by which the exact-p Bonferroni
+threshold loosens relative to the engine's `log10_p_exact_testable_bonf`.
+
+#### Q1 — Full Tarone testability
+
+It matters only in sparse regimes (k ≥ 4, or k = 3 with rare alleles or M ≤ ~1,000); at
+k = 2 and on dense k = 3 tables the denominator moves by less than 0.1 decade.
+
+*Measured.* 90 designs (window topologies W = 50/20/12/10/9 at k = 2..6; LD chains with
+balanced / wide / rare spectra at M = 200, 1,000, 5,000; mixtures with 4 and 20 strata;
+EUR founders, founders with 5 and 26 strata, coalescent EUR and pooled with 4 strata),
+12,000 random candidates each for p_min, j* solved on the sample against the topology count.
+Power: random candidates of the full-Tarone family (p_min ≤ α/j*; the others cannot reject
+under either rule) given a planted shift that puts their Woolf z at 0.6–2 × z_N, clipped to
+the room the table has, exact p, α = 0.05 familywise. Validity: 6 null designs (k = 2 iid
+rare; k = 3 LD rare; k = 4, 5 LD; k = 3 with 4 strata; k = 4 with 8 strata), every candidate
+enumerated (1.8k–9.3k testable), 1,000 replicates each.
+
+*Numbers.*
+- Shift: k = 2 ≤ 0.11 decade in every design. k = 3: 0.00–0.08 (balanced / wide, M ≥ 1,000),
+  0.37 (wide, M = 200), 0.23–1.80 (rare), 0.30–0.53 (real data, with or without strata).
+  k = 4: 0.01–0.09 (M = 5,000 balanced / wide), 0.29–0.92 (M ≤ 1,000), 1.21–2.29 (rare),
+  0.51–1.00 (real). k = 5: 0.08–1.48; k = 6: 0.42–1.10 where any candidate is testable.
+  In the 38 designs with a shift of at least 0.3 decade, a median 89 % (10th–90th percentile
+  62–100 %) of testable candidates have p_min above α/n_testable.
+- Power at z = z_N among candidates of the full-Tarone family: +0.01–0.02 where the shift is
+  < 0.1 decade; +0.05–0.2 at shifts of 0.3–0.9 (e.g. EUR founders k = 4 0.21 → 0.28, 26
+  strata k = 4 0.44 → 0.55, 20 synthetic strata k = 4 0.29 → 0.53); +0.4–1.0 at shifts above
+  1.2 (rare alleles; small samples of the family). But in those sparse designs the family is
+  a median 15 % (10th–90th percentile 0.4–40 %) of the testable candidates; the rest cannot
+  reach significance at any effect size under either rule, so the power gain averaged over
+  all testable candidates is small.
+- Validity: FWER with the full-Tarone denominator at α = 0.05: 1.0–1.6 % (Clopper–Pearson
+  upper bound ≤ 2.6 %; minimal Tarone 0–1.2 %); mean number of false rejections at α = 0.05 /
+  0.2 / 0.5: ≤ 0.016 / 0.076 / 0.213, all below α.
+- Cost. Engine lgamma term 14–22 ns; scan kernel 67–1,216 ns per candidate-thread in top-K
+  mode, 250–920 ns with histogram (M = 1,000 / 5,000, k = 2..6). Cheap bounds settle most
+  candidates without enumeration: an upper bound P(end)/max(P(0), P(other end)) ≤ α/count
+  (3 · 2^k terms) marks "certainly testable" (71–100 % of candidates where the shift is
+  < 0.1 decade); a lower
+  bound P(end)/(P(mode) · min(n, geometric tail)) > α marks "certainly untestable" (needs the
+  mode: a bisection of about log2(support) steps on the integer ratio); the ambiguous rest is
+  0–58 % of candidates with mean support 2–20 points at k ≥ 3 (16–350 at k = 2).
+  Counting candidates by the lower bound alone (a valid upper bound on m(d) at every d, so a
+  valid denominator) gives a shift within 0.04 decade of the exact one in every unstratified
+  design (lower bound median 0.0–1.5 decades below the exact p_min; the gap is large only
+  where p_min is astronomically small and irrelevant).
+
+*Recommendation.* Build, opt-in first, in this order:
+1. Tuner pre-flight and allocator (planning): estimate j* from the pre-flight sample that is
+   already scored (p_min needs only the tables it draws) and report it next to the testable
+   count; the allocator can then price power at k ≥ 4 with the full-Tarone level. A sampled
+   estimate is valid for planning. About 1 day.
+2. CPU scan kernel: for every identifiable candidate, after the existing unidentifiability
+   test, compute the cheap upper bound against α/count (count = `topology.count`, so no
+   circularity: α/count ≤ α/n_testable ≤ α/j*); only if it does not settle, compute the lower
+   bound and add the candidate to a small per-thread histogram of log10 lower-bound p_min
+   (bins of 0.05 decade between log10(α/count) and 0). After the scan, solve j* on the
+   histogram counting each bin at its lower edge (a valid upper bound on m), and annotate a
+   new column `log10_p_exact_tarone_bonf` with `n_tarone` in the result. Use a
+   log-factorial / log table of size M + 1 instead of lgamma (1–2 ns per term): the added
+   cost is then about 3 · 2^k lookups for most candidates plus (log2 support + 2) · 2^k for
+   the ambiguous ones, i.e. roughly +20–60 % of the top-K kernel cost at k = 3–4 (estimate
+   from the term counts above, not measured in a kernel). Stratified: the same per stratum,
+   summed in log space. About 2–3 days with tests.
+3. GPU kernel: the same lower bound and histogram with the table in global memory; FP64
+   lgamma would be too slow on consumer GPUs. About 2–3 days. Until then the column is
+   CPU-only, as other columns were.
+Expected gain: 0.3–2.3 decades of threshold at k ≥ 4 on M ≤ 5,000 and in rare spectra
+(k = 3 included), 0 at k = 2. A sampled estimate cannot serve as the Bonferroni denominator:
+a point estimate can undercount m(α/j); a one-sided upper confidence bound of m(d) at a
+threshold d fixed in advance, from a sample drawn independently of the data, is valid at
+level α + γ (γ = the bound's error probability), but gives up the self-consistent threshold;
+an exact count "over retained hits" is not valid at all (the hits are selected by g2, the
+family is all candidates).
+
+*Established:* the shift and power numbers above on these designs; empirical FWER control on
+6 null designs; the lower-bound histogram loses ≤ 0.04 decade. *Suggested:* the kernel
+design and its cost (term counts times measured per-term cost; no kernel was changed).
+*Not known:* a proof of validity. Tarone's argument conditions on the margins of the tested
+candidate, but other candidates' (k − 1)-margins can carry information about its k-way
+term through LD; this is the same caveat as for `n_testable` (minimal Tarone) and the
+allocator's testable count, and it is controlled only empirically here. Also not measured:
+GPU cost, and the stratified lower-bound histogram.
+*Re-validate if built:* the Q1 FWER designs on the kernel counts; CPU/GPU identity of the new
+counter; `bench/preflight_testable.py` coverage for the j* estimate; allocator gates (powered
+decisions change at k ≥ 4); STATISTICS.md "Multiple testing".
+
+#### Q2 — Ranking by g2 under top-K versus the exact p
+
+Not a problem for significance at a top_k of at least twice the number of exact-significant
+hits; below that, a few significant hits can be lost. Among non-significant candidates of
+sparse designs the two rankings differ widely, which matters only for users who read the
+exact-p top list rather than significance.
+
+*Measured.* 11 designs × 6 replicates (66 datasets), every candidate of a window topology
+enumerated (13.6k–54k), exact p for all; synthetic designs with 20 planted XORs per dataset
+at 0.7–4 × the Bonferroni detection strength (k = 2 iid; k = 3 rare and wide; k = 4 wide and
+rare; k = 5; mixtures with 5 strata at k = 3 and 20 strata of 50 at k = 4); real EUR founders
+at k = 3, 4 and founders with 5 strata at k = 3 (no plants: their significant terms are real
+haplotype structure). Significant = exact p ≤ α / n_testable over the enumerated set.
+Keys compared: g2 (engine), g2 clipped by p_min (rank by max(asymptotic p, p_min)), Haldane
+z² (unstratified), conditional score (stratified).
+
+*Numbers.*
+- Significant hits lost by top-K on g2: none at K ≥ 2 × n_sig in any of the 66 datasets.
+  At K = n_sig: up to 2 lost in synthetic data, 66 of ~1,000 (EUR k = 3) and 168 of ~2,750
+  (5 strata, k = 3) in real data. K needed to keep every significant hit: at most 2.0 × n_sig
+  (k = 4 LD, n_sig ≤ 6), ≤ 1.23 × n_sig when n_sig ≥ 15. At the default top_k = 100 no hit was
+  lost by ranking; the real data have more significant hits than 100 (truncation, which
+  `truncated` reports).
+- Top-10 by exact p outside the top-10 by g2: 0–5 % on dense designs (k = 2, k = 3 wide,
+  5 strata, real k = 3); 10–42 % on sparse ones (k = 3 rare, k = 4–5, 20 thin strata). K needed
+  to keep the exact top-10: ≤ 1.2 × 10 dense, 2.6–11 × sparse unstratified, 52 × with 20
+  strata of 50 (k = 4); top-100: 1.1–1.6 × dense, 1.4–9 × sparse, 30 × thin strata. In those
+  sparse designs most of the top of the exact ranking is not significant (0–7 significant
+  per dataset).
+- Secondary keys: the p_min clip helps one design (k = 3 rare: K for the exact top-10
+  10.8 × → 2.8 ×) and hurts others (20 strata: 52 × → 22 × for the top-10 but 2 significant
+  hits lost at K = n_sig instead of 1, K needed for all significant 1.14 → 1.57 × n_sig; k = 4
+  rare worse). Haldane z² is worse on dense and real data (EUR k = 3: 557 significant lost at
+  K = n_sig). The conditional score is worse on real data (its normal tail misorders extreme
+  p; 5 strata real: K for all significant 1.23 → 2.46 × n_sig). No key is better across
+  designs.
+
+*Recommendation.* No kernel change. Document a buffer rule (STATISTICS.md "Exact
+conditional", API `top_k`): keep top_k ≥ 2 × the number of exact-significant hits wanted; if
+after annotation more than top_k / 2 of the retained hits are exact-Bonferroni significant,
+rerun with a larger top_k; for an exact-p top-n list on sparse designs (k ≥ 4, rare alleles,
+strata with fewer than ~5 samples per cell) use top_k ≥ 10–50 × n. Optionally make annotate
+warn when the significant share of the retained hits exceeds one half (0.5 day with a test).
+Cost of the documentation: 0.5 day. Nothing to re-validate.
+*Established:* on these 11 designs. *Not known:* behaviour at scan sizes of 10^7–10^9
+candidates (the enumerated sets are 10^4–10^5); in real data the number of non-significant
+candidates ranked above the weakest significant one was 2,000–9,600 per million candidates,
+10–16 % of n_sig at these sizes, consistent with the 1.1–1.2 × buffer measured.
+
+#### Q3 — Sparse strata: g2_common anti-conservative, a warning rule, a conditional score
+
+A real problem at k ≥ 3 when the mean smallest fitted null cell per informative stratum
+(mfc) is below about 2–3, whatever the number of strata; at k = 2 it stays below 7 %.
+Part of it is the ordinary sparse-cell failure of χ²₁ (candidates with a single informative,
+sparse stratum), part is the incidental-parameter (Neyman–Scott) bias of the unconditional
+common effect, which persists with many informative strata.
+
+*Measured.* 250 grid cells with ≥ 20 testable candidates of 300 (k = 2..5; S = 2, 5, 10, 25,
+50 equal strata; M_s = 25–400; balanced / wide / rare spectra; independent sites with
+Balding–Nichols frequencies per stratum, so the null holds within strata at every k), 3,000
+random k-tuples per cell; real null: 1000 Genomes founders, cross-chromosome tuples (blocks
+independent within a population), 26 population and 5 super-population strata, k = 2..5.
+Statistics: g2_common χ²₁ (engine), the conditional score z = −Σ_h E_h[u] / sqrt(Σ_h Var_h[u])
+(moments of each stratum's exact conditional law; at k = 2 this is the Cochran–Mantel–
+Haenszel statistic without continuity correction), the engine's exact stratified p.
+
+*Numbers.*
+- g2_common at nominal 5 %, pooled by candidate mfc bin (< 0.5, 0.5–1, 1–2, 2–3, 3–5):
+  k = 3: 11.4, 8.5, 6.5, 6.1, 5.8 %; k = 4: 22.0, 9.8, 7.2, 6.1, 5.3 %; k = 5: 23.4, 10.3,
+  7.0, 6.7, 4.7 %; k = 2: 4.4–5.7 % in every bin. Worst cell 82 % (k = 5, 10 strata of 50, one
+  informative stratum per candidate). The conditional score: 4.2–5.5 % in every bin; the exact
+  p: 1.4–4.7 % (conservative).
+- Real founders, 26 population strata: g2_common 6.1 / 5.6 / 9.3 / 23.2 % at k = 2..5
+  (λ_q95 1.11 / 1.05 / 1.36 / 2.13); score 6.0 / 5.1 / 4.5 / 4.8 % (λ_q95 1.10 / 1.01 / 0.95 /
+  0.98); exact – / 4.4 / 3.2 / 1.6 %. With 5 super-population strata g2_common 5.1 / 4.5 /
+  6.2 / 9.7 %. (The 14.8 % recorded in STATISTICS.md came from another candidate set; the
+  direction is the same.)
+- Incidental-parameter component (cells with ≥ 10 informative strata and mfc < 1.5):
+  g2_common 7.9–10.2 % at 5 % and 0.37–0.63 % at 0.1 % (k = 3–5); the score 5.0–5.1 % and
+  0.07–0.13 %. With fewer than 3 informative strata the score's tail fails too (0.1 % level:
+  0.24 / 0.71 / 1.04 % at k = 3 / 4 / 5): a single sparse table, a normal approximation of a
+  skewed discrete law; only the exact p is valid there. By the cell rule (rejection > 6 % or
+  λ_q95 > 1.1) the score is "bad" in 23 of 250 cells against 163 for g2_common.
+- Warning rules over cells ("warn if predictor < t"): median mfc, t = 1.64: false alarm 16 %,
+  miss 11 %; median smallest observed cell, t = 1.58: 18 % / 9 %; samples per cell per
+  stratum M_s / 2^k, t = 25: 28 % / 17 %. A zero-miss cell rule needs mfc < 22.8 (91 % false
+  alarms) because k = 2 cells at 6.1–6.7 % count as misses at any useful threshold. A
+  candidate-level rule is cleaner: with mfc ≥ 3 g2_common is ≤ 5.8 % at every k (bins above).
+- Power (α = 0.01 per test, size-adjusted to each statistic's own null quantile): on common
+  effects the three statistics are within 0.05 of each other (e.g. k = 4, 26 strata of 100 at
+  2 × detection strength: g2_common 0.37, score 0.41, exact 0.42; k = 5, 10 strata of 100:
+  0.50 / 0.57 / 0.60). The nominal power of g2_common is higher only because its null size at
+  1 % is 4–13 × nominal (0.044–0.132 at k = 4–5) against 1.3–2.4 × for the score. Effects
+  confined to one stratum: all three common-effect statistics weak alike (`g2_sum` is the
+  statistic for that).
+- Ranking against the exact p (null + planted candidates of one cell): Spearman score
+  0.82–0.997 vs g2_common 0.70–0.997 (score higher in every cell); top-50 overlap mixed
+  (score 0.74–0.96, g2_common 0.78–1.00).
+- Cost per candidate: the score needs each informative stratum's support enumerated
+  (Σ_h n_h · 2^k lgamma, no convolution): 3–90 µs in the numpy prototype against 5–150 µs
+  for the engine's exact p in the same sparse cells; with a log-factorial table it would be
+  O(Σ_h n_h · 2^k) lookups in C++, small when strata are sparse and large when they are
+  dense (where g2_common is fine anyway).
+
+*Recommendation.* Warning + conditional score in annotate, not a scan statistic:
+1. Annotate (strata): add `log10_p_score` / `z_score` (the conditional score) and the hit's
+   mfc and informative-stratum count; flag hits with k ≥ 3, mfc < 3 (`sparse_strata`). The
+   exact p stays the reported p-value for sparse hits; the score is a calibrated asymptotic p
+   when at least ~10 strata are informative. About 1–1.5 days (C++ moments per stratum, Python
+   columns, tests against the reference).
+2. Tuner pre-flight with strata: report, per order, the share of testable candidates with
+   mfc < 3 and warn above one half (the sample is already scored). 0.5 day.
+3. Not as a scan statistic: Q2 shows no ranking gain on real data (normal tail), it fails in
+   the tail with few informative strata, and a kernel version would need per-stratum support
+   enumeration for every candidate.
+*Established:* calibration numbers on this grid and on the founders null; score bulk and tail
+calibration with ≥ 10 informative strata down to 0.1 %. *Not known:* the score's calibration
+at Bonferroni levels (10⁻⁶ and below), which 3,000 candidates per cell cannot measure; the
+exact p remains the safe choice there. *Re-validate if built:* `validation/human_strata.py`
+(the λ_q95 by order quoted in STATISTICS.md) and the strata synthetic tests; STATISTICS.md
+"Sample strata" (the Neyman–Scott paragraph and the 14.8 % sentence).
+
+#### Q4 — Cost of the exact stratified p
+
+Real problem for common alleles at moderate to large M: one stratified hit with balanced
+allele frequencies costs more than 10 ms from M ≈ 5,000 at k = 2, M ≈ 10,000–20,000 at k = 3
+and M ≈ 20,000 at k = 4, and seconds to minutes per hit at M = 10⁵–10⁶. `exact = True` is the
+default of `annotate_strata`, so this is the default path. Not a problem for rare alleles at
+k ≥ 3 (≤ 27 ms per hit at M = 10⁶) or for the unstratified exact p, which enumerates one
+support in O(M).
+
+*Measured.* `exact_log10_p_stratified` through the binding, single-threaded, median of 3 on a
+machine shared with other jobs; synthetic tables with k = 2, 3, 4, M = 5,000–1,000,000,
+S = 2, 10, 100 equal strata, balanced (p = 0.5) and rare (p = 0.05) alleles; cells predicted
+above 45 s not run and reported from a cost model. The engine convolves the per-stratum
+supports pairwise in log space (one exp + log per pair), so the cost is the number of pair
+terms Σ_h |running support| · |support_h|; fitted 9.2 ns per pair term plus 36 ns per lgamma
+term, which predicts the measured cells within a factor 0.6–1.6.
+- Per hit, balanced, S = 2 / 10 / 100: k = 2: M = 5,000 14 / 20 / 18 ms; 20,000 0.20 / 0.40 /
+  0.31 s; 100,000 8.0 / 11.9 / 10.4 s; 10⁶ model 570 / 1,020 / 1,110 s. k = 3: 5,000 3.7 /
+  4.2 / 3.8 ms; 20,000 64 / 95 / 57 ms; 100,000 1.9 / 2.0 / 3.2 s; 300,000 18 / 23 / 23 s;
+  10⁶ model 142 / 252 / 267 s. k = 4: 5,000 ≤ 1 ms; 20,000 13 / 21 / 10 ms; 100,000 0.46 /
+  0.64 / 0.88 s; 300,000 4.9 / 7.0 / 4.2 s; 10⁶ 44 s / model 62 / 63 s.
+- Rare: k = 2 crosses 10 ms between M = 20,000 and 100,000 (0.07–0.10 s at 10⁵, 7.5–14 s at
+  10⁶); k = 3 ≤ 27 ms and k = 4 ≤ 0.06 ms up to 10⁶.
+- Scaling in M at fixed k, S: exponent 2.0–2.3 (one two-point fit 2.7), i.e. quadratic. S
+  matters little (S = 10 and 100 are 1.0–1.8 × S = 2): the supports add, and the pair count
+  is dominated by the last convolutions.
+- Annotation runs one such call per hit in the OpenMP loop: at M = 100,000, k = 2, balanced,
+  1,000 hits take ~2–3.5 h on 1 thread.
+- Memory is not a constraint: about 8 · 2.5 · Σ_h |support_h| bytes (≈ 1 MB at M = 10⁵,
+  ≈ 10 MB at 10⁶); the process peak RSS change was below measurement resolution.
+- The Python oracle (`reference.exact_log10_p_stratified`, same convolution, vectorised) is
+  within a factor 2 of the engine (0.39 s vs 0.20 s at k = 2, M = 20,000, S = 2): the cost is
+  the algorithm, not the implementation.
+
+*Remedies prototyped (Python, `tilted_exact_l10p` in the script).*
+1. Exponentially tilted, truncated linear-space convolution: tilt each stratum's law by
+   exp(θ u) so that the convolution is centred where the p-value is decided, keep each
+   stratum's window to the points within D_tot + τ decades of its mode (window always
+   contains u = 0 and the far crossing; θ re-solved after widening), and convolve in linear
+   space. The discarded mass is bounded by the window rule, so the result is exact to a
+   stated tolerance, not an approximation. Against the engine on 400 tables (null and planted,
+   log10 p down to −194.7): max |Δ log10 p| 6.2 × 10⁻¹², median 7.7 × 10⁻¹⁴. Time in Python:
+   k = 2, M = 10⁶ balanced 19–20 ms (S = 2), 60–77 ms (S = 10), 307–324 ms (S = 100) against
+   570–1,110 s modelled for the engine; k = 2, M = 10⁵ 8–156 ms against 8–12 s; k = 4,
+   M = 10⁶ 2–222 ms against 44–63 s. For rare small supports the engine stays faster
+   (microseconds; the prototype has a Python floor of 2–5 ms).
+2. Normal approximation (the conditional score of Q3) as a replacement: not acceptable.
+   Median error 0.031 decades but 90th percentile 2.5 and max 196 decades; by exact p:
+   > 10⁻² median 0.016, 10⁻²–10⁻⁶ 0.077, 10⁻⁶–10⁻¹² 0.29, < 10⁻¹² 3.1 (max 196). It fails
+   exactly where the exact p is needed.
+3. FFT convolution: not prototyped further. In log-free linear space it needs the same
+   tilting to avoid underflow, and once the windows are truncated the direct convolution is
+   already cheap; FFT would only help S large with wide windows.
+
+*Recommendation.* Build remedy 1 in C++ inside `hgsse::exact_log10_p_stratified`
+(src/core/strata.cpp), keeping the current path for small problems (switch on the predicted
+pair count, e.g. > 10⁶ terms) so small and rare tables keep bit-identical output. About 1.5–2
+days: tilt solve (Newton on the per-stratum log-concave laws), window rule with the error
+bound, linear convolution, the two-sided rule with the engine's tie tolerance, tests
+against `reference.exact_log10_p_stratified` across k, S, allele frequencies and extreme p
+(the 400-table comparison in the script is a template). Touches only the kernel; the API of
+`annotate_strata` / `annotate_strata_cc`, the hits columns and the defaults are unchanged.
+Until then, document in docs/API.md (`annotate_strata`) that `exact = True` costs O(M²) per
+hit with strata and to pass `exact = False` or annotate fewer hits at large M with common
+alleles. Re-validate: tests/ strata and exact-p tests, `validation/human_strata.py`, and a
+re-run of `audit_stats.py --only q4`.
+*Established:* the per-hit cost, its quadratic scaling, the threshold regimes above, and the
+prototype's agreement with the engine to 10⁻¹¹ on 400 tables. *Suggested:* the C++ speed of
+the remedy (expected well below the Python prototype's times) and the switch threshold.
+*Not known:* the error bound's tightness for S in the thousands (not measured), and how many
+hits real stratified runs annotate at large M (it decides whether the documentation note
+alone is enough in practice).
