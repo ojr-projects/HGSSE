@@ -1,0 +1,1137 @@
+{
+ "meta": {
+  "script": "validation/repro/repro_c20_gamma.py",
+  "tree": "validation/cache/msa_phylo/fs_fam_4cmq_4zt0/tree.nwk",
+  "tree_sha256": "4ea859ae9bb074d7711f0441ea3bfdf766a8f0c612487e45c19645cdc1ad3747",
+  "length": 2000,
+  "iqtree": "IQ-TREE version 3.1.4 for Linux x86 64-bit built Sep 29 2026",
+  "threads": 1
+ },
+ "defect": {
+  "LG+C20+G4{0.3}": {
+   "model": "LG+C20+G4{0.3}",
+   "extra": [],
+   "sha256": "18c7b0e3908164861b793ea29a5d03100b3fbf276c96ba9e0efdd9686d683526",
+   "alisim_reports_alpha": [
+    "1.000"
+   ],
+   "alisim_category_rates": [
+    "0.137",
+    "0.477",
+    "1.000",
+    "2.386"
+   ],
+   "columns": 2000,
+   "distinct_mean": 12.439,
+   "invariant_share": 0.0,
+   "fitch_mean": 229.37,
+   "fitch_cv": 0.6362,
+   "fitch_q10_q50_q90": [
+    51.0,
+    198.5,
+    444.0
+   ]
+  },
+  "LG+G4{0.3}": {
+   "model": "LG+G4{0.3}",
+   "extra": [],
+   "sha256": "8c24742564e79c879adf6d8b98247cfd3e3804976a4643a2c3be7210e0401049",
+   "alisim_reports_alpha": [
+    "0.300"
+   ],
+   "alisim_category_rates": [
+    "0.005",
+    "0.104",
+    "0.596",
+    "3.294"
+   ],
+   "columns": 2000,
+   "distinct_mean": 13.434,
+   "invariant_share": 0.0465,
+   "fitch_mean": 218.85,
+   "fitch_cv": 1.1016,
+   "fitch_q10_q50_q90": [
+    2.0,
+    134.0,
+    614.1000000000001
+   ]
+  },
+  "LG+C20+G4{1.0}": {
+   "model": "LG+C20+G4{1.0}",
+   "extra": [],
+   "sha256": "18c7b0e3908164861b793ea29a5d03100b3fbf276c96ba9e0efdd9686d683526",
+   "alisim_reports_alpha": [
+    "1.000"
+   ],
+   "alisim_category_rates": [
+    "0.137",
+    "0.477",
+    "1.000",
+    "2.386"
+   ],
+   "columns": 2000,
+   "distinct_mean": 12.439,
+   "invariant_share": 0.0,
+   "fitch_mean": 229.37,
+   "fitch_cv": 0.6362,
+   "fitch_q10_q50_q90": [
+    51.0,
+    198.5,
+    444.0
+   ]
+  },
+  "LG+G4{1.0}": {
+   "model": "LG+G4{1.0}",
+   "extra": [],
+   "sha256": "57109ce085fa68eb33862a4999933e71ddfcb697898b228022e09a18abeff8c7",
+   "alisim_reports_alpha": [
+    "1.000"
+   ],
+   "alisim_category_rates": [
+    "0.137",
+    "0.477",
+    "1.000",
+    "2.386"
+   ],
+   "columns": 2000,
+   "distinct_mean": 17.738,
+   "invariant_share": 0.0,
+   "fitch_mean": 265.53,
+   "fitch_cv": 0.6654,
+   "fitch_q10_q50_q90": [
+    49.0,
+    229.5,
+    531.0
+   ]
+  },
+  "LG+C20+G4{3.0}": {
+   "model": "LG+C20+G4{3.0}",
+   "extra": [],
+   "sha256": "18c7b0e3908164861b793ea29a5d03100b3fbf276c96ba9e0efdd9686d683526",
+   "alisim_reports_alpha": [
+    "1.000"
+   ],
+   "alisim_category_rates": [
+    "0.137",
+    "0.477",
+    "1.000",
+    "2.386"
+   ],
+   "columns": 2000,
+   "distinct_mean": 12.439,
+   "invariant_share": 0.0,
+   "fitch_mean": 229.37,
+   "fitch_cv": 0.6362,
+   "fitch_q10_q50_q90": [
+    51.0,
+    198.5,
+    444.0
+   ]
+  },
+  "LG+G4{3.0}": {
+   "model": "LG+G4{3.0}",
+   "extra": [],
+   "sha256": "94181d1fc5b5df40c136ed1b5894f336e23fa47ba7b12e11c0554193918d2d96",
+   "alisim_reports_alpha": [
+    "3.000"
+   ],
+   "alisim_category_rates": [
+    "0.389",
+    "0.732",
+    "1.083",
+    "1.797"
+   ],
+   "columns": 2000,
+   "distinct_mean": 19.061,
+   "invariant_share": 0.0,
+   "fitch_mean": 289.24,
+   "fitch_cv": 0.4075,
+   "fitch_q10_q50_q90": [
+    133.0,
+    281.0,
+    461.0
+   ]
+  },
+  "LG+C20": {
+   "model": "LG+C20",
+   "extra": [],
+   "sha256": "18c7b0e3908164861b793ea29a5d03100b3fbf276c96ba9e0efdd9686d683526",
+   "alisim_reports_alpha": [
+    "1.000"
+   ],
+   "alisim_category_rates": [
+    "0.137",
+    "0.477",
+    "1.000",
+    "2.386"
+   ],
+   "columns": 2000,
+   "distinct_mean": 12.439,
+   "invariant_share": 0.0,
+   "fitch_mean": 229.37,
+   "fitch_cv": 0.6362,
+   "fitch_q10_q50_q90": [
+    51.0,
+    198.5,
+    444.0
+   ]
+  }
+ },
+ "spellings": {
+  "LG+G4{0.3}+C20": {
+   "model": "LG+G4{0.3}+C20",
+   "extra": [],
+   "sha256": "f86d3b1914a56d75a8661cb0b078f26c2ecce7278a0046d946a427dc1841df28",
+   "alisim_reports_alpha": [
+    "0.300"
+   ],
+   "alisim_category_rates": [
+    "0.005",
+    "0.104",
+    "0.596",
+    "3.294"
+   ],
+   "columns": 2000,
+   "distinct_mean": 9.778,
+   "invariant_share": 0.036,
+   "fitch_mean": 182.83,
+   "fitch_cv": 1.083,
+   "fitch_q10_q50_q90": [
+    2.0,
+    74.5,
+    505.0
+   ]
+  },
+  "LG+C20+R4{gamma(0.3)}": {
+   "model": "LG+C20+R4{0.25,0.0052953064,0.25,0.1044951086,0.25,0.5958028376,0.25,3.2944067474}",
+   "extra": [],
+   "sha256": "f86d3b1914a56d75a8661cb0b078f26c2ecce7278a0046d946a427dc1841df28",
+   "alisim_reports_alpha": [],
+   "alisim_category_rates": [
+    "0.005",
+    "0.104",
+    "0.596",
+    "3.294"
+   ],
+   "columns": 2000,
+   "distinct_mean": 9.778,
+   "invariant_share": 0.036,
+   "fitch_mean": 182.83,
+   "fitch_cv": 1.083,
+   "fitch_q10_q50_q90": [
+    2.0,
+    74.5,
+    505.0
+   ]
+  },
+  "LG+C20+F+G4{0.3}": {
+   "model": "LG+C20+F+G4{0.3}",
+   "extra": [],
+   "sha256": "cd4f91c30e75616beb381546af1cbc3ed8152433e2c6cbddde134104672c1965",
+   "alisim_reports_alpha": [
+    "1.000"
+   ],
+   "alisim_category_rates": [
+    "0.137",
+    "0.477",
+    "1.000",
+    "2.386"
+   ],
+   "columns": 2000,
+   "distinct_mean": 12.589,
+   "invariant_share": 0.0,
+   "fitch_mean": 231.14,
+   "fitch_cv": 0.6405,
+   "fitch_q10_q50_q90": [
+    51.0,
+    201.0,
+    450.10000000000014
+   ]
+  },
+  "LG+C20+G{0.3}": {
+   "model": "LG+C20+G{0.3}",
+   "extra": [],
+   "sha256": "18c7b0e3908164861b793ea29a5d03100b3fbf276c96ba9e0efdd9686d683526",
+   "alisim_reports_alpha": [
+    "1.000"
+   ],
+   "alisim_category_rates": [
+    "0.137",
+    "0.477",
+    "1.000",
+    "2.386"
+   ],
+   "columns": 2000,
+   "distinct_mean": 12.439,
+   "invariant_share": 0.0,
+   "fitch_mean": 229.37,
+   "fitch_cv": 0.6362,
+   "fitch_q10_q50_q90": [
+    51.0,
+    198.5,
+    444.0
+   ]
+  },
+  "LG+C20+G8{0.3}": {
+   "model": "LG+C20+G8{0.3}",
+   "extra": [],
+   "sha256": "18c7b0e3908164861b793ea29a5d03100b3fbf276c96ba9e0efdd9686d683526",
+   "alisim_reports_alpha": [
+    "1.000"
+   ],
+   "alisim_category_rates": [
+    "0.137",
+    "0.477",
+    "1.000",
+    "2.386"
+   ],
+   "columns": 2000,
+   "distinct_mean": 12.439,
+   "invariant_share": 0.0,
+   "fitch_mean": 229.37,
+   "fitch_cv": 0.6362,
+   "fitch_q10_q50_q90": [
+    51.0,
+    198.5,
+    444.0
+   ]
+  },
+  "C20+G4{0.3}": {
+   "model": "C20+G4{0.3}",
+   "extra": [],
+   "sha256": "5eebc0b5d855a09748054b3cd9eb97cb7fabc4f70d7c2eb82950d2f3c6d7d59e",
+   "alisim_reports_alpha": [
+    "1.000"
+   ],
+   "alisim_category_rates": [
+    "0.137",
+    "0.477",
+    "1.000",
+    "2.386"
+   ],
+   "columns": 2000,
+   "distinct_mean": 16.456,
+   "invariant_share": 0.0,
+   "fitch_mean": 252.25,
+   "fitch_cv": 0.6405,
+   "fitch_q10_q50_q90": [
+    51.0,
+    227.0,
+    500.0
+   ]
+  },
+  "LG+C20+I{0.5}": {
+   "model": "LG+C20+I{0.5}",
+   "extra": [],
+   "sha256": "7e93ecb71f61630fb5666e162f55a79418e0cdcc5663e111ed138f7eb59d286e",
+   "alisim_reports_alpha": [
+    "1.000"
+   ],
+   "alisim_category_rates": [
+    "0",
+    "0.274",
+    "0.954",
+    "2.000",
+    "4.773"
+   ],
+   "columns": 2000,
+   "distinct_mean": 7.517,
+   "invariant_share": 0.502,
+   "fitch_mean": 167.23,
+   "fitch_cv": 1.256,
+   "fitch_q10_q50_q90": [
+    0.0,
+    0.0,
+    492.10000000000014
+   ]
+  },
+  "LG+I{0.5}": {
+   "model": "LG+I{0.5}",
+   "extra": [],
+   "sha256": "51704132cac138ee7c9530dbae99b199fbf2dc242663b5c0f4a9bebb3ab16319",
+   "alisim_reports_alpha": [],
+   "alisim_category_rates": [
+    "0",
+    "2.000"
+   ],
+   "columns": 2000,
+   "distinct_mean": 10.688,
+   "invariant_share": 0.488,
+   "fitch_mean": 241.47,
+   "fitch_cv": 0.9821,
+   "fitch_q10_q50_q90": [
+    0.0,
+    376.0,
+    501.0
+   ]
+  },
+  "LG+C20+I{0.5}+G4{0.3}": {
+   "model": "LG+C20+I{0.5}+G4{0.3}",
+   "extra": [],
+   "sha256": "7e93ecb71f61630fb5666e162f55a79418e0cdcc5663e111ed138f7eb59d286e",
+   "alisim_reports_alpha": [
+    "1.000"
+   ],
+   "alisim_category_rates": [
+    "0",
+    "0.274",
+    "0.954",
+    "2.000",
+    "4.773"
+   ],
+   "columns": 2000,
+   "distinct_mean": 7.517,
+   "invariant_share": 0.502,
+   "fitch_mean": 167.23,
+   "fitch_cv": 1.256,
+   "fitch_q10_q50_q90": [
+    0.0,
+    0.0,
+    492.10000000000014
+   ]
+  },
+  "LG+I{0.5}+G4{0.3}+C20": {
+   "model": "LG+I{0.5}+G4{0.3}+C20",
+   "extra": [],
+   "sha256": "db80aea760842e1acfaca68771148e271ac47ff477f1a91aa1accb07c2a2c434",
+   "alisim_reports_alpha": [
+    "0.300"
+   ],
+   "alisim_category_rates": [
+    "0",
+    "0.011",
+    "0.209",
+    "1.192",
+    "6.589"
+   ],
+   "columns": 2000,
+   "distinct_mean": 6.08,
+   "invariant_share": 0.5065,
+   "fitch_mean": 128.04,
+   "fitch_cv": 1.6589,
+   "fitch_q10_q50_q90": [
+    0.0,
+    0.0,
+    525.1000000000001
+   ]
+  }
+ },
+ "validation": {
+  "LG+G4{0.3}": {
+   "model": "LG+G4{0.3}",
+   "extra": [],
+   "sha256": "8c24742564e79c879adf6d8b98247cfd3e3804976a4643a2c3be7210e0401049",
+   "alisim_reports_alpha": [
+    "0.300"
+   ],
+   "alisim_category_rates": [
+    "0.005",
+    "0.104",
+    "0.596",
+    "3.294"
+   ],
+   "columns": 2000,
+   "distinct_mean": 13.434,
+   "invariant_share": 0.0465,
+   "fitch_mean": 218.85,
+   "fitch_cv": 1.1016,
+   "fitch_q10_q50_q90": [
+    2.0,
+    134.0,
+    614.1000000000001
+   ]
+  },
+  "LG+R4{gamma(0.3)}": {
+   "model": "LG+R4{0.25,0.0052953064,0.25,0.1044951086,0.25,0.5958028376,0.25,3.2944067474}",
+   "extra": [],
+   "sha256": "8c24742564e79c879adf6d8b98247cfd3e3804976a4643a2c3be7210e0401049",
+   "alisim_reports_alpha": [],
+   "alisim_category_rates": [
+    "0.005",
+    "0.104",
+    "0.596",
+    "3.294"
+   ],
+   "columns": 2000,
+   "distinct_mean": 13.434,
+   "invariant_share": 0.0465,
+   "fitch_mean": 218.85,
+   "fitch_cv": 1.1016,
+   "fitch_q10_q50_q90": [
+    2.0,
+    134.0,
+    614.1000000000001
+   ]
+  },
+  "LG+G4{0.3}+C20": {
+   "model": "LG+G4{0.3000}+C20",
+   "extra": [],
+   "sha256": "f86d3b1914a56d75a8661cb0b078f26c2ecce7278a0046d946a427dc1841df28",
+   "alisim_reports_alpha": [
+    "0.300"
+   ],
+   "alisim_category_rates": [
+    "0.005",
+    "0.104",
+    "0.596",
+    "3.294"
+   ],
+   "columns": 2000,
+   "distinct_mean": 9.778,
+   "invariant_share": 0.036,
+   "fitch_mean": 182.83,
+   "fitch_cv": 1.083,
+   "fitch_q10_q50_q90": [
+    2.0,
+    74.5,
+    505.0
+   ]
+  },
+  "LG+C20+R4{gamma(0.3)}": {
+   "model": "LG+C20+R4{0.25,0.0052953064,0.25,0.1044951086,0.25,0.5958028376,0.25,3.2944067474}",
+   "extra": [],
+   "sha256": "f86d3b1914a56d75a8661cb0b078f26c2ecce7278a0046d946a427dc1841df28",
+   "alisim_reports_alpha": [],
+   "alisim_category_rates": [
+    "0.005",
+    "0.104",
+    "0.596",
+    "3.294"
+   ],
+   "columns": 2000,
+   "distinct_mean": 9.778,
+   "invariant_share": 0.036,
+   "fitch_mean": 182.83,
+   "fitch_cv": 1.083,
+   "fitch_q10_q50_q90": [
+    2.0,
+    74.5,
+    505.0
+   ]
+  },
+  "LG+G4{0.94}": {
+   "model": "LG+G4{0.94}",
+   "extra": [],
+   "sha256": "ee77b7896c95dede239189b462ba01a105653e6026140c813f61442eb7ce8b46",
+   "alisim_reports_alpha": [
+    "0.940"
+   ],
+   "alisim_category_rates": [
+    "0.125",
+    "0.458",
+    "0.989",
+    "2.428"
+   ],
+   "columns": 2000,
+   "distinct_mean": 17.571,
+   "invariant_share": 0.0,
+   "fitch_mean": 263.8,
+   "fitch_cv": 0.6841,
+   "fitch_q10_q50_q90": [
+    44.0,
+    223.0,
+    537.0
+   ]
+  },
+  "LG+R4{gamma(0.94)}": {
+   "model": "LG+R4{0.25,0.1248321913,0.25,0.4579434269,0.25,0.9893003401,0.25,2.4279240418}",
+   "extra": [],
+   "sha256": "ee77b7896c95dede239189b462ba01a105653e6026140c813f61442eb7ce8b46",
+   "alisim_reports_alpha": [],
+   "alisim_category_rates": [
+    "0.125",
+    "0.458",
+    "0.989",
+    "2.428"
+   ],
+   "columns": 2000,
+   "distinct_mean": 17.571,
+   "invariant_share": 0.0,
+   "fitch_mean": 263.8,
+   "fitch_cv": 0.6841,
+   "fitch_q10_q50_q90": [
+    44.0,
+    223.0,
+    537.0
+   ]
+  },
+  "LG+G4{0.94}+C20": {
+   "model": "LG+G4{0.9400}+C20",
+   "extra": [],
+   "sha256": "8bd34a4fec4ad08a7a324f8f263ccd2ee246ba1a55e86648b2b61e49bcd5fb8e",
+   "alisim_reports_alpha": [
+    "0.940"
+   ],
+   "alisim_category_rates": [
+    "0.125",
+    "0.458",
+    "0.989",
+    "2.428"
+   ],
+   "columns": 2000,
+   "distinct_mean": 12.349,
+   "invariant_share": 0.0,
+   "fitch_mean": 227.84,
+   "fitch_cv": 0.6542,
+   "fitch_q10_q50_q90": [
+    47.0,
+    193.0,
+    447.0
+   ]
+  },
+  "LG+C20+R4{gamma(0.94)}": {
+   "model": "LG+C20+R4{0.25,0.1248321913,0.25,0.4579434269,0.25,0.9893003401,0.25,2.4279240418}",
+   "extra": [],
+   "sha256": "8bd34a4fec4ad08a7a324f8f263ccd2ee246ba1a55e86648b2b61e49bcd5fb8e",
+   "alisim_reports_alpha": [],
+   "alisim_category_rates": [
+    "0.125",
+    "0.458",
+    "0.989",
+    "2.428"
+   ],
+   "columns": 2000,
+   "distinct_mean": 12.349,
+   "invariant_share": 0.0,
+   "fitch_mean": 227.84,
+   "fitch_cv": 0.6542,
+   "fitch_q10_q50_q90": [
+    47.0,
+    193.0,
+    447.0
+   ]
+  },
+  "LG+G4{1.0}": {
+   "model": "LG+G4{1.0}",
+   "extra": [],
+   "sha256": "57109ce085fa68eb33862a4999933e71ddfcb697898b228022e09a18abeff8c7",
+   "alisim_reports_alpha": [
+    "1.000"
+   ],
+   "alisim_category_rates": [
+    "0.137",
+    "0.477",
+    "1.000",
+    "2.386"
+   ],
+   "columns": 2000,
+   "distinct_mean": 17.738,
+   "invariant_share": 0.0,
+   "fitch_mean": 265.53,
+   "fitch_cv": 0.6654,
+   "fitch_q10_q50_q90": [
+    49.0,
+    229.5,
+    531.0
+   ]
+  },
+  "LG+R4{gamma(1.0)}": {
+   "model": "LG+R4{0.25,0.1369537826,0.25,0.4767518562,0.25,1.0000000000,0.25,2.3862943611}",
+   "extra": [],
+   "sha256": "57109ce085fa68eb33862a4999933e71ddfcb697898b228022e09a18abeff8c7",
+   "alisim_reports_alpha": [],
+   "alisim_category_rates": [
+    "0.137",
+    "0.477",
+    "1.000",
+    "2.386"
+   ],
+   "columns": 2000,
+   "distinct_mean": 17.738,
+   "invariant_share": 0.0,
+   "fitch_mean": 265.53,
+   "fitch_cv": 0.6654,
+   "fitch_q10_q50_q90": [
+    49.0,
+    229.5,
+    531.0
+   ]
+  },
+  "LG+G4{1.0}+C20": {
+   "model": "LG+G4{1.0000}+C20",
+   "extra": [],
+   "sha256": "18c7b0e3908164861b793ea29a5d03100b3fbf276c96ba9e0efdd9686d683526",
+   "alisim_reports_alpha": [
+    "1.000"
+   ],
+   "alisim_category_rates": [
+    "0.137",
+    "0.477",
+    "1.000",
+    "2.386"
+   ],
+   "columns": 2000,
+   "distinct_mean": 12.439,
+   "invariant_share": 0.0,
+   "fitch_mean": 229.37,
+   "fitch_cv": 0.6362,
+   "fitch_q10_q50_q90": [
+    51.0,
+    198.5,
+    444.0
+   ]
+  },
+  "LG+C20+R4{gamma(1.0)}": {
+   "model": "LG+C20+R4{0.25,0.1369537826,0.25,0.4767518562,0.25,1.0000000000,0.25,2.3862943611}",
+   "extra": [],
+   "sha256": "18c7b0e3908164861b793ea29a5d03100b3fbf276c96ba9e0efdd9686d683526",
+   "alisim_reports_alpha": [],
+   "alisim_category_rates": [
+    "0.137",
+    "0.477",
+    "1.000",
+    "2.386"
+   ],
+   "columns": 2000,
+   "distinct_mean": 12.439,
+   "invariant_share": 0.0,
+   "fitch_mean": 229.37,
+   "fitch_cv": 0.6362,
+   "fitch_q10_q50_q90": [
+    51.0,
+    198.5,
+    444.0
+   ]
+  },
+  "LG+G4{1.65}": {
+   "model": "LG+G4{1.65}",
+   "extra": [],
+   "sha256": "f93e70e1b167e89d5abe20704b754b0d36f583483b075f1330d8d76519786b92",
+   "alisim_reports_alpha": [
+    "1.650"
+   ],
+   "alisim_category_rates": [
+    "0.248",
+    "0.612",
+    "1.058",
+    "2.083"
+   ],
+   "columns": 2000,
+   "distinct_mean": 18.55,
+   "invariant_share": 0.0,
+   "fitch_mean": 278.69,
+   "fitch_cv": 0.5298,
+   "fitch_q10_q50_q90": [
+    88.0,
+    261.0,
+    498.0
+   ]
+  },
+  "LG+R4{gamma(1.65)}": {
+   "model": "LG+R4{0.25,0.2475921562,0.25,0.6117583603,0.25,1.0581378867,0.25,2.0825115969}",
+   "extra": [],
+   "sha256": "f93e70e1b167e89d5abe20704b754b0d36f583483b075f1330d8d76519786b92",
+   "alisim_reports_alpha": [],
+   "alisim_category_rates": [
+    "0.248",
+    "0.612",
+    "1.058",
+    "2.083"
+   ],
+   "columns": 2000,
+   "distinct_mean": 18.55,
+   "invariant_share": 0.0,
+   "fitch_mean": 278.69,
+   "fitch_cv": 0.5298,
+   "fitch_q10_q50_q90": [
+    88.0,
+    261.0,
+    498.0
+   ]
+  },
+  "LG+G4{1.65}+C20": {
+   "model": "LG+G4{1.6500}+C20",
+   "extra": [],
+   "sha256": "d5605381eb1fea8f9e143bf8b2c3b3b9da7cad1fe873ee615b5ebe122a4226e1",
+   "alisim_reports_alpha": [
+    "1.650"
+   ],
+   "alisim_category_rates": [
+    "0.248",
+    "0.612",
+    "1.058",
+    "2.083"
+   ],
+   "columns": 2000,
+   "distinct_mean": 12.893,
+   "invariant_share": 0.0,
+   "fitch_mean": 243.35,
+   "fitch_cv": 0.5083,
+   "fitch_q10_q50_q90": [
+    90.0,
+    226.5,
+    422.10000000000014
+   ]
+  },
+  "LG+C20+R4{gamma(1.65)}": {
+   "model": "LG+C20+R4{0.25,0.2475921562,0.25,0.6117583603,0.25,1.0581378867,0.25,2.0825115969}",
+   "extra": [],
+   "sha256": "d5605381eb1fea8f9e143bf8b2c3b3b9da7cad1fe873ee615b5ebe122a4226e1",
+   "alisim_reports_alpha": [],
+   "alisim_category_rates": [
+    "0.248",
+    "0.612",
+    "1.058",
+    "2.083"
+   ],
+   "columns": 2000,
+   "distinct_mean": 12.893,
+   "invariant_share": 0.0,
+   "fitch_mean": 243.35,
+   "fitch_cv": 0.5083,
+   "fitch_q10_q50_q90": [
+    90.0,
+    226.5,
+    422.10000000000014
+   ]
+  },
+  "LG+G4{2.6}": {
+   "model": "LG+G4{2.6}",
+   "extra": [],
+   "sha256": "2bb1c59f0737800ec8208ba5e91d85fc8bd02cabc752d2bf38097b4d502210d3",
+   "alisim_reports_alpha": [
+    "2.600"
+   ],
+   "alisim_category_rates": [
+    "0.356",
+    "0.707",
+    "1.080",
+    "1.858"
+   ],
+   "columns": 2000,
+   "distinct_mean": 18.964,
+   "invariant_share": 0.0,
+   "fitch_mean": 286.81,
+   "fitch_cv": 0.4337,
+   "fitch_q10_q50_q90": [
+    123.0,
+    277.0,
+    470.0
+   ]
+  },
+  "LG+R4{gamma(2.6)}": {
+   "model": "LG+R4{0.25,0.3557369845,0.25,0.7066634873,0.25,1.0796777666,0.25,1.8579217616}",
+   "extra": [],
+   "sha256": "2bb1c59f0737800ec8208ba5e91d85fc8bd02cabc752d2bf38097b4d502210d3",
+   "alisim_reports_alpha": [],
+   "alisim_category_rates": [
+    "0.356",
+    "0.707",
+    "1.080",
+    "1.858"
+   ],
+   "columns": 2000,
+   "distinct_mean": 18.964,
+   "invariant_share": 0.0,
+   "fitch_mean": 286.81,
+   "fitch_cv": 0.4337,
+   "fitch_q10_q50_q90": [
+    123.0,
+    277.0,
+    470.0
+   ]
+  },
+  "LG+G4{2.6}+C20": {
+   "model": "LG+G4{2.6000}+C20",
+   "extra": [],
+   "sha256": "2cc343355728793d914dabac3a8192f71437d744c70c8100354d293583a9e99d",
+   "alisim_reports_alpha": [
+    "2.600"
+   ],
+   "alisim_category_rates": [
+    "0.356",
+    "0.707",
+    "1.080",
+    "1.858"
+   ],
+   "columns": 2000,
+   "distinct_mean": 13.162,
+   "invariant_share": 0.0,
+   "fitch_mean": 252.85,
+   "fitch_cv": 0.417,
+   "fitch_q10_q50_q90": [
+    121.0,
+    247.0,
+    401.10000000000014
+   ]
+  },
+  "LG+C20+R4{gamma(2.6)}": {
+   "model": "LG+C20+R4{0.25,0.3557369845,0.25,0.7066634873,0.25,1.0796777666,0.25,1.8579217616}",
+   "extra": [],
+   "sha256": "2cc343355728793d914dabac3a8192f71437d744c70c8100354d293583a9e99d",
+   "alisim_reports_alpha": [],
+   "alisim_category_rates": [
+    "0.356",
+    "0.707",
+    "1.080",
+    "1.858"
+   ],
+   "columns": 2000,
+   "distinct_mean": 13.162,
+   "invariant_share": 0.0,
+   "fitch_mean": 252.85,
+   "fitch_cv": 0.417,
+   "fitch_q10_q50_q90": [
+    121.0,
+    247.0,
+    401.10000000000014
+   ]
+  },
+  "LG+G4{3.0}": {
+   "model": "LG+G4{3.0}",
+   "extra": [],
+   "sha256": "94181d1fc5b5df40c136ed1b5894f336e23fa47ba7b12e11c0554193918d2d96",
+   "alisim_reports_alpha": [
+    "3.000"
+   ],
+   "alisim_category_rates": [
+    "0.389",
+    "0.732",
+    "1.083",
+    "1.797"
+   ],
+   "columns": 2000,
+   "distinct_mean": 19.061,
+   "invariant_share": 0.0,
+   "fitch_mean": 289.24,
+   "fitch_cv": 0.4075,
+   "fitch_q10_q50_q90": [
+    133.0,
+    281.0,
+    461.0
+   ]
+  },
+  "LG+R4{gamma(3.0)}": {
+   "model": "LG+R4{0.25,0.3892618979,0.25,0.7315279418,0.25,1.0825160885,0.25,1.7966940718}",
+   "extra": [],
+   "sha256": "94181d1fc5b5df40c136ed1b5894f336e23fa47ba7b12e11c0554193918d2d96",
+   "alisim_reports_alpha": [],
+   "alisim_category_rates": [
+    "0.389",
+    "0.732",
+    "1.083",
+    "1.797"
+   ],
+   "columns": 2000,
+   "distinct_mean": 19.061,
+   "invariant_share": 0.0,
+   "fitch_mean": 289.24,
+   "fitch_cv": 0.4075,
+   "fitch_q10_q50_q90": [
+    133.0,
+    281.0,
+    461.0
+   ]
+  },
+  "LG+G4{3.0}+C20": {
+   "model": "LG+G4{3.0000}+C20",
+   "extra": [],
+   "sha256": "00bf5b59d2ae67932e11aa8d135fb01251eb7acadc83524cf67bbd6956ddf89b",
+   "alisim_reports_alpha": [
+    "3.000"
+   ],
+   "alisim_category_rates": [
+    "0.389",
+    "0.732",
+    "1.083",
+    "1.797"
+   ],
+   "columns": 2000,
+   "distinct_mean": 13.262,
+   "invariant_share": 0.0,
+   "fitch_mean": 255.35,
+   "fitch_cv": 0.391,
+   "fitch_q10_q50_q90": [
+    130.0,
+    249.5,
+    394.0
+   ]
+  },
+  "LG+C20+R4{gamma(3.0)}": {
+   "model": "LG+C20+R4{0.25,0.3892618979,0.25,0.7315279418,0.25,1.0825160885,0.25,1.7966940718}",
+   "extra": [],
+   "sha256": "00bf5b59d2ae67932e11aa8d135fb01251eb7acadc83524cf67bbd6956ddf89b",
+   "alisim_reports_alpha": [],
+   "alisim_category_rates": [
+    "0.389",
+    "0.732",
+    "1.083",
+    "1.797"
+   ],
+   "columns": 2000,
+   "distinct_mean": 13.262,
+   "invariant_share": 0.0,
+   "fitch_mean": 255.35,
+   "fitch_cv": 0.391,
+   "fitch_q10_q50_q90": [
+    130.0,
+    249.5,
+    394.0
+   ]
+  }
+ },
+ "defect_verdict": {
+  "c20_outputs_identical_for_all_alphas_and_without_G": true,
+  "lg_outputs_differ_by_alpha": true,
+  "c20_fitch_cv": [
+   0.6362,
+   0.6362,
+   0.6362
+  ],
+  "lg_fitch_cv": [
+   1.1016,
+   0.6654,
+   0.4075
+  ]
+ },
+ "byte_identity": {
+  "0.3": {
+   "lg_r4_equals_lg_g4": true,
+   "c20_gamma_first_equals_c20_r4": true,
+   "alisim_reports_alpha": [
+    "0.300"
+   ]
+  },
+  "0.94": {
+   "lg_r4_equals_lg_g4": true,
+   "c20_gamma_first_equals_c20_r4": true,
+   "alisim_reports_alpha": [
+    "0.940"
+   ]
+  },
+  "1.0": {
+   "lg_r4_equals_lg_g4": true,
+   "c20_gamma_first_equals_c20_r4": true,
+   "alisim_reports_alpha": [
+    "1.000"
+   ],
+   "c20_gamma_first_equals_native_c20_alpha1": true
+  },
+  "1.65": {
+   "lg_r4_equals_lg_g4": true,
+   "c20_gamma_first_equals_c20_r4": true,
+   "alisim_reports_alpha": [
+    "1.650"
+   ]
+  },
+  "2.6": {
+   "lg_r4_equals_lg_g4": true,
+   "c20_gamma_first_equals_c20_r4": true,
+   "alisim_reports_alpha": [
+    "2.600"
+   ]
+  },
+  "3.0": {
+   "lg_r4_equals_lg_g4": true,
+   "c20_gamma_first_equals_c20_r4": true,
+   "alisim_reports_alpha": [
+    "3.000"
+   ]
+  }
+ },
+ "explicit_vs_native": {
+  "LG alpha 0.3": {
+   "explicit": {
+    "distinct_mean": 13.425,
+    "fitch_mean": 214.04,
+    "fitch_cv": 1.1278
+   },
+   "native": {
+    "model": "LG+R4{0.25,0.0052953064,0.25,0.1044951086,0.25,0.5958028376,0.25,3.2944067474}",
+    "distinct_mean": 13.415,
+    "fitch_mean": 212.63,
+    "fitch_cv": 1.1242
+   },
+   "ks_fitch_D": 0.012,
+   "ks_fitch_p": 0.9356,
+   "ks_distinct_D": 0.0108,
+   "ks_distinct_p": 0.975
+  },
+  "C20 alpha 0.3": {
+   "explicit": {
+    "distinct_mean": 9.607,
+    "fitch_mean": 181.3,
+    "fitch_cv": 1.0878
+   },
+   "native": {
+    "model": "LG+G4{0.3000}+C20",
+    "distinct_mean": 9.69,
+    "fitch_mean": 183.07,
+    "fitch_cv": 1.0787
+   },
+   "ks_fitch_D": 0.0223,
+   "ks_fitch_p": 0.2754,
+   "ks_distinct_D": 0.0165,
+   "ks_distinct_p": 0.6476
+  },
+  "LG alpha 1.0": {
+   "explicit": {
+    "distinct_mean": 17.695,
+    "fitch_mean": 261.41,
+    "fitch_cv": 0.6767
+   },
+   "native": {
+    "model": "LG+R4{0.25,0.1369537826,0.25,0.4767518562,0.25,1.0000000000,0.25,2.3862943611}",
+    "distinct_mean": 17.746,
+    "fitch_mean": 261.49,
+    "fitch_cv": 0.6704
+   },
+   "ks_fitch_D": 0.0115,
+   "ks_fitch_p": 0.9541,
+   "ks_distinct_D": 0.01,
+   "ks_distinct_p": 0.9883
+  },
+  "C20 alpha 1.0": {
+   "explicit": {
+    "distinct_mean": 12.29,
+    "fitch_mean": 228.07,
+    "fitch_cv": 0.6482
+   },
+   "native": {
+    "model": "LG+G4{1.0000}+C20",
+    "distinct_mean": 12.332,
+    "fitch_mean": 229.38,
+    "fitch_cv": 0.6493
+   },
+   "ks_fitch_D": 0.0162,
+   "ks_fitch_p": 0.6665,
+   "ks_distinct_D": 0.0107,
+   "ks_distinct_p": 0.975
+  },
+  "LG alpha 2.6": {
+   "explicit": {
+    "distinct_mean": 18.966,
+    "fitch_mean": 283.45,
+    "fitch_cv": 0.4374
+   },
+   "native": {
+    "model": "LG+R4{0.25,0.3557369845,0.25,0.7066634873,0.25,1.0796777666,0.25,1.8579217616}",
+    "distinct_mean": 19.003,
+    "fitch_mean": 284.08,
+    "fitch_cv": 0.4324
+   },
+   "ks_fitch_D": 0.0133,
+   "ks_fitch_p": 0.874,
+   "ks_distinct_D": 0.0062,
+   "ks_distinct_p": 1.0
+  },
+  "C20 alpha 2.6": {
+   "explicit": {
+    "distinct_mean": 13.057,
+    "fitch_mean": 251.08,
+    "fitch_cv": 0.429
+   },
+   "native": {
+    "model": "LG+G4{2.6000}+C20",
+    "distinct_mean": 13.142,
+    "fitch_mean": 251.49,
+    "fitch_cv": 0.4306
+   },
+   "ks_fitch_D": 0.0212,
+   "ks_fitch_p": 0.3271,
+   "ks_distinct_D": 0.014,
+   "ks_distinct_p": 0.828
+  }
+ },
+ "verdict": "PASS"
+}

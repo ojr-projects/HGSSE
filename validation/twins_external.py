@@ -258,13 +258,14 @@ def load_pfam_full(fam):
         mp.write_fasta(fa, C)
     tree, alpha = fasttree(fa, work, ["-lg", "-gamma"])
     alpha = alpha or 1.0
-    model = f"LG+C20+G4{{{alpha:.4f}}}"
+    model = mp.c20_model(alpha)   # gamma before the mixture: AliSim ignores it after
     outs = alisim_fixed(tree, work, C.shape[1], model, SEED + zlib.crc32(acc.encode()) % 1000,
                         "alisim_c20")
     gap = mp.aa_codes(C) < 0
     nulls = [read_sim(o, C.shape[0], gap) for o in outs]
     info.update(tree="FastTree -lg -gamma (single-threaded, seed 314159) on the used rows",
-                alpha=alpha, null_model=model, residual_gap_share=float(gap.mean()),
+                alpha=alpha, null_model=model, alisim_construction=mp.C20_CONSTRUCTION,
+                residual_gap_share=float(gap.mean()),
                 phylo_files=mp.phylo_files(tree, outs,
                                            dict(alisim_c20=SEED + zlib.crc32(acc.encode()) % 1000)))
     return dict(real=C, nulls=nulls, info=info, alpha=alpha)
@@ -312,7 +313,7 @@ def load_pfam_seed(fam, alpha):
             nwk = _rename_newick(f.read(), names)
         with open(tree, "w") as g:
             g.write(nwk if nwk.endswith(";") else nwk + ";")
-    model = f"LG+C20+G4{{{alpha:.4f}}}"
+    model = mp.c20_model(alpha)   # gamma before the mixture: AliSim ignores it after
     outs = alisim_fixed(tree, work, C.shape[1], model, SEED + 7 + zlib.crc32(acc.encode()) % 1000,
                         "alisim_c20")
     gap = mp.aa_codes(C) < 0
@@ -321,6 +322,7 @@ def load_pfam_seed(fam, alpha):
                        "as published)", rows_used=int(C.shape[0]), alignment_columns=int(A.shape[1]),
                 columns_used=int(C.shape[1]),
                 null_model=model + " (alpha from the family's full-alignment FastTree fit)",
+                alisim_construction=mp.C20_CONSTRUCTION,
                 residual_gap_share=float(gap.mean()),
                 phylo_files=mp.phylo_files(tree, outs, dict(
                     alisim_c20=SEED + 7 + zlib.crc32(acc.encode()) % 1000)))
@@ -538,12 +540,12 @@ def _add(key, **kw):
 for _f in PFAM:
     _add(f"pfam_{_f}_full_null", data=f"pfam_{_f}_full", src="null", dataset=f"pfam_{_f}",
          dtype="protein (Pfam full, deep)",
-         null="AliSim LG+C20+G4 down the FastTree tree of the used rows, real gap pattern")
+         null="AliSim LG+C20+Gamma(alpha) (spelled LG+G4{alpha}+C20) down the FastTree tree of the used rows, real gap pattern")
     _add(f"pfam_{_f}_full_real", data=f"pfam_{_f}_full", src="real", dataset=f"pfam_{_f}",
          dtype="protein (Pfam full, deep)", null=None)
     _add(f"pfam_{_f}_seed_null", data=f"pfam_{_f}_seed", src="null", dataset=f"pfam_{_f}",
          dtype="protein (Pfam seed, shallow)",
-         null="AliSim LG+C20+G4 down the published Pfam seed tree, real gap pattern")
+         null="AliSim LG+C20+Gamma(alpha) (spelled LG+G4{alpha}+C20) down the published Pfam seed tree, real gap pattern")
 _add("avgfp_library", data="avgfp", src="real", dataset="avgfp_sarkisyan2016",
      dtype="mutagenesis library (binary mutated / WT)",
      null="unselected library as a near-null (residual: per-clone mutation-count dispersion, "
