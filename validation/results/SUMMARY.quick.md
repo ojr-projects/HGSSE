@@ -173,7 +173,7 @@ The complete 20⁴ library is an exact null (max G² 0). Threshold vs fitness-we
 
 ### GB1 group contrast (`gb1_contrast`)
 
-GB1 contrast passes Gate 1 on `onehot`: of 48 k = 2 input-alone exact-Bonferroni hits, 1 (2.1%) are old input-carried (0 = 0.0% with library `carried_by == 'input'`), and 0 at k = 3–4. Across 133 k = 2 contrast hits, `carried_by` is selected 123, input 0, reversed 10 (old logic disagrees on 65/133 at k = 2 and 3/4 at k = 3 where |z_in| < 2); contrast agrees with fitness-weighted resampling (k = 2 ρ(z) = 0.542, 74.4% overlap). Averaging R = 10 resamples cuts top-20 SD(z) roughly by 3× (0.913 → 0.25 at k = 3, 50k), raising k = 3 Jaccard to 0.719 (`mean_z`) / 0.739 (`med_lpe`) at 50k (0.843 / 0.738 at 20k), but leaves k = 4 at Jaccard 1 / 1 (50k, 5.95 s): averaging cannot remove finite-M empty-cell untestability or reach full ~87M/45.5M read power, though full read multiplicities would require |θ_diff| thresholds alongside significance (50k consistent median |θ_diff| 2.24 at k = 3, n/a at k = 4 vs borderline 1.95 / n/a). Write-up: `gb1_contrast.md` §1–6.
+GB1 contrast passes Gate 1 on `onehot`: of 48 k = 2 input-alone exact-Bonferroni hits, 1 (2.1%) are old input-carried (0 = 0.0% with library `carried_by == 'input'`), and 0 at k = 3–4. Across 133 k = 2 contrast hits, `carried_by` is selected 123, input 0, reversed 10 (old logic disagrees on 65/133 at k = 2 and 3/4 at k = 3 where |z_in| < 2); contrast agrees with fitness-weighted resampling (k = 2 ρ(z) = 0.542, 74.4% overlap). Averaging R = 10 resamples cuts top-20 SD(z) roughly by 3× (0.913 → 0.25 at k = 3, 50k), raising k = 3 Jaccard to 0.719 (`mean_z`) / 0.739 (`med_lpe`) at 50k (0.843 / 0.738 at 20k), but leaves k = 4 at Jaccard 1 / 1 (50k, 12.2 s): averaging cannot remove finite-M empty-cell untestability or reach full ~87M/45.5M read power, though full read multiplicities would require |θ_diff| thresholds alongside significance (50k consistent median |θ_diff| 2.24 at k = 3, n/a at k = 4 vs borderline 1.95 / n/a). Write-up: `gb1_contrast.md` §1–6.
 
 *Sources:*
 - Gate 1 & survival: `gb1_contrast.quick.json` gates.gate1.rows[encoding='onehot', k=2..4].exact → `n_input_bonf, n_contrast_input_carried, frac_input_carried, n_input_lib_cb_input, n_contrast_bonf, n_con_cb_selected, n_con_cb_input, n_con_cb_reversed, con_disagree_count, gate1_pass`
@@ -311,10 +311,10 @@ The allocator planned and ran portfolios on the 1000 Genomes founders at 5 s/30 
 | `hivdb_twins` | cpu | cef68d9 | e6f421d | — |
 | `selex` | cpu | not recorded | dc78436 | 1, 2 |
 | `selex_replicates` | cpu | not recorded | 90ed26b | 2 |
-| `selex_contrast` | cpu | 0201e7c | e12ef6f | — |
+| `selex_contrast` | cpu | b35a015 | 2a4614d | — |
 | `epistasis` | cuda | not recorded | 2a1faee | 1, 2 |
 | `gb1` | cpu | not recorded | 90ed26b | 2 |
-| `gb1_contrast` | cpu | 0201e7c | e12ef6f | — |
+| `gb1_contrast` | cpu | b35a015 | 2a4614d | — |
 | `twins` | cpu | a92d1416c | 482d0b6 | — |
 | `twins_k3_exception` | None | 8254b4e0c | 6b2516c | — |
 | `twins_external` | None | 8254b4e0c | 6b2516c | — |
