@@ -4,16 +4,35 @@
 Run from the repository root:
 
     .venv/bin/python validation/run_all.py --summary-only            # rebuild SUMMARY.md from JSON
+    .venv/bin/python validation/run_all.py --summary-only --summary-quick
+        # rebuild SUMMARY.quick.md from the quick JSON (`--summary-quick` alone does the
+        # same: without --quick it implies --summary-only and runs nothing)
     .venv/bin/python validation/run_all.py --quick                   # every script, quick mode
+    .venv/bin/python validation/run_all.py --quick --summary-quick   # quick runs, then SUMMARY.quick.md
     .venv/bin/python validation/run_all.py --only twins --device cpu # one script, full mode
     .venv/bin/python validation/run_all.py --quick --outdir /tmp/x --compare
         # smoke test: quick runs whose outputs are moved to /tmp/x (the committed
         # results/*.quick.* files are restored afterwards) and compared with the committed
         # quick JSON, ignoring timing / provenance / device keys
+    .venv/bin/python validation/run_all.py --list                    # the registered regimes
+
+Regimes (26; `--list`): human_ld, human_strata, coalescent, yeast, hgdp_missing, hgdp_batch,
+msa, msa_phylo, hivdb, hivdb_twins, selex, selex_replicates, selex_contrast, epistasis, gb1,
+gb1_contrast, twins, twins_k3_exception, twins_external, twins_external_pathogen, allocator,
+strata_m11 (M11), tarone (M12), contrast_m15 (M15), higher_order_controls (M13),
+head_to_head (M14). Notes on the last five: strata_m11, tarone and contrast_m15 have no
+`--device` (CPU only; the run log says "script has no --device option"); tarone's T4 and
+contrast_m15's C2 / C5 compare against an older build only when one is given
+(`--base-python DIR` / `--base DIR`, passed through as extra arguments), otherwise those
+comparisons are skipped or made against the same build. higher_order_controls reads the
+published landscapes and head_to_head needs the comparator binaries under
+validation/cache/tools (gitignored; `--build-tools` rebuilds them from the read-only
+archives); for head_to_head `--device cpu` is passed as `--no-gpu` (DEVICE_FLAGS).
 
 Every script is run as a subprocess with its own command line (`--quick`, `--device` when
 the script accepts that device; otherwise the script's default device is used and the run
-log says so). The run log (exit code, wall time, result files, device passed) is written to
+log says so). Arguments the runner does not know are passed to every script run. The run
+log (exit code, wall time, result files, device passed) is written to
 `<log dir>/run_all[.quick].json`.
 
 `SUMMARY.md` is generated from the full-run JSON files in validation/results/ (never from
@@ -65,8 +84,23 @@ SCRIPTS = [
     ("twins_external_pathogen", "Twins loosening, pathogen data (part 2)",
      "SARS-CoV-2 (Nextstrain, RBD DMS), MalariaGEN Pf7 csp / pfcrt, CRyPTIC M. tuberculosis"),
     ("allocator", "Budget allocator (M8 plans)", "1000 Genomes founders, single ancestry and pooled"),
+    ("strata_m11", "Exact stratified p and conditional score (M11)",
+     "synthetic stratified tables and nulls; 1000 Genomes founders slice"),
+    ("tarone", "Full Tarone testability (M12)",
+     "synthetic nulls; 1000 Genomes / coalescent haplotype segments"),
+    ("contrast_m15", "Two-group contrast exact p (M15)",
+     "synthetic two-group tables and contrast scans"),
+    ("higher_order_controls", "Higher-order positive controls (M13)",
+     "combinatorial landscapes with published k ≥ 3 terms (CH65, CR9114, Omicron ACE2, …)"),
+    ("head_to_head", "Head-to-head with PLINK 1.9 and BitEpi (M14)",
+     "GAMETES benchmark sets; yeast BY×RM segregants"),
 ]
 NAMES = [s[0] for s in SCRIPTS]
+
+# Per-script translation of the runner's --device for scripts whose device switch is not a
+# `--device {..}` option (read from --help as usual for the others). head_to_head.py uses the
+# GPU when it can and has only `--no-gpu`.
+DEVICE_FLAGS = {"head_to_head": {"cpu": ["--no-gpu"]}}
 
 # Keys ignored when comparing a fresh quick JSON with the committed one.
 IGNORE_KEY = re.compile(
@@ -74,7 +108,12 @@ IGNORE_KEY = re.compile(
     r"argv|threads|hgsse_version|numpy|device|device_requested|device_reason|"
     r"stream_seconds|load_seconds|total_seconds|scan_seconds|engine_seconds|"
     r"filter_seconds|section_seconds|sum_section_seconds|"
-    r"total_seconds_this_invocation)$")
+    r"total_seconds_this_invocation|"
+    # timings and machine state of the M11-M15 scripts (strata_m11, tarone, contrast_m15,
+    # head_to_head): wall clock in s / ms / us, rates per second, timing ratios, load average
+    r"s|ms|us|per_s|date|load|loadavg|load1|load5|wall|walls|wall_median|engine_median|"
+    r"default_ratio|full_ratio|tilted_faster|state_before|state_start|state_end|"
+    r"s_by_M|s_at_max_M)$")
 
 
 # =======================================================================================
@@ -115,7 +154,14 @@ def run_one(py, name, quick, device, outdir, log_dir, extra):
     if quick:
         cmd.append("--quick")
     dev_used = "script default"
-    if device and choices:
+    if device and name in DEVICE_FLAGS:
+        flags = DEVICE_FLAGS[name].get(device)
+        if flags:
+            cmd += flags
+            dev_used = f"{device} (via {' '.join(flags)})"
+        else:
+            dev_used = f"script default ({device} has no flag; accepts {', '.join(DEVICE_FLAGS[name])})"
+    elif device and choices:
         if device in choices:
             cmd += ["--device", device]
             dev_used = device
@@ -153,7 +199,7 @@ def run_one(py, name, quick, device, outdir, log_dir, extra):
     rec = dict(script=f"validation/{name}.py", command=" ".join(cmd[1:]), exit_code=proc.returncode,
                wall_seconds=round(wall, 1), device_passed=dev_used, device_choices=choices,
                result_files=produced, log=log_path)
-    print(f"[run_all] {name:18s} exit {proc.returncode} {wall:8.1f} s  device: {dev_used}  "
+    print(f"[run_all] {name:22s} exit {proc.returncode} {wall:8.1f} s  device: {dev_used}  "
           f"-> {', '.join(produced) or 'no result file'}", flush=True)
     return rec
 
@@ -1665,6 +1711,548 @@ def ex_allocator(d):
     return dict(rows=rows, paragraph=para, sources=s.lines)
 
 
+# Requirements written into the M11 / M15 plans (docs/IMPLEMENTATION_PLAN.md, M11 and M15
+# progress logs): agreement of the tilted exact p with the reference computation, and the
+# per-table cost at M = 10^6 (single thread).
+EXACT_AGREE_LOG10 = 1e-9
+COST_TARGET_S = 0.05
+
+
+def secs(x):
+    """Wall time with a unit: ms below 1 s, minutes above 2 min."""
+    if x is None:
+        return "n/a"
+    if x < 1:
+        return f"{g(x * 1e3)} ms"
+    if x < 120:
+        return f"{g(x)} s"
+    return f"{g(x / 60)} min"
+
+
+def ex_strata_m11(d):
+    """M11: tilted exact stratified p (P1) and the conditional score / sparse flag (P2)."""
+    s = Src("strata_m11.json")
+    a, b, c, dd = d["p1a"], d["p1b"], d["p1c"], d["p1d"]
+    s.add("P1a tilted vs convolution", "p1a", "n, n_drawn, max_err, n_fallback, min_log10_p, "
+          "max_bound_ln, by_k[].k, reference.{n, max_err}, large[].{M, err}")
+    s.add("P1b below the switch", "p1b", "n, bit_identical, switch_pairs")
+    s.add("P1c cost per table", "p1c.rows[M = largest M]", "after_s, before_s (measured) or "
+          "before_model_s (convolution cost model), k, S")
+    s.add("P1d thousands of strata", "p1d", "max_err, n_compared, n_fallback, rows[].{S, after_s}")
+    s.add("P2 score calibration", "p2b.bins[], p2b.n_candidates, p2c[].rates.{lps, lpe}['1e-05']",
+          "rej05_lpc, rej05_lps, rej05_lpe; ratio (rate / nominal)")
+    s.add("P2d sparse_strata flag", "p2d.candidate[threshold=3, k_min=3], p2d.cell[threshold=3]",
+          "false_alarm, miss, n_cells, n_bad")
+    large = a.get("large") or []
+    errs = [a["max_err"], dd["max_err"]] + [r["err"] for r in large]
+    ks = sorted(r["k"] for r in a["by_k"])
+    Ss = sorted({r["S"] for r in dd["rows"]})
+    ok1 = max(errs) <= EXACT_AGREE_LOG10 and b["bit_identical"] == b["n"]
+    mx = max(r["M"] for r in c["rows"])
+    top = [r for r in c["rows"] if r["M"] == mx]
+    before = [r["before_s"] if r.get("before_s") is not None else r["before_model_s"] for r in top]
+    after = [r["after_s"] for r in top]
+    bins = d["p2b"]["bins"]
+    p2c = d["p2c"]
+    tail = [r["rates"]["lps"]["1e-05"]["ratio"] for r in p2c]
+    tail_e = [r["rates"]["lpe"]["1e-05"]["ratio"] for r in p2c]
+    fc = one(d["p2d"]["candidate"], threshold=3.0, k_min=3)
+    fl = one(d["p2d"]["cell"], threshold=3.0)
+    rows = [
+        dict(design=f"P1a–P1d: tilted exact stratified p vs the convolution ({g(a['n'])} random "
+                    f"tables, S = {rng(Ss)} strata in P1d, large-M checks to M = "
+                    f"{g(max((r['M'] for r in large), default=None))})",
+             M="—", L="—", orders=korders(ks), before="convolution (reference)",
+             treatment=f"`method='auto'` (tilted above {g(b['switch_pairs'])} pair terms)",
+             after=f"max |Δlog10 p| {g(a['max_err'])} (P1a), {g(dd['max_err'])} (P1d), "
+                   f"{g(max((r['err'] for r in large), default=None))} (large M)",
+             hits=f"fallbacks {a['n_fallback']} of {g(a['n'])} (P1a), {dd['n_fallback']} (P1d)",
+             testable=f"bit-identical below the switch {g(b['bit_identical'])}/{g(b['n'])}",
+             gate=f"|Δlog10 p| ≤ {EXACT_AGREE_LOG10:.0e} and bit-identical below the switch",
+             ok=ok1),
+        dict(design=f"P1c: cost per hit table at M = {g(mx)} ({len(top)} tables, k = "
+                    f"{korders(sorted({r['k'] for r in top}))}, S = "
+                    f"{slash(str(x) for x in sorted({r['S'] for r in top}))}, single thread)",
+             M=g(mx), L="—", orders=korders(sorted({r["k"] for r in top})),
+             before=f"convolution {secs(min(before))}–{secs(max(before))}",
+             treatment="tilted computation (automatic)",
+             after=f"{secs(min(after))}–{secs(max(after))}",
+             hits="—", testable="—",
+             gate=f"≤ {COST_TARGET_S * 1e3:g} ms per table at M = {g(mx)}",
+             ok=max(after) <= COST_TARGET_S),
+        dict(design=f"P2: conditional score `log10_p_score` on null grids ({g(d['p2b']['n_candidates'])} "
+                    f"candidates in {len(bins)} (k, mfc) bins) and at small p ({len(p2c)} designs)",
+             M="—", L="—", orders=korders(sorted({r["k"] for r in bins})),
+             before=f"g2_common 5 % rate {pct(min(r['rej05_lpc'] for r in bins))}–"
+                    f"{pct(max(r['rej05_lpc'] for r in bins))}",
+             treatment="conditional score (NaN below 3 informative strata)",
+             after=f"score {pct(min(r['rej05_lps'] for r in bins))}–"
+                   f"{pct(max(r['rej05_lps'] for r in bins))}; exact "
+                   f"{pct(min(r['rej05_lpe'] for r in bins))}–{pct(max(r['rej05_lpe'] for r in bins))}",
+             hits=f"rate / nominal at 10⁻⁵: score {rng(tail)}×, exact {rng(tail_e)}×",
+             testable=f"`sparse_strata` flag: false alarms {pct(fc['false_alarm'], 0)}, misses "
+                      f"{pct(fc['miss'], 0)} (bins); {pct(fl['false_alarm'], 0)} / "
+                      f"{pct(fl['miss'], 0)} over {fl['n_cells']} cells",
+             gate="(diagnostic column: no pass/fail gate)", ok=None),
+    ]
+    para = (f"The tilted computation of the exact stratified p agrees with the convolution to "
+            f"{g(a['max_err'])} in log10 p over {g(a['n'])} random tables (k = {korders(ks)}, "
+            f"{a['n_fallback']} fallbacks to the convolution, p down to 10^{g(a['min_log10_p'])}), "
+            f"to {g(a['reference']['max_err'])} against the Python reference and to "
+            f"{g(dd['max_err'])} with {rng(Ss)} strata; below the switch it is the "
+            f"convolution ({g(b['bit_identical'])} of {g(b['n'])} tables bit-identical). At M = "
+            f"{g(mx)} a table costs {secs(min(after))}–{secs(max(after))} against "
+            f"{secs(min(before))}–{secs(max(before))} for the convolution (measured or from its "
+            f"cost model). The conditional score `log10_p_score` fixes the 5 % level where "
+            f"`g2_common` is anti-conservative (5 % rate per bin {pct(min(r['rej05_lps'] for r in bins))}–"
+            f"{pct(max(r['rej05_lps'] for r in bins))} against up to "
+            f"{pct(max(r['rej05_lpc'] for r in bins))}), but not the far tail with sparse strata: "
+            f"at 10⁻⁵ its rate is {rng(tail)}× nominal over the small-p designs, while the exact p "
+            f"stays at {rng(tail_e)}×. It is a diagnostic, not a p to correct for multiple testing; "
+            f"the exact p remains the reported p. The `sparse_strata` flag (k ≥ 3, mfc < 3) misses "
+            f"{pct(fc['miss'], 0)} of the anti-conservative bins. Write-up: `strata_m11.md`; plan, "
+            "M11 progress log.")
+    return dict(rows=rows, paragraph=para, sources=s.lines)
+
+
+def ex_tarone(d):
+    """M12: opt-in full Tarone testability (T1 correctness ... T5 determinism)."""
+    s = Src("tarone.json")
+    t1, t2, t3, t4, t5 = d["t1"], d["t2"], d["t3"], d["t4"], d["t5"]
+    s.add("T1 scan vs brute force", "t1", "rows[].{k, kind, strata, M, equal_binned, ge_exact, "
+          "shift_scan}, all_equal, all_ge, all_dominate, max_gap_decades")
+    s.add("T2 FWER", "t2[]", "params.{k, M}, n_rep, shift_median, rates[alpha].{full, minimal}."
+          "{fwer, fwer_hi95, within}")
+    s.add("T3 power", "t3[]", "curve[z_mult=1.0].{power_minimal, power_full}, gain_max")
+    s.add("T4 cost", "t4.rows[]", "full_ratio, default_ratio, hits_identical")
+    s.add("T5 determinism", "t5", "rows[].identical, all_identical")
+    R1 = t1["rows"]
+    ks1 = sorted({r["k"] for r in R1})
+    kinds = sorted({r["kind"] for r in R1})
+    strata = sorted({r["strata"] for r in R1 if r["strata"]})
+    alphas = sorted(t2[0]["rates"], key=float)
+
+    def fw(a, arm="full", key="fwer"):
+        return [r["rates"][a][arm][key] for r in t2]
+    within = all(r["rates"][a]["full"]["within"] for r in t2 for a in r["rates"])
+    k2 = sorted({r["params"]["k"] for r in t2})
+    M2 = [r["params"].get("M") for r in t2]
+
+    dr = [r["default_ratio"] for r in t4["rows"] if r.get("default_ratio") is not None]
+
+    def at_zn(r, key):
+        return one(r["curve"], z_mult=1.0)[key]
+    rows = [
+        dict(design=f"T1 / T5: `n_testable_tarone` vs brute force, every candidate of a window "
+                    f"topology ({len(R1)} designs: {', '.join(kinds)} spectra × "
+                    f"{' / '.join(['no strata'] + [f'{x} strata' for x in strata])})",
+             M=rng([r["M"] for r in R1]), L="—", orders=korders(ks1),
+             before="brute-force solve on the same bins", treatment="`scan(tarone='full')`",
+             after=f"equal {sum(r['equal_binned'] for r in R1)}/{len(R1)}; ≥ exact denominator "
+                   f"{sum(r['ge_exact'] for r in R1)}/{len(R1)} (largest gap "
+                   f"{g(t1['max_gap_decades'])} decades)",
+             hits="—",
+             testable=f"T5 identical over threads / paths in "
+                      f"{sum(r['identical'] for r in t5['rows'])}/{len(t5['rows'])} designs",
+             gate="T1: equals the brute-force solve, ≥ the exact denominator, cumulative histogram "
+                  "dominates; T5: deterministic",
+             ok=bool(t1["all_equal"] and t1["all_ge"] and t1["all_dominate"]
+                     and t5["all_identical"])),
+        dict(design=f"T2: family-wise error on null data ({len(t2)} designs, "
+                    f"{rng([r['n_rep'] for r in t2])} replicates; synthetic, 1000 Genomes and "
+                    "coalescent haplotype segments)",
+             M=rng(M2) + " (synthetic)", L="—", orders=korders(k2),
+             before=f"minimal denominator: FWER {rng(fw('0.05', 'minimal'))} at α = 0.05",
+             treatment="full Tarone denominator",
+             after=f"FWER {rng(fw('0.05'))} at α = 0.05 (upper 95 % ≤ "
+                   f"{g(max(fw('0.05', key='fwer_hi95')))}); "
+                   + "; ".join(f"{rng(fw(a))} at {a}" for a in alphas if a != "0.05"),
+             hits=f"denominator shift {rng([r['shift_median'] for r in t2], 2)} decades (median)",
+             testable="—",
+             gate=f"FWER ≤ α (or its 95 % lower bound ≤ α) at α = {' / '.join(alphas)} in every "
+                  "design",
+             ok=within),
+        dict(design=f"T3 power on planted shifts ({len(t3)} designs) and T4 cost "
+                    f"({len(t4['rows'])} top-K window scans, CPU, {t4['threads']} threads)",
+             M=rng([r["M"] for r in t3]), L="—", orders=korders(sorted({r["k"] for r in t3})),
+             before=f"power at z_N, minimal: {rng([at_zn(r, 'power_minimal') for r in t3], 2)}",
+             treatment="full denominator (`tarone='full'`)",
+             after=f"power {rng([at_zn(r, 'power_full') for r in t3], 2)}; largest gain "
+                   f"{rng([r['gain_max'] for r in t3], 2)}",
+             hits=f"scan time full / default {rng([r['full_ratio'] for r in t4['rows']])}×",
+             testable=(f"default / base build {rng(dr)}×; " if dr else "no base build; ")
+                      + f"hits identical {sum(r['hits_identical'] for r in t4['rows'])}/"
+                      f"{len(t4['rows'])}",
+             gate="(power and cost: measured, no pass/fail gate)", ok=None),
+    ]
+    para = (f"With `tarone='full'` the scan's denominator equals a brute-force solve on the same "
+            f"bins in {sum(r['equal_binned'] for r in R1)} of {len(R1)} designs (k = {korders(ks1)}) "
+            f"and is never below the exact full-Tarone denominator (largest gap "
+            f"{g(t1['max_gap_decades'])} decades); counts are identical across threads and paths. "
+            f"On {len(t2)} null designs the family-wise error at α = 0.05 is "
+            f"{rng(fw('0.05'))} (minimal denominator {rng(fw('0.05', 'minimal'))}), "
+            f"{'inside α at every level tested' if within else 'NOT inside α at every level'}; "
+            f"the FWER claim is proven only for candidates with valid p "
+            f"conditional on all margins, and for overlapping candidates in LD it rests on these "
+            f"simulations. Power at the minimal-count threshold rises from "
+            f"{rng([at_zn(r, 'power_minimal') for r in t3], 2)} to "
+            f"{rng([at_zn(r, 'power_full') for r in t3], 2)}; the price is a "
+            f"{rng([r['full_ratio'] for r in t4['rows']])}× slower top-K CPU scan (opt-in; no GPU "
+            "path, not with `contrast=`). Write-up: `tarone.md`; plan, M12 progress log.")
+    return dict(rows=rows, paragraph=para, sources=s.lines)
+
+
+def ex_contrast_m15(d):
+    """M15: two-group contrast exact p without the work cap (C1-C5)."""
+    s = Src("contrast_m15.json")
+    c1, c2, c3, c4, c5 = d["c1"], d["c2"], d["c3"], d["c4"], d["c5"]
+    s.add("C1 tilted vs enumeration", "c1", "n, n_drawn, max_err, n_fallback, min_log10_p, "
+          "max_bound_ln, counts.k, reference.max_err")
+    s.add("C2 below the switch", "c2", "n, bit_identical_enumeration, bit_identical_pre_m15, "
+          "n_above_switch")
+    s.add("C3 the cap and the cost", "c3", "n, n_capped_before, n_capped_after, "
+          "max_err_independent, rows[].{M_per_group, capped_before, after_s, method}")
+    s.add("C4 null calibration", "c4.sparse[], c4.dense[]", "rej_0.05, rej_0.01, rej_0.001, "
+          "ks_uniform_p")
+    s.add("C5 no regression", "c5", "against, rows[].{n_hits, differing_columns, "
+          "n_capped_before, changes_only_where_capped}")
+    ks = sorted(int(k) for k in c1["counts"]["k"])
+    pre = c2.get("bit_identical_pre_m15")
+    ok1 = (c1["max_err"] <= EXACT_AGREE_LOG10 and c2["bit_identical_enumeration"] == c2["n"]
+           and (pre is None or pre == c2["n"])
+           and all(r["changes_only_where_capped"] for r in c5["rows"]))
+    R3 = c3["rows"]
+    Ms = sorted({r["M_per_group"] for r in R3})
+    cap = [r for r in R3 if r["capped_before"]]
+    top = [r for r in R3 if r["M_per_group"] == Ms[-1]]
+    cap_top = [r for r in top if r["capped_before"]]
+    worst_top = max(r["after_s"] for r in top)
+    worst_cap = max((r["after_s"] for r in cap), default=None)
+    nom = (("0.05", 0.05), ("0.01", 0.01), ("0.001", 0.001))
+    sp, de = c4["sparse"], c4["dense"]
+
+    def above(rs):
+        return [r for r in rs if any(r[f"rej_{a}"] > x for a, x in nom)]
+    sp_up, de_up = above(sp), above(de)
+    n_changed = sum(1 for r in c5["rows"] if r["differing_columns"])
+    rows = [
+        dict(design=f"C1 / C2 / C5: tilted (forced) vs the M9c enumeration on {g(c1['n'])} random "
+                    f"two-group tables; automatic choice below the switch; "
+                    f"{len(c5['rows'])} contrast scans",
+             M="—", L="—", orders=korders(ks), before="M9c enumeration (reference)",
+             treatment="`method='auto'` (tilted above the enumeration's work cap)",
+             after=f"max |Δlog10 p| {g(c1['max_err'])}, {c1['n_fallback']} fallbacks",
+             hits=f"C5 vs {c5['against']}: {n_changed} of {len(c5['rows'])} scans differ, only "
+                  f"where capped before",
+             testable=f"bit-identical below the switch {g(c2['bit_identical_enumeration'])}/"
+                      f"{g(c2['n'])}" + (f" (pre-M15 build {g(pre)}/{g(c2['n'])})"
+                                         if pre is not None else ""),
+             gate=f"|Δlog10 p| ≤ {EXACT_AGREE_LOG10:.0e}; bit-identical below the switch; scans "
+                  "change only where capped",
+             ok=ok1),
+        dict(design=f"C3: dense tables ({c3['n']}: k × M per group {g(Ms[0])}–{g(Ms[-1])} × "
+                    "strata × alleles × effect)",
+             M=f"{g(Ms[0])}–{g(Ms[-1])} / group", L="—",
+             orders=korders(sorted({r["k"] for r in R3})),
+             before=f"capped {c3['n_capped_before']} of {c3['n']}",
+             treatment="tilted pair of group windows (automatic)",
+             after=f"capped {c3['n_capped_after']}; vs lgamma-free computation ≤ "
+                   f"{g(c3['max_err_independent'])}",
+             hits="—", testable="—", gate="no table capped (exact p for every dense table)",
+             ok=c3["n_capped_after"] == 0),
+        dict(design=f"C3 cost per table at M = {g(Ms[-1])} per group ({len(top)} tables, single "
+                    "thread)",
+             M=f"{g(Ms[-1])} / group", L="—", orders=korders(sorted({r["k"] for r in top})),
+             before=f"formerly capped: {len(cap_top)} tables", treatment="automatic choice",
+             after=f"formerly capped ≤ {secs(max((r['after_s'] for r in cap_top), default=None))}; "
+                   f"every table ≤ {secs(worst_top)}",
+             hits="—", testable="—",
+             gate=f"≤ {COST_TARGET_S * 1e3:g} ms per table at M = {g(Ms[-1])} per group (every table)",
+             ok=worst_top <= COST_TARGET_S),
+        dict(design=f"C4: null calibration, {len(sp)} sparse designs (tilted forced) and "
+                    f"{len(de)} dense formerly capped designs",
+             M="—", L="—", orders=korders(sorted({r["k"] for r in sp + de})),
+             before="—", treatment="exact p",
+             after="sparse " + " / ".join(f"{pct(max(r[f'rej_{a}'] for r in sp), 2)}"
+                                          for a, _ in nom)
+                   + "; dense " + " / ".join(f"{pct(min(r[f'rej_{a}'] for r in de), 2)}–"
+                                             f"{pct(max(r[f'rej_{a}'] for r in de), 2)}"
+                                             for a, _ in nom)
+                   + " at 5 / 1 / 0.1 % (sparse: maximum)",
+             hits=f"designs above nominal at some level: sparse {len(sp_up)}/{len(sp)}, dense "
+                  f"{len(de_up)}/{len(de)}",
+             testable=f"dense KS p {rng([r['ks_uniform_p'] for r in de], 2)}",
+             gate="rejection rate ≤ nominal at 5 / 1 / 0.1 % on every null design",
+             ok=not sp_up and not de_up),
+    ]
+    para = (f"For two groups the exact contrast p is now computed from tilted windows of the two "
+            f"groups with a certified bound: on {g(c1['n'])} random tables it agrees with the M9c "
+            f"enumeration to {g(c1['max_err'])} in log10 p ({c1['n_fallback']} fallbacks, p down to "
+            f"10^{g(c1['min_log10_p'])}); below the switch the automatic choice is the enumeration "
+            f"bit for bit, and contrast scans change only on hits that were capped. On "
+            f"{c3['n']} dense tables {c3['n_capped_before']} were capped before and "
+            f"{c3['n_capped_after']} are now. The cost target ({COST_TARGET_S * 1e3:g} ms per table "
+            f"at {g(Ms[-1])} per group) is "
+            f"{'met' if worst_cap is not None and worst_cap <= COST_TARGET_S else 'not met'} by "
+            f"every formerly capped table (at most {secs(worst_cap)} over all sizes); over all "
+            f"tables at that size it is {'met' if worst_top <= COST_TARGET_S else 'not met'}: "
+            f"tables below the switch stay on the enumeration and keep its cost, up to "
+            f"{secs(worst_top)}. On null "
+            f"data {len(sp_up)} of {len(sp)} sparse and {len(de_up)} of {len(de)} dense designs "
+            f"reject above the nominal level at some level (sparse maxima "
+            + " / ".join(pct(max(r[f'rej_{a}'] for r in sp), 2) for a, _ in nom)
+            + f" at 5 / 1 / 0.1 %; dense 5 % {pct(min(r['rej_0.05'] for r in de), 2)}–"
+            f"{pct(max(r['rej_0.05'] for r in de), 2)}): a dense table's exact p is nearly "
+            f"continuous, so its rate is the nominal one up to binomial error, not below it. "
+            "Three or more groups keep the M9c enumeration and its cap. Write-up: "
+            "`contrast_m15.md`; plan, M15 progress log.")
+    return dict(rows=rows, paragraph=para, sources=s.lines)
+
+
+def ex_higher_order_controls(d):
+    """M13: recovery of published k >= 3 terms; pre-registered gates G1-G5 (stored JSON)."""
+    s = Src("higher_order_controls.json")
+    G = d["gates"]
+    ds = {x["name"]: x for x in d["datasets"]}
+    s.add("pre-registered gates", "gates.M13_G1..M13_G5", "criterion, required, n_landscapes, "
+          "mode_pass_counts, passed")
+    s.add("per-landscape gate metrics", "gates.M13_G1..G3.detail[mode][landscape]",
+          "rho, recall, precision, sign_tp, tp / n_sig")
+    s.add("specificity", "gates.M13_G4", "n_gated_cells, by_mode[mode].{n_tuples_total, "
+          "ctrl_ord1_fp, ctrl_ord12_fp, ctrl_ord1_fp_frac}")
+    s.add("entry-mode equivalence", "gates.M13_G5.rows[]", "max_abs_z_diff, max_abs_lpe_diff")
+    s.add("datasets", "datasets[]", "name, M, L")
+
+    def order_row(key, dd):
+        def build():
+            gt = G[key]
+            if not gt.get("n_landscapes"):
+                raise LookupError(f"{key}: no landscape at d = {dd} in this run")
+            det = gt["detail"]
+            modes = list(gt["mode_pass_counts"])
+            names = list(det[modes[0]])
+
+            def per(metric, nd=2):
+                return "; ".join(f"{m} {rng([det[m][n].get(metric) for n in names], nd)}"
+                                 for m in modes)
+            return dict(
+                design=f"d = {dd}: {gt['n_landscapes']} published-truth landscapes "
+                       f"({', '.join(names)})",
+                M=rng([ds[n]["M"] for n in names if n in ds]),
+                L=rng([ds[n]["L"] for n in names if n in ds]), orders=str(dd),
+                before="ρ(|z|, |coef|): " + per("rho"),
+                treatment="entry modes " + " / ".join(f"`{m}`" for m in modes)
+                          + " vs lower-order controls",
+                after="landscapes passing: " + "; ".join(
+                    f"{m} {gt['mode_pass_counts'][m]}/{gt['n_landscapes']}" for m in modes),
+                hits="recall " + per("recall") + "; precision " + per("precision"),
+                testable=("sign agreement of TPs " + per("sign_tp"))
+                if any("sign_tp" in det[m][n] for m in modes for n in names) else "—",
+                gate=f"{key.replace('_', '-')} (pre-registered): {gt['criterion']}",
+                ok=gt["passed"])
+        return qrow(build, f"d = {dd}: published-truth landscapes",
+                    f"{key.replace('_', '-')} (pre-registered)", s)
+
+    g4, g5 = G["M13_G4"], G["M13_G5"]
+    bm = g4["by_mode"]
+    modes4 = list(bm)
+    ntup = bm[modes4[0]]["n_tuples_total"]
+
+    def per4(key):
+        return " / ".join(g(bm[m][key]) for m in modes4)
+    r5 = g5.get("rows") or []
+    rows = [order_row("M13_G1", 3), order_row("M13_G2", 4), order_row("M13_G3", 5),
+            dict(design=f"specificity: lower-order controls ({g4['n_gated_cells']} gated "
+                        f"(landscape, order) cells, {g(ntup)} tuples)",
+                 M="—", L="—", orders="3–5", before="—",
+                 treatment="modes " + " / ".join(f"`{m}`" for m in modes4),
+                 after="ctrl_ord1 exact-Bonferroni FPs " + per4("ctrl_ord1_fp"),
+                 hits="ctrl_ord12 FPs " + per4("ctrl_ord12_fp"),
+                 testable="ctrl_ord1 FP fraction " + " / ".join(
+                     pct(bm[m]["ctrl_ord1_fp_frac"], 2) for m in modes4),
+                 gate="M13-G4 (pre-registered): " + g4["criterion"], ok=g4["passed"]),
+            dict(design=f"phenotype column (`phenocol_q25`) vs contrast (`contrast_q25`), "
+                        f"{len(r5)} checks",
+                 M="—", L="—", orders=korders(sorted({r["order"] for r in r5})) if r5 else "—",
+                 before="—", treatment="same tuples, two entry modes",
+                 after=f"max |Δz| {g(max((r['max_abs_z_diff'] for r in r5), default=None))}; "
+                       f"max |Δlog10 p_exact| "
+                       f"{g(max((r['max_abs_lpe_diff'] for r in r5), default=None))}",
+                 hits="—", testable="—",
+                 gate="M13-G5 (pre-registered): " + g5["criterion"], ok=g5["passed"])]
+
+    def gtxt(key):
+        gt = G[key]
+        if gt.get("passed") is None:
+            return f"{key.replace('_', '-')} {NQ}"
+        pc = gt.get("mode_pass_counts")
+        if pc is None:
+            return f"{key.replace('_', '-')} {verdict(gt['passed'])}"
+        return (f"{key.replace('_', '-')} {verdict(gt['passed'])} ("
+                + ", ".join(f"{m} {pc[m]}/{gt['n_landscapes']}" for m in pc) + ")")
+
+    def rho(key, m):
+        det = G[key].get("detail", {}).get(m, {})
+        return rng([v.get("rho") for v in det.values()], 2)
+    rec_g = [G[k].get("passed") for k in ("M13_G1", "M13_G2", "M13_G3")]
+    rec_txt = ("failed at every order" if all(x is False for x in rec_g if x is not None)
+               else "passed at some order")
+    para = (f"Pre-registered recovery of published k ≥ 3 terms {rec_txt}: "
+            f"{gtxt('M13_G1')}, {gtxt('M13_G2')}, {gtxt('M13_G3')} (landscapes passing per entry "
+            f"mode; each landscape must pass every criterion of its order). The gates were not "
+            f"loosened after the run. At d = 3 the thresholded contrast `contrast_q50` ranks best "
+            f"(ρ {rho('M13_G1', 'contrast_q50')}) but its sign agreement on true positives is "
+            f"{rng([v.get('sign_tp') for v in G['M13_G1']['detail']['contrast_q50'].values()], 2)} "
+            f"and it gives {bm['contrast_q50']['ctrl_ord12_fp']} false positives on the pairwise "
+            f"control (`ctrl_ord12`), the thresholding trap; `weighted_exp` avoids it "
+            f"({bm['weighted_exp']['ctrl_ord12_fp']} such false positives, sign agreement "
+            f"{rng([v.get('sign_tp') for v in G['M13_G1']['detail']['weighted_exp'].values()], 2)}) "
+            f"but its ρ ({rho('M13_G1', 'weighted_exp')}) and recall "
+            f"({rng([v.get('recall') for v in G['M13_G1']['detail']['weighted_exp'].values()], 2)}) "
+            f"miss the d = 3 thresholds. At d = 5, ρ is {rho('M13_G3', 'weighted_exp')} for "
+            f"`weighted_exp`. Specificity on the additive "
+            f"control passes ({gtxt('M13_G4')}: {per4('ctrl_ord1_fp')} false positives of "
+            f"{g(ntup)} tuples for {' / '.join(modes4)}), and the phenotype-column and contrast "
+            f"entry modes give the same statistic ({gtxt('M13_G5')}). Results come from the "
+            "stored JSON; the script was not re-run for this summary. Write-up: "
+            "`higher_order_controls.md`; plan, M13 progress log.")
+    return dict(rows=rows, paragraph=para, sources=s.lines)
+
+
+def ex_head_to_head(d):
+    """M14: HGSSE against PLINK 1.9 and BitEpi, the two comparators that could be built."""
+    s = Src("head_to_head.json")
+    tools = d["tools"]
+    built = [t for t, v in tools.items() if v.get("available")]
+    unbuilt = [t for t, v in tools.items() if not v.get("available")]
+    nb = {1: "one", 2: "two", 3: "three"}.get(len(built), str(len(built)))
+    cmp_gate = (f"({nb}-tool comparison, {' and '.join(f'`{t}`' for t in built)}: "
+                "no pass/fail gate)")
+    s.add("tools", "tools[tool]", "available, version, status")
+    s.add("GAMETES planted sets", "gametes[].orders[k = planted order].{hgsse_contrast, "
+          "plink.{fe, boost, logistic}, bitepi}.planted[]",
+          "rank, significant / passes_perm_max_rule, log10_p_exact_bonf / log10_p_bonf")
+    s.add("yeast published pairs", "yeast.summary[tool], yeast.{markers, marker_rule, traits}",
+          "n_published, n_significant, top10_clumped, n_sig_clumps_unpublished")
+    s.add("shared null", "yeast_null.rows[test]", "cross_chr.lambda_median, "
+          "within_chr.lambda_median, n_bonferroni, n_untestable")
+    s.add("speed", "speed.rows[].runs[threads = 6]", "tool, wall_median, skipped")
+    # GAMETES: every planted set at its own order
+    rec = {}  # tool -> list of (rank, significant)
+    bonf = {}
+    for gm in d["gametes"]:
+        for P in gm["planted"]:
+            o = gm["orders"].get(str(len(P)))
+            if o is None:
+                continue
+            arms = [("HGSSE contrast", o.get("hgsse_contrast"), "significant")]
+            arms += [(f"PLINK {t}", (o.get("plink") or {}).get(t), "significant")
+                     for t in ("fe", "boost", "logistic")]
+            arms += [("BitEpi (permutation rule)", o.get("bitepi"), "passes_perm_max_rule")]
+            for tool, arm, key in arms:
+                if not arm:
+                    continue
+                for p in arm.get("planted") or []:
+                    if p.get("snps") == P and p.get("rank") is not None:
+                        rec.setdefault(tool, []).append((p["rank"], bool(p.get(key))))
+                        lb = p.get("log10_p_exact_bonf", p.get("log10_p_bonf"))
+                        if lb is not None and len(P) == 2:
+                            bonf.setdefault(tool, []).append(lb)
+    order = list(rec)
+    det = "; ".join(f"{t} {sum(x[1] for x in rec[t])}/{len(rec[t])}" for t in order)
+    maxrank = max(x[0] for t in order for x in rec[t])
+    y, ys = d["yeast"], d["yeast"]["summary"]
+    ytools = list(ys)
+    npub = ys[ytools[0]]["n_published"]
+    nl = d["yeast_null"]
+    nr = nl["rows"]
+
+    hg = next(t for t in ytools if t.startswith("HGSSE"))
+    ahead = [t for t in ytools if t != hg
+             and (ys[t]["top10_clumped"] or 0) > (ys[hg]["top10_clumped"] or 0)]
+
+    def ysum(key):
+        return "; ".join(f"{t} {'n/a' if ys[t][key] is None else ys[t][key]}" for t in ytools)
+    # speed: 6-thread (the script's thread count) runs of every configuration
+    nthr = d["threads"]
+    slower, gpu_best, n_cfg = [], 0, 0
+    for r in d["speed"]["rows"]:
+        runs = [x for x in r["runs"] if x.get("threads") == nthr and x.get("wall_median")]
+        cpu = [x for x in runs if x["tool"].startswith("HGSSE") and x.get("device") == "cpu"]
+        gpu = [x for x in runs if x["tool"].startswith("HGSSE") and x.get("device") == "cuda"]
+        oth = [x for x in runs if not x["tool"].startswith("HGSSE")]
+        if not cpu or not oth:
+            continue
+        n_cfg += 1
+        best = min(oth, key=lambda x: x["wall_median"])
+        if cpu[0]["wall_median"] > best["wall_median"]:
+            slower.append(f"{r['data']} k = {r['k']}, {r['n_markers']:,} markers: HGSSE CPU "
+                          f"{g(cpu[0]['wall_median'])} s vs {best['tool']} "
+                          f"{g(best['wall_median'])} s")
+        if gpu and gpu[0]["wall_median"] < best["wall_median"]:
+            gpu_best += 1
+    rows = [
+        dict(design=f"GAMETES benchmark sets ({len(d['gametes'])}), every planted pair / triple "
+                    "at its own order",
+             M=rng([gm["n_samples"] for gm in d["gametes"]]),
+             L=rng([gm["n_snps"] for gm in d["gametes"]]), orders="2–3",
+             before="—", treatment="HGSSE `contrast=` (case / control), exact p",
+             after="planted sets significant: " + det + " (PLINK: pairs only)",
+             hits=f"planted set ranked ≤ {maxrank} by every tool",
+             testable="Bonferroni log10 p of planted pairs: " + "; ".join(
+                 f"{t} {rng(v, 3)}" for t, v in bonf.items()),
+             gate=cmp_gate, ok=None),
+        dict(design=f"yeast BY×RM, {g(y['markers'])} markers ({y['marker_rule']}), "
+                    f"{len(y['traits'])} binarised traits, {npub} published QTL–QTL pairs",
+             M=rng([t["n_samples"] for t in y["traits"].values()]), L=g(y["markers"]),
+             orders="2", before="—", treatment="each tool's own significance rule",
+             after="published pairs significant: " + ysum("n_significant"),
+             hits="published pairs in top 10 clumps: " + ysum("top10_clumped"),
+             testable="significant clumps not published: " + ysum("n_sig_clumps_unpublished"),
+             gate=cmp_gate, ok=None),
+        dict(design=f"shared null: {nl['n_perm']} permutation(s) of {nl['trait_permuted']}, "
+                    f"{g(nl['markers'])} markers, every pair",
+             M="—", L=g(nl["markers"]), orders="2",
+             before="λ cross-chr " + "; ".join(f"{t} {g(v['cross_chr']['lambda_median'])}"
+                                               for t, v in nr.items()),
+             treatment="—",
+             after="λ within-chr " + "; ".join(f"{t} {g(v['within_chr']['lambda_median'])}"
+                                               for t, v in nr.items()),
+             hits="Bonferroni hits " + "; ".join(f"{t} {v['n_bonferroni']}" for t, v in nr.items()),
+             testable="untestable pairs " + "; ".join(f"{t} {v['n_untestable']}"
+                                                      for t, v in nr.items()),
+             gate=cmp_gate, ok=None),
+        dict(design=f"speed, {nthr} threads ({n_cfg} configurations with HGSSE CPU and another "
+                    "tool; medians)",
+             M="—", L="—", orders=korders(sorted({r["k"] for r in d["speed"]["rows"]})),
+             before="—", treatment="HGSSE CPU and GPU",
+             after=f"HGSSE CPU slower than the fastest other tool in {len(slower)} of {n_cfg}",
+             hits=f"HGSSE GPU faster than every other tool in {gpu_best} of {n_cfg}",
+             testable="—",
+             gate=cmp_gate, ok=None),
+    ]
+    para = (f"A {nb}-tool comparison, not a broad benchmark: of the "
+            f"{len(tools)} comparators planned only {' and '.join(f'`{t}`' for t in built)} could "
+            f"be built offline ({', '.join(f'`{t}`' for t in unbuilt)} could not), so there are no GAMETES replicates and power "
+            f"cannot be estimated from {len(d['gametes'])} sets. On those sets every tool ranks "
+            f"every planted set at or near the top (rank ≤ {maxrank}) and the significance rules "
+            f"agree ({det}); they do not separate the tools. On the yeast cross "
+            f"({len(y['traits'])} traits binarised at the median, {npub} published pairs from a "
+            f"larger panel and a continuous model) every tool is weak: published pairs significant "
+            f"{ysum('n_significant')}; in the top 10 clumps {ysum('top10_clumped')}: "
+            f"{len(ahead)} of the {len(ytools) - 1} other tests place more published pairs there "
+            f"than HGSSE{' (' + ', '.join(ahead) + ')' if ahead else ''}. On the shared permutation null all p-valued tests are "
+            f"calibrated alike (λ cross-chr "
+            + ", ".join(g(v["cross_chr"]["lambda_median"]) for v in nr.values())
+            + f"; Bonferroni hits {', '.join(str(v['n_bonferroni']) for v in nr.values())}). "
+            f"Speed at {nthr} threads: HGSSE on the CPU is slower than the fastest other tool in "
+            f"{len(slower)} of {n_cfg} configurations ({'; '.join(slower) or 'none'}); the GPU "
+            f"path is fastest in {gpu_best} of {n_cfg}. Results come from the stored JSON; the "
+            "script and the tool binaries were not re-run for this summary. Write-up: "
+            "`head_to_head.md`; plan, M14 progress log.")
+    return dict(rows=rows, paragraph=para, sources=s.lines)
+
+
 EXTRACTORS = dict(human_ld=ex_human_ld, human_strata=ex_human_strata, coalescent=ex_coalescent,
                   yeast=ex_yeast, hgdp_missing=ex_hgdp_missing, hgdp_batch=ex_hgdp_batch,
                   msa=ex_msa, msa_phylo=ex_msa_phylo, hivdb=ex_hivdb, hivdb_twins=ex_hivdb_twins,
@@ -1672,7 +2260,9 @@ EXTRACTORS = dict(human_ld=ex_human_ld, human_strata=ex_human_strata, coalescent
                   selex_contrast=ex_selex_contrast, epistasis=ex_epistasis, gb1=ex_gb1,
                   gb1_contrast=ex_gb1_contrast, twins=ex_twins,
                   twins_k3_exception=ex_twins_k3_exception, twins_external=ex_twins_external,
-                  twins_external_pathogen=ex_twins_external_pathogen, allocator=ex_allocator)
+                  twins_external_pathogen=ex_twins_external_pathogen, allocator=ex_allocator,
+                  strata_m11=ex_strata_m11, tarone=ex_tarone, contrast_m15=ex_contrast_m15,
+                  higher_order_controls=ex_higher_order_controls, head_to_head=ex_head_to_head)
 
 
 # =======================================================================================
@@ -1868,8 +2458,14 @@ def _build_summary(quick):
             continue
         m = d["meta"] if isinstance(d.get("meta"), dict) else d
         prov = m.get("provenance") if isinstance(m.get("provenance"), dict) else {}
-        meta.append((name, m.get("device"), m.get("quick"),
-                     prov.get("git_head") or prov.get("git_commit") or m.get("git_commit")))
+        gh = prov.get("git_head") or prov.get("git_commit") or m.get("git_commit")
+        if not gh:  # free-text provenance (tarone: `git`; contrast_m15: `provenance` string)
+            txt = m.get("git") or (m.get("provenance") if isinstance(m.get("provenance"), str)
+                                   else None)
+            h = re.search(r"\b[0-9a-f]{7,40}\b", txt or "")
+            if h:
+                gh = h.group(0)[:7] + ("+" if re.search(r"dirty|working tree|\+", txt) else "")
+        meta.append((name, m.get("device"), m.get("quick"), gh))
         regs.append((name, label, kind, res))
     # table
     out.append("\n## Cross-regime table\n\n")
@@ -1925,7 +2521,8 @@ def main(argv=None):
     ap.add_argument("--summary-only", action="store_true",
                     help="rebuild SUMMARY.md from the existing JSON; run nothing")
     ap.add_argument("--summary-quick", action="store_true",
-                    help="build SUMMARY.quick.md from the quick JSON instead")
+                    help="build SUMMARY.quick.md from the quick JSON instead; without --quick "
+                         "it implies --summary-only (runs nothing)")
     ap.add_argument("--no-summary", action="store_true", help="do not rebuild the summary")
     ap.add_argument("--outdir", default=None,
                     help="copy each run's result files here and restore the committed ones")
@@ -1938,8 +2535,25 @@ def main(argv=None):
     args, extra = ap.parse_known_args(argv)
     if args.list:
         for n, label, kind in SCRIPTS:
-            print(f"{n:18s} {label} — {kind}")
+            print(f"{n:22s} {label} — {kind}")
         return 0
+    if args.summary_quick and not args.quick and not args.summary_only:
+        # `--summary-quick` alone used to start the full suite (and then build the full
+        # SUMMARY.md). Without --quick the only coherent reading is "rebuild the quick
+        # summary", so it implies --summary-only; combined with options that only make sense
+        # for a run it is ambiguous and refused.
+        run_opts = [o for o, v in (("--only", args.only), ("--skip", args.skip),
+                                   ("--device", args.device), ("--outdir", args.outdir),
+                                   ("--compare", args.compare), ("--log-dir", args.log_dir),
+                                   ("--no-summary", args.no_summary)) if v]
+        if run_opts or extra:
+            ap.error("--summary-quick without --quick builds SUMMARY.quick.md only and runs "
+                     f"nothing; it cannot be combined with {', '.join(run_opts + extra)}. Use "
+                     "--quick --summary-quick to run the quick suite and then build "
+                     "SUMMARY.quick.md.")
+        print("[run_all] --summary-quick without --quick: building SUMMARY.quick.md from the "
+              "stored quick JSON (implies --summary-only; nothing is run)", flush=True)
+        args.summary_only = True
     if args.summary_only:
         _, err = build_summary(args.summary_quick)
         return 1 if err else 0

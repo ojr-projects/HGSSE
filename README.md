@@ -339,10 +339,12 @@ rate of 2–24 s scans for k = 3, 4, 5 at M = 1024 and 2000.
 HGSSE is version 0.1.0. The engine, calibration, tuner and export are complete and tested
 (`scripts/test.sh`: about 1,100 tests, about six minutes).
 
-- **Real-data validation.** Fourteen validation scripts (human LD and structure, a neutral
+- **Real-data validation.** Twenty-six validation regimes (human LD and structure, a neutral
   coalescent null, yeast relatedness, HGDP missingness and batch, gapped and phylogenetic
-  protein alignments, HIV isolates, SELEX, combinatorial libraries, GB1, k-twins) are run by
-  `validation/run_all.py`; the cross-regime table, the recommended treatment per regime and
+  protein alignments, HIV isolates, SELEX, combinatorial libraries, GB1, k-twins, the budget
+  allocator, the synthetic gates of the exact stratified p, full Tarone and the contrast
+  exact p, higher-order positive controls, and a head-to-head with PLINK and BitEpi) are run
+  by `validation/run_all.py`; the cross-regime table, the recommended treatment per regime and
   what the engine can and cannot claim are in
   [validation/results/SUMMARY.md](validation/results/SUMMARY.md). Data sources are listed in
   [docs/VALIDATION_DATA.md](docs/VALIDATION_DATA.md).

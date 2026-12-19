@@ -17,7 +17,8 @@ under `validation/`.
   conventions and were reviewed here (safe I/O, quick modes reproduce the stored JSON).
 - `validation/run_all.py` runs any subset of the scripts (quick or full) and regenerates
   `validation/results/SUMMARY.md`, the cross-regime summary, from the JSON files
-  (`--summary-only` rebuilds it without running anything).
+  (`--summary-only` rebuilds it without running anything; `--summary-only --summary-quick`,
+  or `--summary-quick` alone, builds `SUMMARY.quick.md` from the quick JSON).
 - Each validation script is self-contained (own loader, `--device cpu|cuda`, `--quick`, fixed
   seeds), rebuilds its cache from the raw path when missing, and regenerates
   `validation/results/<name>.{json,md}`. Every number in a write-up comes from its JSON.

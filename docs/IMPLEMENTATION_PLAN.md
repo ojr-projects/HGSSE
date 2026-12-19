@@ -5661,3 +5661,68 @@ PLINK logistic above 10,000 markers and single-thread runs above the stated limi
 yeast k ≥ 3 detection (no published truth; speed only); the full 4,390-segregant panel
 (`.RData` only, no R on the machine); BitEpi `Pvalue.py`. No engine change and no engine bug
 found.
+
+### Runner housekeeping (M11–M15 regimes) (2026-12-19)
+
+**Shortfalls first.**
+
+- `strata_m11`, `tarone` and `contrast_m15` store no gate booleans. Their summary verdicts
+  are computed from the JSON against the requirements written in the M11 / M15 logs
+  (`EXACT_AGREE_LOG10` = 10⁻⁹ in log10 p, `COST_TARGET_S` = 50 ms per table at the largest M)
+  and, for T1 / T2 / T5, from the script's own `all_*` / `within` flags. Applied literally,
+  two M15 rows are **FAIL**: C3 cost (every table at 10⁶ per group: worst 74.7 ms, on the
+  unchanged enumeration below the switch; formerly capped tables ≤ 40 ms) and C4 calibration
+  (rate ≤ nominal at 5 / 1 / 0.1 % on every null design: 1 of 18 sparse and 4 of 5 dense
+  designs are above nominal at some level; the M15 log reported the dense ones as within
+  binomial error, and missed the sparse 0.15 % at 0.1 %). The M11 score (P2), the M12 power /
+  cost (T3 / T4) and all `head_to_head` rows are informational (verdict n/a), following the
+  existing convention for rows without a gate (hivdb, selex ATF7).
+- `higher_order_controls` and `head_to_head` were not run (as instructed); their rows come
+  from the stored JSON only. The head_to_head `--device cpu` → `--no-gpu` mapping was checked
+  with a stubbed `subprocess.run`, not by a real run.
+- `validation/results/run_all.quick.json` (the "Reproducibility" section of both summaries)
+  was not regenerated, so the five new regimes do not appear in that section; the quick
+  re-runs below went to scratch.
+- The "What the engine can and cannot claim" block is unchanged; it does not yet cite the
+  M11–M15 rows. `docs/PUBLICATION_PLAN.md` §2 still lists "None" as support for the
+  head-to-head and positive-control claims (only its regime count was updated).
+
+**What changed.** `validation/run_all.py`: the five scripts registered (order after
+`allocator`: strata_m11, tarone, contrast_m15, higher_order_controls, head_to_head), one
+extractor each (rows, paragraph and source list, every number read from the JSON);
+`DEVICE_FLAGS` translates `--device cpu` to `--no-gpu` for head_to_head (the other four take
+`--device` from `--help` as before; strata_m11, tarone, contrast_m15 have none and run on the
+CPU); `IGNORE_KEY` additionally ignores the timing and machine-state keys of these scripts
+(`*_s`, `*_ms`, `*_us`, `*_per_s`, `date`, `load*`, `wall*`, `engine_median`, `state_*`,
+`default_ratio` / `full_ratio`, `tilted_faster`, `*_s_by_M`, `*_s_at_max_M`; checked to
+match only timing keys in every stored JSON); the provenance table reads a git hash from
+free-text provenance (`tarone`: `git`, `contrast_m15`: `provenance` string) when no
+`git_head` / `git_commit` exists (no pre-existing row is affected). No script was changed.
+
+**`--summary-quick` trap.** `run_all.py --summary-quick` without `--summary-only` used to start
+the full suite and then build the full `SUMMARY.md`. Now `--summary-quick` without `--quick`
+implies `--summary-only` (a note is printed) — the only coherent reading, and harmless (it
+writes only `SUMMARY.quick.md`); combined with run options (`--only`, `--skip`, `--device`,
+`--outdir`, `--compare`, `--log-dir`, `--no-summary`, or arguments for the scripts) it exits
+with a usage error. `--quick --summary-quick` keeps its meaning (quick runs, then the quick
+summary). Usage text in the file header updated.
+
+**Summaries.** Regenerated from the stored JSON (`--summary-only`; `--summary-only
+--summary-quick`): 26 regimes, 52 rows (was 21 / 33); quick 52 rows, 3 "not in quick run"
+(hgdp_batch flat labels, selex ATF7, higher_order_controls d = 5, which the quick design does
+not run). The diff against the committed summaries is additions only: 19 table rows,
+5 regime paragraphs with sources, 5 provenance rows; every pre-existing line is unchanged
+(checked line by line, in order). New verdicts (full): strata_m11 PASS / PASS / n/a; tarone
+PASS / PASS / n/a; contrast_m15 PASS / PASS / FAIL (cost) / FAIL (C4); higher_order_controls
+FAIL (G1) / FAIL (G2) / FAIL (G3) / PASS (G4) / PASS (G5); head_to_head n/a × 4 (two-tool
+comparison; the speed row states HGSSE CPU slower than the fastest other tool in 5 of 11
+configurations).
+
+**Runs.** Extension built in the worktree (`HGSSE_CUDA=OFF`, 6 jobs). `run_all.py --quick
+--only strata_m11,tarone,contrast_m15 --device cpu --outdir <scratch> --compare --no-summary`:
+exit 0 each (8, 6, 13 s); with the new `IGNORE_KEY` 0 / 0 / 5 non-timing differences. The 5
+for contrast_m15 are all from the missing pre-M15 build (`--base` not given: no
+`c2.bit_identical_pre_m15`, C5 compared with the same build, so its formerly capped scan shows
+no change); tarone's T4 base-build timings are null for the same reason (ignored keys).
+Committed result files untouched. Docs: regime counts in README, STATISTICS (two places),
+PUBLICATION_PLAN, and a `--summary-quick` note in VALIDATION_DATA.
