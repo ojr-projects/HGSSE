@@ -228,6 +228,9 @@ def main(argv=None):
     ap.add_argument("--single", default=None,
                     help="comma list of budgets (s): time one allocate() per budget instead "
                          "of the marginal_return ladder (planning time vs budget, G4)")
+    ap.add_argument("--merge", default=None,
+                    help="comma list of result .json files to merge into --out (no runs); "
+                         "each row keeps its file's label")
     ap.add_argument("--run", action="store_true",
                     help="with --single: run each plan and record actual / estimate")
     ap.add_argument("--bench", default=None,
@@ -240,6 +243,25 @@ def main(argv=None):
 
     def log(msg):
         print(msg, flush=True)
+
+    if args.merge:
+        metas, rows = [], []
+        for f in args.merge.split(","):
+            with open(f) as fh:
+                d = json.load(fh)
+            metas.append(d["meta"])
+            for r in d["rows"]:
+                for x in r["repeats"]:
+                    x.pop("trace", None)
+                rows.append(dict(r, label=d["meta"].get("label") or os.path.basename(f)))
+        out = dict(meta=dict(metas[0], argv=sys.argv[1:], label="merged",
+                             merged=[dict(label=m.get("label"), argv=m.get("argv"),
+                                          pkg=m.get("pkg")) for m in metas]), rows=rows)
+        with open(stem + ".json", "w") as f:
+            json.dump(out, f, indent=1, default=A._json_default)
+        write_md(out, stem + ".md")
+        log(f"wrote {stem}.json / .md")
+        return
 
     install_profiler()
     data = load(args, log)
@@ -290,7 +312,7 @@ def main(argv=None):
                          threads=args.threads, seed=args.seed,
                          n_per_chr=args.n_per_chr, n_power=args.n_power, ladder=LADDER,
                          repeats=args.repeats,
-                         note="machine shared with another job (<= 6 threads)"),
+                         note="machine shared with other jobs (load average 6-65 during M8c; see the M8c progress log)"),
                rows=rows)
     with open(stem + ".json", "w") as f:
         json.dump(out, f, indent=1, default=A._json_default)
@@ -301,25 +323,27 @@ def main(argv=None):
 def write_md(out, path):
     L = [f"# Allocator planning time ({out['meta'].get('label') or 'M8c'})", "",
          f"`{out['meta']['script']}` {' '.join(out['meta']['argv'])}; threads "
-         f"{out['meta']['threads']}; {out['meta']['repeats']} cold repeats per row; "
+         f"{out['meta']['threads']}; n = cold repeats per row (median and range over them); "
          f"{out['meta']['note']}.", "",
-         "| arm | device | bench_seconds | planned | median (s) | range (s) | / 30 s | "
-         "/ 2 min | / 10 min |",
-         "|---|---|---|---|---|---|---|---|---|"]
+         "| code | arm | device | bench_seconds | planned | n | median (s) | range (s) | "
+         "/ 30 s | / 2 min | / 10 min |",
+         "|---|---|---|---|---|---|---|---|---|---|---|"]
     for r in out["rows"]:
         m = r["median"]
         b = r.get("budget")
-        L.append(f"| {r['arm']} | {r['device']} | {r['bench_seconds']} | "
-                 f"{'ladder (8 budgets)' if b is None else f'allocate({b:g} s)'} | {m:.1f} | "
+        L.append(f"| {r.get('label') or out['meta'].get('label')} | {r['arm']} | {r['device']} | "
+                 f"{r['bench_seconds']} | "
+                 f"{'ladder (8 budgets)' if b is None else f'allocate({b:g} s)'} | "
+                 f"{len(r['repeats'])} | {m:.1f} | "
                  f"{r['min']:.1f}–{r['max']:.1f} | {m / 30:.2f} | {m / 120:.2f} | "
                  f"{m / 600:.3f} |")
     runs = [(r, x["run"]) for r in out["rows"] for x in r["repeats"] if x.get("run")]
     if runs:
         L += ["", "Plans run (G4 accuracy): estimate of the scans that ran vs their seconds",
-              "", "| arm | device | bench_seconds | budget (s) | planning (s) | est (s) | "
-              "actual (s) | actual / est |", "|---|---|---|---|---|---|---|---|"]
+              "", "| code | arm | device | bench_seconds | budget (s) | planning (s) | est (s) | "
+              "actual (s) | actual / est |", "|---|---|---|---|---|---|---|---|---|"]
         for r, x in runs:
-            L.append(f"| {r['arm']} | {r['device']} | {r['bench_seconds']} | "
+            L.append(f"| {r.get('label') or ''} | {r['arm']} | {r['device']} | {r['bench_seconds']} | "
                      f"{r['budget']:g} | {r['median']:.1f} | {x['est_seconds']:.2f} | "
                      f"{x['run_seconds']:.2f} | {x['ratio']:.2f} |")
     L += ["", "Per-phase exclusive seconds (median over repeats):", ""]
@@ -328,7 +352,8 @@ def write_md(out, path):
         med = {k: statistics.median([x["phases"].get(k, 0.0) for x in r["repeats"]])
                for k in keys}
         top = sorted(med.items(), key=lambda kv: -kv[1])
-        L.append(f"- {r['arm']} {r['device']} {r.get('budget') or 'ladder'}: " + ", ".join(
+        L.append(f"- {r.get('label') or ''} {r['arm']} {r['device']} {r.get('budget') or 'ladder'}"
+                 f" (bench {r['bench_seconds']}): " + ", ".join(
             f"{k} {v:.2f}" for k, v in top if v >= 0.05))
     with open(path, "w") as f:
         f.write("\n".join(L) + "\n")
