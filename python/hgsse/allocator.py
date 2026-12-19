@@ -131,6 +131,31 @@ _STRATA_SLOWDOWN = {
 _SEED_OVERHEAD = {"cpu": 0.005, "cuda": 0.015}
 #: GPU warm-up before the first GPU scan of a run (seconds; priced in the plan).
 GPU_WARMUP_SECONDS = 0.3
+#: M8c budget guard: a plan whose planning time (benchmark included) exceeds this fraction
+#: of its budget carries a note and a :class:`PlanWarning`.
+PLAN_TIME_WARN_FRACTION = 0.25
+#: M8c ``bench_seconds="auto"``: the CPU benchmark target scales with the budget,
+#: budget / ``_AUTO_BENCH_RATIO`` clipped to [``_AUTO_BENCH_MIN``, ``_AUTO_BENCH_MAX``]; the
+#: GPU target keeps ``_AUTO_BENCH_MAX`` (its fixed cost makes shorter GPU benchmarks
+#: unrepresentative: M8b, validation/allocator_cost.py at 0.25x).
+_AUTO_BENCH_RATIO = 1200.0
+_AUTO_BENCH_MIN = 0.025
+_AUTO_BENCH_MAX = 0.1
+
+
+def _auto_bench_seconds(budget_seconds: float) -> float:
+    return float(min(_AUTO_BENCH_MAX, max(_AUTO_BENCH_MIN,
+                                          float(budget_seconds) / _AUTO_BENCH_RATIO)))
+
+
+def _resolve_bench(bench_seconds, budget_seconds: float) -> tuple:
+    """(CPU benchmark target, GPU floor or None) for ``bench_seconds`` (a number or
+    "auto")."""
+    if isinstance(bench_seconds, str):
+        if bench_seconds != "auto":
+            raise ValueError("bench_seconds must be a positive number or 'auto'")
+        return _auto_bench_seconds(budget_seconds), _AUTO_BENCH_MAX
+    return float(bench_seconds), None
 #: Upper limit on the retained hits per scan by default (``truncated`` flags more).
 DEFAULT_TOP_K = 10_000
 #: Retention slack: a scan keeps candidates whose asymptotic p is within this factor of
@@ -746,6 +771,15 @@ _LONG_W_RATIO = 4.0
 #: cost stays amortised as in the full window).
 _THIN_PREFIX_ROWS = 8
 _THIN_MIN_GROUP = 8
+#: M8c: a benchmark scan with more than 2x this many retained hits times the annotation of
+#: this many of them (every (H / n)-th by score) and, when that projects to at least
+#: ``_ANNOT_PROJECT_MIN`` seconds for all H, prices the annotation by the projection
+#: (exact p with sample strata: 0.4-0.7 ms per hit, 4-7 s for 10,000 hits on the 1000
+#: Genomes founders; projection within 0-3 % of the full annotation there). Below that the
+#: hits are annotated in full, as before (the per-call overhead of a few ms would bias a
+#: projection of a cheap annotation upward).
+_ANNOT_SAMPLE = 1000
+_ANNOT_PROJECT_MIN = 0.5
 
 
 def _native_topology(patterns, gaps):
@@ -753,6 +787,33 @@ def _native_topology(patterns, gaps):
     from .topology import DEFAULT_MAX_PATTERN_ROWS, Topology
     arrs = [np.ascontiguousarray(np.asarray(p, dtype=np.int64)) for p in patterns]
     return Topology(core().Topology.from_patterns(arrs, list(gaps), DEFAULT_MAX_PATTERN_ROWS))
+
+
+def _row_groups(a: np.ndarray) -> tuple:
+    """(group index per row, number of groups, first row of each group) of the distinct
+    rows of ``a``, groups numbered in lexicographic order: what ``np.unique(a, axis=0,
+    return_index=True, return_inverse=True)`` gives. M8c: a topology's pattern rows are in
+    lexicographic order (:class:`hgsse.Topology`), so equal rows are adjacent and the groups
+    are runs, found in O(n) (``np.unique`` on rows sorts a void view: 15 s of the founders'
+    planning). Unsorted input falls back to ``np.unique``."""
+    a = np.asarray(a)
+    n = a.shape[0]
+    if n == 0:
+        return np.zeros(0, dtype=np.int64), 0, np.zeros(0, dtype=np.int64)
+    if a.ndim == 1:
+        a = a[:, None]
+    if a.shape[1] == 0:
+        return np.zeros(n, dtype=np.int64), 1, np.zeros(1, dtype=np.int64)
+    d = a[1:] != a[:-1]
+    new = d.any(axis=1)
+    # sorted: at the first differing column of each adjacent pair the value increases
+    j = np.argmax(d[new], axis=1)
+    if np.all(a[1:][new, j] > a[:-1][new, j]):
+        inv = np.concatenate(([0], np.cumsum(new))).astype(np.int64)
+        first = np.concatenate(([0], np.flatnonzero(new) + 1)).astype(np.int64)
+        return inv, int(first.size), first
+    _, first, inv = np.unique(a, axis=0, return_index=True, return_inverse=True)
+    return inv.ravel().astype(np.int64), int(first.size), first.astype(np.int64)
 
 
 def prefix_count(topo, L: int, c: int = 1) -> int:
@@ -770,7 +831,7 @@ def prefix_count(topo, L: int, c: int = 1) -> int:
             raise ValueError("a topology has k >= 2")
         gaps[-1] = (gaps[-1][0], gaps[-1][0])
     else:
-        _, idx = np.unique(last[:, :-1], axis=0, return_index=True)
+        _, _, idx = _row_groups(last[:, :-1])
         pats[-1] = last[np.sort(idx)]
     return int(_native_topology(pats, gaps).count(int(L), int(c))) // int(c)
 
@@ -787,10 +848,8 @@ def _thin_window(topo, fraction: float):
     if fraction >= 0.5 or n < 4:
         return None
     if pt.shape[1] >= 2:
-        pre, inv = np.unique(pt[:, :-1], axis=0, return_inverse=True)
-        inv = inv.ravel()
-        n_pre = pre.shape[0]
-    else:                                   # k = 2: one prefix (the anchor)
+        inv, n_pre, _ = _row_groups(pt[:, :-1])
+    else:                                  # k = 2: one prefix (the anchor)
         inv = np.zeros(n, dtype=np.int64)
         n_pre = 1
     keep_pre = max(1, min(n_pre, int(round(n_pre * fraction))))
@@ -894,6 +953,8 @@ class _Planner:
         self.bench_seconds = float(bench_seconds)
         #: CPU long-window benchmark (M8b); False reproduces the M8 affine cost model
         self.long_windows = True
+        #: M8c: the GPU benchmark target is at least 3x this (bench_seconds="auto")
+        self.gpu_bench_floor = None
         self.notes: list = []
         ks_all = (2, 3, 4, 5, 6) if orders is None else tuple(int(k) for k in orders)
         if any(k < 2 or k > 6 for k in ks_all):
@@ -1020,6 +1081,9 @@ class _Planner:
         self._fp = _ds_fingerprint(ds)
         self._cal_rate = None
         self._gpu_k: dict = {}
+        #: M8c: (topology, engine s, annotation s, hits) of each benchmark scan _time ran
+        self._time_parts: dict = {}
+        self._scan_parts = None
         # small batches: a few threads are much faster than spinning up all of them
         self.nt_sample = 4 if n_threads is None else int(n_threads)
         self.setup_seconds = time.perf_counter() - t0
@@ -1102,19 +1166,66 @@ class _Planner:
 
     def _run_bench_scan(self, topo, device, top_k: int = DEFAULT_TOP_K,
                         annotate: bool = True, with_hits: bool = False):
+        """One benchmark scan: seconds (and retained hits). M8c: the engine and the hit
+        annotation are timed separately (the scan, then :func:`hgsse.hits.annotate` on its
+        hits: the same work as ``scan(annotate=True)``); the parts (engine seconds,
+        annotation seconds, hits) are left in ``self._scan_parts`` for the callers that
+        reuse them."""
+        from .hits import annotate as _annotate
         from .scan import scan as _scan
         t0 = time.perf_counter()
         res = _scan(self.ds, topo, device=device, min_score=self._bench_min_score(),
                     top_k=int(top_k), histogram=self.hist, n_threads=self.n_threads,
-                    annotate=annotate,
+                    annotate=False,
                     **({"strata": self.ss} if self.ss is not None else {}),
                     **({"local_null": self.local_null} if self.local_null is not None
                        else {}))
         if device == "cuda":
             from . import tuner as _tuner
             _tuner._GPU_WARM = time.monotonic()
-        t = time.perf_counter() - t0
-        return (t, len(res.hits)) if with_hits else t
+        te = time.perf_counter() - t0
+        ta = 0.0
+        if annotate:
+            ta = self._time_annotation(res)
+        self._scan_parts = (te, ta, len(res.hits))
+        return (te + ta, len(res.hits)) if with_hits else te + ta
+
+    def _time_annotation(self, res) -> float:
+        """Seconds of :func:`hgsse.hits.annotate` (exact p) on the scan's hits; projected
+        from an evenly spaced sample of ``_ANNOT_SAMPLE`` of them when there are many and
+        the projection reaches ``_ANNOT_PROJECT_MIN`` seconds (M8c)."""
+        import dataclasses
+
+        from .hits import annotate as _annotate
+        from .scan import HitArrays
+
+        def run(r):
+            t1 = time.perf_counter()
+            _annotate(r, self.ds, exact=True, local_null=r.local_null,
+                      n_threads=self.n_threads)
+            return time.perf_counter() - t1
+
+        H = len(res.hits)
+        if H > 2 * _ANNOT_SAMPLE:
+            idx = np.unique(((np.arange(_ANNOT_SAMPLE) + 0.5) * H
+                             / _ANNOT_SAMPLE).astype(np.int64))
+            h = res.hits
+            sub = dataclasses.replace(res, hits=HitArrays(
+                np.asarray(h.rank)[idx], np.asarray(h.loci)[idx],
+                np.asarray(h.columns)[idx], np.asarray(h.score)[idx]))
+            proj = run(sub) * H / idx.size
+            if proj >= _ANNOT_PROJECT_MIN:
+                return float(proj)
+        return float(run(res))
+
+    def _scan_split(self, run) -> tuple:
+        """Run ``run()`` (a :meth:`_run_bench_scan` call): (its result, the (engine
+        seconds, annotation seconds, hits) it recorded or None when the timing hook does
+        not record them, e.g. a replaced ``_run_bench_scan``)."""
+        self._scan_parts = None
+        out = run()
+        parts, self._scan_parts = self._scan_parts, None
+        return out, parts
 
     def _time_engine(self, topo, device, top_k: int = DEFAULT_TOP_K) -> tuple:
         """(best-of-two seconds without the hit annotation, retained hits)."""
@@ -1138,7 +1249,7 @@ class _Planner:
             out = self._seed_cost(device, k)
         else:
             ck = (self._fp, bkey, self._mode_key(), self.n_threads, self.decay,
-                  self.bench_seconds, self.long_windows,
+                  self.bench_seconds, self.gpu_bench_floor, self.long_windows,
                   None if self.ss is None else hash(self.ss.codes.tobytes()))
             if ck in _BENCH_CACHE:
                 out = _BENCH_CACHE[ck]
@@ -1163,14 +1274,33 @@ class _Planner:
         return dict(overhead=_SEED_OVERHEAD[device], rate=float(r), source="bench/RESULTS.md")
 
     def _target(self, device) -> float:
-        return self.bench_seconds * (3.0 if device == "cuda" else 1.0)
+        if device == "cuda":
+            return 3.0 * max(self.bench_seconds, self.gpu_bench_floor or 0.0)
+        return self.bench_seconds
 
     def _time(self, topo, device, top_k: int = DEFAULT_TOP_K) -> float:
+        """Seconds of a benchmark scan with the hit annotation: the engine best of two (the
+        first call of a size pays one-off set-up; timing noise) plus the annotation timed
+        once, on the second scan's hits (M8c; M8b ran the annotated scan twice: the same
+        hits annotated twice, the dearest part with sample strata). The parts are kept in
+        ``self._time_parts[id(topo)]`` for :meth:`_measure_long_windows` /
+        :meth:`_measure_large_key`, which used to re-run the scan without the annotation."""
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            # best of two (the first call of a size pays one-off set-up; timing noise)
-            return min(self._run_bench_scan(topo, device, top_k),
-                       self._run_bench_scan(topo, device, top_k))
+            e1 = self._run_bench_scan(topo, device, top_k, annotate=False)
+            t2, parts = self._scan_split(lambda: self._run_bench_scan(topo, device, top_k))
+            if parts is None:     # a replaced timing hook: best of two annotated scans
+                return min(t2, self._run_bench_scan(topo, device, top_k))
+        e2, a, H = parts
+        e = min(e1, e2)
+        self._time_parts[id(topo)] = (topo, float(e), float(a), int(H))
+        return e + a
+
+    def _parts_of(self, topo) -> tuple | None:
+        """(engine seconds, annotation seconds, hits) that :meth:`_time` measured for
+        ``topo`` (None if it did not, e.g. a replaced timing hook)."""
+        p = self._time_parts.get(id(topo))
+        return None if p is None or p[0] is not topo else p[1:]
 
     def _fit(self, pts, device, k, label) -> dict:
         seed = self._seed_cost(device, k)["rate"]
@@ -1202,6 +1332,7 @@ class _Planner:
         min_C = self._seed_cost(device, k)["rate"] * target / 30.0
         Ws = [W for W in _W_BENCH if k - 1 <= W <= self.L - 1 and math.comb(W, k - 1) <= LIM]
         pts = []
+        last = None
         for i, W in enumerate(Ws):
             # candidates of window(k, W) without building it: L·C(W, k-1) minus the tail
             approx = self.L * self.c ** k * math.comb(W, k - 1)
@@ -1218,6 +1349,7 @@ class _Planner:
             if C == 0:
                 continue
             pts.append((C, self._time(topo, device)))
+            last = self._parts_of(topo)
             # stop at the target time, but not while the fixed cost still dominates (the
             # largest point must take at least twice the smallest) and not while the time
             # per candidate is still falling (> 20 % between the last two segments): the
@@ -1231,7 +1363,10 @@ class _Planner:
             if pts[-1][1] >= target and ((len(pts) == 1 and device != "cuda") or (
                     pts[-1][1] >= 2.0 * pts[0][1] and _slope_settled(pts))):
                 break
-        return self._fit(pts, device, k, "measured")
+        out = self._fit(pts, device, k, "measured")
+        if pts and last is not None:
+            out["parts_last"] = last       # (engine s, annotation s, hits) of the last point
+        return out
 
     def _measure_long_windows(self, device: str, k: int, cm: dict) -> dict:
         """Per-candidate cost of the plan's long windows (CPU), beyond the full-data ladder.
@@ -1281,8 +1416,13 @@ class _Planner:
         # candidate there, and the annotation cost per retained hit (exact p; with sample
         # strata 0.3-0.6 ms per hit at k = 2), which a scan pays for at most top_k hits
         topo_b = Topology.window(k, W_b)
-        e_b, H_b = self._time_engine(topo_b, device)
-        spent = 2 * e_b
+        if cm.get("parts_last") is not None:
+            # M8c: the ladder's last scan was timed in parts (engine, annotation): no re-run
+            e_b, _, H_b = cm["parts_last"]
+            spent = 0.0
+        else:
+            e_b, H_b = self._time_engine(topo_b, device)
+            spent = 2 * e_b
         curve = [dict(W=int(W_b), x=float(x_of(topo_b, C_b)), m=float(e_b / C_b),
                       h=float(max(0.0, pts[-1][1] - e_b) / max(H_b, 1)),
                       hits=float(max(H_b, 1)), source="ladder (engine)")]
@@ -1297,8 +1437,27 @@ class _Planner:
                 continue
             frac = C / C_full
             tk = max(1, int(round(DEFAULT_TOP_K * frac)))
-            t, _ = self._time_engine(thin, device, tk)
-            spent += 2 * t
+            # annotation cost per hit and retained hits from a scan keeping at least 300
+            # hits (top_k ka). M8c: when the thinned scan keeps fewer hits than its top_k
+            # (the cut does not bind) a scan at ka keeps the same hits, so the second of the
+            # two engine runs at tk is annotated (timed in parts) instead of a third scan
+            ka = max(tk, 300)
+            ann = None
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                e1, H1 = self._run_bench_scan(thin, device, tk, annotate=False,
+                                              with_hits=True)
+                if ka == tk or H1 < tk:
+                    (t2, H2), parts = self._scan_split(
+                        lambda: self._run_bench_scan(thin, device, tk, with_hits=True))
+                    if parts is not None:
+                        ann = (parts[1], parts[2])
+                        t2 = parts[0]
+                else:
+                    t2, _ = self._run_bench_scan(thin, device, tk, annotate=False,
+                                                 with_hits=True)
+            t = min(e1, t2)
+            spent += e1 + t2 + (0.0 if ann is None else ann[0])
             m = t / C
             # a third of the size, top_k scaled likewise: the difference removes the
             # scan's fixed cost (a few ms) from the cost per candidate
@@ -1313,16 +1472,23 @@ class _Planner:
                     pts_w.insert(0, (int(C1), float(t1)))
                     if t - t1 > 0.1 * t:
                         m = (t - t1) / (C - C1)
-            # annotation cost per hit and retained hits: one plain and one annotated run
-            # keeping at least 300 hits
-            ka = max(tk, 300)
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore")
-                te, Ha = ((t, None) if ka == tk else
-                          self._run_bench_scan(thin, device, ka, annotate=False,
-                                               with_hits=True))
-                ta, Ha = self._run_bench_scan(thin, device, ka, with_hits=True)
-            spent += ta + (0.0 if ka == tk else te)
+            if ann is not None:
+                te, ta, Ha = 0.0, ann[0], ann[1]
+            else:
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore")
+                    # M8c: one annotated scan timed in parts gives the annotation seconds
+                    # per hit (M8b: a plain and an annotated scan, by difference)
+                    (ta, Ha), parts = self._scan_split(
+                        lambda: self._run_bench_scan(thin, device, ka, with_hits=True))
+                    if parts is not None:
+                        te = ta - parts[1]
+                    else:
+                        te = (t if ka == tk else
+                              self._run_bench_scan(thin, device, ka, annotate=False,
+                                                   with_hits=True)[0])
+                        spent += 0.0 if ka == tk else te
+                spent += ta
             curve.append(dict(W=int(W), x=float(x_of(full, C_full)), m=float(m),
                               h=float(max(0.0, ta - te) / max(Ha, 1)),
                               hits=float(max(1.0, min(DEFAULT_TOP_K, Ha / frac))),
@@ -1393,14 +1559,24 @@ class _Planner:
         targets = [C_max]
         if C_max > 100 * C_hi:
             targets.insert(0, int(math.sqrt(C_max * C_hi)))
-        e_hi, H_hi = self._time_engine(topo, device)
+        if cm.get("parts_hi") is not None:
+            # M8c: the shape's benchmark scan was timed in parts: no engine-only re-run
+            e_hi, _, H_hi = cm["parts_hi"]
+            spent = 0.0
+        else:
+            e_hi, H_hi = self._time_engine(topo, device)
+            spent = 2 * e_hi
         t_hi = cm["points"][-1][1]
-        spent = 2 * e_hi
         curve = [dict(C=int(C_hi), m=float(e_hi / C_hi), top_k=DEFAULT_TOP_K)]
         for C_t in targets:
             tk = max(1, int(round(DEFAULT_TOP_K * C_hi / C_t)))
-            e, _ = self._time_engine(topo, device, tk)
-            spent += 2 * e
+            if cm.get("parts_hi") is not None and H_hi <= tk:
+                # M8c: the benchmark scan kept at most tk hits, so its top-K cut never
+                # bound and a re-run at top_k = tk does the same work: no re-run
+                e = e_hi
+            else:
+                e, _ = self._time_engine(topo, device, tk)
+                spent += 2 * e
             curve.append(dict(C=int(C_t), m=float(e / C_hi), top_k=tk))
         return dict(cm, size_curve=curve, size_h=float(max(0.0, t_hi - e_hi) / max(H_hi, 1)),
                     size_hits=int(H_hi), long_bench_seconds=spent)
@@ -1426,18 +1602,20 @@ class _Planner:
         pts = []
         for topo, C in ([lo] if lo is not None else []) + [hi]:
             pts.append((C, self._time(topo, device)))
+        # M8c: (engine s, annotation s, hits) of the larger scan, for _measure_large_key
+        ph = {} if self._parts_of(hi[0]) is None else {"parts_hi": self._parts_of(hi[0])}
         if len(pts) == 2:
             (C1, t1), (C2, t2) = pts
             if t2 - t1 > 0.1 * t2:
                 rate = (C2 - C1) / (t2 - t1)
                 over = max(0.0, min(t1, t2 - C2 / rate))
                 return dict(overhead=float(over), rate=float(rate),
-                            source="measured (shape)", points=pts, _hi=hi)
+                            source="measured (shape)", points=pts, _hi=hi, **ph)
         C, t = pts[-1]
         a = base["overhead"]
         if t - a > 0.3 * t:
             return dict(overhead=a, rate=float(C / (t - a)), source="measured (shape, 1 point)",
-                        points=pts, _hi=hi)
+                        points=pts, _hi=hi, **ph)
         # fixed cost dominated: keep the larger of the window rate and the point's bound,
         # but never more than the measured time (the window's fixed cost can include work
         # this shape does not do, e.g. annotating the 10,000 retained hits of a dense
@@ -1854,13 +2032,28 @@ class _Planner:
                     histogram=self.hist, device=self.device,
                     cal_seconds_per_scan=self.cal_seconds())
         summ = dict(self.summary)
+        plan_s = self.setup_seconds + time.perf_counter() - t0
+        notes = list(self.notes)
+        if budget_all > 0 and plan_s > PLAN_TIME_WARN_FRACTION * budget_all:
+            # M8c budget guard: the cost-model benchmark is a fixed cost of the planner
+            # (every order and shape, whatever the budget); say so when it is a large part
+            # of a small budget
+            msg = (f"planning took {plan_s:.3g} s, {100.0 * plan_s / budget_all:.0f} % of the "
+                   f"{budget_all:.3g}-s budget (more than "
+                   f"{100.0 * PLAN_TIME_WARN_FRACTION:.0f} %): the benchmark scans "
+                   f"(bench_seconds={self.bench_seconds:g}) are paid once per planner, "
+                   "whatever the budget; plan several budgets at once with "
+                   "marginal_return, or for small budgets lower bench_seconds or pass "
+                   "benchmark=False")
+            notes.append(msg)
+            warnings.warn(msg, PlanWarning, stacklevel=3)
         return Plan(scans=scans, budget_seconds=budget_all, alpha=self.alpha,
                     gpu_warmup_seconds=warm if first_gpu is not None else 0.0,
                     alpha_split=self.alpha_split, count=self.count, objective=objective,
                     orders=list(self.ks), eps_cap=self.eps_cap, powered_at=self.powered_at,
                     not_covered=not_cov, mode=mode, cost_model=cost,
-                    order_weights=dict(self.order_weights), notes=list(self.notes),
-                    plan_seconds=self.setup_seconds + time.perf_counter() - t0,
+                    order_weights=dict(self.order_weights), notes=notes,
+                    plan_seconds=plan_s,
                     dataset_summary=summ, _strata=self.ss, _local_null=self.local_null)
 
 
@@ -1890,7 +2083,7 @@ def allocate(ds, budget_minutes: float = 15.0, *, orders: Sequence[int] | None =
              strata=None, min_stratum_size: int | None = None, strata_score: str = "common",
              structure=None, local_null=None, calibration: str | None = "sample",
              n_calibration: int = 20000, n_power_samples: int = 1000,
-             benchmark: bool = True, bench_seconds: float = 0.1,
+             benchmark: bool = True, bench_seconds: float | str = 0.1,
              retain_factor: float = DEFAULT_RETAIN_FACTOR, n_threads: int | None = None,
              seed=0, split_gap: str = "auto") -> Plan:
     """Budget allocator (spec §17): a :class:`Plan` of scans that together fit
@@ -1924,7 +2117,13 @@ def allocate(ds, budget_minutes: float = 15.0, *, orders: Sequence[int] | None =
     n_power_samples : random candidates per configuration for the testable fraction, the
         cell profile and power
     benchmark, bench_seconds : measure the cost model on the dataset (window scans growing
-        until one takes ``bench_seconds``; GPU 3x); False: the bench/RESULTS.md rates
+        until one takes ``bench_seconds``; GPU 3x); False: the bench/RESULTS.md rates.
+        ``bench_seconds="auto"`` (M8c, opt-in) scales the CPU target with the budget:
+        budget / 1200 within [0.025, 0.1] s (0.025 s for a 30-s budget, 0.1 s from 2 min);
+        the GPU target stays 0.3 s. The benchmark is a fixed cost of planning (every order
+        and shape, whatever the budget): a plan whose planning took more than
+        ``PLAN_TIME_WARN_FRACTION`` (25 %) of its budget carries a note and a
+        :class:`PlanWarning`
     retain_factor : run-time retention slack (see :meth:`Plan.run`)
     split_gap : "auto" (default): the far-split ``gap_min`` is one past the LD decay length
         measured *within* the sample strata when ``strata`` are given
@@ -1934,13 +2133,25 @@ def allocate(ds, budget_minutes: float = 15.0, *, orders: Sequence[int] | None =
 
     Missing values: complete-case datasets are planned and run in complete-case mode (CPU).
     """
+    bench, floor = _resolve_bench(bench_seconds, float(budget_minutes) * 60.0)
     kw = _planner_kwargs(orders, families, split_shapes, device, alpha, alpha_split,
                          order_weights, eps_cap, min_cell, powered_at, strata,
                          min_stratum_size, strata_score, structure, local_null, calibration,
                          n_calibration, n_power_samples, benchmark, n_threads, seed, count,
-                         retain_factor, bench_seconds, split_gap)
+                         retain_factor, bench, split_gap)
     pl = _Planner(ds, **kw)
+    _apply_auto_bench(pl, floor)
     return pl.allocate(float(budget_minutes) * 60.0, objective)
+
+
+def _apply_auto_bench(pl, floor) -> None:
+    if floor is None:
+        return
+    pl.gpu_bench_floor = floor
+    if pl.benchmark:
+        pl.notes.append(f"bench_seconds='auto': CPU benchmark target {pl.bench_seconds:g} s "
+                        f"(budget / {_AUTO_BENCH_RATIO:g}, within [{_AUTO_BENCH_MIN:g}, "
+                        f"{_AUTO_BENCH_MAX:g}]); GPU target {3 * floor:g} s")
 
 
 # ---------------------------------------------------------------------------
@@ -2017,8 +2228,11 @@ def marginal_return(ds, budget_minutes: float = 15.0, *,
     if unknown:
         raise TypeError(f"unknown arguments {sorted(unknown)}")
     sig.update(kwargs)
-    pl = _Planner(ds, **sig)
     budgets = sorted(float(budget_minutes) * 60.0 * float(f) for f in factors)
+    # bench_seconds="auto": one planner for the ladder, sized for its largest budget
+    sig["bench_seconds"], floor = _resolve_bench(sig["bench_seconds"], max(budgets))
+    pl = _Planner(ds, **sig)
+    _apply_auto_bench(pl, floor)
     plans = [pl.allocate(b, objective) for b in budgets]
     rows = [_plan_row(p) for p in plans]
     steps = []

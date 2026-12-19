@@ -776,3 +776,245 @@ def test_large_split_configurations_priced_from_scaled_top_k():
     assert 0.85 <= pl._seconds(cm, big) / truth <= 1.15, (pl._seconds(cm, big), truth)
     assert (cm["overhead"] + big.candidates / cm["rate"]) / truth >= 1.5
     A._BENCH_CACHE.clear()
+
+
+# ---------------------------------------------------------------------------
+# M8c: planning time (same cost model, less benchmark work)
+# ---------------------------------------------------------------------------
+def _unique_groups(a):
+    """The np.unique reference that _row_groups replaces."""
+    _, first, inv = np.unique(a, axis=0, return_index=True, return_inverse=True)
+    return inv.ravel(), first.size, first
+
+
+@pytest.mark.parametrize("topo", [
+    hgsse.Topology.window(2, 50), hgsse.Topology.window(3, 60), hgsse.Topology.window(4, 25),
+    hgsse.Topology.window(6, 12), hgsse.Topology.dilated(4, 5, 20, 200),
+    hgsse.Topology.split((2, 2), inner_w=6, gap_min=10),
+    hgsse.Topology.split((1, 3), inner_w=5, gap_min=3)])
+def test_row_groups_match_np_unique(topo):
+    """M8c: pattern rows are sorted, so prefix groups are runs (O(n), no row sort); the
+    groups, their order and first rows equal np.unique's."""
+    for P in topo.patterns:
+        if P.shape[1] < 1:
+            continue
+        a = np.asarray(P)[:, :-1]
+        inv, n, first = A._row_groups(a)
+        inv0, n0, first0 = _unique_groups(a)
+        assert n == n0
+        np.testing.assert_array_equal(inv, inv0)
+        np.testing.assert_array_equal(first, first0)
+    rng = np.random.default_rng(5)                 # unsorted input: the np.unique fallback
+    for shape in [(300, 3), (50, 1), (7, 2)]:
+        a = rng.integers(0, 4, shape)
+        inv, n, first = A._row_groups(a)
+        inv0, n0, first0 = _unique_groups(a)
+        assert n == n0
+        np.testing.assert_array_equal(inv, inv0)
+        np.testing.assert_array_equal(first, first0)
+    inv, n, first = A._row_groups(np.ones((5, 2), dtype=np.int64))
+    assert n == 1 and list(inv) == [0] * 5 and list(first) == [0]
+
+
+def _thin_window_unique(topo, fraction):
+    """_thin_window as of M8b (np.unique on the prefix rows): the reference."""
+    pt = np.asarray(topo.patterns[0])
+    n = pt.shape[0]
+    if fraction >= 0.5 or n < 4:
+        return None
+    if pt.shape[1] >= 2:
+        pre, inv = np.unique(pt[:, :-1], axis=0, return_inverse=True)
+        inv = inv.ravel()
+        n_pre = pre.shape[0]
+    else:
+        inv = np.zeros(n, dtype=np.int64)
+        n_pre = 1
+    keep_pre = max(1, min(n_pre, int(round(n_pre * fraction))))
+    keep_pre = min(n_pre, max(keep_pre, min(n_pre, A._THIN_PREFIX_ROWS)))
+    sel = np.unique(((np.arange(keep_pre) + 0.5) * n_pre / keep_pre).astype(np.int64))
+    rows = np.isin(inv, sel)
+    kept = int(rows.sum())
+    want = max(1, int(round(n * fraction)))
+    if kept > want:
+        s = max(1, int(round(kept / want)))
+        gsize = np.bincount(inv[rows], minlength=n_pre)[sel]
+        s = int(max(1, min(s, max(1, int(np.median(gsize)) // A._THIN_MIN_GROUP))))
+        pos = np.zeros(n, dtype=np.int64)
+        idx = np.flatnonzero(rows)
+        starts = np.r_[0, np.flatnonzero(np.diff(inv[idx]) != 0) + 1]
+        run = np.arange(idx.size) - np.repeat(starts, np.diff(np.r_[starts, idx.size]))
+        pos[idx] = run
+        rows &= (pos % s) == (s // 2) if s > 1 else True
+    if rows.sum() == 0 or rows.sum() >= 0.5 * n:
+        return None
+    return pt[rows]
+
+
+@pytest.mark.parametrize("k,W", [(2, 2000), (3, 400), (4, 60), (5, 30)])
+@pytest.mark.parametrize("fraction", [0.2, 0.03, 1e-3])
+def test_thin_window_and_prefix_count_unchanged_by_row_groups(k, W, fraction):
+    full = hgsse.Topology.window(k, W)
+    ref = _thin_window_unique(full, fraction)
+    thin = A._thin_window(full, fraction)
+    if ref is None:
+        assert thin is None
+    else:
+        np.testing.assert_array_equal(np.asarray(thin.patterns[0]), ref)
+    last = np.asarray(full.patterns[0])
+    _, idx = np.unique(last[:, :-1], axis=0, return_index=True)
+    ref_P = A._native_topology([last[np.sort(idx)]], []).count(500, 1)
+    assert A.prefix_count(full, 500, 1) == ref_P
+
+
+def test_benchmark_annotates_each_scan_once_and_reuses_the_parts():
+    """M8c: a benchmark point runs the engine twice and the annotation once (M8b: two
+    annotated scans), and the long-window curve and the large-scan pricing reuse the
+    engine / annotation split of the ladder's last window and of the shape's benchmark
+    scan instead of re-running them without the annotation."""
+    ds, _ = ld_ds(M=300, L=2000, rho=0.7)
+    pl = A._Planner(ds, **A._planner_kwargs(
+        (3,), ("window", "split"), [(1, 2)], "cpu", 0.05, "union", None, 0.5, 5.0, "median",
+        None, None, "common", None, None, None, 20000, 200, True, None, 0, "testable",
+        100.0, 0.02))
+    calls = []
+    orig = pl._run_bench_scan
+
+    def counted(topo, device, top_k=A.DEFAULT_TOP_K, annotate=True, with_hits=False):
+        calls.append((topo.k, int(np.asarray(topo.patterns[0]).shape[0]), int(top_k),
+                      bool(annotate), id(topo)))
+        return orig(topo, device, top_k, annotate, with_hits)
+
+    pl._run_bench_scan = counted
+    A._BENCH_CACHE.clear()
+    t = pl._time(hgsse.Topology.window(3, 10), "cpu")
+    assert [c[3] for c in calls] == [False, True]           # engine, engine + annotation
+    topo = hgsse.Topology.window(3, 10)
+    pl._time(topo, "cpu")
+    e, a, H = pl._parts_of(topo)
+    assert t > 0 and e > 0 and a >= 0 and H >= 0
+    calls.clear()
+    cm = pl.cost("cpu", (3, "window", ()))
+    assert cm.get("parts_last") is not None and len(cm.get("curve", [])) >= 2, cm
+    n_pts = len(cm["points"])
+    n_long = len(cm["curve"]) - 1
+    # ladder: 2 scans per point, 1 annotated; long windows: one annotated scan each and no
+    # engine-only re-run of the ladder's last window
+    assert sum(c[3] for c in calls) == n_pts + n_long, calls
+    lad_rows = {c[1] for c in calls[:2 * n_pts]}
+    assert not any(c[1] in lad_rows and not c[3] for c in calls[2 * n_pts:]), calls
+    lad = [c for c in cm["curve"] if c["source"] == "ladder (engine)"]
+    assert len(lad) == 1
+    e_b, a_b, H_b = cm["parts_last"]
+    assert lad[0]["m"] == pytest.approx(e_b / cm["points"][-1][0])
+    assert lad[0]["h"] == pytest.approx(a_b / max(H_b, 1))
+    calls.clear()
+    key = (3, "split", (1, 2))
+    cs = pl.cost("cpu", key)
+    if cs.get("size_curve"):
+        assert cs.get("parts_hi") is not None
+        # no engine-only re-run of the benchmark scan at the default top_k: one per point
+        assert sum(1 for c in calls if c[2] == A.DEFAULT_TOP_K and not c[3]) == len(
+            cs["points"]), calls
+        assert cs["size_h"] == pytest.approx(cs["parts_hi"][1] / max(cs["parts_hi"][2], 1))
+        # the scaled-top_k re-runs are of the shape's benchmark scan
+        assert all(c[4] == id(cs["_hi"][0]) and c[2] < A.DEFAULT_TOP_K
+                   for c in calls[2 * len(cs["points"]):]), calls
+    A._BENCH_CACHE.clear()
+
+
+def _draw_candidates_loop(topo, L, c, col_valid, n, rng, candidates, rank_space):
+    """T._draw_candidates as of M8b (rank by rank): the reference."""
+    cv = np.ones(L * c, bool) if col_valid is None else np.asarray(col_valid) != 0
+    k = topo.k
+    if candidates <= n:
+        _, _, cols = topo.enumerate(L, c)
+        ok = cv[cols].all(axis=1)
+        return np.ascontiguousarray(cols[ok]), int(cols.shape[0]), int(ok.sum())
+    cl = []
+    n_in = n_valid = 0
+    tries = 0
+    while len(cl) < n and tries < 200 * n:
+        for r in rng.integers(0, rank_space, size=2 * n):
+            tries += 1
+            d = topo.decode(int(r), L, c)
+            if d is None:
+                continue
+            n_in += 1
+            cc = d[1]
+            if not cv[list(cc)].all():
+                continue
+            n_valid += 1
+            cl.append(cc)
+            if len(cl) >= n:
+                break
+    return np.asarray(cl, dtype=np.int64).reshape(-1, k), n_in, n_valid
+
+
+@pytest.mark.parametrize("topo", [
+    hgsse.Topology.window(2, 40), hgsse.Topology.window(3, 30), hgsse.Topology.window(5, 12),
+    hgsse.Topology.split((1, 2), inner_w=4, gap_min=50),
+    hgsse.Topology.split((2, 2), inner_w=3, gap_min=5, gap_max=40),
+    hgsse.Topology.dilated(4, 3, 10, 120)])
+@pytest.mark.parametrize("valid", [1.0, 0.7, 0.05])
+def test_draw_candidates_vectorised_is_the_same_draw(topo, valid):
+    """M8c: the chunked validity test draws the same candidates with the same counts as
+    the rank-by-rank loop (same RNG stream, same stopping rank)."""
+    L, c = 400, 2
+    rng0 = np.random.default_rng(11)
+    col_valid = (rng0.random(L * c) < valid).astype(np.uint8)
+    C, rs = topo.count(L, c), topo.rank_space_size(L, c)
+    for n in (1, 37, 500):
+        a = T._draw_candidates(topo, L, c, col_valid, n, np.random.default_rng(3), C, rs)
+        b = _draw_candidates_loop(topo, L, c, col_valid, n, np.random.default_rng(3), C, rs)
+        np.testing.assert_array_equal(a[0], b[0])
+        assert a[1:] == b[1:]
+
+
+def test_planning_time_guard_warns_when_planning_is_a_large_part_of_the_budget():
+    """M8c: the benchmark is a fixed cost of planning; a plan whose planning took more than
+    PLAN_TIME_WARN_FRACTION of its budget says so (note + PlanWarning), a plan within it
+    does not."""
+    ds, _ = ld_ds(M=200, L=300)
+    A._BENCH_CACHE.clear()
+    with pytest.warns(A.PlanWarning, match="planning took"):
+        p = hgsse.allocate(ds, budget_minutes=0.002, orders=(2, 3), device="cpu",
+                           calibration=None, n_power_samples=100, bench_seconds=0.02)
+    assert any(n.startswith("planning took") for n in p.notes)
+    assert p.plan_seconds > A.PLAN_TIME_WARN_FRACTION * p.budget_seconds
+    with warnings.catch_warnings(record=True) as wl:
+        warnings.simplefilter("always", A.PlanWarning)
+        p2 = hgsse.allocate(ds, budget_minutes=30.0, orders=(2, 3), **FAST)
+    assert not any("planning took" in str(w.message) for w in wl)
+    assert not any(n.startswith("planning took") for n in p2.notes)
+    A._BENCH_CACHE.clear()
+
+
+def test_bench_seconds_auto_scales_the_cpu_benchmark_with_the_budget():
+    assert A._auto_bench_seconds(30.0) == pytest.approx(0.025)
+    assert A._auto_bench_seconds(60.0) == pytest.approx(0.05)
+    assert A._auto_bench_seconds(120.0) == pytest.approx(0.1)
+    assert A._auto_bench_seconds(3600.0) == pytest.approx(0.1)
+    assert A._auto_bench_seconds(1.0) == pytest.approx(0.025)
+    assert A._resolve_bench(0.3, 30.0) == (0.3, None)
+    assert A._resolve_bench("auto", 30.0) == (pytest.approx(0.025), A._AUTO_BENCH_MAX)
+    with pytest.raises(ValueError):
+        A._resolve_bench("fast", 30.0)
+    ds, _ = ld_ds(M=200, L=300)
+    A._BENCH_CACHE.clear()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", A.PlanWarning)
+        p = hgsse.allocate(ds, budget_minutes=0.5, orders=(2, 3), device="cpu",
+                           calibration=None, n_power_samples=100, bench_seconds="auto")
+    assert any("bench_seconds='auto'" in n and "0.025" in n for n in p.notes)
+    # the GPU target keeps its floor; the CPU target is the scaled one
+    pl = A._Planner(ds, **A._planner_kwargs(
+        (3,), ("window",), None, "cpu", 0.05, "union", None, 0.5, 5.0, "median", None,
+        None, "common", None, None, None, 20000, 100, True, None, 0, "testable", 100.0,
+        0.025))
+    A._apply_auto_bench(pl, A._AUTO_BENCH_MAX)
+    assert pl._target("cpu") == pytest.approx(0.025)
+    assert pl._target("cuda") == pytest.approx(0.3)
+    mr = A.marginal_return(ds, 0.5, factors=(1, 4), orders=(2,), device="cpu",
+                           calibration=None, n_power_samples=100, bench_seconds="auto")
+    assert any("CPU benchmark target 0.1 s" in n for n in mr.plans[0].notes)
+    A._BENCH_CACHE.clear()

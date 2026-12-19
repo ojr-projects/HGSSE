@@ -125,23 +125,37 @@ def _draw_candidates(topo, L: int, c: int, col_valid, n: int, rng, candidates: i
         _, _, cols = topo.enumerate(L, c)
         ok = cv[cols].all(axis=1)
         return np.ascontiguousarray(cols[ok]), int(cols.shape[0]), int(ok.sum())
+    # M8c: the same draws, ranks and counts as the rank-by-rank loop (each batch of 2n
+    # ranks is processed in order until n valid candidates are reached), with the validity
+    # test vectorised over chunks of the batch
     cl = []
     n_in = n_valid = 0
     tries = 0
+    dec = topo.decode
     while len(cl) < n and tries < 200 * n:
-        for r in rng.integers(0, rank_space, size=2 * n):
-            tries += 1
-            d = topo.decode(int(r), L, c)
-            if d is None:
-                continue
-            n_in += 1
-            cc = d[1]
-            if not cv[list(cc)].all():
-                continue
-            n_valid += 1
-            cl.append(cc)
-            if len(cl) >= n:
-                break
+        batch = rng.integers(0, rank_space, size=2 * n)
+        pos = 0
+        while pos < batch.size and len(cl) < n:
+            chunk = batch[pos:pos + (n - len(cl))]
+            ds_ = [dec(int(r), L, c) for r in chunk]
+            inb = np.fromiter((d is not None for d in ds_), dtype=bool, count=len(ds_))
+            cols = np.asarray([d[1] for d in ds_ if d is not None],
+                              dtype=np.int64).reshape(-1, k)
+            ok_in = cv[cols].all(axis=1) if cols.size else np.zeros(0, dtype=bool)
+            ok = np.zeros(len(ds_), dtype=bool)
+            ok[inb] = ok_in
+            need = n - len(cl)
+            csum = np.cumsum(ok)
+            if csum.size and csum[-1] >= need:      # stop at the need-th valid one
+                stop = int(np.searchsorted(csum, need)) + 1
+            else:
+                stop = len(ds_)
+            tries += stop
+            n_in += int(inb[:stop].sum())
+            sel = ok[:stop]
+            n_valid += int(sel.sum())
+            cl.extend(cols[np.flatnonzero(sel[inb[:stop]])])
+            pos += stop
     return np.asarray(cl, dtype=np.int64).reshape(-1, k), n_in, n_valid
 
 
