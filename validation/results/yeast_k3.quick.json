@@ -1,0 +1,4294 @@
+{
+ "milestone": "M16",
+ "mode": "quick",
+ "seed": 16,
+ "environment": {
+  "cpu": "AMD Ryzen 9 7900X 12-Core Processor",
+  "n_cpus": 24,
+  "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+  "python": "3.12.3",
+  "hgsse": "0.1.0",
+  "hgsse_cuda": true,
+  "gpu": {
+   "name": "NVIDIA GeForce RTX 4070",
+   "util_pct": 1.0,
+   "mem_used_mib": 1881.0,
+   "mem_total_mib": 12282.0
+  },
+  "git_commit": "082110c"
+ },
+ "settings": {
+  "traits": [
+   "Ethanol"
+  ],
+  "primary": "tertile",
+  "secondary": "median",
+  "min_maf": 0.05,
+  "alpha": 0.05,
+  "top_k": 200000,
+  "clump_bp": 50000,
+  "match_bp": 50000,
+  "threads": 6,
+  "power_deltas": [
+   0.1,
+   0.14,
+   0.18,
+   0.22,
+   0.26,
+   0.3,
+   0.35
+  ],
+  "power_reps": 40
+ },
+ "trait_rule": {
+  "rule": "Ethanol + the two other traits with the most published pairs (ties: summed LOD)",
+  "published_pairs": {
+   "Ethanol": 8,
+   "ManganeseSulfate": 29,
+   "CopperSulfate": 25
+  },
+  "next": [
+   [
+    "Neomycin",
+    23
+   ],
+   [
+    "Zeocin",
+    20
+   ],
+   [
+    "YPD",
+    16
+   ]
+  ]
+ },
+ "full_panel": {
+  "source_dir": "/home/oliver/data/hgsse_pub_data/yeast_byxrm_bloom2015",
+  "files": {
+   "genotypes.RData": {
+    "sha256": "4f07125fee9cad96231fdd88c0ebee0d6805f5429349f001f0018b380296674c",
+    "bytes": 30590385
+   },
+   "cross.RData": {
+    "sha256": "4afe036b3484af2cafbbf20b0b5df60e45331fd4873b1807874e30e9b7eb4211",
+    "bytes": 26516755
+   },
+   "phenotypes.RData": {
+    "sha256": "954a91364c24bf1f259f0dd23332b6ebf29b648f5f49fbfd1f1cfdfc5def3dd1",
+    "bytes": 1524067
+   },
+   "pheno_raw.RData": {
+    "sha256": "1af24c92b77c4df16c50a2ef96f0c9c92dd8066e63f831c6547c3b109a3f4570",
+    "bytes": 1524067
+   },
+   "tetrad.chart": {
+    "sha256": "1faf338a63da97a0df4014889c702ab19fd4b905fbbc12da3170596dc9834fd5",
+    "bytes": 43370
+   }
+  },
+  "rscript": "/home/oliver/.local/opt/micromamba/root/envs/hgsse-r/bin/Rscript",
+  "r_version": "Rscript (R) version 4.6.2 (2026-10-29)",
+  "shape": [
+   4390,
+   28220
+  ],
+  "geno_codes": {
+   "0": 61942804,
+   "1": 61942996
+  },
+  "geno_summary": {
+   "nrow": "4390",
+   "ncol": "28220",
+   "na": "0",
+   "plus1": "61942996",
+   "minus1": "61942804"
+  },
+  "trait_name_map": {
+   "X1_CobaltChloride_1": "CobaltChloride",
+   "X1_CopperSulfate_1": "CopperSulfate",
+   "X1_Diamide_1": "Diamide",
+   "X1_E6.Berbamine_1": "E6-Berbamine",
+   "X1_Ethanol_1": "Ethanol",
+   "X1_Formamide_1": "Formamide",
+   "X1_Hydroxyurea_1": "Hydroxyurea",
+   "X1_IndolaceticAcid_1": "IndolaceticAcid",
+   "X1_Lactate_1": "Lactate",
+   "X1_Lactose_1": "Lactose",
+   "X1_MagnesiumChloride_1": "MagnesiumChloride",
+   "X1_ManganeseSulfate_1": "ManganeseSulfate",
+   "X1_Menadione_1": "Menadione",
+   "X1_Neomycin_1": "Neomycin",
+   "X1_Raffinose_1": "Raffinose",
+   "X1_Trehalose_1": "Trehalose",
+   "X1_Xylose_1": "Xylose",
+   "X1_YNB_1": "YNB",
+   "X1_YPD_1": "YPD",
+   "X1_Zeocin_1": "Zeocin"
+  },
+  "replicates": {
+   "CobaltChloride": {
+    "n_obs_counts": {
+     "0": 222,
+     "1": 1901,
+     "2": 2267
+    },
+    "max_slots": 2,
+    "n_missing": 222,
+    "value_is_mean_of_reps": true
+   },
+   "CopperSulfate": {
+    "n_obs_counts": {
+     "0": 114,
+     "1": 1167,
+     "2": 3109
+    },
+    "max_slots": 2,
+    "n_missing": 114,
+    "value_is_mean_of_reps": true
+   },
+   "Diamide": {
+    "n_obs_counts": {
+     "0": 81,
+     "1": 1002,
+     "2": 3307
+    },
+    "max_slots": 2,
+    "n_missing": 81,
+    "value_is_mean_of_reps": true
+   },
+   "E6-Berbamine": {
+    "n_obs_counts": {
+     "0": 80,
+     "1": 964,
+     "2": 3346
+    },
+    "max_slots": 2,
+    "n_missing": 80,
+    "value_is_mean_of_reps": true
+   },
+   "Ethanol": {
+    "n_obs_counts": {
+     "0": 129,
+     "1": 1140,
+     "2": 3121
+    },
+    "max_slots": 2,
+    "n_missing": 129,
+    "value_is_mean_of_reps": true
+   },
+   "Formamide": {
+    "n_obs_counts": {
+     "0": 122,
+     "1": 1057,
+     "2": 3211
+    },
+    "max_slots": 2,
+    "n_missing": 122,
+    "value_is_mean_of_reps": true
+   },
+   "Hydroxyurea": {
+    "n_obs_counts": {
+     "0": 93,
+     "1": 1160,
+     "2": 3137
+    },
+    "max_slots": 2,
+    "n_missing": 93,
+    "value_is_mean_of_reps": true
+   },
+   "IndolaceticAcid": {
+    "n_obs_counts": {
+     "0": 104,
+     "1": 1114,
+     "2": 3172
+    },
+    "max_slots": 2,
+    "n_missing": 104,
+    "value_is_mean_of_reps": true
+   },
+   "Lactate": {
+    "n_obs_counts": {
+     "0": 628,
+     "1": 3628,
+     "2": 134
+    },
+    "max_slots": 2,
+    "n_missing": 628,
+    "value_is_mean_of_reps": true
+   },
+   "Lactose": {
+    "n_obs_counts": {
+     "0": 574,
+     "1": 3436,
+     "2": 380
+    },
+    "max_slots": 2,
+    "n_missing": 574,
+    "value_is_mean_of_reps": true
+   },
+   "MagnesiumChloride": {
+    "n_obs_counts": {
+     "0": 127,
+     "1": 1245,
+     "2": 3018
+    },
+    "max_slots": 2,
+    "n_missing": 127,
+    "value_is_mean_of_reps": true
+   },
+   "ManganeseSulfate": {
+    "n_obs_counts": {
+     "0": 67,
+     "1": 921,
+     "2": 3402
+    },
+    "max_slots": 2,
+    "n_missing": 67,
+    "value_is_mean_of_reps": true
+   },
+   "Menadione": {
+    "n_obs_counts": {
+     "0": 92,
+     "1": 1001,
+     "2": 3297
+    },
+    "max_slots": 2,
+    "n_missing": 92,
+    "value_is_mean_of_reps": true
+   },
+   "Neomycin": {
+    "n_obs_counts": {
+     "0": 86,
+     "1": 1129,
+     "2": 3175
+    },
+    "max_slots": 2,
+    "n_missing": 86,
+    "value_is_mean_of_reps": true
+   },
+   "Raffinose": {
+    "n_obs_counts": {
+     "0": 227,
+     "1": 1570,
+     "2": 2593
+    },
+    "max_slots": 2,
+    "n_missing": 227,
+    "value_is_mean_of_reps": true
+   },
+   "Trehalose": {
+    "n_obs_counts": {
+     "0": 79,
+     "1": 961,
+     "2": 3350
+    },
+    "max_slots": 2,
+    "n_missing": 79,
+    "value_is_mean_of_reps": true
+   },
+   "Xylose": {
+    "n_obs_counts": {
+     "0": 104,
+     "1": 1098,
+     "2": 3188
+    },
+    "max_slots": 2,
+    "n_missing": 104,
+    "value_is_mean_of_reps": true
+   },
+   "YNB": {
+    "n_obs_counts": {
+     "0": 51,
+     "1": 1005,
+     "2": 3334
+    },
+    "max_slots": 2,
+    "n_missing": 51,
+    "value_is_mean_of_reps": true
+   },
+   "YPD": {
+    "n_obs_counts": {
+     "0": 59,
+     "1": 124,
+     "2": 762,
+     "3": 735,
+     "4": 2710
+    },
+    "max_slots": 4,
+    "n_missing": 59,
+    "value_is_mean_of_reps": true
+   },
+   "Zeocin": {
+    "n_obs_counts": {
+     "0": 74,
+     "1": 1008,
+     "2": 3308
+    },
+    "max_slots": 2,
+    "n_missing": 74,
+    "value_is_mean_of_reps": true
+   }
+  },
+  "cross_geno_na": 0,
+  "tetrads": {
+   "n": 1171,
+   "size_counts": {
+    "1": 22,
+    "2": 24,
+    "3": 180,
+    "4": 945
+   }
+  },
+  "n_tetrads_split_between_halves": 0,
+  "checks": {
+   "markers_identical_to_dev_panel": true,
+   "no_missing_genotypes": true,
+   "dev_segregants_all_present": true,
+   "dev_genotypes_identical": true,
+   "dev_traits": {
+    "CobaltChloride": {
+     "same_missing": true,
+     "max_abs_diff": 4.99190022651419e-10
+    },
+    "CopperSulfate": {
+     "same_missing": true,
+     "max_abs_diff": 4.984299639687606e-10
+    },
+    "Diamide": {
+     "same_missing": true,
+     "max_abs_diff": 4.991198565562627e-10
+    },
+    "E6-Berbamine": {
+     "same_missing": true,
+     "max_abs_diff": 4.993301327971267e-10
+    },
+    "Ethanol": {
+     "same_missing": true,
+     "max_abs_diff": 4.993099267380785e-10
+    },
+    "Formamide": {
+     "same_missing": true,
+     "max_abs_diff": 4.989799684551599e-10
+    },
+    "Hydroxyurea": {
+     "same_missing": true,
+     "max_abs_diff": 4.995599489632241e-10
+    },
+    "IndolaceticAcid": {
+     "same_missing": true,
+     "max_abs_diff": 4.981399737147285e-10
+    },
+    "Lactate": {
+     "same_missing": true,
+     "max_abs_diff": 4.980598156123506e-10
+    },
+    "Lactose": {
+     "same_missing": true,
+     "max_abs_diff": 4.992100066658622e-10
+    },
+    "MagnesiumChloride": {
+     "same_missing": true,
+     "max_abs_diff": 4.980298395906857e-10
+    },
+    "ManganeseSulfate": {
+     "same_missing": true,
+     "max_abs_diff": 4.97009988720265e-10
+    },
+    "Menadione": {
+     "same_missing": true,
+     "max_abs_diff": 4.993698787814083e-10
+    },
+    "Neomycin": {
+     "same_missing": true,
+     "max_abs_diff": 4.999900493629639e-10
+    },
+    "Raffinose": {
+     "same_missing": true,
+     "max_abs_diff": 4.994598068464029e-10
+    },
+    "Trehalose": {
+     "same_missing": true,
+     "max_abs_diff": 4.965698963133036e-10
+    },
+    "Xylose": {
+     "same_missing": true,
+     "max_abs_diff": 4.980298395906857e-10
+    },
+    "YNB": {
+     "same_missing": true,
+     "max_abs_diff": 4.997900759917684e-09
+    },
+    "YPD": {
+     "same_missing": true,
+     "max_abs_diff": 4.994099356281367e-09
+    },
+    "Zeocin": {
+     "same_missing": true,
+     "max_abs_diff": 4.993401248043483e-10
+    }
+   },
+   "dev_traits_identical": true,
+   "one_tetrad_per_segregant": true,
+   "dev_families_equal_tetrad_chart": true,
+   "no_tetrad_split_between_halves": true
+  },
+  "usable": true,
+  "n_replication": 2280,
+  "n_dev": 2110
+ },
+ "panel": {
+  "n_markers": 2000,
+  "marker_rule": "2,000 evenly spaced",
+  "n_segregants": 2110
+ },
+ "traits": {
+  "Ethanol": {
+   "n_published": 8,
+   "designs": {
+    "tertile": {
+     "n_samples": 1364,
+     "n_high": 682,
+     "thresholds": {
+      "q_low": -0.17579493543333335,
+      "q_high": 0.2031156761666665
+     },
+     "n_valid_markers": 2000,
+     "family_triples_by_chrom_class": {
+      "3": 1052840180,
+      "2": 270537081,
+      "1": 7956739,
+      "total": 1331334000
+     },
+     "real": {
+      "meta": {
+       "tag": "Ethanol_tertile_real",
+       "k": 3,
+       "M": 1364,
+       "L_input": 2000,
+       "L_valid": 2000,
+       "n_candidates": 1331334000,
+       "n_evaluated": 1331334000,
+       "n_testable": 1330359023,
+       "n_unidentifiable": 974977,
+       "truncated": true,
+       "device": "cuda",
+       "device_requested": "auto",
+       "device_reason": "large scan (1.33e+09 candidates >= 1.5e+06): GPU expected faster",
+       "engine_seconds": 1.800714864,
+       "wall_seconds": 1.8410147560061887,
+       "annotate_seconds": 1.7249140449857805,
+       "rate_per_s": 723152270.0492275,
+       "n_hits": 200000,
+       "n_sig": 0,
+       "last_hit_significant": false,
+       "n_exact_nan": 0,
+       "cuda_stats": {
+        "n_survivors": 2476334,
+        "n_overflow_rescored": 0,
+        "n_launches": 20,
+        "n_overflows": 0,
+        "n_splits": 0,
+        "n_verified": 0,
+        "n_rescore_skipped": 1030958,
+        "kernel_seconds": 0.46082830100000005,
+        "rescore_seconds": 1.180279056,
+        "setup_seconds": 0.105227075,
+        "histogram_exact": false,
+        "histogram_fraction": 1.0,
+        "device_name": "NVIDIA GeForce RTX 4070"
+       },
+       "load_before": {
+        "load1": 2.67,
+        "load5": 1.22,
+        "gpu": {
+         "name": "NVIDIA GeForce RTX 4070",
+         "util_pct": 0.0,
+         "mem_used_mib": 2160.0,
+         "mem_total_mib": 12282.0
+        }
+       },
+       "load_after": {
+        "load1": 2.94,
+        "load5": 1.3,
+        "gpu": {
+         "name": "NVIDIA GeForce RTX 4070",
+         "util_pct": 0.0,
+         "mem_used_mib": 2160.0,
+         "mem_total_mib": 12282.0
+        }
+       },
+       "n_group": [
+        682,
+        682
+       ]
+      },
+      "n_sig_hits": 0,
+      "n_sig_clumps": 0,
+      "sig_by_chrom_class": {
+       "3": 0,
+       "2": 0,
+       "1": 0
+      },
+      "sig_clumps_by_chrom_class": {
+       "3": 0,
+       "2": 0,
+       "1": 0
+      },
+      "top1000_by_chrom_class": {
+       "3": 865,
+       "2": 131,
+       "1": 4
+      },
+      "family_fraction_by_chrom_class": {
+       "3": 0.7908159635373242,
+       "2": 0.20320752042688012,
+       "1": 0.005976516035795676
+      },
+      "score_at_rank": {
+       "1": 36.582097065418964,
+       "10": 33.188939553696315,
+       "100": 28.570464086640612,
+       "1000": 24.554956361896984,
+       "10000": 20.09298414258106,
+       "100000": 15.75706544679295
+      },
+      "best_log10_p_exact": -8.496798351169357,
+      "best_log10_p_exact_bonf": 0.0,
+      "tails": {
+       "-9.0": {
+        "observed": 0,
+        "expected": 1.330359023,
+        "ratio": 0.0,
+        "complete": true,
+        "class3": {
+         "observed": 0,
+         "expected": 1.0520691526243184
+        },
+        "class2": {
+         "observed": 0,
+         "expected": 0.27033895834135674
+        },
+        "class1": {
+         "observed": 0,
+         "expected": 0.007950912034324967
+        }
+       },
+       "-10.0": {
+        "observed": 0,
+        "expected": 0.1330359023,
+        "ratio": 0.0,
+        "complete": true,
+        "class3": {
+         "observed": 0,
+         "expected": 0.10520691526243184
+        },
+        "class2": {
+         "observed": 0,
+         "expected": 0.02703389583413568
+        },
+        "class1": {
+         "observed": 0,
+         "expected": 0.0007950912034324968
+        }
+       },
+       "-11.0": {
+        "observed": 0,
+        "expected": 0.013303590229999999,
+        "ratio": 0.0,
+        "complete": true,
+        "class3": {
+         "observed": 0,
+         "expected": 0.010520691526243183
+        },
+        "class2": {
+         "observed": 0,
+         "expected": 0.0027033895834135675
+        },
+        "class1": {
+         "observed": 0,
+         "expected": 7.950912034324968e-05
+        }
+       }
+      },
+      "n_sig_clumps_refit_cap": 300,
+      "top_clumps": [
+       {
+        "rank": 1,
+        "row": 0,
+        "loci": [
+         120,
+         655,
+         1687
+        ],
+        "chrom": [
+         2,
+         7,
+         14
+        ],
+        "pos": [
+         393708,
+         315309,
+         665036
+        ],
+        "chrom_class": 3,
+        "score": 36.582097065418964,
+        "log10_p_exact": -8.496798351169357,
+        "log10_p_exact_bonf": 0.0,
+        "significant": false,
+        "theta_diff": 2.661682665169015,
+        "carried_by": "reversed",
+        "clump_size": 273,
+        "published_pairs": [],
+        "refit": {
+         "table_low": [
+          98,
+          57,
+          68,
+          94,
+          87,
+          92,
+          124,
+          62
+         ],
+         "table_high": [
+          73,
+          119,
+          85,
+          85,
+          89,
+          74,
+          64,
+          93
+         ],
+         "cell_order": "m1 m2 m3 (0 = BY, 1 = RM), index = 4 m1 + 2 m2 + m3",
+         "lrt_three_way": 36.58209706541925,
+         "lrt_pairs_joint": 0.3276801954268649,
+         "lrt_each_pair_given_others": {
+          "m1xm2": 0.2758533819053355,
+          "m1xm3": 0.04040017115471528,
+          "m2xm3": 0.006403125334827564
+         },
+         "coef_pairs_model": {
+          "intercept": [
+           0.0018349497633760826,
+           0.054598645468182785
+          ],
+          "m1": [
+           -0.12220884567197549,
+           0.054633008867550494
+          ],
+          "m2": [
+           -0.06047164714176458,
+           0.05458216217571994
+          ],
+          "m3": [
+           0.1892218905142691,
+           0.05463207416191072
+          ],
+          "m1xm2": [
+           0.028691652279942855,
+           0.05463225341411199
+          ],
+          "m1xm3": [
+           0.010980539660241382,
+           0.05463015498620903
+          ],
+          "m2xm3": [
+           -0.004371723280399481,
+           0.05463331006195872
+          ]
+         },
+         "coef_full_model": {
+          "intercept": [
+           0.014141950798091218,
+           0.055397434503587056
+          ],
+          "m1": [
+           -0.12687410252419,
+           0.05539743450358705
+          ],
+          "m2": [
+           -0.047500287948757235,
+           0.05539743450358705
+          ],
+          "m3": [
+           0.19165063014198522,
+           0.05539743450358705
+          ],
+          "m1xm2": [
+           0.0322657526062856,
+           0.05539743450358705
+          ],
+          "m1xm3": [
+           0.014952333715725599,
+           0.05539743450358705
+          ],
+          "m2xm3": [
+           -0.005881501827134699,
+           0.05539743450358705
+          ],
+          "m1xm2xm3": [
+           0.33271033314602244,
+           0.055397434503587056
+          ]
+         },
+         "converged": {
+          "main": true,
+          "pairs": true,
+          "full": true
+         },
+         "main_effects": [
+          {
+           "g2_group": 5.942848346859982,
+           "log10_p_group": -1.8304102318738034,
+           "cont_diff_rm_minus_by": -0.06388298041563098,
+           "log10_p_cont": -2.6848554069939126
+          },
+          {
+           "g2_group": 1.2935959586129044,
+           "log10_p_group": -0.5928023742739273,
+           "cont_diff_rm_minus_by": 0.002315170905544841,
+           "log10_p_cont": -0.04038534803437867
+          },
+          {
+           "g2_group": 12.7952056576841,
+           "log10_p_group": -3.4590342194023007,
+           "cont_diff_rm_minus_by": 0.08127389443923172,
+           "log10_p_cont": -4.057029515906974
+          }
+         ],
+         "continuous": {
+          "n": 2045,
+          "coef_three_way_sd": 0.11001709107131859,
+          "se": 0.02192213189129291,
+          "t": 5.0185397851299065,
+          "log10_p": -6.247286427457085,
+          "partial_r2_three_way": 0.012213129529106713,
+          "r2_full_factorial": 0.02484729167270161,
+          "coef_names": [
+           "1",
+           "m1",
+           "m2",
+           "m3",
+           "m1m2",
+           "m1m3",
+           "m2m3",
+           "m1m2m3"
+          ],
+          "coef": [
+           0.004893552373097232,
+           -0.0646048965006277,
+           0.00898767437036076,
+           0.08417521050783643,
+           0.00899644849350733,
+           0.022090794217311544,
+           -0.021921378316472482,
+           0.11001709107131859
+          ]
+         }
+        },
+        "subpairs": [
+         {
+          "g2": 0.1716945943749124,
+          "log10_p_exact": -0.1281625120266009,
+          "theta_diff": 0.09000288995975492,
+          "pair": [
+           120,
+           655
+          ]
+         },
+         {
+          "g2": 0.057266458731248804,
+          "log10_p_exact": -0.08208650254486914,
+          "theta_diff": 0.05222850972788873,
+          "pair": [
+           120,
+           1687
+          ]
+         },
+         {
+          "g2": 0.0007659773901309563,
+          "log10_p_exact": -5.4002338126984075e-14,
+          "theta_diff": -0.006026763680496927,
+          "pair": [
+           655,
+           1687
+          ]
+         }
+        ],
+        "subpair_is_sig_k2_clump": [],
+        "g2_refit_minus_engine": 2.8421709430404007e-13,
+        "published_additive_qtl_near": []
+       },
+       {
+        "rank": 2,
+        "row": 1,
+        "loci": [
+         78,
+         759,
+         1276
+        ],
+        "chrom": [
+         2,
+         7,
+         12
+        ],
+        "pos": [
+         193398,
+         1039428,
+         138154
+        ],
+        "chrom_class": 3,
+        "score": 34.43279700478776,
+        "log10_p_exact": -7.941116812751646,
+        "log10_p_exact_bonf": 0.0,
+        "significant": false,
+        "theta_diff": 2.5775215853125077,
+        "carried_by": "reversed",
+        "clump_size": 375,
+        "published_pairs": [],
+        "refit": {
+         "table_low": [
+          127,
+          76,
+          76,
+          94,
+          52,
+          87,
+          97,
+          73
+         ],
+         "table_high": [
+          75,
+          89,
+          99,
+          64,
+          99,
+          74,
+          84,
+          98
+         ],
+         "cell_order": "m1 m2 m3 (0 = BY, 1 = RM), index = 4 m1 + 2 m2 + m3",
+         "lrt_three_way": 34.432797004787744,
+         "lrt_pairs_joint": 3.0533771752830035,
+         "lrt_each_pair_given_others": {
+          "m1xm2": 2.182437279662281,
+          "m1xm3": 0.6704534592433902,
+          "m2xm3": 0.1293186856646571
+         },
+         "coef_pairs_model": {
+          "intercept": [
+           0.008777895134921384,
+           0.05451759685178347
+          ],
+          "m1": [
+           0.13439264044925456,
+           0.054534821817910833
+          ],
+          "m2": [
+           0.0031738932836174022,
+           0.05449328330855355
+          ],
+          "m3": [
+           -0.023110368603956963,
+           0.05446006286503244
+          ],
+          "m1xm2": [
+           -0.08049111594728064,
+           0.05450908377002047
+          ],
+          "m1xm3": [
+           -0.04464585450703852,
+           0.05453049779284411
+          ],
+          "m2xm3": [
+           -0.019605277727589968,
+           0.05451794191334678
+          ]
+         },
+         "coef_full_model": {
+          "intercept": [
+           0.017978228928277787,
+           0.05528049205646992
+          ],
+          "m1": [
+           0.14018351206287888,
+           0.05528049205646992
+          ],
+          "m2": [
+           -0.010331061728267789,
+           0.05528049205646991
+          ],
+          "m3": [
+           -0.04143914327645678,
+           0.05528049205646991
+          ],
+          "m1xm2": [
+           -0.07252375033185703,
+           0.05528049205646991
+          ],
+          "m1xm3": [
+           -0.050390091678835194,
+           0.05528049205646992
+          ],
+          "m2xm3": [
+           -0.011159854617609754,
+           0.05528049205646992
+          ],
+          "m1xm2xm3": [
+           0.3221901981639627,
+           0.05528049205646992
+          ]
+         },
+         "converged": {
+          "main": true,
+          "pairs": true,
+          "full": true
+         },
+         "main_effects": [
+          {
+           "g2_group": 6.214337473502042,
+           "log10_p_group": -1.897155637092822,
+           "cont_diff_rm_minus_by": 0.05376426092184336,
+           "log10_p_cont": -2.0201810257407984
+          },
+          {
+           "g2_group": 0.07331585846566124,
+           "log10_p_group": -0.10426334291897438,
+           "cont_diff_rm_minus_by": -0.008658559805136586,
+           "log10_p_cont": -0.16966124522621268
+          },
+          {
+           "g2_group": 0.07342953279304876,
+           "log10_p_group": -0.10435246078730061,
+           "cont_diff_rm_minus_by": 0.0012315550614321732,
+           "log10_p_cont": -0.02104610228492875
+          }
+         ],
+         "continuous": {
+          "n": 2045,
+          "coef_three_way_sd": 0.1142587636424267,
+          "se": 0.021990539275355193,
+          "t": 5.195814536957561,
+          "log10_p": -6.649417452022463,
+          "partial_r2_three_way": 0.013079716390133425,
+          "r2_full_factorial": 0.018745844799526012,
+          "coef_names": [
+           "1",
+           "m1",
+           "m2",
+           "m3",
+           "m1m2",
+           "m1m3",
+           "m2m3",
+           "m1m2m3"
+          ],
+          "coef": [
+           0.004136835347683211,
+           0.055993177916472785,
+           -0.016944275592799034,
+           -0.006145598864827206,
+           -0.02693026965088304,
+           -0.015748026764770027,
+           -0.033383175511064664,
+           0.1142587636424267
+          ]
+         }
+        },
+        "subpairs": [
+         {
+          "g2": 2.1883098467891386,
+          "log10_p_exact": -0.8027623756702605,
+          "theta_diff": -0.3219007263146434,
+          "pair": [
+           78,
+           759
+          ]
+         },
+         {
+          "g2": 0.7000421240296646,
+          "log10_p_exact": -0.35028464221086086,
+          "theta_diff": -0.1820093494857673,
+          "pair": [
+           78,
+           1276
+          ]
+         },
+         {
+          "g2": 0.28097557255296124,
+          "log10_p_exact": -0.17757575868051687,
+          "theta_diff": -0.11492254215423969,
+          "pair": [
+           759,
+           1276
+          ]
+         }
+        ],
+        "subpair_is_sig_k2_clump": [],
+        "g2_refit_minus_engine": -1.4210854715202004e-14,
+        "published_additive_qtl_near": [
+         17997
+        ]
+       },
+       {
+        "rank": 3,
+        "row": 2,
+        "loci": [
+         525,
+         1270,
+         1860
+        ],
+        "chrom": [
+         5,
+         12,
+         15
+        ],
+        "pos": [
+         525282,
+         113673,
+         794469
+        ],
+        "chrom_class": 3,
+        "score": 34.147855812768654,
+        "log10_p_exact": -7.900469077429662,
+        "log10_p_exact_bonf": 0.0,
+        "significant": false,
+        "theta_diff": -2.561036479989353,
+        "carried_by": "reversed",
+        "clump_size": 276,
+        "published_pairs": [],
+        "refit": {
+         "table_low": [
+          63,
+          95,
+          93,
+          67,
+          105,
+          94,
+          61,
+          104
+         ],
+         "table_high": [
+          104,
+          79,
+          67,
+          102,
+          76,
+          85,
+          100,
+          69
+         ],
+         "cell_order": "m1 m2 m3 (0 = BY, 1 = RM), index = 4 m1 + 2 m2 + m3",
+         "lrt_three_way": 34.14785581276874,
+         "lrt_pairs_joint": 5.080148221242325,
+         "lrt_each_pair_given_others": {
+          "m1xm2": 2.403283996686696,
+          "m1xm3": 2.364208198277993,
+          "m2xm3": 0.37847107412540026
+         },
+         "coef_pairs_model": {
+          "intercept": [
+           0.003637896575391573,
+           0.054404544334852784
+          ],
+          "m1": [
+           -0.09683350891840564,
+           0.05440249348618331
+          ],
+          "m2": [
+           0.03738613688512465,
+           0.054408177376843364
+          ],
+          "m3": [
+           -0.07336637827965586,
+           0.05440912273439786
+          ],
+          "m1xm2": [
+           0.0843025340658702,
+           0.054403659535102164
+          ],
+          "m1xm3": [
+           -0.08360463693365426,
+           0.054396289985565345
+          ],
+          "m2xm3": [
+           0.033468470452613246,
+           0.05440600795597135
+          ]
+         },
+         "coef_full_model": {
+          "intercept": [
+           0.008667730670884072,
+           0.05515129602570653
+          ],
+          "m1": [
+           -0.09363238276591705,
+           0.05515129602570654
+          ],
+          "m2": [
+           0.03542858117952029,
+           0.05515129602570653
+          ],
+          "m3": [
+           -0.07743692206186897,
+           0.05515129602570652
+          ],
+          "m1xm2": [
+           0.09154203455082649,
+           0.05515129602570653
+          ],
+          "m1xm3": [
+           -0.09306238600492232,
+           0.05515129602570652
+          ],
+          "m2xm3": [
+           0.03833850988605726,
+           0.05515129602570653
+          ],
+          "m1xm2xm3": [
+           -0.3201295599985692,
+           0.05515129602570653
+          ]
+         },
+         "converged": {
+          "main": true,
+          "pairs": true,
+          "full": true
+         },
+         "main_effects": [
+          {
+           "g2_group": 3.3924874409175487,
+           "log10_p_group": -1.1837979893223929,
+           "cont_diff_rm_minus_by": -0.0359392013288988,
+           "log10_p_cont": -1.079308638926542
+          },
+          {
+           "g2_group": 0.4960162829921657,
+           "log10_p_group": -0.31762403933335787,
+           "cont_diff_rm_minus_by": 0.020267584775365447,
+           "log10_p_cont": -0.4829846031757419
+          },
+          {
+           "g2_group": 1.8339223615259073,
+           "log10_p_group": -0.7553148652956652,
+           "cont_diff_rm_minus_by": -0.03592304839819909,
+           "log10_p_cont": -1.0786178176383805
+          }
+         ],
+         "continuous": {
+          "n": 2045,
+          "coef_three_way_sd": -0.0943983419428158,
+          "se": 0.022009734204484436,
+          "t": -4.288936025569193,
+          "log10_p": -4.72601729498081,
+          "partial_r2_three_way": 0.008949604567464084,
+          "r2_full_factorial": 0.013983072841172173,
+          "coef_names": [
+           "1",
+           "m1",
+           "m2",
+           "m3",
+           "m1m2",
+           "m1m3",
+           "m2m3",
+           "m1m2m3"
+          ],
+          "coef": [
+           -0.0010576838395003085,
+           -0.03614581211385834,
+           0.022248215873433407,
+           -0.038612723381261066,
+           0.03385508278409284,
+           -0.022122016960946674,
+           -0.006255301302667033,
+           -0.0943983419428158
+          ]
+         }
+        },
+        "subpairs": [
+         {
+          "g2": 2.2825458483892476,
+          "log10_p_exact": -0.8013582717150656,
+          "theta_diff": 0.3280199208877299,
+          "pair": [
+           525,
+           1270
+          ]
+         },
+         {
+          "g2": 2.2933717570821273,
+          "log10_p_exact": -0.8017505908568057,
+          "theta_diff": -0.32890378174283263,
+          "pair": [
+           525,
+           1860
+          ]
+         },
+         {
+          "g2": 0.3581199403117239,
+          "log10_p_exact": -0.2307567333232568,
+          "theta_diff": 0.12983224871926957,
+          "pair": [
+           1270,
+           1860
+          ]
+         }
+        ],
+        "subpair_is_sig_k2_clump": [],
+        "g2_refit_minus_engine": 8.526512829121202e-14,
+        "published_additive_qtl_near": [
+         17997
+        ]
+       },
+       {
+        "rank": 4,
+        "row": 3,
+        "loci": [
+         1202,
+         1443,
+         1531
+        ],
+        "chrom": [
+         11,
+         12,
+         13
+        ],
+        "pos": [
+         486922,
+         1012807,
+         417524
+        ],
+        "chrom_class": 3,
+        "score": 34.008693096320684,
+        "log10_p_exact": -7.86908742351851,
+        "log10_p_exact_bonf": 0.0,
+        "significant": false,
+        "theta_diff": -2.548525608552242,
+        "carried_by": "reversed",
+        "clump_size": 699,
+        "published_pairs": [],
+        "refit": {
+         "table_low": [
+          69,
+          91,
+          100,
+          72,
+          105,
+          80,
+          73,
+          92
+         ],
+         "table_high": [
+          101,
+          74,
+          68,
+          96,
+          64,
+          91,
+          114,
+          74
+         ],
+         "cell_order": "m1 m2 m3 (0 = BY, 1 = RM), index = 4 m1 + 2 m2 + m3",
+         "lrt_three_way": 34.008693096320485,
+         "lrt_pairs_joint": 4.3425189839167615,
+         "lrt_each_pair_given_others": {
+          "m1xm2": 4.1824755931233994,
+          "m1xm3": 0.11808957770108464,
+          "m2xm3": 0.018024857018190232
+         },
+         "coef_pairs_model": {
+          "intercept": [
+           -0.001327181291813521,
+           0.054280094118904096
+          ],
+          "m1": [
+           -0.02254281299631118,
+           0.054287096860044806
+          ],
+          "m2": [
+           0.04208404333393863,
+           0.05428839700987239
+          ],
+          "m3": [
+           0.002924981365407362,
+           0.0542886997703122
+          ],
+          "m1xm2": [
+           0.11093015570431108,
+           0.054282812086913226
+          ],
+          "m1xm3": [
+           -0.018655128150332868,
+           0.05428746410640963
+          ],
+          "m2xm3": [
+           -0.007288245871584061,
+           0.05428599768250796
+          ]
+         },
+         "coef_full_model": {
+          "intercept": [
+           -0.007748710122811961,
+           0.05497146494695128
+          ],
+          "m1": [
+           -0.026808507765585524,
+           0.05497146494695128
+          ],
+          "m2": [
+           0.04025748888306264,
+           0.054971464946951286
+          ],
+          "m3": [
+           0.005747971907112646,
+           0.05497146494695129
+          ],
+          "m1xm2": [
+           0.1083074907059224,
+           0.054971464946951286
+          ],
+          "m1xm3": [
+           -0.015636060019651978,
+           0.054971464946951286
+          ],
+          "m2xm3": [
+           -0.003277456363918745,
+           0.054971464946951286
+          ],
+          "m1xm2xm3": [
+           -0.3185657010689337,
+           0.054971464946951286
+          ]
+         },
+         "converged": {
+          "main": true,
+          "pairs": true,
+          "full": true
+         },
+         "main_effects": [
+          {
+           "g2_group": 0.14373493307796714,
+           "log10_p_group": -0.15205991437314248,
+           "cont_diff_rm_minus_by": -0.015357953922150058,
+           "log10_p_cont": -0.3377459243808119
+          },
+          {
+           "g2_group": 0.6599468069313765,
+           "log10_p_group": -0.38030291560573926,
+           "cont_diff_rm_minus_by": 0.010404866461796487,
+           "log10_p_cont": -0.21026353727476327
+          },
+          {
+           "g2_group": 0.0,
+           "log10_p_group": 0.0,
+           "cont_diff_rm_minus_by": -0.0003837704576449205,
+           "log10_p_cont": -0.006453146935984408
+          }
+         ],
+         "continuous": {
+          "n": 2045,
+          "coef_three_way_sd": -0.1230617756694139,
+          "se": 0.022003294325759173,
+          "t": -5.592879586460194,
+          "log10_p": -7.596153291450998,
+          "partial_r2_three_way": 0.015123821484620584,
+          "r2_full_factorial": 0.017403148497642684,
+          "coef_names": [
+           "1",
+           "m1",
+           "m2",
+           "m3",
+           "m1m2",
+           "m1m3",
+           "m2m3",
+           "m1m2m3"
+          ],
+          "coef": [
+           0.0005670469392172225,
+           -0.02099752141802397,
+           0.004911781115986788,
+           -0.0005752967355354579,
+           0.04127781116250541,
+           -0.010884059802213865,
+           0.011244032078233835,
+           -0.1230617756694139
+          ]
+         }
+        },
+        "subpairs": [
+         {
+          "g2": 4.203377895425206,
+          "log10_p_exact": -1.293161324923502,
+          "theta_diff": 0.4446674047673884,
+          "pair": [
+           1202,
+           1443
+          ]
+         },
+         {
+          "g2": 0.14881977660610346,
+          "log10_p_exact": -0.1276913635604594,
+          "theta_diff": -0.08359723915637218,
+          "pair": [
+           1202,
+           1531
+          ]
+         },
+         {
+          "g2": 0.02203965173606548,
+          "log10_p_exact": -0.03912524937288703,
+          "theta_diff": -0.03217482606482136,
+          "pair": [
+           1443,
+           1531
+          ]
+         }
+        ],
+        "subpair_is_sig_k2_clump": [],
+        "g2_refit_minus_engine": -1.9895196601282805e-13,
+        "published_additive_qtl_near": []
+       },
+       {
+        "rank": 5,
+        "row": 11,
+        "loci": [
+         1202,
+         1443,
+         1520
+        ],
+        "chrom": [
+         11,
+         12,
+         13
+        ],
+        "pos": [
+         486922,
+         1012807,
+         363595
+        ],
+        "chrom_class": 3,
+        "score": 32.56948114761093,
+        "log10_p_exact": -7.707282536630417,
+        "log10_p_exact_bonf": 0.0,
+        "significant": false,
+        "theta_diff": -2.495923452002793,
+        "carried_by": "reversed",
+        "clump_size": 134,
+        "published_pairs": [],
+        "refit": {
+         "table_low": [
+          68,
+          92,
+          108,
+          64,
+          105,
+          80,
+          71,
+          94
+         ],
+         "table_high": [
+          95,
+          80,
+          72,
+          92,
+          68,
+          87,
+          115,
+          73
+         ],
+         "cell_order": "m1 m2 m3 (0 = BY, 1 = RM), index = 4 m1 + 2 m2 + m3",
+         "lrt_three_way": 32.569481147610986,
+         "lrt_pairs_joint": 5.660294447795877,
+         "lrt_each_pair_given_others": {
+          "m1xm2": 4.026444118552263,
+          "m1xm3": 1.4498231408006177,
+          "m2xm3": 0.01186212340894599
+         },
+         "coef_pairs_model": {
+          "intercept": [
+           -0.0015388369215639304,
+           0.0543421304627739
+          ],
+          "m1": [
+           -0.023885548335928375,
+           0.05432563361881605
+          ],
+          "m2": [
+           0.043629189519685134,
+           0.054349344670619575
+          ],
+          "m3": [
+           0.006514638853120934,
+           0.054347851914199434
+          ],
+          "m1xm2": [
+           0.10893654216222882,
+           0.054326726977743885
+          ],
+          "m1xm3": [
+           -0.06542325156953095,
+           0.054347724481293144
+          ],
+          "m2xm3": [
+           -0.005918860622580775,
+           0.05434462331778186
+          ]
+         },
+         "coef_full_model": {
+          "intercept": [
+           0.0038616723537580233,
+           0.05499794153834724
+          ],
+          "m1": [
+           -0.034150235053844964,
+           0.05499794153834724
+          ],
+          "m2": [
+           0.04285265159160747,
+           0.05499794153834725
+          ],
+          "m3": [
+           0.009685751189559683,
+           0.05499794153834725
+          ],
+          "m1xm2": [
+           0.10214436620860996,
+           0.05499794153834724
+          ],
+          "m1xm3": [
+           -0.06387411705990255,
+           0.05499794153834724
+          ],
+          "m2xm3": [
+           -0.0013649988510692009,
+           0.05499794153834724
+          ],
+          "m1xm2xm3": [
+           -0.3119904315002546,
+           0.05499794153834725
+          ]
+         },
+         "converged": {
+          "main": true,
+          "pairs": true,
+          "full": true
+         },
+         "main_effects": [
+          {
+           "g2_group": 0.14373493307796714,
+           "log10_p_group": -0.15205991437314248,
+           "cont_diff_rm_minus_by": -0.015357953922150058,
+           "log10_p_cont": -0.3377459243808119
+          },
+          {
+           "g2_group": 0.6599468069313765,
+           "log10_p_group": -0.38030291560573926,
+           "cont_diff_rm_minus_by": 0.010404866461796487,
+           "log10_p_cont": -0.21026353727476327
+          },
+          {
+           "g2_group": 0.011740318670679262,
+           "log10_p_group": -0.03918882737653483,
+           "cont_diff_rm_minus_by": -0.011684985161432113,
+           "log10_p_cont": -0.24145866637634195
+          }
+         ],
+         "continuous": {
+          "n": 2045,
+          "coef_three_way_sd": -0.1228250703971674,
+          "se": 0.021996958663343544,
+          "t": -5.583729654492971,
+          "log10_p": -7.573621198875432,
+          "partial_r2_three_way": 0.015075122305178067,
+          "r2_full_factorial": 0.01774747420407996,
+          "coef_names": [
+           "1",
+           "m1",
+           "m2",
+           "m3",
+           "m1m2",
+           "m1m3",
+           "m2m3",
+           "m1m2m3"
+          ],
+          "coef": [
+           0.0025186848758612162,
+           -0.023082679629433337,
+           0.009771248054224182,
+           -0.011741083950423283,
+           0.04083410988946805,
+           -0.020322262202485963,
+           0.0060760315618304415,
+           -0.1228250703971674
+          ]
+         }
+        },
+        "subpairs": [
+         {
+          "g2": 4.203377895425206,
+          "log10_p_exact": -1.293161324923502,
+          "theta_diff": 0.4446674047673884,
+          "pair": [
+           1202,
+           1443
+          ]
+         },
+         {
+          "g2": 1.5855536122255103,
+          "log10_p_exact": -0.632158215924723,
+          "theta_diff": -0.27301229396928406,
+          "pair": [
+           1202,
+           1520
+          ]
+         },
+         {
+          "g2": 0.019662775654410325,
+          "log10_p_exact": -0.039131013462908905,
+          "theta_diff": -0.030413099434538182,
+          "pair": [
+           1443,
+           1520
+          ]
+         }
+        ],
+        "subpair_is_sig_k2_clump": [],
+        "g2_refit_minus_engine": 5.684341886080802e-14,
+        "published_additive_qtl_near": []
+       }
+      ],
+      "n_index_in_clumped": 1088,
+      "n_clumped": 20000
+     },
+     "permutations": [
+      {
+       "meta": {
+        "tag": "Ethanol_tertile_perm0",
+        "k": 3,
+        "M": 1364,
+        "L_input": 2000,
+        "L_valid": 2000,
+        "n_candidates": 1331334000,
+        "n_evaluated": 1331334000,
+        "n_testable": 1330360847,
+        "n_unidentifiable": 973153,
+        "truncated": true,
+        "device": "cuda",
+        "device_requested": "auto",
+        "device_reason": "large scan (1.33e+09 candidates >= 1.5e+06): GPU expected faster",
+        "engine_seconds": 1.985590541,
+        "wall_seconds": 2.088153800024884,
+        "annotate_seconds": 1.8277226529899053,
+        "rate_per_s": 637565106.5472931,
+        "n_hits": 200000,
+        "n_sig": 0,
+        "last_hit_significant": false,
+        "n_exact_nan": 0,
+        "cuda_stats": {
+         "n_survivors": 2445140,
+         "n_overflow_rescored": 0,
+         "n_launches": 20,
+         "n_overflows": 0,
+         "n_splits": 0,
+         "n_verified": 0,
+         "n_rescore_skipped": 1005396,
+         "kernel_seconds": 0.491140113,
+         "rescore_seconds": 1.1954438509999998,
+         "setup_seconds": 0.239183534,
+         "histogram_exact": false,
+         "histogram_fraction": 1.0,
+         "device_name": "NVIDIA GeForce RTX 4070"
+        },
+        "load_before": {
+         "load1": 2.38,
+         "load5": 1.14,
+         "gpu": {
+          "name": "NVIDIA GeForce RTX 4070",
+          "util_pct": 1.0,
+          "mem_used_mib": 1881.0,
+          "mem_total_mib": 12282.0
+         }
+        },
+        "load_after": {
+         "load1": 2.67,
+         "load5": 1.22,
+         "gpu": {
+          "name": "NVIDIA GeForce RTX 4070",
+          "util_pct": 0.0,
+          "mem_used_mib": 2160.0,
+          "mem_total_mib": 12282.0
+         }
+        },
+        "n_group": [
+         682,
+         682
+        ]
+       },
+       "n_sig_hits": 0,
+       "n_sig_clumps": 0,
+       "sig_by_chrom_class": {
+        "3": 0,
+        "2": 0,
+        "1": 0
+       },
+       "sig_clumps_by_chrom_class": {
+        "3": 0,
+        "2": 0,
+        "1": 0
+       },
+       "top1000_by_chrom_class": {
+        "3": 856,
+        "2": 132,
+        "1": 12
+       },
+       "family_fraction_by_chrom_class": {
+        "3": 0.7908159635373242,
+        "2": 0.20320752042688012,
+        "1": 0.005976516035795676
+       },
+       "score_at_rank": {
+        "1": 40.917147122216605,
+        "10": 34.850766090033694,
+        "100": 29.07795683675073,
+        "1000": 25.21968069850081,
+        "10000": 20.417033612863918,
+        "100000": 15.894615305201256
+       },
+       "best_log10_p_exact": -8.835168379540828,
+       "best_log10_p_exact_bonf": 0.0,
+       "tails": {
+        "-9.0": {
+         "observed": 4,
+         "expected": 1.3303608470000001,
+         "ratio": 3.0067030377661133,
+         "complete": true,
+         "class3": {
+          "observed": 0,
+          "expected": 1.052070595072636
+         },
+         "class2": {
+          "observed": 4,
+          "expected": 0.270339328991874
+         },
+         "class1": {
+          "observed": 0,
+          "expected": 0.007950922935490217
+         }
+        },
+        "-10.0": {
+         "observed": 0,
+         "expected": 0.1330360847,
+         "ratio": 0.0,
+         "complete": true,
+         "class3": {
+          "observed": 0,
+          "expected": 0.10520705950726358
+         },
+         "class2": {
+          "observed": 0,
+          "expected": 0.027033932899187405
+         },
+         "class1": {
+          "observed": 0,
+          "expected": 0.0007950922935490217
+         }
+        },
+        "-11.0": {
+         "observed": 0,
+         "expected": 0.013303608469999999,
+         "ratio": 0.0,
+         "complete": true,
+         "class3": {
+          "observed": 0,
+          "expected": 0.010520705950726357
+         },
+         "class2": {
+          "observed": 0,
+          "expected": 0.00270339328991874
+         },
+         "class1": {
+          "observed": 0,
+          "expected": 7.950922935490216e-05
+         }
+        }
+       },
+       "n_sig_clumps_refit_cap": 300,
+       "top_clumps": [
+        {
+         "rank": 1,
+         "row": 0,
+         "loci": [
+          1010,
+          1018,
+          1314
+         ],
+         "chrom": [
+          10,
+          10,
+          12
+         ],
+         "pos": [
+          355110,
+          385186,
+          423791
+         ],
+         "chrom_class": 2,
+         "score": 40.917147122216605,
+         "log10_p_exact": -8.835168379540828,
+         "log10_p_exact_bonf": 0.0,
+         "significant": false,
+         "theta_diff": 6.492700301340887,
+         "carried_by": "reversed",
+         "clump_size": 121,
+         "published_pairs": []
+        },
+        {
+         "rank": 2,
+         "row": 10,
+         "loci": [
+          833,
+          1048,
+          1574
+         ],
+         "chrom": [
+          8,
+          10,
+          13
+         ],
+         "pos": [
+          420248,
+          545249,
+          691064
+         ],
+         "chrom_class": 3,
+         "score": 34.50479804799903,
+         "log10_p_exact": -7.9159939104516,
+         "log10_p_exact_bonf": 0.0,
+         "significant": false,
+         "theta_diff": -2.5737400687007375,
+         "carried_by": "reversed",
+         "clump_size": 310,
+         "published_pairs": []
+        },
+        {
+         "rank": 3,
+         "row": 17,
+         "loci": [
+          1010,
+          1371,
+          1820
+         ],
+         "chrom": [
+          10,
+          12,
+          15
+         ],
+         "pos": [
+          355110,
+          724901,
+          534530
+         ],
+         "chrom_class": 3,
+         "score": 33.13255651130504,
+         "log10_p_exact": -7.814002549193261,
+         "log10_p_exact_bonf": 0.0,
+         "significant": false,
+         "theta_diff": 2.5293479828539263,
+         "carried_by": "reversed",
+         "clump_size": 1132,
+         "published_pairs": []
+        },
+        {
+         "rank": 4,
+         "row": 18,
+         "loci": [
+          295,
+          561,
+          1693
+         ],
+         "chrom": [
+          4,
+          6,
+          14
+         ],
+         "pos": [
+          215266,
+          88711,
+          703536
+         ],
+         "chrom_class": 3,
+         "score": 33.05781735836865,
+         "log10_p_exact": -7.8021176513376975,
+         "log10_p_exact_bonf": 0.0,
+         "significant": false,
+         "theta_diff": -2.524940011537783,
+         "carried_by": "reversed",
+         "clump_size": 492,
+         "published_pairs": []
+        },
+        {
+         "rank": 5,
+         "row": 25,
+         "loci": [
+          667,
+          960,
+          1109
+         ],
+         "chrom": [
+          7,
+          10,
+          11
+         ],
+         "pos": [
+          399032,
+          86567,
+          89534
+         ],
+         "chrom_class": 3,
+         "score": 32.359119957791734,
+         "log10_p_exact": -7.450866260650185,
+         "log10_p_exact_bonf": 0.0,
+         "significant": false,
+         "theta_diff": -2.5073958614117755,
+         "carried_by": "reversed",
+         "clump_size": 623,
+         "published_pairs": []
+        }
+       ],
+       "n_index_in_clumped": 987,
+       "n_clumped": 20000
+      }
+     ],
+     "inflation": {
+      "1": {
+       "real": 36.582097065418964,
+       "null_mean": 40.917147122216605,
+       "null_max": 40.917147122216605,
+       "ratio": 0.894052973833949
+      },
+      "10": {
+       "real": 33.188939553696315,
+       "null_mean": 34.850766090033694,
+       "null_max": 34.850766090033694,
+       "ratio": 0.9523159252211499
+      },
+      "100": {
+       "real": 28.570464086640612,
+       "null_mean": 29.07795683675073,
+       "null_max": 29.07795683675073,
+       "ratio": 0.9825471661245224
+      },
+      "1000": {
+       "real": 24.554956361896984,
+       "null_mean": 25.21968069850081,
+       "null_max": 25.21968069850081,
+       "ratio": 0.9736426347125267
+      },
+      "10000": {
+       "real": 20.09298414258106,
+       "null_mean": 20.417033612863918,
+       "null_max": 20.417033612863918,
+       "ratio": 0.9841284744675795
+      },
+      "100000": {
+       "real": 15.75706544679295,
+       "null_mean": 15.894615305201256,
+       "null_max": 15.894615305201256,
+       "ratio": 0.991346134790485
+      }
+     },
+     "k2": {
+      "meta": {
+       "tag": "Ethanol_tertile_k2",
+       "k": 2,
+       "M": 1364,
+       "L_input": 2000,
+       "L_valid": 2000,
+       "n_candidates": 1999000,
+       "n_evaluated": 1999000,
+       "n_testable": 1999000,
+       "n_unidentifiable": 0,
+       "truncated": true,
+       "device": "cuda",
+       "device_requested": "auto",
+       "device_reason": "large scan (2e+06 candidates >= 1.5e+06): GPU expected faster",
+       "engine_seconds": 0.115789672,
+       "wall_seconds": 0.11806122100097127,
+       "annotate_seconds": 0.5056130080192816,
+       "rate_per_s": 16931893.326628856,
+       "n_hits": 50000,
+       "n_sig": 11,
+       "last_hit_significant": false,
+       "n_exact_nan": 0,
+       "cuda_stats": {
+        "n_survivors": 621025,
+        "n_overflow_rescored": 0,
+        "n_launches": 4,
+        "n_overflows": 0,
+        "n_splits": 0,
+        "n_verified": 0,
+        "n_rescore_skipped": 520484,
+        "kernel_seconds": 0.010759629,
+        "rescore_seconds": 0.096781443,
+        "setup_seconds": 0.002050579,
+        "histogram_exact": false,
+        "histogram_fraction": 1.0,
+        "device_name": "NVIDIA GeForce RTX 4070"
+       },
+       "load_before": {
+        "load1": 2.94,
+        "load5": 1.3,
+        "gpu": {
+         "name": "NVIDIA GeForce RTX 4070",
+         "util_pct": 1.0,
+         "mem_used_mib": 2160.0,
+         "mem_total_mib": 12282.0
+        }
+       },
+       "load_after": {
+        "load1": 2.94,
+        "load5": 1.3,
+        "gpu": {
+         "name": "NVIDIA GeForce RTX 4070",
+         "util_pct": 1.0,
+         "mem_used_mib": 2160.0,
+         "mem_total_mib": 12282.0
+        }
+       },
+       "n_group": [
+        682,
+        682
+       ]
+      },
+      "n_sig_pairs": 11,
+      "n_sig_clumps": 1,
+      "sig_clumps": [
+       {
+        "loci": [
+         1346,
+         1663
+        ],
+        "chrom": [
+         12,
+         14
+        ],
+        "pos": [
+         642815,
+         470440
+        ],
+        "score": 37.66435579488427,
+        "log10_p_exact_bonf": -2.608128843152861,
+        "published": true
+       }
+      ],
+      "best_log10_p_exact_bonf": -2.608128843152861
+     }
+    },
+    "median": {
+     "n_samples": 2045,
+     "n_high": 1022,
+     "thresholds": {
+      "median": 0.02293886476
+     },
+     "n_valid_markers": 2000,
+     "family_triples_by_chrom_class": {
+      "3": 1052840180,
+      "2": 270537081,
+      "1": 7956739,
+      "total": 1331334000
+     },
+     "real": {
+      "meta": {
+       "tag": "Ethanol_median_real",
+       "k": 3,
+       "M": 2045,
+       "L_input": 2000,
+       "L_valid": 2000,
+       "n_candidates": 1331334000,
+       "n_evaluated": 1331334000,
+       "n_testable": 1330946437,
+       "n_unidentifiable": 387563,
+       "truncated": true,
+       "device": "cuda",
+       "device_requested": "auto",
+       "device_reason": "large scan (1.33e+09 candidates >= 1.5e+06): GPU expected faster",
+       "engine_seconds": 2.68242022,
+       "wall_seconds": 2.723173370992299,
+       "annotate_seconds": 2.5323569450119976,
+       "rate_per_s": 488890650.21771795,
+       "n_hits": 200000,
+       "n_sig": 0,
+       "last_hit_significant": false,
+       "n_exact_nan": 0,
+       "cuda_stats": {
+        "n_survivors": 2380947,
+        "n_overflow_rescored": 0,
+        "n_launches": 25,
+        "n_overflows": 0,
+        "n_splits": 0,
+        "n_verified": 0,
+        "n_rescore_skipped": 872385,
+        "kernel_seconds": 1.213175943,
+        "rescore_seconds": 1.2583328550000001,
+        "setup_seconds": 0.153721817,
+        "histogram_exact": false,
+        "histogram_fraction": 1.0,
+        "device_name": "NVIDIA GeForce RTX 4070"
+       },
+       "load_before": {
+        "load1": 3.01,
+        "load5": 1.38,
+        "gpu": {
+         "name": "NVIDIA GeForce RTX 4070",
+         "util_pct": 1.0,
+         "mem_used_mib": 2160.0,
+         "mem_total_mib": 12282.0
+        }
+       },
+       "load_after": {
+        "load1": 3.25,
+        "load5": 1.45,
+        "gpu": {
+         "name": "NVIDIA GeForce RTX 4070",
+         "util_pct": 0.0,
+         "mem_used_mib": 2160.0,
+         "mem_total_mib": 12282.0
+        }
+       },
+       "n_group": [
+        1023,
+        1022
+       ]
+      },
+      "n_sig_hits": 0,
+      "n_sig_clumps": 0,
+      "sig_by_chrom_class": {
+       "3": 0,
+       "2": 0,
+       "1": 0
+      },
+      "sig_clumps_by_chrom_class": {
+       "3": 0,
+       "2": 0,
+       "1": 0
+      },
+      "top1000_by_chrom_class": {
+       "3": 956,
+       "2": 44,
+       "1": 0
+      },
+      "family_fraction_by_chrom_class": {
+       "3": 0.7908159635373242,
+       "2": 0.20320752042688012,
+       "1": 0.005976516035795676
+      },
+      "score_at_rank": {
+       "1": 40.20615967643559,
+       "10": 35.74935980019907,
+       "100": 31.608132943079426,
+       "1000": 25.56293084997108,
+       "10000": 20.65677376887706,
+       "100000": 16.063594746914504
+      },
+      "best_log10_p_exact": -9.315016827404818,
+      "best_log10_p_exact_bonf": -0.19085624945336832,
+      "tails": {
+       "-9.0": {
+        "observed": 1,
+        "expected": 1.3309464370000001,
+        "ratio": 0.7513450370354761,
+        "complete": true,
+        "class3": {
+         "observed": 1,
+         "expected": 1.0525336889927237
+        },
+        "class2": {
+         "observed": 0,
+         "expected": 0.27045832528376085
+        },
+        "class1": {
+         "observed": 0,
+         "expected": 0.00795442272351562
+        }
+       },
+       "-10.0": {
+        "observed": 0,
+        "expected": 0.13309464370000001,
+        "ratio": 0.0,
+        "complete": true,
+        "class3": {
+         "observed": 0,
+         "expected": 0.10525336889927236
+        },
+        "class2": {
+         "observed": 0,
+         "expected": 0.027045832528376085
+        },
+        "class1": {
+         "observed": 0,
+         "expected": 0.000795442272351562
+        }
+       },
+       "-11.0": {
+        "observed": 0,
+        "expected": 0.01330946437,
+        "ratio": 0.0,
+        "complete": true,
+        "class3": {
+         "observed": 0,
+         "expected": 0.010525336889927234
+        },
+        "class2": {
+         "observed": 0,
+         "expected": 0.0027045832528376076
+        },
+        "class1": {
+         "observed": 0,
+         "expected": 7.954422723515618e-05
+        }
+       }
+      },
+      "n_sig_clumps_refit_cap": 300,
+      "top_clumps": [
+       {
+        "rank": 1,
+        "row": 0,
+        "loci": [
+         686,
+         1311,
+         1990
+        ],
+        "chrom": [
+         7,
+         12,
+         16
+        ],
+        "pos": [
+         508787,
+         381256,
+         816544
+        ],
+        "chrom_class": 3,
+        "score": 40.20615967643559,
+        "log10_p_exact": -9.315016827404818,
+        "log10_p_exact_bonf": -0.19085624945336832,
+        "significant": false,
+        "theta_diff": -2.2579362991725036,
+        "carried_by": "reversed",
+        "clump_size": 203,
+        "published_pairs": [],
+        "refit": {
+         "table_low": [
+          111,
+          156,
+          153,
+          101,
+          135,
+          102,
+          117,
+          148
+         ],
+         "table_high": [
+          144,
+          116,
+          111,
+          131,
+          108,
+          150,
+          149,
+          113
+         ],
+         "cell_order": "m1 m2 m3 (0 = BY, 1 = RM), index = 4 m1 + 2 m2 + m3",
+         "lrt_three_way": 40.20615967643562,
+         "lrt_pairs_joint": 0.22172501404111244,
+         "lrt_each_pair_given_others": {
+          "m1xm2": 0.17372392946936088,
+          "m1xm3": 0.0402597875072388,
+          "m2xm3": 0.002078411102957034
+         },
+         "coef_pairs_model": {
+          "intercept": [
+           -0.0003550543632460671,
+           0.04428772751621682
+          ],
+          "m1": [
+           0.0370770296978342,
+           0.04427294412539202
+          ],
+          "m2": [
+           -0.029487181267053512,
+           0.04429186036356528
+          ],
+          "m3": [
+           0.005916322324086179,
+           0.044271669026308
+          ],
+          "m1xm2": [
+           -0.01846130048877904,
+           0.04429365063323607
+          ],
+          "m1xm3": [
+           0.008887597970571698,
+           0.044294611243468326
+          ],
+          "m2xm3": [
+           0.00201937332789045,
+           0.04429460789913841
+          ]
+         },
+         "coef_full_model": {
+          "intercept": [
+           0.004706651749246321,
+           0.04473287403601397
+          ],
+          "m1": [
+           0.028910059649172825,
+           0.04473287403601397
+          ],
+          "m2": [
+           -0.02692740115531358,
+           0.04473287403601397
+          ],
+          "m3": [
+           0.015205602244979077,
+           0.044732874036013975
+          ],
+          "m1xm2": [
+           -0.020715352195138134,
+           0.04473287403601397
+          ],
+          "m1xm3": [
+           0.009096699236693354,
+           0.04473287403601397
+          ],
+          "m2xm3": [
+           0.002141322815144908,
+           0.044732874036013975
+          ],
+          "m1xm2xm3": [
+           -0.2822420373965066,
+           0.04473287403601397
+          ]
+         },
+         "converged": {
+          "main": true,
+          "pairs": true,
+          "full": true
+         },
+         "main_effects": [
+          {
+           "g2_group": 0.6694568011665432,
+           "log10_p_group": -0.38379653840874306,
+           "cont_diff_rm_minus_by": -0.0009535627759176351,
+           "log10_p_cont": -0.016209881341741054
+          },
+          {
+           "g2_group": 0.41124705356991953,
+           "log10_p_group": -0.28288126161369087,
+           "cont_diff_rm_minus_by": -0.021042573501126927,
+           "log10_p_cont": -0.5076584249783787
+          },
+          {
+           "g2_group": 0.023924814391187876,
+           "log10_p_group": -0.05696258915790767,
+           "cont_diff_rm_minus_by": 0.007442035267764071,
+           "log10_p_cont": -0.14267946655233632
+          }
+         ],
+         "continuous": {
+          "n": 2045,
+          "coef_three_way_sd": -0.12249553011658522,
+          "se": 0.02200259588570118,
+          "t": -5.567321726623692,
+          "log10_p": -7.533300456084569,
+          "partial_r2_three_way": 0.01498798118006836,
+          "r2_full_factorial": 0.016208028440474087,
+          "coef_names": [
+           "1",
+           "m1",
+           "m2",
+           "m3",
+           "m1m2",
+           "m1m3",
+           "m2m3",
+           "m1m2m3"
+          ],
+          "coef": [
+           0.0013584436703066142,
+           -0.0037763388797487966,
+           -0.02105649448022463,
+           0.011132544120595514,
+           -0.0010633345302993888,
+           0.005026001126261813,
+           -0.0257231816387363,
+           -0.12249553011658522
+          ]
+         }
+        },
+        "subpairs": [
+         {
+          "g2": 0.17685647888009726,
+          "log10_p_exact": -0.14072908259887695,
+          "theta_diff": -0.07445525253448348,
+          "pair": [
+           686,
+           1311
+          ]
+         },
+         {
+          "g2": 0.04150325078325068,
+          "log10_p_exact": -0.06562643226395416,
+          "theta_diff": 0.03604830721107444,
+          "pair": [
+           686,
+           1990
+          ]
+         },
+         {
+          "g2": 0.00387333615043417,
+          "log10_p_exact": -8.023204521723348e-14,
+          "theta_diff": 0.011016484530321335,
+          "pair": [
+           1311,
+           1990
+          ]
+         }
+        ],
+        "subpair_is_sig_k2_clump": [],
+        "g2_refit_minus_engine": 2.842170943040401e-14,
+        "published_additive_qtl_near": []
+       },
+       {
+        "rank": 2,
+        "row": 3,
+        "loci": [
+         1202,
+         1443,
+         1528
+        ],
+        "chrom": [
+         11,
+         12,
+         13
+        ],
+        "pos": [
+         486922,
+         1012807,
+         398377
+        ],
+        "chrom_class": 3,
+        "score": 36.537484858939735,
+        "log10_p_exact": -8.40412830257872,
+        "log10_p_exact_bonf": 0.0,
+        "significant": false,
+        "theta_diff": -2.1564823640112243,
+        "carried_by": "reversed",
+        "clump_size": 680,
+        "published_pairs": [],
+        "refit": {
+         "table_low": [
+          95,
+          146,
+          146,
+          107,
+          151,
+          120,
+          118,
+          140
+         ],
+         "table_high": [
+          131,
+          130,
+          117,
+          132,
+          97,
+          147,
+          165,
+          103
+         ],
+         "cell_order": "m1 m2 m3 (0 = BY, 1 = RM), index = 4 m1 + 2 m2 + m3",
+         "lrt_three_way": 36.53748485893993,
+         "lrt_pairs_joint": 3.4411301131467553,
+         "lrt_each_pair_given_others": {
+          "m1xm2": 1.7302686183875267,
+          "m1xm3": 0.0003859566299979633,
+          "m2xm3": 1.6223865122656207
+         },
+         "coef_pairs_model": {
+          "intercept": [
+           -0.0044801150716567584,
+           0.04438349593491474
+          ],
+          "m1": [
+           -0.03223393938203329,
+           0.0442905944260718
+          ],
+          "m2": [
+           0.011960119279670342,
+           0.04437548659698653
+          ],
+          "m3": [
+           -0.0009862833415571178,
+           0.0443851977916463
+          ],
+          "m1xm2": [
+           0.05837206874953547,
+           0.044384925595909244
+          ],
+          "m1xm3": [
+           -0.0008719638118990671,
+           0.04438426052463868
+          ],
+          "m2xm3": [
+           -0.05651418984185242,
+           0.04437745757098062
+          ]
+         },
+         "coef_full_model": {
+          "intercept": [
+           -0.0021864922122323185,
+           0.04480409240997455
+          ],
+          "m1": [
+           -0.05063365760265408,
+           0.04480409240997455
+          ],
+          "m2": [
+           0.006408446279515514,
+           0.044804092409974544
+          ],
+          "m3": [
+           -0.00033142616558409283,
+           0.044804092409974544
+          ],
+          "m1xm2": [
+           0.060585411062996135,
+           0.04480409240997455
+          ],
+          "m1xm3": [
+           0.001165280788994331,
+           0.04480409240997456
+          ],
+          "m2xm3": [
+           -0.05236070102929126,
+           0.04480409240997455
+          ],
+          "m1xm2xm3": [
+           -0.2695602955013485,
+           0.04480409240997455
+          ]
+         },
+         "converged": {
+          "main": true,
+          "pairs": true,
+          "full": true
+         },
+         "main_effects": [
+          {
+           "g2_group": 0.5321318918171869,
+           "log10_p_group": -0.3318826232792424,
+           "cont_diff_rm_minus_by": -0.015357953922150058,
+           "log10_p_cont": -0.3377459243808119
+          },
+          {
+           "g2_group": 0.08271196123494473,
+           "log10_p_group": -0.11145247307571544,
+           "cont_diff_rm_minus_by": 0.010404866461796487,
+           "log10_p_cont": -0.21026353727476327
+          },
+          {
+           "g2_group": 0.00048661233634178513,
+           "log10_p_group": -0.007711354726534403,
+           "cont_diff_rm_minus_by": -0.004325607889993588,
+           "log10_p_cont": -0.07834314154517515
+          }
+         ],
+         "continuous": {
+          "n": 2045,
+          "coef_three_way_sd": -0.127269530822404,
+          "se": 0.022005350900016447,
+          "t": -5.783571977591545,
+          "log10_p": -8.073412985956955,
+          "partial_r2_three_way": 0.016155767871159535,
+          "r2_full_factorial": 0.018781740971803296,
+          "coef_names": [
+           "1",
+           "m1",
+           "m2",
+           "m3",
+           "m1m2",
+           "m1m3",
+           "m2m3",
+           "m1m2m3"
+          ],
+          "coef": [
+           2.8504849727853066e-05,
+           -0.024866390214755025,
+           0.007478660307589563,
+           -0.003909688412288732,
+           0.04029523368108813,
+           -0.018856422809128436,
+           -0.010365343749965535,
+           -0.127269530822404
+          ]
+         }
+        },
+        "subpairs": [
+         {
+          "g2": 1.8176164659853384,
+          "log10_p_exact": -0.7323561882364286,
+          "theta_diff": 0.23863805727058995,
+          "pair": [
+           1202,
+           1443
+          ]
+         },
+         {
+          "g2": 0.011737733048789778,
+          "log10_p_exact": -0.031698761929810665,
+          "theta_diff": -0.019177039671787632,
+          "pair": [
+           1202,
+           1528
+          ]
+         },
+         {
+          "g2": 1.7156479751787401,
+          "log10_p_exact": -0.6686651345964143,
+          "theta_diff": -0.2322678946591772,
+          "pair": [
+           1443,
+           1528
+          ]
+         }
+        ],
+        "subpair_is_sig_k2_clump": [],
+        "g2_refit_minus_engine": 1.9895196601282805e-13,
+        "published_additive_qtl_near": []
+       },
+       {
+        "rank": 3,
+        "row": 15,
+        "loci": [
+         114,
+         1287,
+         1590
+        ],
+        "chrom": [
+         2,
+         12,
+         13
+        ],
+        "pos": [
+         372958,
+         252448,
+         849836
+        ],
+        "chrom_class": 3,
+        "score": 35.309007205303544,
+        "log10_p_exact": -8.316850931175017,
+        "log10_p_exact_bonf": 0.0,
+        "significant": false,
+        "theta_diff": 2.117259416474802,
+        "carried_by": "reversed",
+        "clump_size": 1134,
+        "published_pairs": [],
+        "refit": {
+         "table_low": [
+          135,
+          120,
+          108,
+          141,
+          109,
+          144,
+          142,
+          124
+         ],
+         "table_high": [
+          123,
+          141,
+          146,
+          114,
+          154,
+          91,
+          101,
+          152
+         ],
+         "cell_order": "m1 m2 m3 (0 = BY, 1 = RM), index = 4 m1 + 2 m2 + m3",
+         "lrt_three_way": 35.30900720530326,
+         "lrt_pairs_joint": 2.460039773059634,
+         "lrt_each_pair_given_others": {
+          "m1xm2": 0.011491737523556367,
+          "m1xm3": 0.0018801897836056014,
+          "m2xm3": 2.4438591511202503
+         },
+         "coef_pairs_model": {
+          "intercept": [
+           -0.0028631212129103228,
+           0.04430777565349665
+          ],
+          "m1": [
+           -0.04226794546592175,
+           0.04431200606803733
+          ],
+          "m2": [
+           -0.000942347352612048,
+           0.04433096452724047
+          ],
+          "m3": [
+           -0.05991994481179137,
+           0.04432608674975538
+          ],
+          "m1xm2": [
+           -0.004752246300698327,
+           0.044330831593012945
+          ],
+          "m1xm3": [
+           0.0019221932590984807,
+           0.04432983723897492
+          ],
+          "m2xm3": [
+           0.06927794893158172,
+           0.04432982322943123
+          ]
+         },
+         "coef_full_model": {
+          "intercept": [
+           -0.01167062265785416,
+           0.044742964588047315
+          ],
+          "m1": [
+           -0.05094354194048501,
+           0.044742964588047315
+          ],
+          "m2": [
+           -0.00037778557172109815,
+           0.044742964588047315
+          ],
+          "m3": [
+           -0.06499141039349206,
+           0.04474296458804732
+          ],
+          "m1xm2": [
+           -0.005561842589303147,
+           0.044742964588047315
+          ],
+          "m1xm3": [
+           -7.184391709156456e-05,
+           0.044742964588047315
+          ],
+          "m2xm3": [
+           0.07255857525185319,
+           0.044742964588047315
+          ],
+          "m1xm2xm3": [
+           0.264657427059296,
+           0.044742964588047315
+          ]
+         },
+         "converged": {
+          "main": true,
+          "pairs": true,
+          "full": true
+         },
+         "main_effects": [
+          {
+           "g2_group": 0.8222997499022782,
+           "log10_p_group": -0.4382921850452925,
+           "cont_diff_rm_minus_by": -0.05368608402562669,
+           "log10_p_cont": -2.015512472372475
+          },
+          {
+           "g2_group": 0.0043853397912125835,
+           "log10_p_group": -0.023557777447558877,
+           "cont_diff_rm_minus_by": 0.00309144560632351,
+           "log10_p_cont": -0.05471783749924769
+          },
+          {
+           "g2_group": 1.819602755184846,
+           "log10_p_group": -0.7511429262076241,
+           "cont_diff_rm_minus_by": -0.015034412064533282,
+           "log10_p_cont": -0.32890907064710956
+          }
+         ],
+         "continuous": {
+          "n": 2045,
+          "coef_three_way_sd": 0.09841434376501591,
+          "se": 0.022024062756543353,
+          "t": 4.468491797035813,
+          "log10_p": -5.080429004946533,
+          "partial_r2_three_way": 0.009707212061951007,
+          "r2_full_factorial": 0.014017716744661235,
+          "coef_names": [
+           "1",
+           "m1",
+           "m2",
+           "m3",
+           "m1m2",
+           "m1m3",
+           "m2m3",
+           "m1m2m3"
+          ],
+          "coef": [
+           -0.004111593696865534,
+           -0.0610297588835106,
+           0.004378137850243112,
+           -0.01769613739313472,
+           -0.0004616503389176247,
+           0.006508270599976078,
+           0.028062486699447064,
+           0.09841434376501591
+          ]
+         }
+        },
+        "subpairs": [
+         {
+          "g2": 0.02245512631697011,
+          "log10_p_exact": -0.03175693759808214,
+          "theta_diff": -0.026518718434315858,
+          "pair": [
+           114,
+           1287
+          ]
+         },
+         {
+          "g2": 0.0039818780542191234,
+          "log10_p_exact": -3.54101045718367e-13,
+          "theta_diff": 0.011170655228608162,
+          "pair": [
+           114,
+           1590
+          ]
+         },
+         {
+          "g2": 2.3567133178063955,
+          "log10_p_exact": -0.8768982801296437,
+          "theta_diff": 0.27190007640388814,
+          "pair": [
+           1287,
+           1590
+          ]
+         }
+        ],
+        "subpair_is_sig_k2_clump": [],
+        "g2_refit_minus_engine": -2.8421709430404007e-13,
+        "published_additive_qtl_near": []
+       },
+       {
+        "rank": 4,
+        "row": 19,
+        "loci": [
+         675,
+         1311,
+         1990
+        ],
+        "chrom": [
+         7,
+         12,
+         16
+        ],
+        "pos": [
+         451905,
+         381256,
+         816544
+        ],
+        "chrom_class": 3,
+        "score": 34.9082239054477,
+        "log10_p_exact": -8.260906035196681,
+        "log10_p_exact_bonf": 0.0,
+        "significant": false,
+        "theta_diff": -2.1027880518136666,
+        "carried_by": "reversed",
+        "clump_size": 49,
+        "published_pairs": [],
+        "refit": {
+         "table_low": [
+          108,
+          153,
+          144,
+          102,
+          138,
+          105,
+          126,
+          147
+         ],
+         "table_high": [
+          147,
+          118,
+          121,
+          139,
+          105,
+          148,
+          139,
+          105
+         ],
+         "cell_order": "m1 m2 m3 (0 = BY, 1 = RM), index = 4 m1 + 2 m2 + m3",
+         "lrt_three_way": 34.90822390578796,
+         "lrt_pairs_joint": 1.7446935701946131,
+         "lrt_each_pair_given_others": {
+          "m1xm2": 1.1389756175917682,
+          "m1xm3": 0.55105853791747,
+          "m2xm3": 0.003307825343654258
+         },
+         "coef_pairs_model": {
+          "intercept": [
+           -0.000343370244665654,
+           0.044288472277585804
+          ],
+          "m1": [
+           -0.03550580356928709,
+           0.04427031636036799
+          ],
+          "m2": [
+           -0.028181771763909708,
+           0.04428980641514183
+          ],
+          "m3": [
+           0.006794316840948113,
+           0.044281454180729485
+          ],
+          "m1xm2": [
+           -0.04726071274572836,
+           0.04428955521673333
+          ],
+          "m1xm3": [
+           0.0328760465914193,
+           0.044290113616601116
+          ],
+          "m2xm3": [
+           0.002547171931032126,
+           0.044288105127137004
+          ]
+         },
+         "coef_full_model": {
+          "intercept": [
+           0.001963100844976312,
+           0.04468424175668007
+          ],
+          "m1": [
+           -0.04404350630373902,
+           0.044684241756680065
+          ],
+          "m2": [
+           -0.027663561988681442,
+           0.044684241756680065
+          ],
+          "m3": [
+           0.012168776631276279,
+           0.04468424175668007
+          ],
+          "m1xm2": [
+           -0.049396137773530295,
+           0.04468424175668008
+          ],
+          "m1xm3": [
+           0.0333014723201751,
+           0.04468424175668007
+          ],
+          "m2xm3": [
+           4.6126125034086646e-05,
+           0.04468424175668007
+          ],
+          "m1xm2xm3": [
+           -0.2628485064766556,
+           0.04468424175668007
+          ]
+         },
+         "converged": {
+          "main": true,
+          "pairs": true,
+          "full": true
+         },
+         "main_effects": [
+          {
+           "g2_group": 0.6698685347829745,
+           "log10_p_group": -0.3839474905505234,
+           "cont_diff_rm_minus_by": -0.021909025140327436,
+           "log10_p_cont": -0.5357876338617552
+          },
+          {
+           "g2_group": 0.41124705356991953,
+           "log10_p_group": -0.28288126161369087,
+           "cont_diff_rm_minus_by": -0.021042573501126927,
+           "log10_p_cont": -0.5076584249783787
+          },
+          {
+           "g2_group": 0.023924814391187876,
+           "log10_p_group": -0.05696258915790767,
+           "cont_diff_rm_minus_by": 0.007442035267764071,
+           "log10_p_cont": -0.14267946655233632
+          }
+         ],
+         "continuous": {
+          "n": 2045,
+          "coef_three_way_sd": -0.1143849521991443,
+          "se": 0.022005033285509425,
+          "t": -5.198126751958523,
+          "log10_p": -6.6547463699118605,
+          "partial_r2_three_way": 0.013091207885271919,
+          "r2_full_factorial": 0.015162613118218427,
+          "coef_names": [
+           "1",
+           "m1",
+           "m2",
+           "m3",
+           "m1m2",
+           "m1m3",
+           "m2m3",
+           "m1m2m3"
+          ],
+          "coef": [
+           0.00015827196431267453,
+           -0.026152322251387767,
+           -0.02170299992180154,
+           0.00987608557240883,
+           -0.01231986385413843,
+           0.014983577496093008,
+           -0.02673841856106482,
+           -0.1143849521991443
+          ]
+         }
+        },
+        "subpairs": [
+         {
+          "g2": 1.185888373246712,
+          "log10_p_exact": -0.5392114682324725,
+          "theta_diff": -0.19277229169836652,
+          "pair": [
+           675,
+           1311
+          ]
+         },
+         {
+          "g2": 0.5948824451235737,
+          "log10_p_exact": -0.3196573646560387,
+          "theta_diff": 0.13648663233184966,
+          "pair": [
+           675,
+           1990
+          ]
+         },
+         {
+          "g2": 0.00387333615043417,
+          "log10_p_exact": -8.023204521723348e-14,
+          "theta_diff": 0.011016484530321335,
+          "pair": [
+           1311,
+           1990
+          ]
+         }
+        ],
+        "subpair_is_sig_k2_clump": [],
+        "g2_refit_minus_engine": 3.402647053007968e-10,
+        "published_additive_qtl_near": []
+       },
+       {
+        "rank": 5,
+        "row": 35,
+        "loci": [
+         120,
+         655,
+         1687
+        ],
+        "chrom": [
+         2,
+         7,
+         14
+        ],
+        "pos": [
+         393708,
+         315309,
+         665036
+        ],
+        "chrom_class": 3,
+        "score": 34.16369595512586,
+        "log10_p_exact": -7.940500663120936,
+        "log10_p_exact_bonf": 0.0,
+        "significant": false,
+        "theta_diff": 2.0845750974366766,
+        "carried_by": "reversed",
+        "clump_size": 365,
+        "published_pairs": [],
+        "refit": {
+         "table_low": [
+          151,
+          102,
+          108,
+          146,
+          117,
+          136,
+          167,
+          96
+         ],
+         "table_high": [
+          109,
+          159,
+          131,
+          130,
+          132,
+          117,
+          111,
+          133
+         ],
+         "cell_order": "m1 m2 m3 (0 = BY, 1 = RM), index = 4 m1 + 2 m2 + m3",
+         "lrt_three_way": 34.16369595512515,
+         "lrt_pairs_joint": 0.0839759281429906,
+         "lrt_each_pair_given_others": {
+          "m1xm2": 0.0035870683432221995,
+          "m1xm3": 0.00014901931899657939,
+          "m2xm3": 0.08141220372772295
+         },
+         "coef_pairs_model": {
+          "intercept": [
+           -0.001226112256487463,
+           0.044352417848213636
+          ],
+          "m1": [
+           -0.039959179305976575,
+           0.04439394455296916
+          ],
+          "m2": [
+           -0.021512895270672048,
+           0.04436240285740012
+          ],
+          "m3": [
+           0.11464141266970995,
+           0.0443950030944762
+          ],
+          "m1xm2": [
+           -0.0026589121939289426,
+           0.04439495069357464
+          ],
+          "m1xm3": [
+           -0.0005419465610546658,
+           0.04439511283044265
+          ],
+          "m2xm3": [
+           -0.012665802699710772,
+           0.044390855896859704
+          ]
+         },
+         "coef_full_model": {
+          "intercept": [
+           0.01033471520926719,
+           0.044770201533155946
+          ],
+          "m1": [
+           -0.03841362458431113,
+           0.044770201533155946
+          ],
+          "m2": [
+           -0.011701902590852587,
+           0.044770201533155946
+          ],
+          "m3": [
+           0.11551008566541196,
+           0.04477020153315594
+          ],
+          "m1xm2": [
+           -0.0014505252093534489,
+           0.04477020153315594
+          ],
+          "m1xm3": [
+           0.0003288166174213106,
+           0.04477020153315594
+          ],
+          "m2xm3": [
+           -0.009178515533270823,
+           0.04477020153315594
+          ],
+          "m1xm2xm3": [
+           0.2605718871795321,
+           0.044770201533155946
+          ]
+         },
+         "converged": {
+          "main": true,
+          "pairs": true,
+          "full": true
+         },
+         "main_effects": [
+          {
+           "g2_group": 0.991054467768965,
+           "log10_p_group": -0.4955498130445349,
+           "cont_diff_rm_minus_by": -0.06388298041563098,
+           "log10_p_cont": -2.6848554069939126
+          },
+          {
+           "g2_group": 0.258696285134004,
+           "log10_p_group": -0.21394653425118107,
+           "cont_diff_rm_minus_by": 0.002315170905544841,
+           "log10_p_cont": -0.04038534803437867
+          },
+          {
+           "g2_group": 6.928291047658895,
+           "log10_p_group": -2.0713854137147583,
+           "cont_diff_rm_minus_by": 0.08127389443923172,
+           "log10_p_cont": -4.057029515906974
+          }
+         ],
+         "continuous": {
+          "n": 2045,
+          "coef_three_way_sd": 0.11001709107131859,
+          "se": 0.02192213189129291,
+          "t": 5.0185397851299065,
+          "log10_p": -6.247286427457085,
+          "partial_r2_three_way": 0.012213129529106713,
+          "r2_full_factorial": 0.02484729167270161,
+          "coef_names": [
+           "1",
+           "m1",
+           "m2",
+           "m3",
+           "m1m2",
+           "m1m3",
+           "m2m3",
+           "m1m2m3"
+          ],
+          "coef": [
+           0.004893552373097232,
+           -0.0646048965006277,
+           0.00898767437036076,
+           0.08417521050783643,
+           0.00899644849350733,
+           0.022090794217311544,
+           -0.021921378316472482,
+           0.11001709107131859
+          ]
+         }
+        },
+        "subpairs": [
+         {
+          "g2": 0.026184253321389406,
+          "log10_p_exact": -0.03176712500394755,
+          "theta_diff": -0.028637863142570552,
+          "pair": [
+           120,
+           655
+          ]
+         },
+         {
+          "g2": 6.674827767483293e-05,
+          "log10_p_exact": 0.0,
+          "theta_diff": 0.0014492607115981215,
+          "pair": [
+           120,
+           1687
+          ]
+         },
+         {
+          "g2": 0.0596130811745752,
+          "log10_p_exact": -0.06585320823196021,
+          "theta_diff": -0.04327056153491338,
+          "pair": [
+           655,
+           1687
+          ]
+         }
+        ],
+        "subpair_is_sig_k2_clump": [],
+        "g2_refit_minus_engine": -7.105427357601002e-13,
+        "published_additive_qtl_near": []
+       }
+      ],
+      "n_index_in_clumped": 877,
+      "n_clumped": 20000
+     },
+     "permutations": [
+      {
+       "meta": {
+        "tag": "Ethanol_median_perm0",
+        "k": 3,
+        "M": 2045,
+        "L_input": 2000,
+        "L_valid": 2000,
+        "n_candidates": 1331334000,
+        "n_evaluated": 1331334000,
+        "n_testable": 1330937144,
+        "n_unidentifiable": 396856,
+        "truncated": true,
+        "device": "cuda",
+        "device_requested": "auto",
+        "device_reason": "large scan (1.33e+09 candidates >= 1.5e+06): GPU expected faster",
+        "engine_seconds": 2.955395599,
+        "wall_seconds": 2.9958920599892735,
+        "annotate_seconds": 2.5359721259737853,
+        "rate_per_s": 444386504.36717224,
+        "n_hits": 200000,
+        "n_sig": 0,
+        "last_hit_significant": false,
+        "n_exact_nan": 0,
+        "cuda_stats": {
+         "n_survivors": 2361774,
+         "n_overflow_rescored": 0,
+         "n_launches": 27,
+         "n_overflows": 0,
+         "n_splits": 0,
+         "n_verified": 0,
+         "n_rescore_skipped": 840200,
+         "kernel_seconds": 1.490923832,
+         "rescore_seconds": 1.2419834680000001,
+         "setup_seconds": 0.155398821,
+         "histogram_exact": false,
+         "histogram_fraction": 1.0,
+         "device_name": "NVIDIA GeForce RTX 4070"
+        },
+        "load_before": {
+         "load1": 2.94,
+         "load5": 1.3,
+         "gpu": {
+          "name": "NVIDIA GeForce RTX 4070",
+          "util_pct": 1.0,
+          "mem_used_mib": 2160.0,
+          "mem_total_mib": 12282.0
+         }
+        },
+        "load_after": {
+         "load1": 3.18,
+         "load5": 1.38,
+         "gpu": {
+          "name": "NVIDIA GeForce RTX 4070",
+          "util_pct": 1.0,
+          "mem_used_mib": 2160.0,
+          "mem_total_mib": 12282.0
+         }
+        },
+        "n_group": [
+         1023,
+         1022
+        ]
+       },
+       "n_sig_hits": 0,
+       "n_sig_clumps": 0,
+       "sig_by_chrom_class": {
+        "3": 0,
+        "2": 0,
+        "1": 0
+       },
+       "sig_clumps_by_chrom_class": {
+        "3": 0,
+        "2": 0,
+        "1": 0
+       },
+       "top1000_by_chrom_class": {
+        "3": 716,
+        "2": 274,
+        "1": 10
+       },
+       "family_fraction_by_chrom_class": {
+        "3": 0.7908159635373242,
+        "2": 0.20320752042688012,
+        "1": 0.005976516035795676
+       },
+       "score_at_rank": {
+        "1": 33.99484631757494,
+        "10": 31.859740782158127,
+        "100": 28.844037957652205,
+        "1000": 24.82617718020896,
+        "10000": 20.32189803885953,
+        "100000": 15.873473147901251
+       },
+       "best_log10_p_exact": -7.933344503403088,
+       "best_log10_p_exact_bonf": 0.0,
+       "tails": {
+        "-9.0": {
+         "observed": 0,
+         "expected": 1.3309371440000002,
+         "ratio": 0.0,
+         "complete": true,
+         "class3": {
+          "observed": 0,
+          "expected": 1.0525263399399745
+         },
+         "class2": {
+          "observed": 0,
+          "expected": 0.2704564368762735
+         },
+         "class1": {
+          "observed": 0,
+          "expected": 0.007954367183752099
+         }
+        },
+        "-10.0": {
+         "observed": 0,
+         "expected": 0.1330937144,
+         "ratio": 0.0,
+         "complete": true,
+         "class3": {
+          "observed": 0,
+          "expected": 0.10525263399399745
+         },
+         "class2": {
+          "observed": 0,
+          "expected": 0.02704564368762735
+         },
+         "class1": {
+          "observed": 0,
+          "expected": 0.0007954367183752099
+         }
+        },
+        "-11.0": {
+         "observed": 0,
+         "expected": 0.013309371439999999,
+         "ratio": 0.0,
+         "complete": true,
+         "class3": {
+          "observed": 0,
+          "expected": 0.010525263399399742
+         },
+         "class2": {
+          "observed": 0,
+          "expected": 0.0027045643687627343
+         },
+         "class1": {
+          "observed": 0,
+          "expected": 7.954367183752098e-05
+         }
+        }
+       },
+       "n_sig_clumps_refit_cap": 300,
+       "top_clumps": [
+        {
+         "rank": 1,
+         "row": 0,
+         "loci": [
+          385,
+          682,
+          1541
+         ],
+         "chrom": [
+          4,
+          7,
+          13
+         ],
+         "pos": [
+          974630,
+          478308,
+          487393
+         ],
+         "chrom_class": 3,
+         "score": 33.99484631757494,
+         "log10_p_exact": -7.933344503403088,
+         "log10_p_exact_bonf": 0.0,
+         "significant": false,
+         "theta_diff": -2.07946215198952,
+         "carried_by": "reversed",
+         "clump_size": 391,
+         "published_pairs": []
+        },
+        {
+         "rank": 2,
+         "row": 1,
+         "loci": [
+          597,
+          1062,
+          1290
+         ],
+         "chrom": [
+          6,
+          10,
+          12
+         ],
+         "pos": [
+          233456,
+          605082,
+          260197
+         ],
+         "chrom_class": 3,
+         "score": 33.240919667480995,
+         "log10_p_exact": -7.853821910205461,
+         "log10_p_exact_bonf": 0.0,
+         "significant": false,
+         "theta_diff": -2.0513925859342272,
+         "carried_by": "reversed",
+         "clump_size": 556,
+         "published_pairs": []
+        },
+        {
+         "rank": 3,
+         "row": 9,
+         "loci": [
+          1314,
+          1570,
+          1772
+         ],
+         "chrom": [
+          12,
+          13,
+          15
+         ],
+         "pos": [
+          423791,
+          660769,
+          367410
+         ],
+         "chrom_class": 3,
+         "score": 31.859740782158127,
+         "log10_p_exact": -7.475913257353511,
+         "log10_p_exact_bonf": 0.0,
+         "significant": false,
+         "theta_diff": -2.012374254419136,
+         "carried_by": "reversed",
+         "clump_size": 357,
+         "published_pairs": []
+        },
+        {
+         "rank": 4,
+         "row": 10,
+         "loci": [
+          1493,
+          1835,
+          1842
+         ],
+         "chrom": [
+          13,
+          15,
+          15
+         ],
+         "pos": [
+          167929,
+          603740,
+          631653
+         ],
+         "chrom_class": 2,
+         "score": 31.773910040450446,
+         "log10_p_exact": -7.285513615633823,
+         "log10_p_exact_bonf": 0.0,
+         "significant": false,
+         "theta_diff": -3.9800474368987873,
+         "carried_by": "reversed",
+         "clump_size": 87,
+         "published_pairs": []
+        },
+        {
+         "rank": 5,
+         "row": 12,
+         "loci": [
+          822,
+          1819,
+          1955
+         ],
+         "chrom": [
+          8,
+          15,
+          16
+         ],
+         "pos": [
+          351610,
+          529807,
+          479932
+         ],
+         "chrom_class": 3,
+         "score": 31.522693664316847,
+         "log10_p_exact": -7.443817315152148,
+         "log10_p_exact_bonf": 0.0,
+         "significant": false,
+         "theta_diff": -1.9985328261086455,
+         "carried_by": "reversed",
+         "clump_size": 306,
+         "published_pairs": []
+        }
+       ],
+       "n_index_in_clumped": 1038,
+       "n_clumped": 20000
+      }
+     ],
+     "inflation": {
+      "1": {
+       "real": 40.20615967643559,
+       "null_mean": 33.99484631757494,
+       "null_max": 33.99484631757494,
+       "ratio": 1.1827133825179106
+      },
+      "10": {
+       "real": 35.74935980019907,
+       "null_mean": 31.859740782158127,
+       "null_max": 31.859740782158127,
+       "ratio": 1.1220857082496787
+      },
+      "100": {
+       "real": 31.608132943079426,
+       "null_mean": 28.844037957652205,
+       "null_max": 28.844037957652205,
+       "ratio": 1.0958289886279227
+      },
+      "1000": {
+       "real": 25.56293084997108,
+       "null_mean": 24.82617718020896,
+       "null_max": 24.82617718020896,
+       "ratio": 1.0296764848012707
+      },
+      "10000": {
+       "real": 20.65677376887706,
+       "null_mean": 20.32189803885953,
+       "null_max": 20.32189803885953,
+       "ratio": 1.01647856560333
+      },
+      "100000": {
+       "real": 16.063594746914504,
+       "null_mean": 15.873473147901251,
+       "null_max": 15.873473147901251,
+       "ratio": 1.0119773156915184
+      }
+     },
+     "k2": {
+      "meta": {
+       "tag": "Ethanol_median_k2",
+       "k": 2,
+       "M": 2045,
+       "L_input": 2000,
+       "L_valid": 2000,
+       "n_candidates": 1999000,
+       "n_evaluated": 1999000,
+       "n_testable": 1999000,
+       "n_unidentifiable": 0,
+       "truncated": true,
+       "device": "cuda",
+       "device_requested": "auto",
+       "device_reason": "large scan (2e+06 candidates >= 1.5e+06): GPU expected faster",
+       "engine_seconds": 0.126087782,
+       "wall_seconds": 0.12967499598744325,
+       "annotate_seconds": 0.7351145750144497,
+       "rate_per_s": 15415462.208254613,
+       "n_hits": 50000,
+       "n_sig": 7,
+       "last_hit_significant": false,
+       "n_exact_nan": 0,
+       "cuda_stats": {
+        "n_survivors": 626069,
+        "n_overflow_rescored": 0,
+        "n_launches": 4,
+        "n_overflows": 0,
+        "n_splits": 0,
+        "n_verified": 0,
+        "n_rescore_skipped": 523459,
+        "kernel_seconds": 0.020883934,
+        "rescore_seconds": 0.095333645,
+        "setup_seconds": 0.002676925,
+        "histogram_exact": false,
+        "histogram_fraction": 1.0,
+        "device_name": "NVIDIA GeForce RTX 4070"
+       },
+       "load_before": {
+        "load1": 3.25,
+        "load5": 1.45,
+        "gpu": {
+         "name": "NVIDIA GeForce RTX 4070",
+         "util_pct": 1.0,
+         "mem_used_mib": 2160.0,
+         "mem_total_mib": 12282.0
+        }
+       },
+       "load_after": {
+        "load1": 3.25,
+        "load5": 1.45,
+        "gpu": {
+         "name": "NVIDIA GeForce RTX 4070",
+         "util_pct": 2.0,
+         "mem_used_mib": 2160.0,
+         "mem_total_mib": 12282.0
+        }
+       },
+       "n_group": [
+        1023,
+        1022
+       ]
+      },
+      "n_sig_pairs": 7,
+      "n_sig_clumps": 1,
+      "sig_clumps": [
+       {
+        "loci": [
+         1346,
+         1660
+        ],
+        "chrom": [
+         12,
+         14
+        ],
+        "pos": [
+         642815,
+         442648
+        ],
+        "score": 35.25569224185233,
+        "log10_p_exact_bonf": -2.001362507303228,
+        "published": true
+       }
+      ],
+      "best_log10_p_exact_bonf": -2.160593993884592
+     }
+    }
+   }
+  }
+ },
+ "null_summary": {
+  "n_permutation_scans": 1,
+  "n_with_any_significant_hit": 0,
+  "total_sig_hits": 0,
+  "mean_tail_ratio_1e10": 0.0,
+  "tail_ratios_1e10": [
+   0.0
+  ],
+  "pooled_observed_1e10": 0,
+  "pooled_expected_1e10": 0.1330360847,
+  "pooled_tail_ratio_1e10": null
+ },
+ "timing": {
+  "rows": [
+   {
+    "tag": "Ethanol_tertile_perm0",
+    "M": 1364,
+    "L_valid": 2000,
+    "n_candidates": 1331334000,
+    "wall_seconds": 2.088153800024884,
+    "engine_seconds": 1.985590541,
+    "annotate_seconds": 1.8277226529899053,
+    "rate_per_s": 637565106.5472931,
+    "device": "cuda",
+    "device_reason": "large scan (1.33e+09 candidates >= 1.5e+06): GPU expected faster",
+    "load_before": {
+     "load1": 2.38,
+     "load5": 1.14,
+     "gpu": {
+      "name": "NVIDIA GeForce RTX 4070",
+      "util_pct": 1.0,
+      "mem_used_mib": 1881.0,
+      "mem_total_mib": 12282.0
+     }
+    },
+    "load_after": {
+     "load1": 2.67,
+     "load5": 1.22,
+     "gpu": {
+      "name": "NVIDIA GeForce RTX 4070",
+      "util_pct": 0.0,
+      "mem_used_mib": 2160.0,
+      "mem_total_mib": 12282.0
+     }
+    },
+    "truncated": true,
+    "last_hit_significant": false,
+    "n_sig": 0,
+    "n_exact_nan": 0
+   },
+   {
+    "tag": "Ethanol_tertile_real",
+    "M": 1364,
+    "L_valid": 2000,
+    "n_candidates": 1331334000,
+    "wall_seconds": 1.8410147560061887,
+    "engine_seconds": 1.800714864,
+    "annotate_seconds": 1.7249140449857805,
+    "rate_per_s": 723152270.0492275,
+    "device": "cuda",
+    "device_reason": "large scan (1.33e+09 candidates >= 1.5e+06): GPU expected faster",
+    "load_before": {
+     "load1": 2.67,
+     "load5": 1.22,
+     "gpu": {
+      "name": "NVIDIA GeForce RTX 4070",
+      "util_pct": 0.0,
+      "mem_used_mib": 2160.0,
+      "mem_total_mib": 12282.0
+     }
+    },
+    "load_after": {
+     "load1": 2.94,
+     "load5": 1.3,
+     "gpu": {
+      "name": "NVIDIA GeForce RTX 4070",
+      "util_pct": 0.0,
+      "mem_used_mib": 2160.0,
+      "mem_total_mib": 12282.0
+     }
+    },
+    "truncated": true,
+    "last_hit_significant": false,
+    "n_sig": 0,
+    "n_exact_nan": 0
+   },
+   {
+    "tag": "Ethanol_median_perm0",
+    "M": 2045,
+    "L_valid": 2000,
+    "n_candidates": 1331334000,
+    "wall_seconds": 2.9958920599892735,
+    "engine_seconds": 2.955395599,
+    "annotate_seconds": 2.5359721259737853,
+    "rate_per_s": 444386504.36717224,
+    "device": "cuda",
+    "device_reason": "large scan (1.33e+09 candidates >= 1.5e+06): GPU expected faster",
+    "load_before": {
+     "load1": 2.94,
+     "load5": 1.3,
+     "gpu": {
+      "name": "NVIDIA GeForce RTX 4070",
+      "util_pct": 1.0,
+      "mem_used_mib": 2160.0,
+      "mem_total_mib": 12282.0
+     }
+    },
+    "load_after": {
+     "load1": 3.18,
+     "load5": 1.38,
+     "gpu": {
+      "name": "NVIDIA GeForce RTX 4070",
+      "util_pct": 1.0,
+      "mem_used_mib": 2160.0,
+      "mem_total_mib": 12282.0
+     }
+    },
+    "truncated": true,
+    "last_hit_significant": false,
+    "n_sig": 0,
+    "n_exact_nan": 0
+   },
+   {
+    "tag": "Ethanol_median_real",
+    "M": 2045,
+    "L_valid": 2000,
+    "n_candidates": 1331334000,
+    "wall_seconds": 2.723173370992299,
+    "engine_seconds": 2.68242022,
+    "annotate_seconds": 2.5323569450119976,
+    "rate_per_s": 488890650.21771795,
+    "device": "cuda",
+    "device_reason": "large scan (1.33e+09 candidates >= 1.5e+06): GPU expected faster",
+    "load_before": {
+     "load1": 3.01,
+     "load5": 1.38,
+     "gpu": {
+      "name": "NVIDIA GeForce RTX 4070",
+      "util_pct": 1.0,
+      "mem_used_mib": 2160.0,
+      "mem_total_mib": 12282.0
+     }
+    },
+    "load_after": {
+     "load1": 3.25,
+     "load5": 1.45,
+     "gpu": {
+      "name": "NVIDIA GeForce RTX 4070",
+      "util_pct": 0.0,
+      "mem_used_mib": 2160.0,
+      "mem_total_mib": 12282.0
+     }
+    },
+    "truncated": true,
+    "last_hit_significant": false,
+    "n_sig": 0,
+    "n_exact_nan": 0
+   }
+  ],
+  "median_rate_k3": 563227878.3825055,
+  "median_wall_k3": 2.4056635855085915,
+  "max_wall_k3": 2.9958920599892735
+ },
+ "power": {
+  "Ethanol": {
+   "n_testable": {
+    "tertile": 1330359023,
+    "median": 1330946437
+   },
+   "dev": {
+    "tertile": {
+     "0.18": {
+      "delta_sd": 0.18,
+      "pve": 0.031383184812088336,
+      "power": 0.875,
+      "median_log10_p_bonf": -4.21946984530464
+     },
+     "0.26": {
+      "delta_sd": 0.26,
+      "pve": 0.0633195953540652,
+      "power": 1.0,
+      "median_log10_p_bonf": -16.8993709494697
+     },
+     "0.35": {
+      "delta_sd": 0.35,
+      "pve": 0.10913140311804007,
+      "power": 1.0,
+      "median_log10_p_bonf": -39.967994546630145
+     }
+    },
+    "median": {
+     "0.18": {
+      "delta_sd": 0.18,
+      "pve": 0.031383184812088336,
+      "power": 0.375,
+      "median_log10_p_bonf": -0.08818340023203941
+     },
+     "0.26": {
+      "delta_sd": 0.26,
+      "pve": 0.0633195953540652,
+      "power": 1.0,
+      "median_log10_p_bonf": -11.300429323168474
+     },
+     "0.35": {
+      "delta_sd": 0.35,
+      "pve": 0.10913140311804007,
+      "power": 1.0,
+      "median_log10_p_bonf": -29.97192038905412
+     }
+    }
+   },
+   "full": {
+    "tertile": {
+     "0.18": {
+      "delta_sd": 0.18,
+      "pve": 0.031383184812088336,
+      "power": 1.0,
+      "median_log10_p_bonf": -17.826191252251512
+     },
+     "0.26": {
+      "delta_sd": 0.26,
+      "pve": 0.0633195953540652,
+      "power": 1.0,
+      "median_log10_p_bonf": -50.410953862244746
+     },
+     "0.35": {
+      "delta_sd": 0.35,
+      "pve": 0.10913140311804007,
+      "power": 1.0,
+      "median_log10_p_bonf": -93.08962759831894
+     }
+    },
+    "median": {
+     "0.18": {
+      "delta_sd": 0.18,
+      "pve": 0.031383184812088336,
+      "power": 1.0,
+      "median_log10_p_bonf": -11.154583639724477
+     },
+     "0.26": {
+      "delta_sd": 0.26,
+      "pve": 0.0633195953540652,
+      "power": 1.0,
+      "median_log10_p_bonf": -35.647707976878785
+     },
+     "0.35": {
+      "delta_sd": 0.35,
+      "pve": 0.10913140311804007,
+      "power": 1.0,
+      "median_log10_p_bonf": -75.18183923664786
+     }
+    }
+   },
+   "detectable": {
+    "dev": {
+     "tertile": {
+      "power50": 0.18,
+      "power80": 0.18
+     },
+     "median": {
+      "power50": 0.196,
+      "power80": 0.2344
+     }
+    },
+    "full": {
+     "tertile": {
+      "power50": 0.18,
+      "power80": 0.18
+     },
+     "median": {
+      "power50": 0.18,
+      "power80": 0.18
+     }
+    }
+   }
+  }
+ },
+ "plant_check": {
+  "trait": "Ethanol",
+  "design": "tertile",
+  "delta_sd": 0.18,
+  "pve": 0.031383184812088336,
+  "loci": [
+   426,
+   798,
+   1785
+  ],
+  "chrom": [
+   4,
+   8,
+   15
+  ],
+  "planted_row": 34,
+  "planted_log10_p_exact_bonf": -3.0256439297463267,
+  "planted_significant": true,
+  "planted_clump_rank": 1,
+  "n_sig_clumps": 1,
+  "other_sig_clumps": 0,
+  "meta": {
+   "tag": "Ethanol_tertile_plant",
+   "k": 3,
+   "M": 1364,
+   "L_input": 2000,
+   "L_valid": 2000,
+   "n_candidates": 1331334000,
+   "n_evaluated": 1331334000,
+   "n_testable": 1330386956,
+   "n_unidentifiable": 947044,
+   "truncated": true,
+   "device": "cuda",
+   "device_requested": "auto",
+   "device_reason": "large scan (1.33e+09 candidates >= 1.5e+06): GPU expected faster",
+   "engine_seconds": 2.749394662,
+   "wall_seconds": 2.7899208360177,
+   "annotate_seconds": 1.7752446880040225,
+   "rate_per_s": 477194185.15843284,
+   "n_hits": 200000,
+   "n_sig": 290,
+   "last_hit_significant": false,
+   "n_exact_nan": 0,
+   "cuda_stats": {
+    "n_survivors": 2337263,
+    "n_overflow_rescored": 0,
+    "n_launches": 26,
+    "n_overflows": 0,
+    "n_splits": 0,
+    "n_verified": 0,
+    "n_rescore_skipped": 847223,
+    "kernel_seconds": 1.3363731970000001,
+    "rescore_seconds": 1.205421048,
+    "setup_seconds": 0.147530611,
+    "histogram_exact": false,
+    "histogram_fraction": 1.0,
+    "device_name": "NVIDIA GeForce RTX 4070"
+   },
+   "load_before": {
+    "load1": 3.25,
+    "load5": 1.45,
+    "gpu": {
+     "name": "NVIDIA GeForce RTX 4070",
+     "util_pct": 1.0,
+     "mem_used_mib": 2160.0,
+     "mem_total_mib": 12282.0
+    }
+   },
+   "load_after": {
+    "load1": 3.07,
+    "load5": 1.45,
+    "gpu": {
+     "name": "NVIDIA GeForce RTX 4070",
+     "util_pct": 0.0,
+     "mem_used_mib": 2160.0,
+     "mem_total_mib": 12282.0
+    }
+   },
+   "n_group": [
+    682,
+    682
+   ]
+  }
+ },
+ "replication": {
+  "available": true,
+  "n_candidates": 5,
+  "rows": [
+   {
+    "trait": "Ethanol",
+    "loci": [
+     120,
+     655,
+     1687
+    ],
+    "chrom": [
+     2,
+     7,
+     14
+    ],
+    "pos": [
+     393708,
+     315309,
+     665036
+    ],
+    "discovery_rank": 1,
+    "discovery_significant": false,
+    "discovery_log10_p_exact": -8.496798351169357,
+    "discovery_theta_diff": 2.661682665169015,
+    "rep_n": 1478,
+    "rep_g2": 2.2828832269765087,
+    "rep_log10_p_exact": -0.8374032638244507,
+    "rep_theta_diff": 0.6347873029108246,
+    "same_sign": true,
+    "rep_log10_p_bonf": -0.13843325948843188,
+    "replicated": false,
+    "rep_continuous_log10_p": -0.19393928209598474,
+    "rep_continuous_coef": 0.009936980445639926,
+    "full_panel_log10_p_exact": -6.529110942590075
+   },
+   {
+    "trait": "Ethanol",
+    "loci": [
+     78,
+     759,
+     1276
+    ],
+    "chrom": [
+     2,
+     7,
+     12
+    ],
+    "pos": [
+     193398,
+     1039428,
+     138154
+    ],
+    "discovery_rank": 2,
+    "discovery_significant": false,
+    "discovery_log10_p_exact": -7.941116812751646,
+    "discovery_theta_diff": 2.5775215853125077,
+    "rep_n": 1478,
+    "rep_g2": 0.14023798635005846,
+    "rep_log10_p_exact": -0.07910733879116802,
+    "rep_theta_diff": 0.15687080696797828,
+    "same_sign": true,
+    "rep_log10_p_bonf": 0.0,
+    "replicated": false,
+    "rep_continuous_log10_p": -0.12699932784573978,
+    "rep_continuous_coef": 0.006890920991377998,
+    "full_panel_log10_p_exact": -4.873696104658942
+   },
+   {
+    "trait": "Ethanol",
+    "loci": [
+     525,
+     1270,
+     1860
+    ],
+    "chrom": [
+     5,
+     12,
+     15
+    ],
+    "pos": [
+     525282,
+     113673,
+     794469
+    ],
+    "discovery_rank": 3,
+    "discovery_significant": false,
+    "discovery_log10_p_exact": -7.900469077429662,
+    "discovery_theta_diff": -2.561036479989353,
+    "rep_n": 1478,
+    "rep_g2": 0.17788703213827262,
+    "rep_log10_p_exact": -0.1664348122410138,
+    "rep_theta_diff": 0.17583308493895977,
+    "same_sign": false,
+    "rep_log10_p_bonf": 0.0,
+    "replicated": false,
+    "rep_continuous_log10_p": -0.11109029442794978,
+    "rep_continuous_coef": 0.0061030440805290185,
+    "full_panel_log10_p_exact": -3.2717830032845967
+   },
+   {
+    "trait": "Ethanol",
+    "loci": [
+     1202,
+     1443,
+     1531
+    ],
+    "chrom": [
+     11,
+     12,
+     13
+    ],
+    "pos": [
+     486922,
+     1012807,
+     417524
+    ],
+    "discovery_rank": 4,
+    "discovery_significant": false,
+    "discovery_log10_p_exact": -7.86908742351851,
+    "discovery_theta_diff": -2.548525608552242,
+    "rep_n": 1478,
+    "rep_g2": 0.1013717262547118,
+    "rep_log10_p_exact": -0.07890671827756747,
+    "rep_theta_diff": 0.1336072017571741,
+    "same_sign": false,
+    "rep_log10_p_bonf": 0.0,
+    "replicated": false,
+    "rep_continuous_log10_p": -0.0024030487003886022,
+    "rep_continuous_coef": -0.00014642463243178837,
+    "full_panel_log10_p_exact": -4.0529154188359975
+   },
+   {
+    "trait": "Ethanol",
+    "loci": [
+     1202,
+     1443,
+     1520
+    ],
+    "chrom": [
+     11,
+     12,
+     13
+    ],
+    "pos": [
+     486922,
+     1012807,
+     363595
+    ],
+    "discovery_rank": 5,
+    "discovery_significant": false,
+    "discovery_log10_p_exact": -7.707282536630417,
+    "discovery_theta_diff": -2.495923452002793,
+    "rep_n": 1478,
+    "rep_g2": 1.3666966273866308,
+    "rep_log10_p_exact": -0.5303943113696366,
+    "rep_theta_diff": 0.48941817352064465,
+    "same_sign": false,
+    "rep_log10_p_bonf": 0.0,
+    "replicated": false,
+    "rep_continuous_log10_p": -0.6718846461125407,
+    "rep_continuous_coef": 0.026470038225295943,
+    "full_panel_log10_p_exact": -2.771231876781261
+   }
+  ],
+  "n_replicated": 0,
+  "n_same_sign": 2,
+  "n_rep_nominal": 0,
+  "positive_control_pair": {
+   "q1": 19025,
+   "q2": 23472,
+   "lod": 27.34399001,
+   "chr1": 12,
+   "pos1": 650767,
+   "chr2": 14,
+   "pos2": 468488,
+   "results": {
+    "tertile": {
+     "g2": 15.860104607102159,
+     "log10_p_exact": -3.9834585650731187,
+     "theta_diff": 0.93192520710463,
+     "n": 1478
+    },
+    "median": {
+     "g2": 17.076926757944705,
+     "log10_p_exact": -4.399154961299157,
+     "theta_diff": 0.7417242407243574,
+     "n": 2216
+    }
+   }
+  }
+ },
+ "gates": {
+  "G1_feasible": true,
+  "G2_calibrated": true,
+  "G2_detail": {
+   "n_perm_scans_with_hit": 0,
+   "mean_tail_ratio": null
+  },
+  "G3_candidates": [],
+  "n_candidates_established": 0
+ },
+ "projection": {
+  "per_trait_scan_s": 2.4056635855085915,
+  "all20_real_only_h": 0.013364797697269953,
+  "all20_with_3_perms_h": 0.05345919078907981,
+  "note": "median wall time of the k = 3 scans of this run (primary and secondary designs, real and permuted) on the shared RTX 4070; quick mode uses 2,000 markers"
+ },
+ "total_seconds": 32.7
+}
