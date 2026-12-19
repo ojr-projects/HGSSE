@@ -120,6 +120,8 @@ ROWS = [
      "contrast with a histogram is CPU-only"),
     ("contrast+complete_case", dict(contrast=np.arange(300) % 2), _cc_ds, "cpu",
      "complete_case is CPU-only"),
+    # M12 full Tarone count
+    ("tarone='full'", dict(tarone="full"), _ds, "cpu", "tarone='full' is CPU-only"),
 ]
 ROW_IDS = [f"{r[0]}-{r[3]}" for r in ROWS]
 
@@ -140,7 +142,7 @@ def test_capability_table_rows_are_covered():
     # rows the GPU cannot run at all; "limited" rows have a size limit tested below
     assert {n for n, r in caps.items() if r["cuda"] is False} == {
         "complete_case", "null=block_permute", "path='simple'", "g2_bound_skip=False",
-        "contrast+histogram", "contrast+complete_case"}
+        "contrast+histogram", "contrast+complete_case", "tarone='full'"}
     # contrast+histogram: CPU for two groups only (G > 2 has no signed z / fixed df)
     assert {n for n, r in caps.items() if r["cpu"] is not True} == {"contrast+histogram"}
     assert {n for n, r in caps.items() if r["cuda"] == "limited"} == {
