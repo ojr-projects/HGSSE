@@ -17,7 +17,7 @@ New effects passing the q threshold are a bonus section.
 
 | Claim | Support today | Still needed |
 |---|---|---|
-| The statistic is calibrated where we say it is | Validation suite, 21 regimes (`validation/results/SUMMARY.md`) | Keep current |
+| The statistic is calibrated where we say it is | Validation suite, 26 regimes (`validation/results/SUMMARY.md`) | Keep current |
 | A budget translates into a measured test surface | Allocator, testable-fraction pre-flight | Budget sweep (section 4) |
 | Same family of test as existing tools, comparable results | None | Head-to-head comparisons (section 5) |
 | Known effects are recovered | HIV resistance pairs, pairwise protein contacts | Positive controls per data type |
