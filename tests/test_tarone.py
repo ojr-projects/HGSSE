@@ -281,6 +281,24 @@ def test_shift_direction_on_sparse_design():
 
 
 # ---------------------------------------------------------------------------
+# Q2: top_k buffer warning
+# ---------------------------------------------------------------------------
+def test_topk_buffer_warning():
+    X, _ = synth.binary_iid(600, 40, maf=(0.3, 0.5), seed=5)
+    rng = np.random.default_rng(0)
+    for i in range(0, 36, 4):    # strong planted 3-way interactions
+        X, _ = synth.plant_xor(X, (i, i + 1, i + 2), 0.6, rng, on_infeasible="clip")
+    ds = _ds(X)
+    topo = hgsse.Topology.window(3, 4)
+    with pytest.warns(hgsse.hits.TopKBufferWarning, match="raise top_k|Raise top_k"):
+        r = hgsse.scan(ds, topo, top_k=3, device="cpu")
+    assert r.truncated
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", hgsse.hits.TopKBufferWarning)
+        hgsse.scan(ds, topo, top_k=100000, device="cpu")   # not truncated: no warning
+
+
+# ---------------------------------------------------------------------------
 # planning estimate (tuner)
 # ---------------------------------------------------------------------------
 def test_testable_fraction_tarone_estimate():

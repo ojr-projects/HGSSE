@@ -153,7 +153,13 @@ from ._native import core
 from .scan import HitArrays
 
 __all__ = ["Hits", "annotate", "describe_topology", "read_parquet", "META_KEY", "clump",
-           "Clumps", "verify", "loglinear_no_kway_g2"]
+           "Clumps", "verify", "loglinear_no_kway_g2", "TopKBufferWarning"]
+
+
+class TopKBufferWarning(UserWarning):
+    """More than half of the retained (top-K) hits of a truncated scan are exact-Bonferroni
+    significant: the scan ranks by g2, the exact p is not monotone in g2, so the retained
+    set may be cutting into the significant set. Raise ``top_k`` (docs/API.md ``top_k``)."""
 
 META_KEY = b"hgsse"
 # Columns that hold one value per site (n, k) or per cell (n, 2^k): exported as lists.
@@ -637,6 +643,7 @@ def annotate(res, ds=None, *, exact: bool = True, local_null=None, permutation_n
             tarone="full Tarone: Bonferroni of the exact p over n_testable_tarone, valid at "
                    "tarone_alpha (docs/STATISTICS.md)")
         meta["tarone"] = _tarone_meta(tarone)
+    _topk_buffer_check(data, res, n)
     meta = _clean(meta)
     out = Hits(rank=h.rank, loci=h.loci, columns=h.columns, score=h.score, data=data,
                meta=meta)
@@ -674,6 +681,28 @@ def _tarone_meta(tarone: dict) -> dict:
                 histogram_size=int(h.size))
 
 
+#: Share of exact-Bonferroni-significant retained hits above which annotation warns that
+#: top_k may be truncating the significant set (statistical audit Q2).
+TOPK_BUFFER_SHARE = 0.5
+
+
+def _topk_buffer_check(data: dict, res, n: int, alpha: float = 0.05) -> None:
+    """One :class:`TopKBufferWarning` when a truncated scan's retained hits are more than
+    half exact-Bonferroni significant (``log10_p_exact_testable_bonf <= log10(alpha)``)."""
+    if not getattr(res, "truncated", None) or n == 0:
+        return
+    lp = np.asarray(data.get("log10_p_exact_testable_bonf", ()), dtype=np.float64)
+    if lp.size != n or not np.isfinite(lp).any():
+        return
+    n_sig = int(np.sum(lp <= math.log10(alpha)))
+    if n_sig > TOPK_BUFFER_SHARE * n:
+        from .scan import _warn_user
+        _warn_user(f"{n_sig} of the {n} retained hits are exact-Bonferroni significant at "
+                   f"alpha = {alpha:g} and more candidates qualified (truncated): the scan "
+                   "ranks by g2 and the exact p is not monotone in g2, so the retained set "
+                   "may be cutting into the significant set. Raise top_k to at least twice "
+                   "the number of significant hits wanted (10-50x for an exact-p top list "
+                   "on sparse designs); docs/API.md top_k", TopKBufferWarning, 4)
 
 
 def _annotate_contrast(cs, ds, cols, *, exact: bool, n_threads) -> dict:

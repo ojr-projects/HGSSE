@@ -158,9 +158,13 @@ monotone in G², so ranking by G² and filtering by exact p are different operat
   `n_testable`. An unidentifiable table has a one-point conditional support given its
   (k−1)-margins, so its exact p is 1 and it can never reject; dropping it from the count is
   valid (Tarone's argument). It is equally valid for the asymptotic p (such tables score 0),
-  but the asymptotic columns keep `n_evaluated` by choice. Full Tarone (counting only
-  candidates whose smallest attainable exact p is below the threshold) would recover more
-  at k ≥ 4 and is not implemented.
+  but the asymptotic columns keep `n_evaluated` by choice. This is the default
+  (`tarone="minimal"`); the full version below is opt-in.
+- **Full Tarone** (`scan(tarone="full", tarone_alpha=α)`, M12, CPU, `g2` only; see
+  [Full Tarone](#full-tarone-tarone-full)): counts only candidates whose smallest
+  attainable exact p can reach the threshold, and reports `n_testable_tarone` and the
+  column `log10_p_exact_tarone_bonf`.
+- **Top-K buffer** (`top_k`): see [Ranking by G² and the top-K buffer](#ranking-by-g-and-the-top-k-buffer).
 - **Retention by significance** (`scan(max_log10_p_bonf=t)`): converted to the score
   threshold at which the χ²₁ (g2, strata `"common"`) or χ²_{n_inf} (strata `"sum"`, whose
   score is already `−log10 p`) Bonferroni p over `topology.count(L, c)` equals 10^t. That
@@ -200,6 +204,105 @@ monotone in G², so ranking by G² and filtering by exact p are different operat
   dense LD, rare sites, short sequences, strata, complete-case, window / split / dilated)
   the interval covered the fraction the full scan measured in all 39 (19 with a fraction
   strictly between 0.01 and 0.99; largest error 0.020; `bench/preflight_testable.py`).
+  Since M12 the same sample also gives a **full-Tarone estimate** (`n_testable_tarone`,
+  `tarone_fraction`, `tarone_shift`, at `tarone_alpha`, default 0.05): each sampled
+  candidate's p_min lower bound (as the scan computes it) is counted, the sample count is
+  scaled by `C / n_in`, and the Tarone fixed point is solved on the scaled histogram;
+  `tarone_shift = log10(N̂_testable / ĵ)` is the implied gain in the per-test threshold in
+  decades. It is an **estimate for planning only** (no interval, sampling noise near the
+  fixed point); the test itself uses the scan's exact count.
+
+### Full Tarone (`tarone="full"`)
+
+**The rule.** Tarone (1990): for each candidate i let `p_min,i` be the smallest p-value its
+exact conditional test can produce given its conditioning margins. With
+`m(d) = #{i : p_min,i ≤ d}`, take `j* = min{j ≥ 1 : m(α/j) ≤ j}` and reject candidate i
+when its exact p `p_i ≤ α/j*`. HGSSE's exact p is the two-sided §"Exact conditional" rule,
+so for one table `p_min` is that rule evaluated at the least probable support point (an
+endpoint of the support, since `P(u)` is log-concave), computed with exactly the engine's
+arithmetic.
+
+**Why it controls the FWER (proven part).** Let `T = {i : p_min,i ≤ α/j*}`, so `|T| ≤ j*`.
+A candidate outside `T` cannot reject (`p_i ≥ p_min,i > α/j*`). Hence
+`P(any false rejection) ≤ Σ_{i ∈ T ∩ H0} P(p_i ≤ α/j*) ≤ |T| · α/j* ≤ α`, using
+`P(p_i ≤ t) ≤ t` for each valid p-value. The step that needs care is that `j*` is computed
+from the data. Each `p_min,i` is a function of the margins that candidate i conditions on,
+and its exact p is valid conditional on those margins. The union bound above is valid
+when each `p_i` is a valid p-value **conditional on the margins of all candidates**
+(then `j*` and `T` are fixed under that conditioning and the bound applies term by term);
+that holds, for example, when the candidates use disjoint and independent sets of sites.
+Overlapping candidates in a scan share sites, so another candidate's margins can carry
+information about i's tested term; the conditional validity of `p_i` given all margins is
+then not proven, and the FWER claim rests on the null simulations below. This is the same
+caveat as the minimal testable count (`n_testable`) and the testable-count pre-flight:
+whether a table is identifiable is also decided by its margins.
+
+**Lower bounds and bins keep it valid.** The engine never needs `m` exactly; it counts with
+values `ℓ_i ≤ log10 p_min,i`. Then `c(d) = #{ℓ_i ≤ log10 d} ≥ m(d)` for every d, and the
+solved `ĵ = min{j : c(α/j) ≤ j}` satisfies `m(α/ĵ) ≤ c(α/ĵ) ≤ ĵ`. The argument above only
+uses `|T| ≤ ĵ` for `T` taken at the threshold `α/ĵ`, so testing at `α/ĵ` is valid; a lower
+bound can only make `ĵ` larger (more conservative), never smaller than `j*`.
+The histogram is such a lower bound: each value is lowered by a margin of 10⁻⁶ decades
+(rounding) and then rounded **down** to the lower edge of its bin (width 0.01 decade over
+[−50, 0); bin 0 holds everything below −50 and the values marked certain). Counting uses
+bins whose lower edge is at most the threshold (with a 10⁻⁹ slack that only over-counts).
+Since a binned count is the exact count of another valid lower bound, the result is valid
+for every α at which the histogram is solved (`ScanResult.tarone_count(alpha)` re-solves it
+for another α without re-scanning; the scan's own `ĵ` is at `tarone_alpha`). Two shortcuts
+also respect this: a candidate whose `p_min` is provably at most `α / C` (C = candidates in
+the rank space, an upper bound on `n_evaluated` and so on any ĵ) goes to bin 0, since it is
+counted at every threshold `α/j` with `j ≤ C`; and a support larger than 2²⁰ points uses
+`p_min ≥ P(e) ≥ exp f(e) / (n · max_u exp f(u))` (`n` support points), a lower bound.
+`n_testable_tarone ≥ j*` therefore always holds, and with no certified or bounded
+candidates and no binning loss it equals `j*`.
+
+**Strata.** The stratified exact p is the two-sided rule on `T = Σ_h u_h` over informative
+strata (§ Sample strata). `T`'s law is a convolution of log-concave laws, so it is
+log-concave and its least probable point is an endpoint. `T_lo` is reached only when every
+stratum is at its own lower endpoint, so `P(T_lo) = Π_h P_h(lo_h)` (likewise `T_hi`). The
+smallest attainable p is at least `P(T_e)` (e the less probable endpoint), plus `P(T_o)`
+when the other endpoint ties with it within the engine's 10⁻⁷ tolerance (both are then in
+any rejection set that contains `T_e`). HGSSE counts `log10` of that sum, with each
+stratum's normaliser `Z_h` exact when its support has ≤ 2²⁰ points and the upper bound
+`n_h · max exp f_h` otherwise. It equals the exact `p_min` unless an interior point of T's
+support ties with the least probable endpoint (flat laws); it is never larger. With one
+informative stratum it is the unstratified value; with none the candidate is
+unidentifiable (`p_min = 1`, never counted).
+
+**Scope.** `metric="g2"` only (the exact p is the g2 exact test). Not with `contrast=`: the
+contrast exact p is a different test (conditional on per-group margins, §Group contrast)
+with no p_min computation yet, so `tarone="full"` with `contrast=` raises `ValueError`.
+CUDA scans do not compute the histogram: `device="auto"` selects the CPU when
+`tarone="full"`, and `device="cuda"` raises `NotImplementedError`. Defaults and every
+existing output are unchanged (`n_testable`, `log10_p_exact_testable_bonf` and all other
+columns are bit-identical in both modes).
+
+**Validation** (`validation/tarone.py`, results in `validation/results/tarone.md`): see the
+M12 progress log in `IMPLEMENTATION_PLAN.md`; numbers are summarised there.
+
+### Ranking by G² and the top-K buffer
+
+A scan ranks candidates by G² (or the strata score) and keeps the `top_k` best; exact p is
+computed only for those. Exact p is not monotone in G² on sparse tables (small supports make
+the exact p coarse and conservative), so the exact-significant set is not a prefix of the
+G² ranking. The statistical audit (`validation/results/audit_stats.md`) measured how
+much buffer is needed (11 designs × 6 replicates = 66 datasets, every candidate of a window
+topology enumerated, 13.6k–54k candidates; synthetic k = 2–5 with planted XORs, mixtures
+with 5 and 20 strata, 1000 Genomes EUR founders at k = 3, 4): **no exact-Bonferroni-
+significant hit was lost when `top_k ≥ 2 ×` the number of significant hits** (at most
+2.0 × was needed, ≤ 1.23 × when there were ≥ 15 significant hits); at `top_k` equal to that
+number up to 2 were lost in synthetic data and 66 of ~1,000 / 168 of ~2,750 in real data.
+Recovering the exact-p top list (rather than the significant set) needs more: keeping the
+exact-p top-10 took ≤ 1.2 × 10 on dense designs, 2.6–11 × on sparse unstratified ones and
+52 × with 20 strata of 50 samples (k = 4); most of those sparse top lists are not
+significant. Not measured: scans of 10⁷–10⁹ candidates.
+
+**Rule.** Keep `top_k` at least twice the number of exact-significant hits you expect; for
+an exact-p top-n list on sparse designs (k ≥ 4, rare alleles, strata with fewer than ~5
+samples per cell) use `top_k` ≥ 10–50 × n.
+`hgsse.hits.annotate` emits one `TopKBufferWarning` when the scan was truncated and more
+than half of the retained hits are exact-Bonferroni significant
+(`log10_p_exact_testable_bonf ≤ log10 0.05`), advising a larger `top_k`.
 
 ## Empirical nulls
 

@@ -217,7 +217,7 @@ hgsse.scan(ds, topology=None, *, metric=None, top_k=100, min_score=None, histogr
            segment_length=None, annotate=True, exact_p=True, strata=None,
            min_stratum_size=None, strata_score="common", strata_tables=False,
            max_log10_p_bonf=None, min_complete=None, contrast=None, min_group_size=None,
-           reference=None) -> ScanResult
+           reference=None, tarone="minimal", tarone_alpha=0.05) -> ScanResult
 ```
 
 Exhaustively scores every candidate of `topology` on dataset `ds`.
@@ -225,7 +225,7 @@ Exhaustively scores every candidate of `topology` on dataset `ds`.
 | argument | meaning |
 |---|---|
 | `metric` | `"g2"` (default), `"coinfo"` or `"parity"`; aliases `"interaction_info"` = coinfo and `"walsh_parity"` = parity. Scan scores: g2 = G² (two-sided); coinfo = \|co-information\| in bits; parity = \|Walsh coefficient\| |
-| `top_k` | number of hits kept: the `top_k` highest scores (only those `>= min_score` if given), ties broken by ascending rank, sorted by (score desc, rank asc). Deterministic for any thread count and device. `0` keeps none (useful with `histogram=True`) |
+| `top_k` | number of hits kept: the `top_k` highest scores (only those `>= min_score` if given), ties broken by ascending rank, sorted by (score desc, rank asc). Deterministic for any thread count and device. `0` keeps none (useful with `histogram=True`). Ranking is by score, not exact p: keep `top_k` ≥ 2 × the number of exact-significant hits you expect, and 10–50 × n for an exact-p top-n list on sparse designs (k ≥ 4, rare alleles, thin strata); annotation warns (`hgsse.hits.TopKBufferWarning`) when a truncated scan's retained hits are more than half exact-Bonferroni significant ([STATISTICS.md](STATISTICS.md#ranking-by-g-and-the-top-k-buffer)) |
 | `histogram` | also count every evaluated candidate in a 582-bin histogram (signed z for g2, else the score; see `ScanResult.histogram`). Default `False`, or the profile's setting |
 | `device` | `"auto"` (default), `"cpu"` or `"cuda"`; identical hits and counters on both devices, g2 histograms (and so `lambda_gc`, `lambda_q95`, the local null) only to the documented tolerance. See [Device selection](#device-selection-deviceauto) |
 | `n_threads` | CPU threads (default all); with `"cuda"`, host threads that rescore GPU survivors |
@@ -244,6 +244,8 @@ Exhaustively scores every candidate of `topology` on dataset `ds`.
 | `min_group_size` | contrast: a group with fewer samples raises `ValueError` (default 20; groups are never merged). Without `strata` it is also each group's informative-cell minimum |
 | `reference` | contrast: the reference group label (default the first label in sorted order); two groups: `theta_diff = θ_other − θ_reference`, `z_contrast` has its sign |
 | `min_complete` | `complete_case` datasets, unstratified: a candidate with fewer complete samples is not a test (scores 0, counted in `n_unidentifiable`). Default 1. With `strata` use `min_stratum_size` instead |
+| `tarone` | `"minimal"` (default; only `n_testable`) or `"full"` (M12, opt-in): the scan also bins a lower bound on every testable candidate's smallest attainable exact p (`p_min`) and solves the full-Tarone denominator `n_testable_tarone = min{j ≥ 1 : #{p_min ≤ α/j} ≤ j}`; hits get `log10_p_min` and `log10_p_exact_tarone_bonf`. g2 only, with or without `strata` and `complete_case`; CPU only; not with `contrast`. Every other output is unchanged. See [STATISTICS.md, Full Tarone](STATISTICS.md#full-tarone-tarone-full) |
+| `tarone_alpha` | the α at which `n_testable_tarone` is solved (default 0.05; the denominator depends on α, so compare `log10_p_exact_tarone_bonf` with `log10(tarone_alpha)`; `ScanResult.tarone_count(alpha)` re-solves for another α) |
 
 **Errors:**
 
@@ -263,6 +265,10 @@ Exhaustively scores every candidate of `topology` on dataset `ds`.
   `reference` without `contrast`; `NotImplementedError` for `local_null`,
   `null="block_permute"`, a histogram with an explicit `device="cuda"`,
   `ScanResult.twins()` / `Hits.twins()`.
+- With `tarone="full"`: `ValueError` for a metric other than g2, `contrast`, or
+  `tarone_alpha` outside (0, 1) (also checked for the default mode); `NotImplementedError`
+  with an explicit `device="cuda"` (`"auto"` runs on the CPU). An unknown `tarone` value
+  is a `ValueError`.
 - `OverflowError` for rank spaces ≥ 2⁶³.
 - `NotImplementedError` for `device="cuda"` when the extension was built without CUDA.
 - `RuntimeError` if no CUDA device is present.
@@ -331,6 +337,7 @@ values `True`, `False` or `"limited"`):
 | `null=block_permute` | yes | no | the replicates always run on the CPU; the observed scan follows the device |
 | `path='simple'` | yes | no | CPU cross-check path (the GPU ignores `path`) |
 | `g2_bound_skip=False` | yes | no | `scan_bits` CPU option (ignored by the GPU) |
+| `tarone='full'` | yes | no | M12 full-Tarone count; explicit `"cuda"` raises `NotImplementedError`, `"auto"` runs on the CPU (reason `"tarone='full' is CPU-only"`); not with `contrast` |
 
 The device used is `ScanResult.device`, the argument `ScanResult.device_requested` and the
 reason `ScanResult.device_reason`; all three are in `Hits.meta` and the Parquet metadata.
@@ -346,6 +353,7 @@ Results under `"auto"` are those of the device it reports.
 | `n_candidates` | property: the sum of the two |
 | `n_unidentifiable` | property: evaluated g2 candidates with a zero cell of each sign (g2 = 0 by convention); with `strata`, candidates with no informative stratum. Counted in every g2 scan on both devices (0 for coinfo / parity) |
 | `n_testable` | property: `n_evaluated − n_unidentifiable`, the candidates that can reject (Bonferroni count of `log10_p_exact_testable_bonf`) |
+| `n_testable_tarone` | property, `tarone="full"` only (else `None`): the full-Tarone denominator at `extra["tarone"]["alpha"]`, at most `n_testable` |
 | `truncated` | more candidates qualified (score ≥ `min_score`, if set) than the `top_k` kept. Exact and identical on both devices (the engine keeps `top_k + 1` and the last is dropped). `None` from `scan_bits_cuda` called directly |
 | `histogram` | `int64 (582,)` or `None`, ascending in v. Bin 0: v ≤ −65536; bins 1–50: negative tail; bins 51–530: `−12 + 0.05 i <= v < −12 + 0.05 (i+1)` (bin `51+i`); bins 531–580: positive tail; bin 581: v ≥ 65536. Tail edges in \|v\|: 12, 14, 16, 20, 24, 28, 32, 40, …, 57344, 65536 (`n·2^p`, n = 4..7). `hgsse.scan.HIST_EDGES` gives the 581 inner edges (negative tail bins are closed on the right) |
 | `lambda_gc` | property: `median(g2)/0.4549` from the histogram, excluding unidentifiable tables; `None` without a g2 histogram; NaN if every table is unidentifiable |
@@ -371,12 +379,23 @@ Results under `"auto"` are those of the device it reports.
 - `n_bound_skipped`: CPU only; candidates whose full g2 solve was skipped because a bound
   proved they could not enter the top-K. This never changes results.
 - `strat_histogram` and `strat_unidentifiable`: with `local_null`.
+- `tarone` (`tarone="full"` only): `alpha`, `n_testable_tarone` (j), `n_tarone_family`
+  (candidates counted at α/j, ≤ j), `histogram` (`int64 (5001,)`: bin 0 = certainly
+  testable or `log10 p_min < −50`; bin `1 + i` = `[−50 + 0.01 i, −50 + 0.01 (i+1))`, after a
+  10⁻⁶-decade margin; unidentifiable candidates are not counted), `n_counted`, `n_certain`
+  (proved `p_min ≤ α / C` without enumeration), `n_exact`, `n_bound` (lower bounds: support
+  > 2²⁰ points, or a stratified normaliser bounded), `bins` (`lo`, `width`, `margin`).
 - GPU only: `cuda_stats` (survivors, launches, overflows, kernel and rescore seconds,
   device name; contrast scans also `n_rescore_skipped`, the survivors the host did not
   rescore because their certified bound could not enter the top-K, M9c),
   `histogram_exact` and `histogram_fraction`.
 
-**Methods:** `to_arrow()`, `to_parquet(path, **kw)` and `to_pandas()` delegate to the
+**Methods:** `tarone_count(alpha)` (`tarone="full"` scans) re-solves the full-Tarone
+denominator from the histogram for another α and returns `{"alpha", "n_testable_tarone",
+"n_tarone_family"}` (valid for any α; below the scan's `tarone_alpha` possibly conservative,
+since the certainly-testable shortcut used that α). `hgsse.scan.tarone_solve(histogram,
+alpha) -> (j, family)` is the same solve on a stored histogram (e.g. from `Hits.meta`).
+`to_arrow()`, `to_parquet(path, **kw)` and `to_pandas()` delegate to the
 annotated hits. `twins(n_twins=8, *, ds=None, **kw)` draws the matched local background
 of the hits (see [`twin_background`](#matched-local-background-twin_background)), adds the
 twin columns to the hits and returns the `TwinResult`. It always warns that the hits are
@@ -432,6 +451,8 @@ attributes (`hits.g2`) and items (`hits["g2"]`). `hits.column_names` lists them 
 | `log10_p`, `log10_p_exact` | (n,) | asymptotic χ²₁ and exact conditional p (NaN if `exact_p=False`) |
 | `log10_p_bonf`, `log10_p_exact_bonf` | (n,) | Bonferroni over `n_evaluated` |
 | `log10_p_exact_testable_bonf` | (n,) | exact p, Bonferroni over `n_testable` (unidentifiable tables cannot reject) |
+| `log10_p_min` | (n,) | `tarone="full"` only: log10 of the smallest exact p the hit's (k−1)-margins allow (exact unstratified; with `strata` the endpoint lower bound, see STATISTICS.md) |
+| `log10_p_exact_tarone_bonf` | (n,) | `tarone="full"` only: exact p times `n_testable_tarone`; significant when ≤ `log10(tarone_alpha)` (valid at that α only) |
 | `log10_q_bh`, `bh_exact` | (n,) | BH over `n_evaluated` from the retained tail; `bh_exact` marks exact values (others are upper bounds) |
 | `orig_pos`, `channel`, `label` | (n, k) | input column, channel and `"orig_pos:label"` per site |
 | `log10_p_gc` | (n,) | genomic-control adjusted p (with a g2 histogram) |
@@ -453,12 +474,22 @@ attributes (`hits.g2`) and items (`hits["g2"]`). `hits.column_names` lists them 
 - `lambda_gc`, `lambda_gc_censored`, `lambda_q95`, `lambda_q95_censored` and `histogram`
   (582 counts, or null);
 - `n_unidentifiable`, `n_testable`, `truncated`;
+- `tarone="full"` only: `tarone` (as `extra["tarone"]`, histogram stored sparsely as
+  `histogram_bins` / `histogram_counts` / `histogram_size`) and `multiple_testing` gains
+  `n_testable_tarone`, `tarone_alpha`;
 - `dataset` (M, L, c, alphabet, reduction, missing policy, MAF median, missing rate, ...);
 - `versions`, `multiple_testing`, `scan_args`;
 - `local_null` and `permutation_null` when used;
 - `twins` (the `TwinResult.to_dict()` summary) after `twins()`;
 - `complete_case` (`min_complete`, `n_present` quantiles, ...) for `complete_case` datasets;
 - `verify` (summary) after `verify()`.
+
+**`TopKBufferWarning`** (`hgsse.hits.TopKBufferWarning`, a `UserWarning`): `annotate`
+issues one when the scan was `truncated` and more than half (`hgsse.hits.TOPK_BUFFER_SHARE`
+= 0.5) of the retained hits have `log10_p_exact_testable_bonf ≤ log10(0.05)`. The scan
+ranks by score and the exact p is not monotone in it, so such a retained set may be cutting
+into the significant set: re-run with `top_k` at least twice the number of significant hits
+wanted (rule and audit numbers under `top_k` above). Nothing is changed in the hits.
 
 **Export:**
 
@@ -838,7 +869,7 @@ name), `n_candidates`, `n_samples`, `exact`, `valid_fraction`, `fraction`, `frac
 | `choose_reduction(...)` | the `"auto"` rule above |
 | `ld_decay(ds, *, max_lag=None, n_anchors=400, seed=0)` | dict with `lags`, `r2`, `se`, `n_pairs`, `background`, `decay_length`, `reached` |
 | `ld_decay_within_strata(ds, strata, *, min_stratum_size=None, max_lag=None, n_anchors=400, seed=0)` | M8b: the same curve within sample strata (labels or a `SampleStrata`), strata combined with weight M_s per informative pair: `lags`, `r2`, `se`, `background` (per lag), `n_pairs`, `decay_length`, `reached`, `per_stratum` (name, size, decay_length, reached), `max_stratum_decay`, `rule` |
-| `testable_fraction(ds, topology, *, strata=None, min_stratum_size=None, n_samples=2000, seed=0, confidence=0.95, n_threads=4)` | `TestableEstimate` (below) |
+| `testable_fraction(ds, topology, *, strata=None, min_stratum_size=None, n_samples=2000, seed=0, confidence=0.95, n_threads=4, tarone_alpha=0.05)` | `TestableEstimate` (below) |
 | `wilson_interval(x, n, confidence=0.95)` | Wilson score interval of `x / n` |
 
 **`testable_fraction`** (M7.11) is the pre-flight estimate of how many candidates of a
@@ -855,6 +886,16 @@ the scan's rule. `TestableEstimate` fields: `k`, `topology`, `n_candidates`, `n_
 (Woolf variance of the k-way log contrast), `confidence`, `seconds` (cost), `strata`,
 `complete_case`; `to_dict()`. The allocator's power sample (`n_power_samples`) is the same
 computation.
+
+Since M12, with `tarone_alpha` (default 0.05; `None` skips it, and `auto_tune` / the
+allocator do not request it) the estimate also carries a sampled **full-Tarone planning
+estimate**: `tarone_alpha`, `n_testable_tarone` (the Tarone fixed point j solved on the
+sample's p_min counts scaled to `n_evaluated`), `tarone_fraction` (share of the testable
+candidates whose p_min can reach α/j) and `tarone_shift` (`log10(n_testable / j)`, how many
+decades the exact-Bonferroni threshold would loosen with `scan(tarone="full")`). These are
+**estimates for planning only** (no interval; a sample can undercount the candidates near
+the threshold), never a Bonferroni denominator; the scan's count is exact or a proven
+upper bound. Without `tarone_alpha` the fields are `None`.
 
 ---
 
