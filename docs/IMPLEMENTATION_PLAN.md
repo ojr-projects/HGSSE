@@ -816,6 +816,16 @@ New inputs and what they change:
   *(Note 2026-12-19: these `msa_phylo` figures came from non-reproducible FastTreeMP trees
   and are provisional; a reproducible rebuild moves the 3uyi null λ_q95 substantially and the
   full run is outstanding, see "Reproducible phylogeny nulls" at the end.)*
+  *(Rebased on corrected C20 rate variation, 2026-12-19: the C20 nulls had been simulated
+  with Gamma α = 1 instead of the fitted 0.96–2.21, AliSim ignoring the shape. On the
+  corrected nulls the median share of the real λ_q95 excess reproduced by phylogeny alone is
+  35–61 % (C20) and 63–86 % (LG+F, unaffected) across configurations (k ≥ 3: 47–49 % /
+  75–86 %; per family and configuration 19–76 % / 40–106 %); before the correction 41–68 % /
+  63–86 %. So the corrected C20 null explains slightly *less* of the excess at k = 2 (fitted
+  α > 1 in three of four families: less rate variation than α = 1) and the same at k ≥ 3.
+  Contact precision (real data) 18 % → 31 % with 32 clade strata, unchanged; on the null
+  3–7 % against a 4 % base rate. Verdict unchanged: no treatment is a full control; see the
+  entry "Corrected C20 rate variation in phylogeny nulls" at the end.)*
 - **Decision from these:** recommend strata at every order for pooled ancestries; treat
   within-LD window hits as haplotype structure unless they beat a local background (M7.6
   item 3 tests whether twins provide that).
@@ -2375,6 +2385,15 @@ phylogeny nulls they lower z_rank by 0.10–0.25" no longer holds (range on thes
 1miq −0.01) and is below the range at 1,000 sets on two (3uyi 27, 4aal 36; 4cmq now inside,
 41). Shift-only twins on these nulls 2.3–5.1 of 8.
 
+*Rebased on corrected C20 rate variation, 2026-12-19* (the C20 nulls had been simulated with
+Gamma α = 1 instead of FastTree's 0.96–2.21; entry "Corrected C20 rate variation in
+phylogeny nulls" at the end). Still no anti-conservative k = 3 failure (11 gated designs);
+**3uyi still fails low** (−0.202, 31 of 1,000; shift-only +0.027, 55). The k = 3 levels now
+lower z_rank on all four fold-switch nulls (Δz 3uyi −0.23, 4aal −0.09, 4cmq −0.05, 1miq
+−0.01). The k = 2 tail still lowers z_rank on all four (arm means −0.13 to −0.04) but no
+longer leaves the range: every k = 2 arm passes at 200 sets (3uyi 7, 4aal 8, 1miq 8, 4cmq 9
+of 200), so there are no k = 2 confirmation runs. Shift-only twins at k = 3: 2.2–5.8 of 8.
+
 **Other public data that would test it (task 2d; suggestions for the owner, nothing
 fetched).** Each is short or mostly invariant, so k = 3 targets run out of matched shifts:
 1. Other viral drug-resistance or surveillance alignments with HIVdb's shape (most columns
@@ -2691,6 +2710,32 @@ record of the lost FastTreeMP build).*
   pass, 7 anti-conservative) and this deterministic build disagree on gdh, WW full and SH3_1
   full. Every tree is an equally valid FastTree estimate; a single tree is one draw.
 
+*Rebased on corrected C20 rate variation, 2026-12-19 (Pfam nulls only; MLST and chrMT nulls
+are byte-identical; entry "Corrected C20 rate variation in phylogeny nulls" at the end).* The
+Pfam C20 nulls are now simulated with the fitted α (SH3_1 1.652, PDZ 2.604, WW 1.298, zf-C2H2
+0.940; seed nulls use the full family's α) instead of α = 1.
+- Point 1: on Pfam the tail is no longer anti-conservative anywhere. SH3_1 full +0.057 ±
+  0.015 (64/1,000, the top of the range; defaults 64/1,000 too), WW full +0.072 ± 0.047 (not
+  beyond 2 SE; was +0.150), zf-C2H2 full +0.061 ± 0.025 (up beyond 2 SE, inside the range at
+  1,000 sets, 49/1,000), WW seed still down and below the range (−0.114 ± 0.024, 29/1,000),
+  PDZ full / seed and SH3_1 / zf seeds within 2 SE of 0. "Down or nowhere on deep protein
+  families" is still contradicted (SH3_1 full and zf full go up, inside the range); "up on
+  rare-variant data" unchanged.
+- Point 2 holds: 19 / 19 non-degenerate gated k = 3 designs pass in both arms. Pfam defaults
+  z_rank −0.03 to +0.10. Beyond 2 SE up: Pfam PDZ seed **+0.102 ± 0.045** (was +0.149),
+  **Pfam zf-C2H2 full +0.169 ± 0.075** (new; defaults +0.024, shift-only −0.145, both inside)
+  and chrMT `_compact` permutation (+0.106 ± 0.017, unchanged); down MLST pgm (unchanged).
+  Pfam shift-only twins 0.6–4.3 of 8 (was 0.6–3.1).
+- Point 3 holds: no anti-conservative k = 3 failure; closest calls z +0.106 (chrMT compact
+  permutation) and +0.102 (PDZ seed).
+- Point 4: **6** of 20 testable gated k = 2 designs fail anti-conservatively with the tail
+  (MLST abcZ / adk / fumC, chrMT perm `_maf01`, perm / phylo `_compact`; SH3_1 full no
+  longer), 1 conservatively (WW seed); 13 / 20 pass. The k = 2 defaults: 19 / 20 (MLST gdh,
+  unchanged). The tail stays opt-in.
+- Point 5: k = 2 Spearman ρ(Δz, signed MAF diff) −0.64 (p 0.002; was −0.58); k = 3 +0.19
+  (p 0.44; was +0.06). Exceptions to the rule at k = 2: SH3_1 full and zf-C2H2 full (up with
+  commoner twins), MLST gdh (down with rarer twins).
+
 **Limits.** The nulls are model-based (sites independent given a tree, or permuted); their
 spectra follow the fitted model (Pfam nulls have no constant columns; the chrMT null is less
 skewed). MLST rows are unique allele types, not isolates. The Pfam full trees are FastTree
@@ -2981,6 +3026,26 @@ of the table above that changed, same columns:
    compact −0.088 / −0.112 against −0.048 / −0.035; closest k = 3 calls unchanged (+0.117,
    +0.106).
 
+*Rebased on corrected C20 rate variation, 2026-12-19 (table rows and conclusions; Pfam and
+fold-switch nulls only, entry "Corrected C20 rate variation in phylogeny nulls" at the end).*
+Table rows that changed, same columns:
+- *fold-switch MSAs*: k = 2 tail **down but inside the range** on all four (arm means −0.13
+  to −0.04; all pass at 200 sets, no confirmation) | 3 / 4 pass (3uyi low, −0.202, 31 /
+  1,000); Δz −0.23 to −0.01 | 9–53 % / 50–97 % | not re-measured.
+- *Pfam*: k = 2 tail up inside the range on SH3_1 full (+0.057 ± 0.015, 64 / 1,000) and
+  zf-C2H2 full (+0.061 ± 0.025), **down** on WW seed (−0.114 ± 0.024, 29 / 1,000, below the
+  range), within 2 SE of 0 elsewhere (WW full +0.072 ± 0.047) | 8 / 8 pass (z −0.03 to
+  +0.10); Δz −0.06 to +0.17, up in PDZ seed +0.102 ± 0.045 and zf-C2H2 full +0.169 ± 0.075 |
+  signed MAF diff +0.009 to +0.043 / +0.000 to +0.013. Twins k = 3 defaults against
+  shift-only 6.4–7.8 against 0.6–4.3.
+Conclusions: 1 holds (3uyi −0.202, 31 / 1,000). 2 holds (down on 3uyi −0.23 and MLST pgm; up
+on PDZ seed +0.102, zf-C2H2 full +0.169, chrMT compact permutation +0.106, all inside the
+gate). 3: the k = 2 tail is anti-conservative on HIVdb, MLST and chrMT, **no longer on any
+Pfam null**, conservative on Pfam WW seed only; **on the fold-switch nulls it goes down but
+inside the range** (was below the range on 3uyi and 4aal); the k = 2 defaults are still 19 /
+20 (MLST gdh). 4: k = 2 ρ −0.64 (p 0.002), k = 3 +0.19 (p 0.44). 6: closest k = 3 calls
++0.106 (chrMT) and +0.102 (PDZ seed).
+
 **Owner decision (2026-12-18): the M7.12 near-miss rule is not adopted.** The rule
 `|ΔMAF| ≤ min(0.1, max(0.07, 0.7 MAF))` (the default window narrowed for columns below MAF
 0.14) was screened and stays out of the library, including as a non-default `maf_match`
@@ -3047,6 +3112,19 @@ on the reproducible nulls; the decision does not depend on their exact values, b
 cannot be reproduced bit for bit. On the rebased `twins_external` nulls the k = 3 twins are
 2.7–7.6 (MLST) and 6.3–7.8 (Pfam full and seed) under the defaults against 0.5–1.6 and
 0.6–3.1 under shift-only, the same picture.
+
+*Rebased on corrected C20 rate variation, 2026-12-19* (Pfam and fold-switch phylogeny nulls
+re-simulated with the fitted Gamma α instead of α = 1; entry "Corrected C20 rate variation in
+phylogeny nulls" at the end; both scripts re-run in full). **The decision stands.** Gated
+rows passing, of 100: A 89, R 90, S 91 → 92 (S now fails where A passes in 4 rows, threshold
+10; G1 and G2 pass for both). S16 81, R16 84 → 82. Variant S still loses planted power where
+twins are scarce: at ε 0.03 on the G4-flagged rows (24 now; msa_null_4aal and Pfam PDZ seed
+k = 3 no longer have S below half of A's twins) A 0.529, R 0.524, S 0.381, S more than 0.03
+below A in 17 of 24 (on the same 24 rows before: A 0.572, S 0.404, 18); over the 23 rows not
+at the ceiling A 0.508 against S 0.354. k = 3 twins under A / S: Pfam 6.4–7.9 / 0.6–4.3,
+MLST 2.8–7.6 / 0.5–1.6. Variant R's seed dependence is measured on non-phylogeny rows and is
+unchanged (two seeds disagree in 8–10 % of sets at k = 3–4; 1–3 % with 16 draws).
+`twins_unify`: H1–H4 verdicts unchanged; dependent-sample rows with a g2 shift 9 → 7.
 
 ### Twins unification investigation (owner request, 2026-12-18)
 
@@ -4121,3 +4199,164 @@ mode re-run, exit 0, 0 differences from its stored quick JSON; both summaries re
 - `twins_external_pathogen` run through `run_all.py`: exit 0, no difference from the stored
   results other than the worker count. Its nulls use seeded one-thread AliSim without tree
   inference, so it does not share the FastTree reproducibility problem.
+
+### Corrected C20 rate variation in phylogeny nulls (2026-12-19)
+
+**Conclusions that changed (read first).**
+1. **The k = 2 tolerance tail is no longer below the range on any fold-switch phylogeny
+   null.** On the corrected nulls it still lowers z_rank on all four (arm means −0.13 to
+   −0.04) but every k = 2 arm passes at 200 sets (3uyi 7, 4aal 8, 1miq 8, 4cmq 9 of 200);
+   before, 3uyi and 4aal were below the range at 1,000 sets (27, 36). "Conservative on the
+   fold-switch phylogeny nulls" (§21.6, §21.8 conclusion 3, STATISTICS.md) becomes "down,
+   inside the range".
+2. **The k = 2 tail is no longer anti-conservative on any Pfam null.** SH3_1 full goes from
+   +0.099 ± 0.019 (71 / 1,000, above the range) to +0.057 ± 0.015 (64 / 1,000, the top of
+   the range); WW full from +0.150 ± 0.050 to +0.072 ± 0.047. Anti-conservative tail
+   failures in `twins_external`: 7 → 6 of 20 (13 / 20 pass). The tail stays opt-in (MLST
+   and chrMT unchanged).
+3. **A new upward k = 3 shift beyond 2 SE**, inside the gate: Pfam zf-C2H2 full +0.169 ±
+   0.075 (defaults z_rank +0.024, shift-only −0.145). PDZ seed goes +0.149 → +0.102 ± 0.045.
+   No anti-conservative k = 3 failure anywhere.
+4. **The direction of the bug was the opposite of the expectation.** The fitted α of these
+   families is 0.94–2.60 (6 of 8 above 1.3), not "well below 1", so the α = 1 nulls had
+   *more* rate variation than the fit. The corrected C20 null reproduces slightly *less* of
+   the real alignment excess at k = 2 (median share 35–37 % against 41–44 %) and the same at
+   k ≥ 3 (47–49 %).
+
+**What still holds.** (a) `msa_phylo`: phylogeny alone reproduces a large share of the real
+excess (C20 19–76 % per family and configuration, LG+F 40–106 %), no treatment is a full
+control (FAIL, unchanged: 0.8 filter + 32 clade strata leave the null at λ_q95 1.29–1.84 with
+0–67 Bonferroni hits at k = 3, replicate ranges), contact precision 18 % → 31 % with 32 clade strata (real data,
+unchanged; null 3–7 % against a 4 % base rate). (b) k = 3 exception: no anti-conservative
+k = 3 failure (11 / 11 shift-only, 10 / 11 defaults in `twins_k3_exception`; 19 / 19 in
+`twins_external`); **3uyi still fails low** (−0.202, 31 / 1,000; shift-only +0.027, 55).
+(c) k = 2 tail directions: up on MLST (5 of 7) and chrMT, down on Pfam WW seed (below the
+range) and the fold-switch nulls (now inside), both ways inside the range elsewhere on Pfam;
+the k = 2 defaults 19 / 20 (MLST gdh, unchanged). (d) §21.9: variant S still loses planted
+power where twins are scarce (A 0.529, S 0.381 over the 24 G4-flagged rows; S more than 0.03
+below A in 17), variant R still depends on its seed (unchanged rows); A / R / S pass 89 / 90 /
+92 of 100 (was 89 / 90 / 91). The decision to keep the current engine stands. All
+`SUMMARY.md` and `SUMMARY.quick.md` verdict columns are unchanged.
+
+**The defect** (side finding of "Reproducible phylogeny nulls"). IQ-TREE defines C20 as
+`POISSON+G+FMIX{C20pi1,...}`: the mixture carries its own `+G` with α = 1, and in IQ-TREE /
+AliSim 3.1.4 that inner `+G` wins over a `+G4{α}` written after the mixture. Evidence
+(`validation/repro/repro_c20_gamma.py` → `validation/results/repro_c20_gamma.{json,md}`;
+4cmq FastTree tree, 1,585 leaves, 2,000 columns, one thread, fixed seed; rate variation
+summarised per column by distinct residues and multi-state Fitch changes on the tree):
+- `LG+C20+G4{0.3}`, `{1}`, `{3}` and plain `LG+C20`: byte-identical output (SHA-256
+  18c7b0e3…), AliSim reports "Gamma shape alpha: 1.000" and rates 0.137 / 0.477 / 1.000 /
+  2.386 every time, Fitch CV 0.636. `LG+G4{α}` responds: CV 1.10 / 0.67 / 0.41 for α 0.3 / 1 /
+  3, AliSim reports the given α.
+- Other spellings: `LG+C20+G{α}`, `LG+C20+G8{α}`, `LG+C20+F+G4{α}`, `C20+G4{α}`: α = 1.
+  `LG+C20+R4{w,r,…}` (explicit FreeRate weights and rates) is honoured. `+I` is honoured with
+  C20 (`LG+C20+I{0.5}`: 50 % invariant columns) but the gamma inside stays at α = 1 unless
+  written first (`LG+I{0.5}+G4{0.3}+C20` honours both). **`LG+G4{α}+C20` (gamma before the
+  mixture) honours α.** `--site-rate` (only for mimicking an input alignment) and partition
+  files were not tried: not needed once a native spelling worked.
+- Affected: every C20 null of `msa_phylo` (primary null of the four fold-switch families) and
+  `twins_external` (Pfam full and seed), and whatever reuses them (`twins_k3_exception`
+  msa_null designs, `twins_unify`, `twins_unify_confirm`, `twins_maf_match`). Not affected:
+  `msa_phylo`'s LG+F sensitivity null (`LG+F{…}+G4{α}`), the MLST nulls (`GTR+F+I+G4` mimic),
+  the chrMT null (`GTR+F+G4` with fitted parameters) — their null files are byte-identical
+  to before — and `twins_external_pathogen.py` (by text search only: its AliSim models are
+  `GTR+G4{1.0}` and `LG+G4{1.0}`, no mixture; α = 1 is its fixed choice and is honoured).
+
+**Construction adopted and its validation.** `msa_phylo.c20_model(α)` = `LG+G4{α}+C20`, used
+by `msa_phylo.phylo_null` and `twins_external.load_pfam_{full,seed}`. Tests (all in the repro
+script, verdict PASS):
+1. `LG+R4{0.25,r1,…,0.25,r4}` with r the discrete-gamma mean rates computed in the script is
+   **byte-identical** to native `LG+G4{α}` for α = 0.3, 0.94, 1, 1.65, 2.6, 3 (the rate
+   computation matches IQ-TREE's).
+2. `LG+G4{α}+C20` is **byte-identical** to `LG+C20+R4{gamma rates of α}` for the same six α,
+   and at α = 1 to native `LG+C20+G4` (where the native output is right).
+3. An explicit construction that does not use AliSim's rate heterogeneity at all: 4
+   equiprobable categories, each simulated with equal rates (`+R4{0.25,1,…}`) down the tree
+   with branch lengths scaled by the category's mean rate (`--branch-scale`), columns assigned
+   by a seeded draw and interleaved. Against the native spelling, 4,000 columns each, two-
+   sample KS on per-column Fitch changes and distinct residues: LG α 0.3 / 1 / 2.6 D 0.012 /
+   0.012 / 0.013 (p 0.94 / 0.95 / 0.87); C20 α 0.3 / 1 / 2.6 D 0.022 / 0.016 / 0.021 (p 0.28 /
+   0.67 / 0.33); distinct-residue KS p ≥ 0.65. So the explicit and native constructions agree
+   in distribution, on LG where native AliSim honours α and on C20.
+Safeguards: `run_alisim` refuses a model with `+G…{` after a C-series mixture; every AliSim
+output now has a `<prefix>.model` stamp (model, length, number, seed, tree SHA-256) and is
+rebuilt when the stamp is missing or differs, so old α = 1 files in a cache are not reused.
+The JSONs record the model and the construction (`msa_phylo`: `families.<f>.alisim_model`,
+`alisim_construction`, `phylo_files.alisim_models`; `twins_external`:
+`data.<pfam>.info.null_model`, `alisim_construction`; `twins_k3_exception`:
+`meta.msa_phylo_files.<f>.alisim_models`).
+
+On the real families (fam_compare, on each family's own tree; Fitch CV of the first C20
+replicate, real alignment / α = 1 null / corrected null): 3uyi 0.49 / 0.68 / 0.48, 4aal 0.47 /
+0.64 / 0.45, 1miq 0.58 / 0.62 / 0.54, 4cmq 0.72 / 0.63 / 0.64, Pfam SH3_1 full 0.56 / 0.67 /
+0.50, PDZ full 0.42 / 0.60 / 0.40, WW full 0.63 / 0.66 / 0.61, zf-C2H2 full 0.61 / 0.66 / 0.65:
+the corrected nulls are closer to the real alignments' rate variation in all eight. Mean
+major-residue frequency of the 3uyi nulls 0.53–0.56 → 0.47–0.51 (real 0.53).
+
+**Reproducibility.** Trees were reused (`validation/cache/{msa_phylo,twins_external}` of the
+main checkout, copied; they do not depend on the simulation). Two cache copies without any
+C20 null (A, B) were filled independently: `msa_phylo` nulls (4 families + quick 3uyi) 28
+files byte-identical between A and B; the LG+F nulls byte-identical to the old ones.
+`twins_external`: two full runs through `run_all.py` (`--workers 6 --phylo-jobs 6`), one per
+cache: **0 differences**, 84 trees / fitted trees / null alignments byte-identical; MLST and
+chrMT nulls identical to the committed checksums, only the 8 Pfam nulls changed.
+`msa_phylo`: one full run through the runner (6 threads) on cache A, tree and null checksums
+equal to both builds. `twins_k3_exception` (`--designs msa_null_* --only
+survey,null,confirm`, merged): two runs on A and B, **0 differences**; only the four
+msa_null designs changed (`e_hivdb`, `e_q1`, `e_synth` and every other design identical).
+`twins_unify` and `twins_unify_confirm`: one full run each (default caches = A); only the
+phylogeny-null rows changed (others differ in timing keys only). Quick files: `msa_phylo`
+three runs, `twins_external`, `twins_k3_exception`, `twins_unify` two runs each, 0
+differences; `twins_unify_confirm` two runs, timing keys only. Wall times on the shared
+machine (other agents' benchmarks running): `twins_external` 545 s (stored run),
+`msa_phylo` 2,012 s, `twins_k3_exception` 19 s for the last invocation (cache present),
+`twins_unify` 577 s, `twins_unify_confirm` 2,184 s.
+
+**Before / after** (before = the "Phylogeny re-runs on the reproducible nulls" results).
+
+| result | before (α = 1) | after (fitted α) |
+|---|---|---|
+| `msa_phylo` verdict | FAIL (no full control) | FAIL (unchanged) |
+| C20 null λ_q95, k = 3 W = 30, plain / filter + 32 strata (replicate range) | 3.18–25.4 / 1.30–1.95 | 2.89–25.1 / 1.29–1.84 |
+| C20 null Bonferroni hits, filter + 32 strata, k = 3 (replicates) | 0–98 | 0–67 |
+| median share of real excess reproduced, C20 / LG+F: k = 2 all pairs, k = 2 W = 30, k = 3, k = 4, onehot | 44 / 71, 41 / 63, 47 / 86, 47 / 75, 68 / 81 % | 37 / 71, 35 / 63, 47 / 86, 49 / 75, 61 / 81 % |
+| per family × configuration, C20 | 25–80 % | 19–76 % |
+| strata removal of null excess, median: S8 / S32 / filter + S32 (k = 3) | 52 / 79 / 91 % | 53 / 78 / 92 % |
+| contact precision top-L/2, real: plain → 32 clade strata | 18 % → 31 % | unchanged (real data) |
+| same on the null, by treatment | 4–7 % (base 4 %) | 3–7 % (base 4 %) |
+| quick: 3uyi 1,500-seq C20 share k = 2 W = 30 / k = 3 | 54 % / 43 % | 40 % / 47 % |
+| `twins_k3_exception` 3uyi k = 3 defaults / shift-only | −0.183, 34 / 1,000 (low) / +0.016, 64 | −0.202, 31 / 1,000 (low) / +0.027, 55 |
+| k = 3 Δz on the four fold-switch nulls | −0.20 to +0.04 | −0.23 to −0.01 |
+| k = 2 tail on fold-switch nulls | 3uyi 27 / 1,000 low, 4aal 36 / 1,000 low, 1miq, 4cmq inside | all inside at 200 sets (arm means −0.13 to −0.04) |
+| shift-only k = 3 twins, fold-switch | 2.3–5.1 | 2.2–5.8 |
+| `twins_external` k = 2 defaults | 19 / 20 (gdh) | 19 / 20 (unchanged) |
+| k = 2 tail pass / anti-conservative | 12 / 20, 7 | 13 / 20, 6 (SH3_1 full no longer) |
+| k = 2 tail Pfam: SH3_1 full, WW full, WW seed, zf full | +0.099 (high), +0.150, −0.175 (low), −0.068 | +0.057, +0.072, −0.114 (low), +0.061 |
+| k = 3 pass (defaults / shift-only) | 19 / 19 | 19 / 19 |
+| k = 3 Δz beyond 2 SE | up PDZ seed +0.149, chrMT +0.106; down pgm | up PDZ seed +0.102, **zf full +0.169**, chrMT +0.106; down pgm |
+| Spearman ρ(Δz, signed MAF diff), k = 2 / k = 3 | −0.58 (p 0.007) / +0.06 (p 0.82) | −0.64 (p 0.002) / +0.19 (p 0.44) |
+| Pfam k = 3 twins, defaults / shift-only | 6.3–7.8 / 0.6–3.1 | 6.4–7.8 / 0.6–4.3 |
+| `twins_unify` verdicts H1–H4 | as stored | unchanged; dependent-sample rows with a g2 shift 9 → 7 |
+| `twins_unify_confirm` gated passes A / R / S (of 100) | 89 / 90 / 91 | 89 / 90 / 92 |
+| S16 / R16 passes | 81 / 84 | 81 / 82 |
+| G1 / G2 for S and R | pass | pass (S fails where A passes: 5 → 4) |
+| planted power ε 0.03, G4-flagged rows, A / R / S | 26 rows: 0.570 / 0.565 / 0.414; S > 0.03 below A in 19 | 24 rows: 0.529 / 0.524 / 0.381; 17 (same 24 rows before: 0.572 / 0.568 / 0.404; 18) |
+| seed dependence of R (two seeds disagree, k = 3–4) | 8–10 % (16 draws 1–3 %) | unchanged |
+
+**Docs updated.** STATISTICS.md (twins section: rebase note, established points 1–3, the
+fold-switch and Pfam rows of the k = 3 evidence table, "what sets the direction" (b), the
+power figure), VALIDATION_DATA.md §3.3 (the AliSim mixture/gamma behaviour), this plan (M7.8
+note, dated notes in §21.6, §21.7, §21.8, §21.9), `python/hgsse/calibrate.py` (comment text
+only: k = 3 Δz range, twins and power figures), `validation/run_all.py` (the `msa_phylo`
+contact-precision figures in the summary prose are now read from the JSON), `SUMMARY.md` and
+`SUMMARY.quick.md` regenerated.
+
+**Outstanding.**
+1. `twins_maf_match` (M7.12 Task C) phylogeny rows (3uyi, 4cmq) and STATISTICS.md "what sets
+   the direction" (a) still come from the pre-rebuild α = 1 nulls; not re-run.
+2. Only the 4-category discrete gamma is used (as before); the FastTree α is a Gamma(20)
+   estimate under LG, reused for the C20 null without refitting under C20.
+3. The fix relies on a parsing order of IQ-TREE 3.1.4 (`+G` before a mixture wins); the
+   stamp and the repro script make a change in a future IQ-TREE build visible (byte-identity
+   to the R4 spelling would fail), and `run_alisim` refuses the broken spelling.
+4. As before, reproducible means same machine and tool builds; checksums record drift.
