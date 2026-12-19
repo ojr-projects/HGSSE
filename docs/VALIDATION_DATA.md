@@ -325,7 +325,13 @@ empirical"), `validation/results/twins_external{,_pathogen}.md`.
 
 Gathered by the dataset-hunter process into `PUB = /home/oliver/data/hgsse_pub_data/`
 (13.9 GB, read-only; `PUB/MANIFEST.md` has sizes, checksums, licences and citations).
-**None of it has been used yet.** Purpose: head-to-head comparisons with existing tools and
+**Used so far (M14, `validation/head_to_head.py`):** `gametes_benchmarks` (all six sets),
+`yeast_byxrm_bloom2015/yeast-epistasis-paper-master.tar.gz` (only `data/bloom2015_int.txt`,
+the published QTL–QTL list; genotypes and traits are read from §2.1 / §2.2, whose
+`dev_pheno.tsv` is byte-identical to the copy here), and the comparator archives
+`tool_plink`, `tool_bitepi` (built), `tool_mpi3snp`, `tool_fiuncho`, `tool_snpint_gpu`,
+`tool_gametes` (could not be built offline; reasons in the M14 log of
+`docs/IMPLEMENTATION_PLAN.md`). Everything else is still unused. Purpose: head-to-head comparisons with existing tools and
 positive controls where interactions of order ≥ 3 were measured in the lab
 (`docs/PUBLICATION_PLAN.md`). Comparator software is downloaded source only (never built or
 run); treat every archive as untrusted and build in an isolated scratch directory.
