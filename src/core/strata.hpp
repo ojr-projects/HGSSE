@@ -316,13 +316,35 @@ double exact_log10_p_contrast2(const std::int64_t* c0, const std::int64_t* c1, i
 // search, so only its flanks are walked. The relative error of p is below 1e-15 plus
 // rounding. `max_points` caps the work (weights evaluated + convolution products +
 // enumerated points): beyond it the result is NaN with capped = true.
+//
+// M15 (two informative groups, with or without strata): when the predicted work of the M9c
+// enumeration before its numerator walk (weights evaluated + convolution products; for two
+// single cells the support size) exceeds `switch_work` (default, negative: `max_points`, so
+// every table the enumeration finishes within its cap stays on it, bit-identical), or when the
+// enumeration is capped in its numerator walk, the p is computed by tilted truncated
+// linear-space windows of the two groups with an a-posteriori error bound (STATISTICS.md,
+// "Two-group contrast exact p: tilted computation"); it is accepted when the bound on |ln p|
+// is <= kExactTiltedMaxLnError, else the enumeration runs (and is capped as before). Three or
+// more groups: the enumeration only.
 struct ContrastExact {
   double log10_p = 0.0;
   bool capped = false;
-  std::int64_t work = 0;  // weights + convolution products + enumerated points
+  std::int64_t work = 0;  // weights + convolution products + enumerated points (enumeration)
+  int method = 0;         // 0 fewer than two informative groups (p = 1), 1 enumeration, 2 tilted
+  bool fallback = false;  // the tilted computation was tried and not certified
+  double error_bound = 0.0;        // tilted: proven bound on |ln p - ln p_exact|
+  double predicted_work = 0.0;     // two groups: predicted enumeration work (switch measure)
+  int n_windows = 0;               // tilted: group windows convolved
 };
+enum class ContrastExactMethod { automatic, enumeration, tilted };
 inline constexpr std::int64_t kDefaultContrastExactMaxPoints = 20'000'000;
 ContrastExact exact_log10_p_contrast(const std::int64_t* cells, const SampleStrata& st, int k,
-                                     std::int64_t max_points = kDefaultContrastExactMaxPoints);
+                                     std::int64_t max_points = kDefaultContrastExactMaxPoints,
+                                     ContrastExactMethod method = ContrastExactMethod::automatic,
+                                     double switch_work = -1.0);
+// Process-wide counts of exact contrast p computations by method: trivial (p = 1),
+// enumeration, tilted, fallback (tilted not certified), capped (M15).
+void exact_contrast_counters(std::int64_t out[5]) noexcept;
+void reset_exact_contrast_counters() noexcept;
 
 }  // namespace hgsse

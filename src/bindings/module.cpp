@@ -1176,6 +1176,17 @@ hgsse::SampleStrata contrast_layout_for_tables(std::size_t S, const I32Arr& grou
   return st;
 }
 
+hgsse::ContrastExactMethod contrast_exact_method(const std::string& m) {
+  if (m == "auto") return hgsse::ContrastExactMethod::automatic;
+  if (m == "enumeration") return hgsse::ContrastExactMethod::enumeration;
+  if (m == "tilted") return hgsse::ContrastExactMethod::tilted;
+  throw std::invalid_argument("method must be 'auto', 'enumeration' or 'tilted'");
+}
+
+const char* contrast_method_name(int m) {
+  return m == 2 ? "tilted" : m == 1 ? "enumeration" : "trivial";
+}
+
 void bind_contrast(nb::module_& m) {
   m.def("g2_contrast",
         [](I64Mat t, I32Arr group, int n_groups, std::int64_t min_size, std::int64_t max_points) {
@@ -1216,26 +1227,53 @@ void bind_contrast(nb::module_& m) {
         "hgsse.reference.g2_contrast). log10_p_exact: exact conditional p (M9c: any number of\n"
         "groups, with or without strata; NaN with exact_capped=True beyond max_points).");
   m.def("exact_log10_p_contrast",
-        [](I64Mat t, I32Arr group, int n_groups, std::int64_t min_size, std::int64_t max_points) {
+        [](I64Mat t, I32Arr group, int n_groups, std::int64_t min_size, std::int64_t max_points,
+           const std::string& method, double switch_work) {
           const auto [S, k] = strata_tables_shape(t);
           const hgsse::SampleStrata st = contrast_layout_for_tables(static_cast<std::size_t>(S),
                                                                     group, n_groups, min_size);
+          const hgsse::ContrastExactMethod meth = contrast_exact_method(method);
           hgsse::ContrastExact ex;
           {
             nb::gil_scoped_release release;
-            ex = hgsse::exact_log10_p_contrast(t.data(), st, k, max_points);
+            ex = hgsse::exact_log10_p_contrast(t.data(), st, k, max_points, meth, switch_work);
           }
           nb::dict d;
           d["log10_p"] = ex.log10_p;
           d["capped"] = ex.capped;
           d["work"] = ex.work;
+          d["method"] = contrast_method_name(ex.method);
+          d["fallback"] = ex.fallback;
+          d["error_bound"] = ex.error_bound;
+          d["predicted_work"] = ex.predicted_work;
+          d["n_windows"] = ex.n_windows;
           return d;
         },
         "tables"_a, "group"_a, "n_groups"_a, "min_size"_a = hgsse::kDefaultMinStratumSize,
-        "max_points"_a = hgsse::kDefaultContrastExactMaxPoints,
-        "M9c exact conditional log10 p of homogeneity of the groups' k-way terms (cell tables\n"
+        "max_points"_a = hgsse::kDefaultContrastExactMaxPoints, "method"_a = "auto",
+        "switch_work"_a = -1.0,
+        "Exact conditional log10 p of homogeneity of the groups' k-way terms (cell tables\n"
         "(S, 2^k), group[h] in [0, n_groups) or -1); see hgsse.reference.\n"
-        "exact_log10_p_contrast_cells. Returns dict(log10_p, capped, work).");
+        "exact_log10_p_contrast_cells. method: 'auto' (two groups: tilted windows when the\n"
+        "predicted enumeration work exceeds switch_work, default (< 0) max_points, or when the\n"
+        "enumeration is capped; M15), 'enumeration' (M9c) or 'tilted'. Returns dict(log10_p,\n"
+        "capped, work, method ('trivial' | 'enumeration' | 'tilted'), fallback (tilted not\n"
+        "certified), error_bound (tilted: proven bound on |ln p error|), predicted_work,\n"
+        "n_windows).");
+  m.def("exact_contrast_counters",
+        []() {
+          std::int64_t c[5];
+          hgsse::exact_contrast_counters(c);
+          nb::dict d;
+          d["trivial"] = c[0];
+          d["enumeration"] = c[1];
+          d["tilted"] = c[2];
+          d["fallback"] = c[3];
+          d["capped"] = c[4];
+          return d;
+        },
+        "Process-wide counts of exact contrast p computations by method (M15).");
+  m.def("reset_exact_contrast_counters", []() { hgsse::reset_exact_contrast_counters(); });
   m.def("exact_log10_p_contrast2",
         [](I64Vec t0, I64Vec t1, std::int64_t min_size) {
           const std::size_t n = t0.shape(0);
@@ -1248,8 +1286,10 @@ void bind_contrast(nb::module_& m) {
         "table0"_a, "table1"_a, "min_size"_a = hgsse::kDefaultMinStratumSize);
   m.def("annotate_contrast",
         [](const hgsse::StratifiedBits& sb, I64Mat cols, bool exact, int n_threads,
-           const hgsse::StratifiedBits* sp, std::int64_t c, std::int64_t max_points) {
+           const hgsse::StratifiedBits* sp, std::int64_t c, std::int64_t max_points,
+           const std::string& method, double switch_work) {
           if (!sb.layout.has_groups()) throw std::invalid_argument("the strata carry no contrast groups");
+          const hgsse::ContrastExactMethod meth = contrast_exact_method(method);
           if (sp) {
             check_cc_rows(sb.bits, sp->bits, c, cols, 2);
           } else {
@@ -1281,6 +1321,7 @@ void bind_contrast(nb::module_& m) {
           auto* lp = new double[n + 1];
           auto* le = new double[n + 1];
           auto* lcap = new std::uint8_t[n + 1];
+          auto* emeth = new std::int8_t[n + 1];
           auto* thg = new double[n * G + 1];
           auto* g2g = new double[n * G + 1];
           auto* nig = new std::int32_t[n * G + 1];
@@ -1312,12 +1353,15 @@ void bind_contrast(nb::module_& m) {
                 thc[i] = r.theta_common;
                 lp[i] = hgsse::chi2_log10_sf(r.g2_contrast, r.df);
                 if (exact) {
-                  const hgsse::ContrastExact ex = hgsse::exact_log10_p_contrast(t, st, k, max_points);
+                  const hgsse::ContrastExact ex =
+                      hgsse::exact_log10_p_contrast(t, st, k, max_points, meth, switch_work);
                   le[i] = ex.log10_p;
                   lcap[i] = ex.capped ? 1 : 0;
+                  emeth[i] = static_cast<std::int8_t>(ex.method);
                 } else {
                   le[i] = std::nan("");
                   lcap[i] = 0;
+                  emeth[i] = -1;
                 }
               }
             }
@@ -1335,6 +1379,7 @@ void bind_contrast(nb::module_& m) {
           d["log10_p_contrast"] = owned_array<double>(lp, {n});
           d["log10_p_exact"] = owned_array<double>(le, {n});
           d["exact_capped"] = owned_array<std::uint8_t>(lcap, {n});
+          d["exact_method"] = owned_array<std::int8_t>(emeth, {n});
           d["theta_group"] = owned_array<double>(thg, {n, G});
           d["g2_group"] = owned_array<double>(g2g, {n, G});
           d["n_informative_cells_group"] = owned_array<std::int32_t>(nig, {n, G});
@@ -1344,12 +1389,15 @@ void bind_contrast(nb::module_& m) {
         },
         "strata"_a, "columns"_a, "exact"_a = true, "n_threads"_a = 0,
         "presence_strata"_a.none() = nb::none(), "c"_a = 1,
-        "max_points"_a = hgsse::kDefaultContrastExactMaxPoints,
+        "max_points"_a = hgsse::kDefaultContrastExactMaxPoints, "method"_a = "auto",
+        "switch_work"_a = -1.0,
         "M9 contrast annotation of (n, k) candidates on contrast-cell strata (complete-case\n"
         "tables when presence_strata is given): g2_contrast, z_contrast, theta_diff, df,\n"
         "n_informative_groups, per-group theta / g2 / tables, chi^2_df log10 p and the\n"
         "exact conditional log10 p (M9c: every design; NaN if exact=False, or with\n"
-        "exact_capped=1 when the work exceeds max_points).");
+        "exact_capped=1 when the work exceeds max_points), and exact_method (int8: -1 not\n"
+        "computed, 0 trivial (p = 1), 1 enumeration, 2 tilted; M15; method / switch_work as\n"
+        "in exact_log10_p_contrast).");
 }
 
 // ---------------------------------------------------------------------------
