@@ -155,7 +155,10 @@ double exact_log10_p_stratified(const std::int64_t* cells, int n_strata, int k,
 // computations share.
 enum class StratExactMethod : int { automatic = 0, convolution = 1, tilted = 2 };
 inline constexpr double kExactTiltedSwitchPairs = 1.0e6;
-inline constexpr double kExactTiltedMaxLnError = 1.0e-10;
+// 2e-9 in ln p = 8.7e-10 in log10 p (the M11 requirement is <= 1e-9 in log10). The
+// rounding part of the bound grows with sum_h |window_h| (about 1e-14 per stratum at
+// M / S = 200, k = 2), so thousands of strata need this headroom.
+inline constexpr double kExactTiltedMaxLnError = 2.0e-9;
 struct StratExactResult {
   double log10_p = 0.0;
   int method = 0;            // 0 closed form / none informative, 1 convolution, 2 tilted

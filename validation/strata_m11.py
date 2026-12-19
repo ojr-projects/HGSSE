@@ -496,6 +496,11 @@ def p2b(quick, log):
                 v = v[np.isfinite(v)]
                 row[f"rej05_{key}"] = float(np.mean(v <= math.log10(0.05))) if v.size else None
                 row[f"rej001_{key}"] = float(np.mean(v <= -3.0)) if v.size else None
+            m3 = m & (P["ninf"] >= 3)
+            v = P["lps"][m3]
+            row["n_ninf3"] = int(m3.sum())
+            row["rej05_lps_ninf3"] = float(np.mean(v <= math.log10(0.05))) if v.size >= 100 else None
+            row["rej001_lps_ninf3"] = float(np.mean(v <= -3.0)) if v.size >= 100 else None
             bins.append(row)
     # score calibration by number of informative strata (the NaN rule)
     by_ninf = []
@@ -741,16 +746,18 @@ def write_md(out, path):
     if "p2b" in out:
         b = out["p2b"]
         w("## P2b null calibration (engine columns, the audit's Q3 grid and seeds)\n")
-        w("Rejection at nominal 5 % pooled by candidate mfc bin (g2_common χ²₁ / score / exact; "
-          "score with the NaN rule).\n")
-        w("| k | mfc | n | g2_common | score | exact | g2c 0.1 % | score 0.1 % | exact 0.1 % |\n"
-          "|---|---|---|---|---|---|---|---|---|")
+        w("Rejection at nominal 5 % and 0.1 % pooled by candidate mfc bin (g2_common χ²₁ / "
+          "score (all candidates) / exact; 'score n_inf ≥ 3': the score where the library "
+          "reports it).\n")
+        w("| k | mfc | n | g2_common | score | exact | g2c 0.1 % | score 0.1 % | exact 0.1 % | "
+          "score n_inf ≥ 3 (n): 5 % / 0.1 % |\n|---|---|---|---|---|---|---|---|---|---|")
         for r in b["bins"]:
             f = lambda v: "–" if v is None else f"{100 * v:.1f} %"  # noqa: E731
             f3 = lambda v: "–" if v is None else f"{100 * v:.2f} %"  # noqa: E731
             w(f"| {r['k']} | {r['lo']}–{r['hi'] if r['hi'] is not None else '∞'} | {r['n']:,} | "
               f"{f(r['rej05_lpc'])} | {f(r['rej05_lps'])} | {f(r['rej05_lpe'])} | "
-              f"{f3(r['rej001_lpc'])} | {f3(r['rej001_lps'])} | {f3(r['rej001_lpe'])} |")
+              f"{f3(r['rej001_lpc'])} | {f3(r['rej001_lps'])} | {f3(r['rej001_lpe'])} | "
+              f"({r['n_ninf3']:,}) {f(r['rej05_lps_ninf3'])} / {f3(r['rej001_lps_ninf3'])} |")
         w("\nScore without the NaN rule, by number of informative strata (pooled):\n")
         w("| k | n_inf | n | score 5 % | score 0.1 % | g2c 5 % | g2c 0.1 % | exact 5 % | exact 0.1 % |\n"
           "|---|---|---|---|---|---|---|---|---|")

@@ -797,7 +797,11 @@ including every edge case, are in `hgsse.reference.g2_stratified`.
   (opposite signs, or an effect in one stratum only).
 - Exact conditional p (`log10_p_exact`): conditional on every stratum's (k−1)-margins the
   statistic `T = Σ_h u_h` has the convolution of the per-stratum §4.5 distributions;
-  two-sided, as §4.5. Computed for hits only.
+  two-sided, as §4.5. Computed for hits only; how it is computed is in
+  [Exact stratified p: tilted computation](#exact-stratified-p-tilted-computation).
+- Conditional score (`z_score`, `log10_p_score`, annotation only): the score test of the
+  common k-way contrast at θ = 0 under the same conditional law, see
+  [Sparse strata](#sparse-strata-conditional-score-and-flag).
 
 **Edge cases.** A stratum is *informative* if it has at least `min_stratum_size` samples
 (default 20) and an identifiable table; others contribute nothing (to statistics, df or the
@@ -808,8 +812,10 @@ informative stratum is separated in the same direction (each has a zero cell of 
 sign class) there is no finite θ̂: `Σ_h δ_h(θ)` keeps one sign for all θ. The statistic
 then takes its finite limit (`theta = ±inf`, `g2_het = 0`, `g2_common = g2_sum`), which
 matches iterative proportional fitting. `min_stratum_size` exists because with many tiny
-strata the unconditional MLE of a common effect is biased (Neyman–Scott); the exact p is
-conditional and unaffected.
+strata the unconditional MLE of a common effect is biased (Neyman–Scott). The exact p is
+conditional and unaffected; for hits whose strata are sparse the annotation also reports
+the conditional score test and a `sparse_strata` flag (next sections). The flag does not
+change which p is reported: `log10_p_exact` stays the p to read for flagged hits.
 
 **Ranking.** `strata_score="common"` ranks by `g2_common` (1 df for every candidate, so
 comparable). `"sum"` ranks by `−log10 p` of `g2_sum ~ χ²_{n_informative}`, because df vary
@@ -885,6 +891,88 @@ ancestries; strata are not the remedy for relatedness or for LD.
   level: 26 populations gain little at k = 2 and cost testable candidates at k ≥ 4, where
   the χ²₁ reference becomes anti-conservative (5 % rate 14.8 % asymptotic vs 1.7 % exact at
   k = 4); read the exact p with many strata.
+
+### Exact stratified p: tilted computation
+
+The exact stratified p sums the law of `T = Σ_h u_h` over the two tails `P(t) ≤ P(0)(1 +
+10⁻⁷)`. Up to M11 it was a log-space convolution of every stratum's full support: cost ≈
+Σ_h (product of the running support widths), which is seconds to minutes at M ≥ 10⁵ with
+balanced strata. Since M11 the engine switches, for tables whose predicted convolution work
+(`pair_terms`, the sum of the products of consecutive support widths) exceeds
+`EXACT_TILTED_SWITCH_PAIRS` = 10⁶, to a tilted, truncated linear-space convolution with a
+certified error bound. Tables below the switch run the old code unchanged (bit-identical).
+
+- **Tilting.** Each per-stratum weight `w_h(u)` is log-concave. At a tilt θ the stratum's
+  window holds the points with `ln w_h(u) + θ(u − m_h) ≥ peak − B` (m_h the tilted mode,
+  depth B nats). Outside the window the weights fall at least geometrically (log-concavity),
+  which bounds the omitted mass by `ρ_h` times the window mass. Windows are normalised to sum 1
+  and convolved in linear space; after each step the ends below `e^{−B}` of the running
+  maximum are trimmed (mass δ). With `G̃` the computed convolution and `G` the untruncated one,
+  `G ≥ G̃` pointwise and `Σ(G − G̃) ≤ D = expm1(Σρ_h) + Σδ`. The unnormalised law of T is
+  `ln F(t) = ln G(t) − θ(t − Σm_h) + const`, so the point error is
+  `|ln F̃(t) − ln F(t)| ≤ D / G̃(t) + 2γ + rounding` (γ the accumulated floating-point
+  bound of the convolution).
+- **Tails.** P(t) is log-concave (a convolution of log-concave laws), so the selected set is
+  two tails around the interval where `P > P(0)(1 + 10⁻⁷)`. The near crossing is found by
+  walking from 0; the far crossing by a window tilted (saddlepoint) to the far side. A tail
+  sum is taken on a window whose tilt factor `e^{−θ(t − t_b)}` is ≤ 1 over the tail, so the
+  mass truncation removed from it is at most D; its relative error is then
+  `D / (tail sum of G̃) + rounding`. The denominator `Z = Π_h Σ_u w_h(u)` is a product of
+  per-stratum sums (θ = 0, depth 50), each with its own ρ bound. The far end of the support
+  is evaluated exactly (`F(hi_T) = Π_h w_h(hi_h)`) to decide whether a far tail exists.
+- **Certification.** Each attempt (one untilted window when the observed T is within 3.5 sd
+  of its conditional mean, then tilted windows of depth 40, 70, 110, 170, 260 nats) returns
+  ln p and a bound on its error. The result is accepted when the bound is ≤ 2·10⁻⁹ in ln p
+  (`EXACT_TILTED_MAX_LN_ERROR`, 8.7·10⁻¹⁰ in log10; the rounding part of the bound grows
+  with the number of strata, ≈ 10⁻¹⁴ per stratum); otherwise the old convolution runs
+  (`fallback`). Classifying a point as selected or not uses its error bound; an ambiguous
+  point near a crossing also forces the next attempt or the fallback.
+- **Not in the bound.** The bound covers truncation and the floating-point error of the
+  convolution and sums. It does not cover the rounding of `lgamma` itself, which the old
+  convolution shares: at M = 10⁶ a cell weight `ln (c!)` ≈ 10⁷ carries ≈ 10⁻⁹ absolute
+  rounding in either code, so the two agree only to about 10⁻¹¹–10⁻¹⁰ in log10 at that size
+  even though both are "exact".
+- **Agreement and cost** (`validation/results/strata_m11.md`): see the M11 progress log of
+  the implementation plan for the numbers; in short, the tilted p agrees with the convolution
+  to ≤ 10⁻¹² log10 on thousands of random tables (k = 2–6, S = 2–100, p down to 10⁻²⁰⁰⁰), and
+  at M = 10⁶ with 100 balanced strata a hit costs ≈ 10–25 ms (k = 2) against minutes before.
+  `annotate_strata` records the path per hit (`exact_method`: 0 closed form or single
+  stratum, 1 convolution, 2 tilted).
+
+### Sparse strata: conditional score and flag
+
+The exact p conditions on every stratum's (k−1)-margins, so it is valid however sparse the
+strata are; the χ²₁ p of `g2_common` is not (Neyman–Scott, and the cell counts behind each
+stratum's fit). Hits are annotated with two additions (they do not enter the scan, the
+ranking, or any existing column):
+
+- **Conditional score** (`z_score`, `log10_p_score`). Under H0 and conditional on the
+  margins, each informative stratum's `u_h` has the §4.5 law with mean `E_h` and variance
+  `V_h` (computed from that law, window of 50 nats around its mode). The score statistic of
+  the common k-way contrast at θ = 0 is `z_score = Σ_h E_h / √(Σ_h V_h)`: the observed
+  table is u = 0, so this is the standardised distance of the observed contrast from its
+  conditional null mean, with the sign of `theta` (executable definition
+  `hgsse.reference.conditional_score_stratified`; the audit wrote it with the opposite
+  sign). At k = 2 it equals
+  the Cochran–Mantel–Haenszel statistic without continuity correction. `log10_p_score` is its
+  two-sided normal p. It does not involve any MLE, so Neyman–Scott bias does not arise. It is
+  NaN when fewer than 3 strata are informative (with 1–2 strata the normal reference fails
+  in the tail; with one stratum the exact p is already the closed-form §4.5 p).
+- **Mean minimum fitted cell** (`mfc`): over informative strata, the mean of
+  `min_x (c_x − δ_h(0) s_x)`, the smallest cell of each stratum's fitted table under H0 (no
+  k-way term). It is the per-candidate version of the "expected count" rule of thumb.
+- **Flag** (`sparse_strata`): k ≥ 3 and `mfc < 3`. On flagged hits read `log10_p_exact`;
+  the χ²₁ p of `g2_common` is then anti-conservative (see below). When at least 10 % of the
+  retained hits are flagged `hits()` emits one `StrataWarning` that says so;
+  `meta["sample_strata"]["n_sparse_strata"]` counts them. `auto_tune` and
+  `testable_fraction` report `sparse_strata_fraction`, the estimated share of testable
+  candidates that would be flagged, before the scan.
+
+Calibration (`validation/results/strata_m11.md`): see the M11 progress log for the full
+tables. The score p is close to nominal at 5 % where the χ²₁ p of `g2_common` is
+anti-conservative (sparse k = 4 tables), but with few informative strata it is
+anti-conservative in the far tail (10⁻⁴, 10⁻⁵), so it is a diagnostic and a second opinion,
+not a replacement for the exact p.
 
 ### LD decay within strata (allocator split gap, M8b)
 

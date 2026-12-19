@@ -1349,6 +1349,7 @@ double solve_far(std::vector<Law>& laws, int d, double thr, double mu, double va
 struct TiltOut {
   int status = 0;  // 0 failed, 1 ok, 2 p = 1
   double ln_p = 0.0, err = 0.0;
+  double rounding = 0.0;  // rounding part of the bound of the first window (grows with depth)
   int n_windows = 0;
 };
 
@@ -1432,6 +1433,7 @@ TiltOut tilted_attempt(std::vector<Law>& laws, double B, double lnZ, double eZ, 
   double th0 = zero_tilt ? 0.0 : solve_mean(laws, 0.0);
   Conv c0 = convolve(laws, th0, B);
   ++out.n_windows;
+  out.rounding = 2.0 * c0.gamma;
   auto lnFat = [&](const Conv& c, std::int64_t t, double& e) -> double {
     if (t < loT || t > hiT) {
       e = 0.0;
@@ -1586,6 +1588,8 @@ TiltOut exact_tilted(const std::vector<const std::int64_t*>& rows, int k) {
     }
     if (r.status == 1 && r.err <= kExactTiltedMaxLnError) return r;
     best = r;
+    // deeper windows only add rounding: give up once rounding alone exceeds the bound
+    if (r.rounding > 0.5 * kExactTiltedMaxLnError) break;
   }
   best.status = 0;
   best.n_windows = nw;
