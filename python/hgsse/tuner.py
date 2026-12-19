@@ -496,6 +496,144 @@ def ld_decay(ds, *, max_lag: int | None = None, n_anchors: int = 400, seed=0) ->
                 background=bg, decay_length=decay, reached=bool(reached))
 
 
+def _decay_point(lags, r2m, se, bg, max_lag) -> tuple[int, bool]:
+    """The detection rule of :func:`ld_decay` (3-point moving average within background +
+    2 SE) for a curve with a per-lag background ``bg`` (scalar or array)."""
+    r2m = np.asarray(r2m, dtype=np.float64)
+    se = np.asarray(se, dtype=np.float64)
+    bg = np.broadcast_to(np.asarray(bg, dtype=np.float64), r2m.shape)
+    if r2m.size == 0:
+        return 0, False
+    fill = np.where(np.isfinite(r2m), r2m, bg)
+    sm = np.convolve(fill, np.ones(3) / 3, mode="same")
+    sm[0] = fill[0]
+    if r2m.size > 1:
+        sm[-1] = np.nanmean(fill[-2:])
+    thr = bg + 2.0 * np.nan_to_num(se, nan=0.0)
+    within = np.flatnonzero(sm <= thr)
+    if within.size:
+        return int(lags[within[0]]), True
+    return int(max_lag), False
+
+
+def _sample_mask_words(mask: np.ndarray, n_words: int) -> np.ndarray:
+    """Packed uint64 words (bit i = sample i) of a boolean sample mask."""
+    b = np.packbits(np.asarray(mask, dtype=bool), bitorder="little")
+    out = np.zeros(n_words * 8, dtype=np.uint8)
+    out[: b.size] = b
+    return out.view(np.uint64)
+
+
+def ld_decay_within_strata(ds, strata, *, min_stratum_size: int | None = None,
+                           max_lag: int | None = None, n_anchors: int = 400,
+                           seed=0) -> dict:
+    """LD decay *within* sample strata (M8b): the decay length that matters for scans run
+    with ``strata=`` (the common-effect statistic compares samples only within a stratum, so
+    allele-frequency differences between strata no longer look like LD, but LD within each
+    stratum does).
+
+    Same anchors, lags and detection rule as :func:`ld_decay`. Per counted stratum ``s``
+    (``M_s >= min_stratum_size``), r² at each anchor pair is computed from the stratum's
+    own haplotype and allele frequencies over the pairs polymorphic in ``s`` (background
+    ``1 / M_s``). Strata are combined with weights ``M_s`` per informative pair: the
+    combined curve is ``Σ_s M_s Σ_pairs r²_s / Σ_s M_s n_s`` with background
+    ``Σ_s n_s / Σ_s M_s n_s`` and the SE of that weighted mean; ``decay_length`` is where it
+    reaches its background. Size weights mirror the common-effect statistic, whose
+    per-stratum contributions carry information in proportion to the stratum's size, so a
+    residual association between two sites reaches the stratified test as the size-weighted
+    within-stratum association. Each stratum's own decay is reported too
+    (``per_stratum``; ``max_stratum_decay`` is the conservative alternative).
+
+    ``strata``: per-sample labels or a :class:`hgsse.strata.SampleStrata`.
+    """
+    from .strata import DEFAULT_MIN_STRATUM_SIZE, SampleStrata, encode_labels
+
+    L, M = int(ds.L), int(ds.M)
+    if isinstance(strata, SampleStrata):
+        codes, names = np.asarray(strata.codes), np.asarray(strata.names)
+        mss = strata.min_stratum_size if min_stratum_size is None else int(min_stratum_size)
+    else:
+        codes, names = encode_labels(strata, M)
+        mss = DEFAULT_MIN_STRATUM_SIZE if min_stratum_size is None else int(min_stratum_size)
+    codes = np.asarray(codes)
+    if codes.shape[0] != M:
+        raise ValueError(f"strata have {codes.shape[0]} samples, the dataset has M = {M}")
+    max_lag = min(2000, L - 1) if max_lag is None else min(int(max_lag), L - 1)
+    lags = _lag_grid(max_lag)
+    sizes = np.bincount(codes, minlength=len(names))
+    counted = [s for s in range(len(names)) if sizes[s] > 0 and sizes[s] >= mss]
+    nw = (M + 63) // 64
+    base = dict(lags=lags.tolist(), rule="size-weighted (M_s per informative pair)",
+                min_stratum_size=int(mss), n_counted=len(counted))
+    if lags.size == 0 or not counted:
+        return dict(base, r2=[], se=[], background=[], decay_length=0, reached=False,
+                    per_stratum=[], max_stratum_decay=0)
+    col, ok = _locus_columns(ds)
+    words = np.asarray(ds.words)[:, :nw]
+    pres = None
+    if getattr(ds, "presence", None) is not None:
+        pres = np.asarray(ds.presence.words)[:, :nw]
+    rng = np.random.default_rng(seed)
+    cand = np.flatnonzero(ok)
+    anchors = np.sort(rng.choice(cand, size=min(n_anchors, cand.size), replace=False))
+    masks = {s: _sample_mask_words(codes == s, nw) for s in counted}
+    per = {s: dict(r2=[], se=[], n=[]) for s in counted}
+    comb_r2, comb_se, comb_bg, comb_n = [], [], [], []
+    pc = lambda x: np.bitwise_count(x).sum(axis=1).astype(np.float64)  # noqa: E731
+    for d in lags:
+        a = anchors[anchors + d < L]
+        a = a[ok[a + d]]
+        vals, wts, bgs = [], [], []
+        for s in counted:
+            if a.size == 0:
+                per[s]["r2"].append(np.nan), per[s]["se"].append(np.nan), per[s]["n"].append(0)
+                continue
+            ca, cb = col[a], col[a + d]
+            m = masks[s][None, :]
+            if pres is not None:
+                m = m & pres[a] & pres[a + d]
+            nn = pc(np.broadcast_to(m, (a.size, nw)))
+            wa, wb = words[ca] & m, words[cb] & m
+            nns = np.maximum(nn, 1.0)
+            pa, pb = pc(wa) / nns, pc(wb) / nns
+            D = pc(wa & wb) / nns - pa * pb
+            den = pa * (1 - pa) * pb * (1 - pb)
+            inf = (den > 0) & (nn >= 2)
+            r2 = D[inf] ** 2 / den[inf]
+            n_s = int(inf.sum())
+            per[s]["n"].append(n_s)
+            per[s]["r2"].append(float(r2.mean()) if n_s else np.nan)
+            per[s]["se"].append(float(r2.std(ddof=1) / math.sqrt(n_s)) if n_s > 1 else np.nan)
+            if n_s:
+                Ms = float(np.median(nn[inf]))
+                vals.append(r2)
+                wts.append(np.full(n_s, Ms))
+                bgs.append(np.full(n_s, 1.0 / Ms))
+        if vals:
+            v, w, b = np.concatenate(vals), np.concatenate(wts), np.concatenate(bgs)
+            W = w.sum()
+            mu = float((w * v).sum() / W)
+            comb_r2.append(mu)
+            comb_bg.append(float((w * b).sum() / W))
+            comb_se.append(float(math.sqrt((w ** 2 * (v - mu) ** 2).sum()) / W)
+                           if v.size > 1 else np.nan)
+            comb_n.append(int(v.size))
+        else:
+            comb_r2.append(np.nan), comb_bg.append(np.nan), comb_se.append(np.nan)
+            comb_n.append(0)
+    bg = np.asarray(comb_bg, dtype=np.float64)
+    bg = np.where(np.isfinite(bg), bg, np.nanmean(bg) if np.isfinite(bg).any() else 1.0 / M)
+    decay, reached = _decay_point(lags, comb_r2, comb_se, bg, max_lag)
+    per_out = []
+    for s in counted:
+        ds_, rs_ = _decay_point(lags, per[s]["r2"], per[s]["se"], 1.0 / sizes[s], max_lag)
+        per_out.append(dict(name=str(names[s]), size=int(sizes[s]), decay_length=ds_,
+                            reached=rs_))
+    return dict(base, r2=comb_r2, se=comb_se, background=bg.tolist(), n_pairs=comb_n,
+                decay_length=int(decay), reached=bool(reached), per_stratum=per_out,
+                max_stratum_decay=int(max(p["decay_length"] for p in per_out)))
+
+
 # ---------------------------------------------------------------------------
 # Throughput micro-benchmark
 # ---------------------------------------------------------------------------
@@ -894,9 +1032,14 @@ _INNER_W = (3, 5, 10, 15, 20, 30, 40)
 
 
 def _candidate_configs(L: int, ks, decay: int, families,
-                       split_shapes=None) -> list[tuple[str, int, dict, int]]:
+                       split_shapes=None, dilated_decay: int | None = None
+                       ) -> list[tuple[str, int, dict, int]]:
     """(family, k, params, span_reach) on the grid, filtered by the pattern-row limit.
-    ``split_shapes``: block shapes for the split family (default: all of _SPLIT_SHAPES)."""
+    ``split_shapes``: block shapes for the split family (default: all of _SPLIT_SHAPES).
+    ``decay`` sets the split ``gap_min``; ``dilated_decay`` (default ``decay``) the
+    dilated stride option ``decay + 1``."""
+    if dilated_decay is None:
+        dilated_decay = decay
     from .topology import DEFAULT_MAX_PATTERN_ROWS as LIM
     out = []
     Lm = max(L - 1, 1)
@@ -924,7 +1067,7 @@ def _candidate_configs(L: int, ks, decay: int, families,
                                                      gap_max=None), Lm))
         if "dilated" in families and k >= 3:
             for wl in (5, 10):
-                for stride in sorted({max(wl + 1, int(decay) + 1), 50, 100}):
+                for stride in sorted({max(wl + 1, int(dilated_decay) + 1), 50, 100}):
                     for wf in (500, 1000, 2000):
                         if wf > Lm or stride >= wf or stride <= wl:
                             continue

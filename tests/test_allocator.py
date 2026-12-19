@@ -558,3 +558,221 @@ def test_key_rejected_at_joint_threshold_is_retried_after_extension():
     assert sorted(plan.names) == sorted([a2.name, b1.name]), (plan.names, plan.not_covered)
     assert {s.name: s.stage for s in plan.scans}[b1.name] == "secured"
     assert all(nc["reason"] != "not powered at the joint threshold" for nc in plan.not_covered)
+
+
+# ---------------------------------------------------------------------------
+# M8b: prefix-aware long-window cost model; split gap from within-stratum LD
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("topo", [
+    hgsse.Topology.window(2, 7), hgsse.Topology.window(3, 6), hgsse.Topology.window(4, 5),
+    hgsse.Topology.split((1, 1), inner_w=1, gap_min=5, gap_max=9),
+    hgsse.Topology.split((1, 2), inner_w=3, gap_min=4),
+    hgsse.Topology.split((2, 1), inner_w=3, gap_min=4, gap_max=8),
+    hgsse.Topology.split((2, 2), inner_w=3, gap_min=2),
+    hgsse.Topology.dilated(3, 2, 4, 12)])
+@pytest.mark.parametrize("c", [1, 2])
+def test_prefix_count_matches_the_engine_grouping(topo, c):
+    """prefix_count = the number of groups of consecutive placements sharing their first
+    k - 1 loci (per anchor, in rank order), times the c^(k-1) prefix channel combos."""
+    L = 30
+    _, loci, _ = topo.enumerate(L, 1)
+    loci = np.asarray(loci)
+    groups = 0
+    prev = None
+    for row in loci:
+        key = tuple(row[:-1])
+        if key != prev:
+            groups += 1
+            prev = key
+    assert A.prefix_count(topo, L, c) == groups * c ** (topo.k - 1)
+
+
+def test_thin_window_keeps_whole_prefix_groups_then_strides_completions():
+    full = hgsse.Topology.window(3, 400)
+    pt = np.asarray(full.patterns[0])
+    # mild thinning: whole prefix groups (every kept prefix keeps all its completions)
+    thin = A._thin_window(full, 0.1)
+    tp = np.asarray(thin.patterns[0])
+    assert set(map(tuple, tp)) <= set(map(tuple, pt))
+    for o1 in np.unique(tp[:, 0]):
+        assert np.sum(tp[:, 0] == o1) == np.sum(pt[:, 0] == o1)
+    assert 0.05 <= tp.shape[0] / pt.shape[0] <= 0.2
+    # strong thinning: at least _THIN_PREFIX_ROWS prefix rows, completions strided
+    thin = A._thin_window(full, 1e-3)
+    tp = np.asarray(thin.patterns[0])
+    assert np.unique(tp[:, 0]).size >= A._THIN_PREFIX_ROWS - 1
+    assert tp.shape[0] < 0.05 * pt.shape[0]
+    assert A._thin_window(full, 0.6) is None
+    # k = 2: one prefix (the anchor); completions strided, at least _THIN_MIN_GROUP kept
+    tp = np.asarray(A._thin_window(hgsse.Topology.window(2, 2000), 1e-3).patterns[0])
+    assert A._THIN_MIN_GROUP <= tp.shape[0] <= 0.05 * 2000
+
+
+def _fake_cpu_seconds(pl, topo, top_k=A.DEFAULT_TOP_K):
+    """Fake CPU timing with the long-window signature of real data: the cost per candidate
+    is flat over the short benchmark windows (so the ladder's slope settles) and falls like
+    1 / W beyond W = 200 (the share of near candidates, scored in full), plus a small cost
+    per (k-1)-prefix group and a fixed cost."""
+    C = topo.count(pl.L, pl.c)
+    P = A.prefix_count(topo, pl.L, pl.c)
+    W = int(np.asarray(topo.patterns[0]).max())
+    return 0.004 + C * 2e-9 * (1.0 + 4.0 * min(1.0, 200.0 / W)) + P * 1e-9
+
+
+def test_long_window_curve_corrects_the_falling_cpu_cost():
+    """M8b: the M8 affine fit on short windows overestimated long CPU windows 2.5-4x
+    (validation/allocator.py); the long-window curve (thinned windows, top_k scaled) must
+    predict them within 15 % under a fake timing with that signature."""
+    ds, _ = ld_ds(M=200, L=3000)
+    pl = A._Planner(ds, **A._planner_kwargs(
+        (3,), ("window",), None, "cpu", 0.05, "union", None, 0.5, 5.0, "median", None,
+        None, "common", None, None, None, 20000, 300, True, None, 0, "testable",
+        100.0, 0.1))
+    pl._time = lambda topo, device: _fake_cpu_seconds(pl, topo)
+    pl._time_engine = lambda topo, device, top_k=A.DEFAULT_TOP_K: (
+        _fake_cpu_seconds(pl, topo, top_k), 100)
+    pl._run_bench_scan = lambda topo, device, top_k=A.DEFAULT_TOP_K, annotate=True, \
+        with_hits=False: ((_fake_cpu_seconds(pl, topo, top_k), 100) if with_hits
+                          else _fake_cpu_seconds(pl, topo, top_k))
+    cm = pl.cost("cpu", (3, "window", ()))
+    lad = sorted(pl.ladders[(3, "window", ())], key=lambda c: c.candidates)
+    assert len(cm["curve"]) >= 2 and cm["W_ladder"] < lad[-1].params["W"]
+    for cfg in lad:
+        truth = _fake_cpu_seconds(pl, cfg.topo)
+        new = pl._seconds(cm, cfg)
+        if truth >= 0.1:
+            assert 0.85 <= new / truth <= 1.15, (cfg.name, new, truth)
+    big = lad[-1]
+    old = cm["overhead"] + big.candidates / cm["rate"]
+    assert old / _fake_cpu_seconds(pl, big.topo) >= 2.0     # the M8 model's error
+    # the M8 model is kept behind the planner flag
+    pl2 = A._Planner(ds, **A._planner_kwargs(
+        (3,), ("window",), None, "cpu", 0.05, "union", None, 0.5, 5.0, "median", None,
+        None, "common", None, None, None, 20000, 300, True, None, 0, "testable",
+        100.0, 0.1))
+    pl2.long_windows = False
+    pl2._time = pl._time
+    A._BENCH_CACHE.clear()
+    cm2 = pl2.cost("cpu", (3, "window", ()))
+    assert "curve" not in cm2 and pl2._seconds(cm2, big) == pytest.approx(old, rel=1e-9)
+
+
+def test_cost_model_reports_the_long_window_curve():
+    ds, _ = ld_ds(M=300, L=2000, rho=0.7)
+    A._BENCH_CACHE.clear()
+    plan = hgsse.allocate(ds, budget_minutes=0.05, orders=(3,), families=("window",),
+                          device="cpu", calibration=None, n_power_samples=200,
+                          bench_seconds=0.02)
+    ent = plan.cost_model["cpu"]["k=3 window"]
+    lw = ent.get("long_windows")
+    assert lw is not None and len(lw["curve"]) >= 2, ent
+    assert all(c["seconds_per_candidate"] > 0 for c in lw["curve"])
+    # more prefixes per candidate (shorter windows) never cost less per candidate here
+    xs = [c["x"] for c in lw["curve"]]
+    assert xs == sorted(xs, reverse=True)
+    res = plan.run(ds, stop_at_budget=False)
+    for r in res.scans:                       # loose: CI machines are noisy
+        if max(r["est_seconds"], r["actual_seconds"]) >= 0.2:
+            assert 1 / 3 <= r["actual_seconds"] / r["est_seconds"] <= 3, r
+
+
+def _two_decay(sizes=(400, 400), blocks=(4, 40), L=1500, seed=4, n_founders=6):
+    """Two strata with different LD reach: samples copy one of a few stratum-specific
+    founder haplotypes per block (LD over about one block); founder frequencies drift
+    between strata (Fst 0.1), so the pooled data carry LD at every distance."""
+    rng = np.random.default_rng(seed)
+    p = S.draw_freqs(L, (0.2, 0.5), rng)
+    a, b = p * 9.0, (1 - p) * 9.0
+    parts, lab = [], []
+    for i, (m, B) in enumerate(zip(sizes, blocks)):
+        f = np.clip(rng.beta(a, b), 0.05, 0.95)
+        F = (rng.random((n_founders, L)) < f).astype(np.uint8)
+        Xi = np.empty((m, L), dtype=np.uint8)
+        edges = [0] + list(range(int(rng.integers(0, B)), L, B)) + [L]
+        for lo, hi in zip(edges[:-1], edges[1:]):
+            if hi > lo:
+                Xi[:, lo:hi] = F[rng.integers(0, n_founders, m), lo:hi]
+        Xi ^= (rng.random((m, L)) < 0.02).astype(np.uint8)
+        parts.append(Xi)
+        lab += [i] * m
+    return np.vstack(parts), np.array(lab)
+
+
+def test_ld_decay_within_strata():
+    X, lab = _two_decay()
+    ds = hgsse.Dataset.from_numpy(X)
+    pooled = T.ld_decay(ds)
+    w = T.ld_decay_within_strata(ds, lab, min_stratum_size=20)
+    per = {p["name"]: p["decay_length"] for p in w["per_stratum"]}
+    # between-stratum frequency differences: pooled "LD" at every distance
+    assert pooled["decay_length"] >= 5 * w["decay_length"], (pooled["decay_length"], w)
+    assert per["0"] < per["1"] and w["max_stratum_decay"] == per["1"]
+    assert per["0"] <= w["decay_length"] <= per["1"]
+    # one stratum = the pooled rule
+    one = T.ld_decay_within_strata(ds, np.zeros(ds.M, int))
+    assert one["decay_length"] == pooled["decay_length"] or \
+        abs(one["decay_length"] - pooled["decay_length"]) <= 0.2 * pooled["decay_length"]
+    X1, _ = S.binary_ld(400, 1500, maf=(0.15, 0.5), rho=0.8, seed=2)
+    d1 = hgsse.Dataset.from_numpy(X1)
+    assert T.ld_decay_within_strata(d1, np.zeros(400, int))["decay_length"] == \
+        T.ld_decay(d1)["decay_length"]
+
+
+def test_plan_split_gap_from_within_stratum_decay():
+    X, lab = _two_decay()
+    ds = hgsse.Dataset.from_numpy(X)
+    kw = dict(budget_minutes=0.02, orders=(2, 3), families=("window", "split"), **FAST)
+    p_auto = hgsse.allocate(ds, strata=lab, **kw)
+    p_pool = hgsse.allocate(ds, strata=lab, split_gap="pooled", **kw)
+    p_none = hgsse.allocate(ds, **kw)
+    s = p_auto.dataset_summary
+    assert s["linkage_decay_length_pooled"] == p_none.dataset_summary["linkage_decay_length"]
+    assert s["linkage_decay_length"] == s["linkage_decay_length_within_strata"]
+    assert s["linkage_decay_length_within_strata"] < s["linkage_decay_length_pooled"]
+    assert any("split gap: LD decay" in n for n in p_auto.notes)
+
+    def gaps(plan):
+        return {sc.profile.params["gap_min"] for sc in plan.scans if sc.key[1] == "split"}
+    assert gaps(p_auto) <= {s["linkage_decay_length_within_strata"] + 1}
+    assert gaps(p_pool) <= {s["linkage_decay_length_pooled"] + 1}
+    assert p_pool.dataset_summary["linkage_decay_length"] == s["linkage_decay_length_pooled"]
+    # without strata: unchanged (pooled), no within-strata entry
+    assert "linkage_decay_length_within_strata" not in p_none.dataset_summary
+    assert gaps(p_none) <= {p_none.dataset_summary["linkage_decay_length"] + 1}
+    with pytest.raises(ValueError):
+        hgsse.allocate(ds, split_gap="max", **kw)
+
+
+def test_large_split_configurations_priced_from_scaled_top_k():
+    """M8b: the CPU cost per candidate also falls with the scan size (the top-K cut rises),
+    so a split key priced from a small benchmark scan overestimated its large
+    configurations (about 2x on the coalescent design of validation/allocator_cost.py).
+    Fake timing whose cost per candidate is flat up to 3e7 candidates and then falls like
+    C^-1/2, in the scan size the top-K cut emulates (C · top_k_default / top_k): the
+    scaled-top_k re-runs must price the key's largest
+    configuration within 15 %."""
+    ds, _ = ld_ds(M=200, L=3000)
+    pl = A._Planner(ds, **A._planner_kwargs(
+        (3,), ("window", "split"), [(1, 2)], "cpu", 0.05, "union", None, 0.5, 5.0, "median",
+        None, None, "common", None, None, None, 20000, 300, True, None, 0, "testable",
+        100.0, 0.1))
+    K = A.DEFAULT_TOP_K
+
+    def fake(topo, top_k=K):
+        C = topo.count(pl.L, pl.c)
+        C_eq = C * K / top_k
+        return 0.004 + C * 2e-9 * (1.0 + 10.0 * min(1.0, (3e7 / max(C_eq, 1.0)) ** 0.5))
+
+    pl._time = lambda topo, device, top_k=K: fake(topo, top_k)
+    pl._time_engine = lambda topo, device, top_k=K: (fake(topo, top_k), 50)
+    pl._run_bench_scan = lambda topo, device, top_k=K, annotate=True, with_hits=False: (
+        (fake(topo, top_k), 50) if with_hits else fake(topo, top_k))
+    A._BENCH_CACHE.clear()
+    key = (3, "split", (1, 2))
+    cm = pl.cost("cpu", key)
+    assert cm.get("size_curve"), cm
+    big = max(pl.ladders[key], key=lambda c: c.candidates)
+    truth = fake(big.topo)
+    assert 0.85 <= pl._seconds(cm, big) / truth <= 1.15, (pl._seconds(cm, big), truth)
+    assert (cm["overhead"] + big.candidates / cm["rate"]) / truth >= 1.5
+    A._BENCH_CACHE.clear()

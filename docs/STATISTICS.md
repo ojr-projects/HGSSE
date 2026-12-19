@@ -867,6 +867,36 @@ ancestries; strata are not the remedy for relatedness or for LD.
   the χ²₁ reference becomes anti-conservative (5 % rate 14.8 % asymptotic vs 1.7 % exact at
   k = 4); read the exact p with many strata.
 
+### LD decay within strata (allocator split gap, M8b)
+
+A far split (`Topology.split`, blocks more than `gap_min` loci apart) is a near-null design
+only when `gap_min` exceeds the distance over which sites are still associated. Pooled over
+ancestries, `hgsse.tuner.ld_decay` measures between-stratum allele-frequency differences as
+LD at every distance (the pooled 1000 Genomes founders reach the 2,000-locus cap), but the
+common-effect statistic only compares samples within a stratum, so what matters for a
+stratified scan is the LD *within* strata. `hgsse.tuner.ld_decay_within_strata` computes r²
+for the same anchor pairs within each counted stratum s (the stratum's own haplotype and
+allele frequencies; pairs monomorphic in s are skipped; background 1/M_s) and combines the
+strata with weight M_s per informative pair: the curve Σ_s M_s Σ r²_s / Σ_s M_s n_s against
+the background Σ_s n_s / Σ_s M_s n_s, with the same detection rule as `ld_decay`. Why size
+weights: the common-effect score of a site pair sums the per-stratum contributions,
+O_s − E_s ≈ M_s D_s, over a variance Σ_s M_s p_s q_s, so an association present only in
+stratum s reaches the stratified test with noncentrality ≈ M w_s² r²_s (w_s = M_s / M): it
+is diluted by w_s² relative to testing s alone. The size-weighted curve dilutes the same
+association only by w_s, so (like `ld_decay`, a statement about the mean r² of the pairs
+at a lag, not about the most associated pair) it is a conservative proxy for the residual
+association the stratified test sees; the largest per-stratum decay
+(`max_stratum_decay`, also reported) is more conservative still, but it is set by each
+stratum's own detection power (1/M_s background) rather than by what the pooled stratified
+test sees. With strata the allocator uses the size-weighted length for the far-split
+`gap_min` (`split_gap="auto"`; `"pooled"` restores the pooled length). Validation:
+`validation/results/allocator_cost.md` (gate 4) and `allocator.md`. On the 1000 Genomes
+founders with super-population strata the within-strata length is still the 2,000-locus cap:
+the admixed AMR stratum carries admixture LD at every distance (AFR 1,409, EUR 785, SAS 883,
+EAS 553 loci; size-weighted 2,000), so the gap does not change; without AMR it falls to
+1,409 loci. On a synthetic design with LD blocks of 5 and 60 loci in two strata it falls from
+the cap to 68 loci, with no far-split false positives at either gap.
+
 ### Deriving strata (`hgsse.strata`)
 
 The engine takes any label per sample; the helpers derive labels and decide what happens to

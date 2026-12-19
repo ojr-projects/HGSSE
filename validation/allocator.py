@@ -221,6 +221,10 @@ def run_arm_device(arm, ds, device, akw, args, chrom, pos, log, run_budgets,
     rec["mode"] = {k: v for k, v in p0.mode.items() if k != "strata"}
     rec["strata"] = p0.mode.get("strata")
     rec["linkage_decay_length"] = p0.dataset_summary.get("linkage_decay_length")
+    rec["linkage_decay_length_pooled"] = p0.dataset_summary.get("linkage_decay_length_pooled")
+    rec["linkage_decay_length_within_strata"] = p0.dataset_summary.get(
+        "linkage_decay_length_within_strata")
+    rec["linkage_decay_within_strata"] = p0.dataset_summary.get("linkage_decay_within_strata")
     log(f"[{arm} {device}] planned the ladder in {rec['planning_seconds']:.1f} s")
     log(mr.summary())
     # baseline with the same planner settings (cost model reused from the cache)
@@ -270,12 +274,32 @@ def run_arm_device(arm, ds, device, akw, args, chrom, pos, log, run_budgets,
             total_time_ok=time_ok(tot_dev, est_adj, res.seconds),
             scans_time_ok=all(r.get("time_ok", True) for r in rows),
             within_budget=res.seconds <= p.budget_seconds * TOL[tot_dev]["factor"])
+        ran_totals(rb)
         rec["runs"][str(int(b))] = rb
         log(f"[{arm} {device} {b}s] total est {p.est_seconds:.2f} s actual {res.seconds:.2f} s "
             f"(ratio {rb['total_ratio']:.2f}, ok {rb['total_time_ok']}); per scan ok "
             f"{rb['scans_time_ok']}; significant {res.n_significant}; far-split "
             f"{hits['split']['n_significant']} (bound {rb['expected_null_bound']:.3g})")
     return rec
+
+
+def ran_totals(rb):
+    """M8b: the plan total compares like with like. ``Plan.run`` skips a scan whose
+    estimate no longer fits the budget ("not reached"); the plan's estimate then still
+    counts it while the run's seconds do not, and the ratio reads as a 2-3x overestimate
+    (quick founders, 5 s: a k = 2 window of 2.8 s skipped with 0.002 s missing). The gate
+    ratio uses the estimates of the scans that ran (plus the warm-up the run performed);
+    the estimate over all scans stays in ``est_seconds_warmup_adjusted`` /
+    ``total_ratio_all``."""
+    rows = rb.get("scans") or []
+    if not rows:
+        return rb
+    est_ran = sum(r["est_seconds"] for r in rows if r["ran"]) + rb.get("gpu_warmup_seconds", 0.0)
+    rb["est_seconds_ran"] = est_ran
+    rb["total_ratio_all"] = rb["run_seconds"] / max(rb["est_seconds_warmup_adjusted"], 1e-12)
+    rb["total_ratio"] = rb["run_seconds"] / max(est_ran, 1e-12)
+    rb["total_time_ok"] = time_ok(rb["total_tolerance_device"], est_ran, rb["run_seconds"])
+    return rb
 
 
 # ---------------------------------------------------------------------------------------
@@ -304,7 +328,13 @@ def main(argv=None):
     os.makedirs(os.path.dirname(stem), exist_ok=True)
     if args.md_only:
         with open(stem + ".json") as f:
-            write_md(json.load(f), stem + ".md")
+            res = json.load(f)
+        for rec in res["records"]:
+            for rb in (rec.get("runs") or {}).values():
+                ran_totals(rb)
+        with open(stem + ".json", "w") as f:
+            json.dump(res, f, indent=1, default=A._json_default)
+        write_md(res, stem + ".md")
         return
 
     def log(msg):
@@ -492,9 +522,14 @@ def write_md(out, path):
 
     # ---- time gate
     w("## Gate: estimated vs actual time\n")
+    w("Since M8b the plan total compares the estimates of the scans that ran (in brackets: "
+      "warm-up adjusted) with the run's seconds; a scan skipped by `Plan.run` because its "
+      "estimate no longer fitted the budget is listed under 'not reached' and left out of "
+      "both (before M8b it stayed in the estimate only). Raw ratio = run seconds / the "
+      "plan's whole estimate.\n")
     w("| arm | device | budget | scans | est. total s (warm-up adj.) | actual total s "
-      "| ratio (raw) | total ok | scans outside tolerance | within budget |")
-    w("|---|---|---|---|---|---|---|---|---|---|")
+      "| ratio (raw) | total ok | scans outside tolerance | within budget | not reached |")
+    w("|---|---|---|---|---|---|---|---|---|---|---|")
     all_ok = []
     for r in recs:
         for b, rb in r["runs"].items():
@@ -504,12 +539,15 @@ def write_md(out, path):
                    f"{s['actual_seconds']:.3g} s)" for s in rb["scans"]
                    if s["ran"] and not s["time_ok"]]
             all_ok.append(rb["total_time_ok"])
+            nr = ", ".join(f"{s['name']} ({_sec(s['est_seconds'])} s)" for s in rb["scans"]
+                           if not s["ran"]) or "-"
             w(f"| {r['arm']} | {r['device']} | {_bud(b)} | {len(rb['scans'])} "
-              f"| {_sec(rb['plan']['est_seconds'])} ({_sec(rb['est_seconds_warmup_adjusted'])}) "
+              f"| {_sec(rb['plan']['est_seconds'])} ({_sec(rb.get('est_seconds_ran', rb['est_seconds_warmup_adjusted']))}) "
               f"| {_sec(rb['run_seconds'])} "
               f"| {rb['total_ratio']:.2f} ({rb['total_ratio_raw']:.2f}) "
               f"| {'yes' if rb['total_time_ok'] else '**no**'} "
-              f"| {'; '.join(bad) or 'none'} | {'yes' if rb['within_budget'] else '**no**'} |")
+              f"| {'; '.join(bad) or 'none'} | {'yes' if rb['within_budget'] else '**no**'} "
+              f"| {nr} |")
     w("")
     n_scan = sum(1 for r in recs for rb in r["runs"].values() for s in rb.get("scans", [])
                  if s["ran"])
@@ -532,6 +570,9 @@ def write_md(out, path):
             w(f"Planned in {r['planning_seconds']:.0f} s (whole ladder); est. "
               f"{_sec(p['est_seconds'])} s of {_sec(p['budget_seconds'])} s; Σ N_est = "
               f"{_g(p['n_tests_est'])}; LD decay length {r['linkage_decay_length']} loci"
+              + (f" (split gap from the LD decay within strata; pooled "
+                 f"{r['linkage_decay_length_pooled']})"
+                 if r.get("linkage_decay_length_within_strata") is not None else "")
               + (f"; strata: {r['strata']['n_counted']} counted ("
                  + ", ".join(r['strata']['names']) + ")" if r.get("strata") else "; no strata")
               + ".\n")

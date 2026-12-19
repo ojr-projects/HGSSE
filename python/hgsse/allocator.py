@@ -70,7 +70,17 @@ window scans of growing size in the plan's mode (top-K with the plan's retention
 threshold, histogram, sample strata and score, complete-case, local null) on each device
 that can run it; the fixed cost and rate come from the two largest benchmark scans
 ("measured scaling"). Without a benchmark (``benchmark=False``) the rates are the
-RTX 4070 / 24-thread figures of ``bench/RESULTS.md`` (:data:`SEED_RATES`). Calibration is
+RTX 4070 / 24-thread figures of ``bench/RESULTS.md`` (:data:`SEED_RATES`).
+
+On the CPU (M8b) the time per candidate keeps falling with the window length and with the
+scan size (the top-K cut rises, far-apart candidates are skipped after the cheap g2 bound),
+so the affine fit on short benchmark windows overestimated long windows 2.5-4x. Windows
+longer than the ladder's last benchmark window are priced from a long-window curve (thinned
+windows run with ``top_k`` scaled by the thinned fraction, interpolated in the prefixes per
+candidate x = P / C, :func:`prefix_count`), and split / dilated configurations far larger
+than their benchmark scan from the same scan re-run with ``top_k`` scaled to their size;
+both add the annotation cost of the retained hits. The GPU keeps the affine fit (its time
+per candidate is constant beyond the fixed-cost range). Calibration is
 priced too: ``calibration="sample"`` (default) scores ``n_calibration`` random candidates
 per scan for ``lambda_gc`` / ``lambda_q95`` (a subsampled pass, not a second full scan);
 ``"histogram"`` runs every scan in histogram mode; None skips it.
@@ -727,6 +737,84 @@ class PlanResult:
 _BENCH_CACHE: dict = {}
 _W_BENCH = (2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30, 40, 50, 75, 100, 150, 200, 300, 500,
             750, 1000, 1500, 2000, 3000, 4000)
+#: Long-window benchmark (CPU): at most this many window lengths beyond the full-data
+#: ladder, consecutive measured lengths at most this ratio apart.
+_LONG_MAX_POINTS = 3
+_LONG_W_RATIO = 4.0
+#: Thinned long windows keep about this many (k-1)-prefix rows (evenly spaced) and, after
+#: completion thinning, about this many completions per kept prefix (so that the per-prefix
+#: cost stays amortised as in the full window).
+_THIN_PREFIX_ROWS = 8
+_THIN_MIN_GROUP = 8
+
+
+def _native_topology(patterns, gaps):
+    from ._native import core
+    from .topology import DEFAULT_MAX_PATTERN_ROWS, Topology
+    arrs = [np.ascontiguousarray(np.asarray(p, dtype=np.int64)) for p in patterns]
+    return Topology(core().Topology.from_patterns(arrs, list(gaps), DEFAULT_MAX_PATTERN_ROWS))
+
+
+def prefix_count(topo, L: int, c: int = 1) -> int:
+    """Number of (k-1)-prefix groups the CPU engine forms for ``topo`` on ``L`` loci with
+    ``c`` channels: consecutive placements that share their first k-1 loci, times the c^(k-1)
+    prefix channel combinations (the engine computes the prefix AND-monomials once per
+    group and reuses them for every last site of the group). Exact: the count of in-bounds
+    placements of the topology whose last block keeps, per distinct prefix row, only its
+    shortest completion (a 1-site last block: only its smallest gap)."""
+    pats = [np.asarray(p) for p in topo.patterns]
+    gaps = list(topo.gaps)
+    last = pats[-1]
+    if last.shape[1] == 0:
+        if not gaps:
+            raise ValueError("a topology has k >= 2")
+        gaps[-1] = (gaps[-1][0], gaps[-1][0])
+    else:
+        _, idx = np.unique(last[:, :-1], axis=0, return_index=True)
+        pats[-1] = last[np.sort(idx)]
+    return int(_native_topology(pats, gaps).count(int(L), int(c))) // int(c)
+
+
+def _thin_window(topo, fraction: float):
+    """A window topology thinned to about ``fraction`` of its pattern rows for the long-
+    window benchmark: evenly spaced (k-1)-prefix rows first (whole prefix groups, so the
+    distance mix and the prefix reuse of the full window are kept), down to about
+    ``_THIN_PREFIX_ROWS`` of them; beyond that every s-th completion within each kept group
+    (at least ``_THIN_MIN_GROUP`` per group where the group has them). Returns the thinned
+    topology or None when no thinning is needed."""
+    pt = np.asarray(topo.patterns[0])
+    n = pt.shape[0]
+    if fraction >= 0.5 or n < 4:
+        return None
+    if pt.shape[1] >= 2:
+        pre, inv = np.unique(pt[:, :-1], axis=0, return_inverse=True)
+        inv = inv.ravel()
+        n_pre = pre.shape[0]
+    else:                                   # k = 2: one prefix (the anchor)
+        inv = np.zeros(n, dtype=np.int64)
+        n_pre = 1
+    keep_pre = max(1, min(n_pre, int(round(n_pre * fraction))))
+    keep_pre = min(n_pre, max(keep_pre, min(n_pre, _THIN_PREFIX_ROWS)))
+    # the middle row of each of keep_pre equal runs of prefix rows (not the first: in a
+    # window the first prefix row is the nearest pair, the most expensive to score)
+    sel = np.unique(((np.arange(keep_pre) + 0.5) * n_pre / keep_pre).astype(np.int64))
+    rows = np.isin(inv, sel)
+    kept = int(rows.sum())
+    want = max(1, int(round(n * fraction)))
+    if kept > want:
+        # completions: every s-th row of each kept group (groups are contiguous runs)
+        s = max(1, int(round(kept / want)))
+        gsize = np.bincount(inv[rows], minlength=n_pre)[sel]
+        s = int(max(1, min(s, max(1, int(np.median(gsize)) // _THIN_MIN_GROUP))))
+        pos = np.zeros(n, dtype=np.int64)
+        idx = np.flatnonzero(rows)
+        starts = np.r_[0, np.flatnonzero(np.diff(inv[idx]) != 0) + 1]
+        run = np.arange(idx.size) - np.repeat(starts, np.diff(np.r_[starts, idx.size]))
+        pos[idx] = run
+        rows &= (pos % s) == (s // 2) if s > 1 else True
+    if rows.sum() == 0 or rows.sum() >= 0.5 * n:
+        return None
+    return _native_topology([pt[rows]], [])
 
 
 def _slope_settled(pts, drop: float = 0.8) -> bool:
@@ -767,7 +855,7 @@ class _Planner:
                  order_weights, eps_cap, min_cell, powered_at, strata, min_stratum_size,
                  strata_score, structure, local_null, calibration, n_calibration,
                  n_power_samples, benchmark, n_threads, seed, count, retain_factor,
-                 bench_seconds):
+                 bench_seconds, split_gap="auto"):
         from .hits import dataset_summary
         from .scan import DEVICES
         from . import scan_cuda
@@ -804,6 +892,8 @@ class _Planner:
         self.benchmark = bool(benchmark)
         self.retain_factor = float(retain_factor)
         self.bench_seconds = float(bench_seconds)
+        #: CPU long-window benchmark (M8b); False reproduces the M8 affine cost model
+        self.long_windows = True
         self.notes: list = []
         ks_all = (2, 3, 4, 5, 6) if orders is None else tuple(int(k) for k in orders)
         if any(k < 2 or k > 6 for k in ks_all):
@@ -838,9 +928,36 @@ class _Planner:
         self.n_calibration = int(n_calibration)
         self.hist = calibration == "histogram" or self.local_null is not None
 
+        if split_gap not in ("auto", "pooled"):
+            raise ValueError("split_gap must be 'auto' or 'pooled'")
         ld = ld_decay(ds, seed=seed)
-        self.decay = int(ld["decay_length"])
+        self.decay_pooled = int(ld["decay_length"])
+        self.decay_within = None
+        self.ld_within = None
+        if self.ss is not None:
+            # M8b: with sample strata the far-split gap comes from the LD decay within
+            # strata (pooled LD includes the between-stratum frequency differences the
+            # stratified statistic removes)
+            from .tuner import ld_decay_within_strata
+            lw = ld_decay_within_strata(ds, self.ss, seed=seed)
+            self.decay_within = int(lw["decay_length"])
+            self.ld_within = dict(decay_length=self.decay_within, reached=lw["reached"],
+                                  rule=lw["rule"], per_stratum=lw["per_stratum"],
+                                  max_stratum_decay=lw["max_stratum_decay"])
+        self.split_gap = split_gap
+        use_within = self.decay_within is not None and split_gap == "auto"
+        #: the decay length behind the split gap_min (pooled without strata)
+        self.decay = self.decay_within if use_within else self.decay_pooled
         summ["linkage_decay_length"] = self.decay
+        summ["linkage_decay_length_pooled"] = self.decay_pooled
+        if self.decay_within is not None:
+            summ["linkage_decay_length_within_strata"] = self.decay_within
+            summ["linkage_decay_within_strata"] = self.ld_within
+            self.notes.append(
+                f"split gap: LD decay {self.decay_within} loci within strata (size-weighted)"
+                f" vs {self.decay_pooled} pooled; far-split gap_min = "
+                f"{(self.decay if use_within else self.decay_pooled) + 1}"
+                + ("" if use_within else " (split_gap='pooled')"))
 
         # devices
         self.device = device
@@ -862,8 +979,9 @@ class _Planner:
                     "dilated": Topology.dilated}
         self.families = tuple(families)
         self.ladders: dict = {}
-        for family, k, params, reach in _candidate_configs(L, ks_all, self.decay,
-                                                           set(families), split_shapes):
+        for family, k, params, reach in _candidate_configs(
+                L, ks_all, self.decay, set(families), split_shapes,
+                dilated_decay=self.decay_pooled):
             try:
                 topo = builders[family](**params)
                 C = topo.count(L, c)
@@ -894,7 +1012,7 @@ class _Planner:
                     why = "the dilated family needs k >= 3"
                 else:
                     why = (f"no configuration of the grid fits L={L} (LD decay "
-                           f"{self.decay})")
+                           f"{self.decay}{' within strata' if use_within else ''})")
                 self.unsupported[key] = why
         # cost of the run-time calibration sample (per candidate)
         self._bench: dict = {}
@@ -967,15 +1085,13 @@ class _Planner:
             return False
         if k not in self._gpu_k:
             from .scan import _auto_threshold
-            Cs = [c.candidates for key, lad in self.ladders.items() if key[0] == k
-                  for c in lad]
-            big = max(Cs, default=0)
+            cfgs = [c for key, lad in self.ladders.items() if key[0] == k for c in lad]
+            bigc = max(cfgs, key=lambda c: c.candidates, default=None)
+            big = 0 if bigc is None else bigc.candidates
             ok = big >= 0.25 * _auto_threshold(k, self.hist, self.S)
             if ok:
-                kk = max((key for key in self.ladders if key[0] == k),
-                         key=lambda key: max(c.candidates for c in self.ladders[key]))
-                cm = self.cost("cpu", kk)
-                ok = cm["overhead"] + big / cm["rate"] >= 0.05
+                cm = self.cost("cpu", bigc.key)
+                ok = self._seconds(cm, bigc) >= 0.05
             self._gpu_k[k] = bool(ok)
         return self._gpu_k[k]
 
@@ -984,17 +1100,29 @@ class _Planner:
         return min_score_for_bonferroni(
             min(0.0, math.log10(self.alpha * self.retain_factor * 4.0) - 9.0), 1)
 
-    def _run_bench_scan(self, topo, device) -> float:
+    def _run_bench_scan(self, topo, device, top_k: int = DEFAULT_TOP_K,
+                        annotate: bool = True, with_hits: bool = False):
         from .scan import scan as _scan
         t0 = time.perf_counter()
-        _scan(self.ds, topo, device=device, min_score=self._bench_min_score(),
-              top_k=DEFAULT_TOP_K, histogram=self.hist, n_threads=self.n_threads,
-              **({"strata": self.ss} if self.ss is not None else {}),
-              **({"local_null": self.local_null} if self.local_null is not None else {}))
+        res = _scan(self.ds, topo, device=device, min_score=self._bench_min_score(),
+                    top_k=int(top_k), histogram=self.hist, n_threads=self.n_threads,
+                    annotate=annotate,
+                    **({"strata": self.ss} if self.ss is not None else {}),
+                    **({"local_null": self.local_null} if self.local_null is not None
+                       else {}))
         if device == "cuda":
             from . import tuner as _tuner
             _tuner._GPU_WARM = time.monotonic()
-        return time.perf_counter() - t0
+        t = time.perf_counter() - t0
+        return (t, len(res.hits)) if with_hits else t
+
+    def _time_engine(self, topo, device, top_k: int = DEFAULT_TOP_K) -> tuple:
+        """(best-of-two seconds without the hit annotation, retained hits)."""
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            a = self._run_bench_scan(topo, device, top_k, annotate=False, with_hits=True)
+            b = self._run_bench_scan(topo, device, top_k, annotate=False, with_hits=True)
+        return min(a[0], b[0]), a[1]
 
     def cost(self, device: str, key: tuple) -> dict:
         """{"overhead": s, "rate": evals/s, "source": ...} for ``device`` and a key
@@ -1010,13 +1138,17 @@ class _Planner:
             out = self._seed_cost(device, k)
         else:
             ck = (self._fp, bkey, self._mode_key(), self.n_threads, self.decay,
-                  self.bench_seconds,
+                  self.bench_seconds, self.long_windows,
                   None if self.ss is None else hash(self.ss.codes.tobytes()))
             if ck in _BENCH_CACHE:
                 out = _BENCH_CACHE[ck]
+            elif key[1] == "window":
+                out = self._measure_window(device, k)
+                if device == "cpu" and self.long_windows:
+                    out = self._measure_long_windows(device, k, out)
+                _BENCH_CACHE[ck] = out
             else:
-                out = (self._measure_window(device, k) if key[1] == "window"
-                       else self._measure_key(device, bkey))
+                out = self._measure_key(device, bkey)
                 _BENCH_CACHE[ck] = out
         self._bench[bkey] = out
         return out
@@ -1033,11 +1165,12 @@ class _Planner:
     def _target(self, device) -> float:
         return self.bench_seconds * (3.0 if device == "cuda" else 1.0)
 
-    def _time(self, topo, device) -> float:
+    def _time(self, topo, device, top_k: int = DEFAULT_TOP_K) -> float:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             # best of two (the first call of a size pays one-off set-up; timing noise)
-            return min(self._run_bench_scan(topo, device), self._run_bench_scan(topo, device))
+            return min(self._run_bench_scan(topo, device, top_k),
+                       self._run_bench_scan(topo, device, top_k))
 
     def _fit(self, pts, device, k, label) -> dict:
         seed = self._seed_cost(device, k)["rate"]
@@ -1090,13 +1223,189 @@ class _Planner:
             # per candidate is still falling (> 20 % between the last two segments): the
             # affine fit extrapolates the last slope, and on real data the per-candidate
             # cost of small windows is several times that of large ones (GPU occupancy,
-            # CPU prefix reuse, sample strata; validation/allocator.py)
-            if pts[-1][1] >= target and (len(pts) == 1 or (
+            # CPU top-K pruning, sample strata; validation/allocator.py). M8b: on the GPU
+            # one point is not enough even when it reaches the target: with sample strata
+            # the fixed cost (annotation of the retained hits) can reach it alone, and the
+            # fit then fell back to the seed rate, 2x over for long windows (quick
+            # founders, k = 3)
+            if pts[-1][1] >= target and ((len(pts) == 1 and device != "cuda") or (
                     pts[-1][1] >= 2.0 * pts[0][1] and _slope_settled(pts))):
                 break
         return self._fit(pts, device, k, "measured")
 
+    def _measure_long_windows(self, device: str, k: int, cm: dict) -> dict:
+        """Per-candidate cost of the plan's long windows (CPU), beyond the full-data ladder.
+
+        The CPU time per candidate keeps falling with the window length: in a long window
+        most candidates are far apart, their g2 bound falls below the retention score and
+        below the running top-K cut, so they are skipped after the cheap bound (the share
+        scored in full falls roughly like the share of near candidates, i.e. like the
+        prefixes per candidate x = P / C), and the per-prefix work is amortised over longer
+        groups. An affine fit on short windows therefore overestimates long ones 2.5-4x.
+
+        For window lengths between the ladder's last point and the longest window of the
+        order's ladder (at most ``_LONG_MAX_POINTS`` lengths, ratio <= ``_LONG_W_RATIO``)
+        the window is *thinned* (:func:`_thin_window`: evenly spaced prefix groups, then
+        every s-th completion) and run with ``top_k`` scaled by the thinned fraction, which
+        keeps the top-K cut at the same quantile of the score distribution as in the full
+        scan. Two thinned sizes (about a third of and the full target time) give the
+        marginal cost per candidate m by difference (fixed costs cancel). The result keeps
+        ``overhead`` / ``rate`` (the ladder fit, used up to the ladder's last window) and adds
+        ``curve``: [(W, x = P / C, m)] from the ladder's last segment to the longest window;
+        :meth:`_seconds` interpolates m in log x - log m (flat beyond the measured range)."""
+        from .topology import Topology
+        pts = cm.get("points") or []
+        lad = self.ladders.get((k, "window", ()), [])
+        if not pts or not lad or not np.isfinite(cm.get("rate", np.nan)) or cm["rate"] <= 0:
+            return cm
+        C_b = pts[-1][0]
+        W_b = next((W for W in _W_BENCH if k - 1 <= W <= self.L - 1
+                    and Topology.window(k, W).count(self.L, self.c) == C_b), None)
+        if W_b is None:
+            return cm
+        W_max = max(cfg.params["W"] for cfg in lad)
+        if W_max <= W_b:
+            return dict(cm, curve=[], W_ladder=int(W_b))
+        Ws_lad = sorted({cfg.params["W"] for cfg in lad if cfg.params["W"] > W_b})
+        n = min(_LONG_MAX_POINTS, max(1, math.ceil(math.log(W_max / W_b)
+                                                   / math.log(_LONG_W_RATIO))))
+        want = [W_max * (W_b / W_max) ** (j / n) for j in range(n)]
+        Ws = sorted({min(Ws_lad, key=lambda W: abs(math.log(W / w))) for w in want})
+        target = self._target(device)
+        m_ref = 1.0 / cm["rate"]
+
+        def x_of(topo, C):
+            return prefix_count(topo, self.L, self.c) / max(C, 1)
+
+        # the ladder's last window without the hit annotation: the engine's cost per
+        # candidate there, and the annotation cost per retained hit (exact p; with sample
+        # strata 0.3-0.6 ms per hit at k = 2), which a scan pays for at most top_k hits
+        topo_b = Topology.window(k, W_b)
+        e_b, H_b = self._time_engine(topo_b, device)
+        spent = 2 * e_b
+        curve = [dict(W=int(W_b), x=float(x_of(topo_b, C_b)), m=float(e_b / C_b),
+                      h=float(max(0.0, pts[-1][1] - e_b) / max(H_b, 1)),
+                      hits=float(max(H_b, 1)), source="ladder (engine)")]
+        for W in Ws:
+            full = Topology.window(k, W)
+            C_full = full.count(self.L, self.c)
+            thin = _thin_window(full, min(1.0, target / max(C_full * m_ref, 1e-12)))
+            if thin is None:
+                continue
+            C = thin.count(self.L, self.c)
+            if C <= 0 or C * m_ref > 10.0 * target:  # the thinning floor: too dear
+                continue
+            frac = C / C_full
+            tk = max(1, int(round(DEFAULT_TOP_K * frac)))
+            t, _ = self._time_engine(thin, device, tk)
+            spent += 2 * t
+            m = t / C
+            # a third of the size, top_k scaled likewise: the difference removes the
+            # scan's fixed cost (a few ms) from the cost per candidate
+            small = _thin_window(full, frac / 3.0)
+            pts_w = [(int(C), float(t))]
+            if small is not None:
+                C1 = small.count(self.L, self.c)
+                if 0 < C1 <= C / 1.5:
+                    t1, _ = self._time_engine(small, device,
+                                              max(1, int(round(DEFAULT_TOP_K * C1 / C_full))))
+                    spent += 2 * t1
+                    pts_w.insert(0, (int(C1), float(t1)))
+                    if t - t1 > 0.1 * t:
+                        m = (t - t1) / (C - C1)
+            # annotation cost per hit and retained hits: one plain and one annotated run
+            # keeping at least 300 hits
+            ka = max(tk, 300)
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                te, Ha = ((t, None) if ka == tk else
+                          self._run_bench_scan(thin, device, ka, annotate=False,
+                                               with_hits=True))
+                ta, Ha = self._run_bench_scan(thin, device, ka, with_hits=True)
+            spent += ta + (0.0 if ka == tk else te)
+            curve.append(dict(W=int(W), x=float(x_of(full, C_full)), m=float(m),
+                              h=float(max(0.0, ta - te) / max(Ha, 1)),
+                              hits=float(max(1.0, min(DEFAULT_TOP_K, Ha / frac))),
+                              source="thinned", candidates=int(C), fraction=float(frac),
+                              points=pts_w, top_k=int(tk)))
+            m_ref = m          # size the next (longer) window from this one
+        curve.sort(key=lambda d: -d["x"])
+        return dict(cm, curve=curve, W_ladder=int(W_b), long_bench_seconds=spent)
+
+    def _seconds(self, cm: dict, cfg) -> float:
+        """Estimated scan seconds of configuration ``cfg`` under cost model ``cm``: the
+        affine ladder fit, and for a window longer than the ladder's last benchmark window
+        (CPU) ``h · H + C · m(x)``: m (engine seconds per candidate) interpolated on the
+        long-window curve, H the retained hits (the ladder's hits scaled by the candidates,
+        at most top_k) and h the annotation seconds per hit."""
+        t = cm["overhead"] + cfg.candidates / cm["rate"]
+        sc = cm.get("size_curve")
+        if sc and cfg.candidates > sc[0]["C"]:
+            lc = np.log([d["C"] for d in sc])
+            lm = np.log([max(d["m"], 1e-15) for d in sc])
+            m = float(np.exp(np.interp(math.log(cfg.candidates), lc, lm)))
+            H = min(float(DEFAULT_TOP_K), cm["size_hits"] * cfg.candidates / sc[0]["C"])
+            return float(cm["size_h"] * H + cfg.candidates * m)
+        curve = cm.get("curve")
+        if not curve or cfg.family != "window" or len(curve) < 2 \
+                or cfg.params["W"] <= cm.get("W_ladder", 0):
+            return float(t)
+        x = getattr(cfg, "_x", None)
+        if x is None:
+            x = prefix_count(cfg.topo, self.L, self.c) / max(cfg.candidates, 1)
+            cfg._x = x
+        xs = np.log([d["x"] for d in curve][::-1])        # ascending
+        lx = math.log(max(x, 1e-300))
+
+        def at(f, log=True):
+            v = np.array([d[f] for d in curve][::-1], dtype=np.float64)
+            if log:
+                return float(np.exp(np.interp(lx, xs, np.log(np.maximum(v, 1e-15)))))
+            return float(np.interp(lx, xs, v))
+
+        return float(at("h", False) * at("hits", False) + cfg.candidates * at("m"))
+
     def _measure_key(self, device: str, bkey: tuple) -> dict:
+        """The affine fit of :meth:`_measure_key_affine`, and on the CPU (M8b) the per-
+        candidate cost at the key's larger configurations (:meth:`_measure_large_key`)."""
+        cm = self._measure_key_affine(device, bkey)
+        if device == "cpu" and self.long_windows and cm.get("_hi") is not None:
+            cm = self._measure_large_key(device, bkey, cm)
+        return cm
+
+    def _measure_large_key(self, device: str, bkey: tuple, cm: dict) -> dict:
+        """CPU cost per candidate of a key's configurations far larger than its benchmark
+        scan. The top-K cut of a scan rises with its size (more candidates above any given
+        score), so more candidates are skipped after the cheap g2 bound and the time per
+        candidate falls with the scan size, as for long windows. The benchmark scan of the
+        key's own shape is re-run without the hit annotation with ``top_k`` scaled by
+        C_bench / C_target, which puts its top-K cut at the quantile a scan of C_target
+        candidates reaches: the engine seconds per candidate m(C) at C_target = the largest
+        configuration of the key's ladder and the geometric midpoint (when more than 100x
+        apart). With the annotation cost per retained hit h and the retained hits H (at
+        most top_k) a configuration of C candidates above the benchmark is priced
+        ``h · H + C · m(C)``, m interpolated in log C (flat beyond)."""
+        topo, C_hi = cm["_hi"]
+        lad = self.ladders.get((bkey[1], bkey[2], bkey[3]), [])
+        C_max = max((c.candidates for c in lad), default=0)
+        if C_max <= 3 * C_hi:
+            return cm
+        targets = [C_max]
+        if C_max > 100 * C_hi:
+            targets.insert(0, int(math.sqrt(C_max * C_hi)))
+        e_hi, H_hi = self._time_engine(topo, device)
+        t_hi = cm["points"][-1][1]
+        spent = 2 * e_hi
+        curve = [dict(C=int(C_hi), m=float(e_hi / C_hi), top_k=DEFAULT_TOP_K)]
+        for C_t in targets:
+            tk = max(1, int(round(DEFAULT_TOP_K * C_hi / C_t)))
+            e, _ = self._time_engine(topo, device, tk)
+            spent += 2 * e
+            curve.append(dict(C=int(C_t), m=float(e / C_hi), top_k=tk))
+        return dict(cm, size_curve=curve, size_h=float(max(0.0, t_hi - e_hi) / max(H_hi, 1)),
+                    size_hits=int(H_hi), long_bench_seconds=spent)
+
+    def _measure_key_affine(self, device: str, bkey: tuple) -> dict:
         """Two scans of the key's own family and shape, sized to about a quarter of and
         the full target time (from the window rate), each best of two; affine fit (the
         window's fixed cost when the slope is not resolved)."""
@@ -1123,12 +1432,12 @@ class _Planner:
                 rate = (C2 - C1) / (t2 - t1)
                 over = max(0.0, min(t1, t2 - C2 / rate))
                 return dict(overhead=float(over), rate=float(rate),
-                            source="measured (shape)", points=pts)
+                            source="measured (shape)", points=pts, _hi=hi)
         C, t = pts[-1]
         a = base["overhead"]
         if t - a > 0.3 * t:
             return dict(overhead=a, rate=float(C / (t - a)), source="measured (shape, 1 point)",
-                        points=pts)
+                        points=pts, _hi=hi)
         # fixed cost dominated: keep the larger of the window rate and the point's bound,
         # but never more than the measured time (the window's fixed cost can include work
         # this shape does not do, e.g. annotating the 10,000 retained hits of a dense
@@ -1208,8 +1517,7 @@ class _Planner:
             devs.append("cuda")
         best = None
         for d in devs:
-            cm = self.cost(d, cfg.key)
-            t = cm["overhead"] + cfg.candidates / cm["rate"]
+            t = self._seconds(self.cost(d, cfg.key), cfg)
             if best is None or t < best[1]:
                 best = (d, t)
         d, t = best
@@ -1220,9 +1528,8 @@ class _Planner:
                       self.gpu_block or "scan too small for GPU (not benchmarked)")
         else:
             other = [x for x in devs if x != d][0]
-            cm = self.cost(other, cfg.key)
             reason = (f"planned: est. {t:.3g} s on {d} vs "
-                      f"{cm['overhead'] + cfg.candidates / cm['rate']:.3g} s on {other}")
+                      f"{self._seconds(self.cost(other, cfg.key), cfg):.3g} s on {other}")
         return d, float(t), float(cal), reason
 
     # -- power -----------------------------------------------------------------
@@ -1527,8 +1834,20 @@ class _Planner:
                                       "not_covered)")
         cost = {}
         for (d, k, fam, blocks), cm in sorted(self._bench.items()):
-            cost.setdefault(d, {})[_key_label((k, fam, blocks))] = dict(
-                overhead=cm["overhead"], rate=cm["rate"], source=cm["source"])
+            ent = dict(overhead=cm["overhead"], rate=cm["rate"], source=cm["source"])
+            if cm.get("size_curve"):
+                ent["large_scans"] = dict(
+                    bench_seconds=cm.get("long_bench_seconds", 0.0),
+                    annotate_seconds_per_hit=cm["size_h"], hits_bench=cm["size_hits"],
+                    curve=[dict(candidates=c["C"], seconds_per_candidate=c["m"],
+                                top_k=c["top_k"]) for c in cm["size_curve"]])
+            if cm.get("curve"):
+                ent["long_windows"] = dict(
+                    W_ladder=cm.get("W_ladder"),
+                    bench_seconds=cm.get("long_bench_seconds", 0.0),
+                    curve=[dict(W=c["W"], x=c["x"], seconds_per_candidate=c["m"],
+                                source=c["source"]) for c in cm["curve"]])
+            cost.setdefault(d, {})[_key_label((k, fam, blocks))] = ent
         mode = dict(strata=self.strata_desc, strata_score="common", complete_case=self.cc,
                     calibration=self.calibration, n_calibration=self.n_calibration,
                     local_null=None if self.local_null is None else self.local_null.to_dict(),
@@ -1549,7 +1868,7 @@ def _planner_kwargs(orders, families, split_shapes, device, alpha, alpha_split,
                     order_weights, eps_cap, min_cell, powered_at, strata, min_stratum_size,
                     strata_score, structure, local_null, calibration, n_calibration,
                     n_power_samples, benchmark, n_threads, seed, count, retain_factor,
-                    bench_seconds) -> dict:
+                    bench_seconds, split_gap="auto") -> dict:
     return dict(orders=orders, families=families, split_shapes=split_shapes, device=device,
                 alpha=alpha, alpha_split=alpha_split, order_weights=order_weights,
                 eps_cap=eps_cap, min_cell=min_cell, powered_at=powered_at, strata=strata,
@@ -1557,7 +1876,8 @@ def _planner_kwargs(orders, families, split_shapes, device, alpha, alpha_split,
                 structure=structure, local_null=local_null, calibration=calibration,
                 n_calibration=n_calibration, n_power_samples=n_power_samples,
                 benchmark=benchmark, n_threads=n_threads, seed=seed, count=count,
-                retain_factor=retain_factor, bench_seconds=bench_seconds)
+                retain_factor=retain_factor, bench_seconds=bench_seconds,
+                split_gap=split_gap)
 
 
 def allocate(ds, budget_minutes: float = 15.0, *, orders: Sequence[int] | None = None,
@@ -1572,7 +1892,7 @@ def allocate(ds, budget_minutes: float = 15.0, *, orders: Sequence[int] | None =
              n_calibration: int = 20000, n_power_samples: int = 1000,
              benchmark: bool = True, bench_seconds: float = 0.1,
              retain_factor: float = DEFAULT_RETAIN_FACTOR, n_threads: int | None = None,
-             seed=0) -> Plan:
+             seed=0, split_gap: str = "auto") -> Plan:
     """Budget allocator (spec §17): a :class:`Plan` of scans that together fit
     ``budget_minutes``, tested at one family-wise ``alpha`` (see the module docstring for
     the objective, the joint threshold and the power model).
@@ -1606,6 +1926,11 @@ def allocate(ds, budget_minutes: float = 15.0, *, orders: Sequence[int] | None =
     benchmark, bench_seconds : measure the cost model on the dataset (window scans growing
         until one takes ``bench_seconds``; GPU 3x); False: the bench/RESULTS.md rates
     retain_factor : run-time retention slack (see :meth:`Plan.run`)
+    split_gap : "auto" (default): the far-split ``gap_min`` is one past the LD decay length
+        measured *within* the sample strata when ``strata`` are given
+        (:func:`hgsse.tuner.ld_decay_within_strata`, size-weighted), else the pooled one;
+        "pooled": always the pooled decay (the M8 behaviour). Both decay lengths are in
+        ``plan.dataset_summary`` and a note
 
     Missing values: complete-case datasets are planned and run in complete-case mode (CPU).
     """
@@ -1613,7 +1938,7 @@ def allocate(ds, budget_minutes: float = 15.0, *, orders: Sequence[int] | None =
                          order_weights, eps_cap, min_cell, powered_at, strata,
                          min_stratum_size, strata_score, structure, local_null, calibration,
                          n_calibration, n_power_samples, benchmark, n_threads, seed, count,
-                         retain_factor, bench_seconds)
+                         retain_factor, bench_seconds, split_gap)
     pl = _Planner(ds, **kw)
     return pl.allocate(float(budget_minutes) * 60.0, objective)
 
@@ -1687,7 +2012,7 @@ def marginal_return(ds, budget_minutes: float = 15.0, *,
                strata_score="common", structure=None, local_null=None,
                calibration="sample", n_calibration=20000, n_power_samples=1000,
                benchmark=True, bench_seconds=0.1, retain_factor=DEFAULT_RETAIN_FACTOR,
-               n_threads=None, seed=0)
+               n_threads=None, seed=0, split_gap="auto")
     unknown = set(kwargs) - set(sig)
     if unknown:
         raise TypeError(f"unknown arguments {sorted(unknown)}")

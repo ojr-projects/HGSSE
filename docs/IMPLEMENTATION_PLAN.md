@@ -3212,3 +3212,176 @@ Build and data: `HGSSE_CUDA=OFF scripts/build.sh` inside the worktree (6 paralle
 against the main checkout's virtualenv (unchanged). The gitignored caches were copied into the
 worktree's `validation/cache/`. The MLST, Pfam, chrMT and avGFP caches were rebuilt there with
 FastTree / IQ-TREE / AliSim on 6 threads.
+
+### M8b progress log
+
+Task: the M8 allocator's two open items of §14 (CPU cost of long windows; split `gap_min`
+from the pooled LD decay under strata). Work in `python/hgsse/allocator.py`,
+`python/hgsse/tuner.py`, new `validation/allocator_cost.py` →
+`validation/results/allocator_cost.{json,md}`, `validation/allocator.py` (re-run), tests
+appended to `tests/test_allocator.py`, docs in the allocator sections of API.md and
+STATISTICS.md. §14 was not edited; its "M8 cost model on the CPU at long windows" bullet is
+superseded by this log.
+
+**Current state, verified first.** (1) The affine CPU fit overestimates long windows: on the
+founders with super strata, k = 3, engine seconds per candidate (12 threads) 107 ns at W = 5,
+80 / 92 / 76 at W = 10 / 25 / 50, 54 at W = 100, 32 at W = 300, 27 at W = 750 (EUR, no strata:
+13.4 → 5.3 ns); the M8 model priced W = 750 at 293 s against 71.7 s measured. (2) The cause
+named in §14 ("prefix reuse") is mostly wrong. The per-prefix work is small (≈ 14 ns per
+(k − 1)-prefix group with five strata against ≈ 27 ns per candidate, from windows thinned to
+equal candidates with different prefix counts); the fall comes from the top-K pruning: the
+per-thread top-K cut rises over a long scan, and a far-apart candidate's g2 bound falls below
+it and below the retention score, so it is skipped after the cheap bound. Evidence: W = 50,
+same scan, `top_k` 10,000 → 100: 1.078 → 0.325 s. A cost model of the form a + b·C + c·P
+therefore does not fit: the per-candidate cost depends on the scan size and on the top-K
+quantile, not on P. (3) `bench_seconds=1.0` (FOUNDERS_B1) only moves the ladder further;
+the 2-min B1 plan was within tolerance in M8 and stays so. (4) Pooled founders LD decay
+2,000 loci (the cap), confirmed; also within strata (below).
+
+**Cost model (Problem 1).** Kept the affine fit up to the ladder's last window and added,
+on the CPU only (`_Planner.long_windows`, False = the M8 model):
+- *Long-window curve* per order: at up to 3 window lengths between the ladder's last window
+  and the order's longest (ratio ≤ 4), the window is thinned (`_thin_window`: whole prefix
+  groups, then every s-th completion) to about the target time and run with `top_k` scaled
+  by the thinned fraction, which keeps the top-K cut at the full scan's quantile (thinned
+  W = 300 / 750 reproduce the full scans' 32.2 / 26.9 ns per candidate at 30.0–30.8 /
+  26.2–26.5 ns; without the `top_k` scaling 2–3× higher). Engine-only runs (annotation off)
+  at two thinned sizes give the marginal m(x), x = P / C (`prefix_count`, the exact group
+  count of the engine); one plain and one annotated run give the annotation seconds per
+  retained hit h (exact p: ≈ 0.6 ms per hit at k = 2 with five strata, 3–28 µs at k = 3,
+  ≈ 1 µs without strata) and the retained hits. Price beyond the ladder: h·H + C·m(x).
+- *Large scans* (split, dilated keys): the same top-K effect made the coalescent split keys
+  ≈ 2× overestimated; their benchmark scan is re-run engine-only at the plan's `top_k` and
+  at `top_k` × C_bench / C for the key's largest configuration (and the geometric midpoint
+  when > 100× apart): m(C) interpolated in log C.
+- GPU: kept affine. Marginal seconds per candidate are constant at long windows (founders,
+  k = 3, W = 300 → 750 → 2,000: 0.136 / 0.14 ns single ancestry, 0.60 / 0.62 ns with
+  strata). One GPU fix: the window ladder no longer stops at a single point on the GPU (with
+  strata the hit annotation reached the target alone and the fit fell back to the seed
+  rate, 2.1× over for k = 3 W = 1,000 on the quick founders: 2.59 s est, 1.24 s actual; now
+  0.66 ns per candidate from the ladder, 0.99 s est for 0.98 s measured).
+- *Benchmark budget.* Extra CPU benchmark per order: two plain re-runs of the ladder's last
+  window, and per long length six scans of at most about the target time (`bench_seconds`,
+  default 0.1 s); per non-window key two re-runs per target size plus two at `top_k`. Whole
+  ladder planning (`validation/allocator.py`, orders 2–6, three families) M8 → M8b on the
+  CPU: EUR 4 → 7–8 s, AFR 3 → 7–8 s, FOUNDERS (five strata) 17 → 44–48 s, FOUNDERS_B1
+  78 → 168–190 s (two full runs); GPU 4–7 s, 43–48 s with strata (M8: 5–6 s, 44 s). This is more than the M8 benchmark, not within
+  it: the extra is dominated by the exact-p annotation runs under strata.
+
+*Gate 1 (synthetic, predicted vs measured plan total).* Coalescent OOA (2,744 haplotypes,
+L = 10,000; strata = 4 population labels), orders 2–4, window + split; CPU budgets the
+equivalents of 10 s, 30 s, 2 min, 10 min at the default `bench_seconds`, each run at
+0.25× the budget with `bench_seconds` = 0.025 (the ratio of budget to benchmark target is
+what matters on the CPU); modes plain, strata, complete-case (3 % missing); old = M8 model
+with pooled gap, new = M8b. Two full CPU runs with fresh benchmarks (spread below).
+
+| mode | budget (equiv.) | old run 1 | old run 2 | new run 1 | new run 2 |
+|---|---|---|---|---|---|
+| complete-case | 10 s | 0.65 | 0.54 | 1.01 | 0.98 |
+| complete-case | 30 s | 0.56 | 0.58 | 1.00 | 1.00 |
+| complete-case | 2 min | 0.56 | 0.58 | 0.96 | 1.02 |
+| complete-case | 10 min | 0.51 | 0.51 | 0.98 | 0.95 |
+| plain | 10 s | 0.72 | 0.77 | 0.96 | 0.99 |
+| plain | 30 s | 0.39 | 0.51 | 1.10 | 1.18 |
+| plain | 2 min | 0.36 | 0.51 | 0.89 | 0.92 |
+| plain | 10 min | 0.30 | 0.39 | 0.91 | 1.07 |
+| strata | 10 s | 1.00 | 0.98 | 1.23 | 1.21 |
+| strata | 30 s | 0.95 | 0.98 | 0.95 | 0.89 |
+| strata | 2 min | 0.74 | 1.00 | 0.99 | 1.03 |
+| strata | 10 min | 0.81 | 0.99 | 1.01 | 1.03 |
+
+(actual / estimate.) CPU: old 5 / 12 within 1.5× in both runs, 9 / 12 and 11 / 12 within 2×;
+new 12 / 12 within 1.5× in both runs (0.89–1.23). Largest single scans: plain 10-min new
+window_k3_W2000 101.3 s est / 94.9 s actual (old window_k3_W750 60.6 / 15.4).
+GPU (window and split, plain and strata): at the default `bench_seconds` (scale 1) both
+models 8 / 8 within 1.5× (old 0.97–1.00, new 1.00–1.01; an earlier scale-1 run 1.00–1.02 /
+0.99–1.01). At scale 0.25 the GPU fails in both models (run 1: old 6 / 8, new 6 / 8 within
+1.5×; re-run after the GPU ladder fix: old 6 / 8, new 3 / 8; worst 0.41, long k = 3 windows
+3× over): a 0.075 s GPU target lies inside the GPU's fixed-cost range, so the scaled
+benchmark is not representative on the GPU (not a model change; the GPU check that counts is
+scale 1 and the real data below). The CPU rows were measured before the GPU ladder change,
+which does not touch the CPU path.
+
+*Gate 2 (real data, `validation/allocator.py` re-run, full and quick).*
+Run with the final code (2,059 s, 12 threads, cpu / cuda / auto). Since M8b the script's plan
+total compares the estimates of the scans that ran (a scan `Plan.run` skips as "not reached"
+used to stay in the estimate only; listed in a new column); no full-run plan had one.
+
+| arm | device | budget | M8 actual / est. | M8b actual / est. |
+|---|---|---|---|---|
+| EUR_F | cpu | 30 s / 2 min / 10 min | 0.55 / 0.52 / 0.51 | 1.00 / 1.03 / 1.03 |
+| AFR_F | cpu | 30 s / 2 min / 10 min | 0.82 / 0.52 / **0.41** | 0.86 / 0.94 / 0.99 |
+| FOUNDERS | cpu | 30 s / 2 min / 10 min | 1.03 / 0.91 / **0.48** | 1.01 / 0.99 / 1.02 |
+| FOUNDERS_B1 | cpu | 2 min | 1.01 | 1.00 |
+| all GPU and auto runs (22) | | | 0.89–1.10 | 0.95–1.24 |
+
+- Plan totals within tolerance: **31 of 31** (M8: 29 of 31); actual / estimate 0.86–1.24
+  (M8: 0.41–1.10); scans within the per-scan tolerance 200 of 204 (M8: 192 of 204; the four
+  misses are GPU split / dilated scans under 0.6 s in the 30-s auto / cuda plans). The CPU
+  10-min plans: AFR_F 0.99 (M8 0.41), FOUNDERS 1.02 (M8 0.48); their k = 3 windows are now
+  longer and priced within 4 %: AFR_F window_k3_W2000 94.3 s est. / 97.8 s actual (M8 picked
+  W = 2,000 at 214 s est. / 79.2 s), FOUNDERS window_k3_W1500 323 / 332 s (M8: W = 750 at
+  293 / 68.6 s).
+- Cross-chromosome far-split false positives: **0** over the 18 single-ancestry runs
+  (expected ≤ 0.0301 per run), as in M8; with super strata 0 in all 9 FOUNDERS runs.
+- Far-split λ_q95 with the super strata: **1.04–1.14** (M8: 1.04–1.12); without strata
+  5.30–20.60. Same-chromosome far-split hits with strata 178–323 per run (M8 174–348).
+- Split gap on the founders: within-strata decay 2,000 loci = pooled (AMR), so the far-split
+  `gap_min` stays 2,001; single-ancestry arms have no strata (unchanged: 786 / 1,410).
+- An earlier full run of the same code before the GPU ladder fix gave 31 of 31 (0.76–1.21 by
+  the M8 total, 0.86–1.21 by the ran-scans total), 191 of 203 scans.
+- Quick run (`--quick`, L = 3,000, after the GPU fix): **21 of 21** plan totals (0.96–1.35),
+  120 of 123 scans (M8 quick: 21 of 21, 113 of 125); by the M8 definition 20 of 21: FOUNDERS
+  cpu 5 s reads 0.45 because a 2.78-s k = 2 window was not reached (the six scans that ran:
+  2.22 s for 2.22 s est.). Cross-chromosome far-split false positives 0 over 12 runs; far-split
+  λ_q95 with strata 1.03–1.08. The quick founders' within-strata decay is 1,409 loci (pooled
+  2,000), so their far-split gap became 1,410 (M8 quick: 2,001).
+
+**Split gap under strata (Problem 2).** New `tuner.ld_decay_within_strata`: r² of the same
+anchor pairs within each counted stratum, combined with weight M_s per informative pair
+(rule and justification in STATISTICS.md "LD decay within strata": a within-stratum
+association reaches the common-effect test with noncentrality ≈ M w_s² r²_s; the size-weighted
+curve dilutes it only by w_s, so it is a conservative proxy; the per-stratum maximum is also
+reported). With strata the plan's far-split `gap_min` = within-strata decay + 1
+(`allocate(split_gap="auto")`, default; `"pooled"` = M8); the dilated family's far stride
+keeps the pooled length. Without strata nothing changes (same `linkage_decay_length`, no new
+summary keys). `dataset_summary` gains `linkage_decay_length_pooled`, and with strata
+`linkage_decay_length_within_strata`, `linkage_decay_within_strata` (per stratum, max,
+rule), plus the note "split gap: LD decay X loci within strata (size-weighted) vs Y pooled;
+far-split gap_min = Z".
+
+*Gate 4.* `validation/allocator_cost.py --part gap` (plans with `split_gap` pooled vs auto,
+same data and budget; significant = plan-level exact p ≤ 0.05):
+
+| data | pooled decay | within (per stratum) | gap_min pooled → auto | split candidates pooled → auto | significant far split pooled → auto | cross-chr |
+|---|---|---|---|---|---|---|
+| synthetic, 2 strata 600 / 600, LD blocks 5 / 60 | 2,000 | 68 (6, 68) | 2,001 → 69 | 3.19e7 → 3.22e8 | 0 → 0 | n/a |
+| synthetic, 900 / 300 | 2,000 | 68 (6, 68) | 2,001 → 69 | 3.03e7 → 3.17e8 | 0 → 0 | n/a |
+| synthetic, 300 / 900 | 2,000 | 68 (6, 68) | 2,001 → 69 | 3.17e7 → 3.21e8 | 0 → 0 | n/a |
+| coalescent OOA, 4 pop strata, 1 min | 2,000 | 2,000 (ADMIX 2,000, AFR 2,000, ASIA 492, EUR 2,000) | 2,001 → 2,001 | 5.93e9 → 5.93e9 | 12 → 12 (k = 3) | 0 → 0 |
+| 1000G founders, super strata, 2 min | 2,000 | 2,000 (AFR 1,409, AMR 2,000, EAS 553, EUR 785, SAS 883) | 2,001 → 2,001 | 4.18e9 → 3.54e9 | 305 → 303 | 0 → 0 |
+| 1000G founders without AMR, 2 min | 2,000 | 1,409 (AFR 1,409, EAS 553, EUR 785, SAS 883) | 2,001 → 1,410 | 4.18e9 → 1.87e9 | 225 → 220 | 0 → 0 |
+
+The synthetic far-split λ_q95 is 1.00–1.06 at gap 69 (0.97–1.07 at 2,001). On the
+founders the admixed AMR stratum never decays within the cap, so the size-weighted length is
+the cap and the gap is unchanged; the candidate and hit differences in that row come from
+different plan choices between two benchmarked plans (the same gap). Without AMR the gap falls
+to 1,410: the plans differ (the 2+3 split dropped; candidates fall because the plan picks
+other shapes, not because of the gap), same-chromosome far-split hits 225 → 220, cross-chromosome
+0 in both. With `split_gap="auto"` the founders' far-split hits on one chromosome are still
+long-range LD, as in M8.
+
+**Tests.** Appended to `tests/test_allocator.py` (no existing test changed; the FWER tests
+untouched and passing): `test_prefix_count_matches_the_engine_grouping` (16 cases),
+`test_thin_window_keeps_whole_prefix_groups_then_strides_completions`,
+`test_long_window_curve_corrects_the_falling_cpu_cost` (fake timing; new model within 15 %,
+M8 model ≥ 2× over, flag off = M8), `test_cost_model_reports_the_long_window_curve` (real,
+loose 3×), `test_ld_decay_within_strata`, `test_plan_split_gap_from_within_stratum_decay`
+(auto / pooled / no strata unchanged / bad value), `test_large_split_configurations_priced_from_scaled_top_k`.
+Full suite: `scripts/test.sh -q`: 1301 passed, 1 skipped, 407 warnings in 366.60s (0:06:06).
+
+**Not done / open.** The scaled (0.25×) GPU benchmark is not representative (above); the
+long-window curve is CPU-only and the GPU's affine fit relies on reaching its saturated range
+at `bench_seconds` 0.1. The extra CPU planning time (founders 17 → 44–48 s) was not reduced:
+most of it is the exact-p annotation runs under strata, which could share one run per order.
+§14's bullet on the M8 CPU cost model is stale (not edited by instruction).

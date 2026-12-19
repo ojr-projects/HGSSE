@@ -823,6 +823,7 @@ name), `n_candidates`, `n_samples`, `exact`, `valid_fraction`, `fraction`, `frac
 | `expected_min_cell(M, maf, k)` | `M · maf^k` |
 | `choose_reduction(...)` | the `"auto"` rule above |
 | `ld_decay(ds, *, max_lag=None, n_anchors=400, seed=0)` | dict with `lags`, `r2`, `se`, `n_pairs`, `background`, `decay_length`, `reached` |
+| `ld_decay_within_strata(ds, strata, *, min_stratum_size=None, max_lag=None, n_anchors=400, seed=0)` | M8b: the same curve within sample strata (labels or a `SampleStrata`), strata combined with weight M_s per informative pair: `lags`, `r2`, `se`, `background` (per lag), `n_pairs`, `decay_length`, `reached`, `per_stratum` (name, size, decay_length, reached), `max_stratum_decay`, `rule` |
 | `testable_fraction(ds, topology, *, strata=None, min_stratum_size=None, n_samples=2000, seed=0, confidence=0.95, n_threads=4)` | `TestableEstimate` (below) |
 | `wilson_interval(x, n, confidence=0.95)` | Wilson score interval of `x / n` |
 
@@ -858,7 +859,8 @@ plan = hgsse.allocate(ds, budget_minutes=15.0, *, orders=None, eps_cap=0.5,
                       min_stratum_size=None, strata_score="common", structure=None,
                       local_null=None, calibration="sample", n_calibration=20000,
                       n_power_samples=1000, benchmark=True, bench_seconds=0.1,
-                      retain_factor=100.0, n_threads=None, seed=0) -> Plan
+                      retain_factor=100.0, n_threads=None, seed=0,
+                      split_gap="auto") -> Plan
 plan.print_summary()
 res = plan.run(ds)                  # -> PlanResult
 res.significant()                   # rows with plan-level adjusted p <= alpha
@@ -869,6 +871,21 @@ curve = hgsse.allocator.marginal_return(ds, 15.0)   # what each doubling buys
 `split 1+3`, `split 2+2`, ..., `dilated`), with a ladder of configurations from the
 tuner's grid (window W; split `inner_w` with `gap_min` beyond the LD decay; dilated).
 At most one scan per key enters the plan.
+
+**Split gap under strata** (M8b). Without strata `gap_min` = pooled LD decay + 1
+(`hgsse.tuner.ld_decay`). With `strata=` (`split_gap="auto"`, default) it is one past the
+LD decay measured *within* the strata, `hgsse.tuner.ld_decay_within_strata(ds, strata)`:
+the same anchors, lags and detection rule, r² computed per counted stratum from that
+stratum's own frequencies over pairs polymorphic in it (background 1/M_s), and the strata
+combined with weight M_s per informative pair (size-weighted; see STATISTICS.md, "LD decay
+within strata"). Pooled LD includes the between-stratum frequency differences that the
+stratified statistic removes, so on pooled ancestries the pooled decay sits at the cap
+(2,000 loci) and the far splits lose most of their reach. `split_gap="pooled"` keeps the
+pooled decay (the M8 behaviour). `plan.dataset_summary` has `linkage_decay_length` (the
+one used), `linkage_decay_length_pooled`, and with strata
+`linkage_decay_length_within_strata` and `linkage_decay_within_strata` (per-stratum decay
+lengths, `max_stratum_decay`, the rule); a note states both values. The dilated stride
+option `decay + 1` keeps the pooled decay.
 
 **Objective** (owner decision). `orders` are the orders that matter (default: every order
 2..6 that is powered); `eps_cap` caps the detectable ε. The allocator first *secures*, in
@@ -908,7 +925,8 @@ Identifiability depends only on the (k − 1)-way margins, so the testable count
 selection-safe for the exact conditional p-value. The plan itself depends on the data only
 through these summaries of random candidates.
 
-**Cost model** (mode-aware). Seconds = fixed cost + candidates / rate per (device, key), in
+**Cost model** (mode-aware; long CPU windows since M8b). Seconds = fixed cost +
+candidates / rate per (device, key), in
 the plan's mode (top-K at the plan's retention threshold, histogram, sample strata,
 complete-case, local null). Per (device, k) window scans of growing size on the dataset
 itself give the fixed cost and rate (affine fit of the two largest, best of two runs
@@ -923,7 +941,55 @@ and would take ≥ 50 ms on the CPU. GPU plans include one warm-up
 `calibration="sample"` (default) scores `n_calibration` random candidates per scan for
 `lambda_gc` / `lambda_q95` (a subsampled pass); `"histogram"` runs every scan in
 histogram mode; None skips it. Planning costs roughly `2 × bench_seconds` per key and
-device (about 15 s for 11 keys on two devices at the default) plus the power samples.
+device (about 15 s for 11 keys on two devices at the default) plus the power samples,
+plus on the CPU the M8b long-window and large-scan runs below.
+
+*Long CPU windows (M8b).* On the CPU the time per candidate keeps falling with the window
+length (on the 1000 Genomes founders with super-population strata, k = 3: 92 ns at W = 25,
+54 ns at W = 100, 32 ns at W = 300, 27 ns at W = 750), so the affine fit on short windows
+overestimated long windows 2.5–4×. The cause is mostly the top-K pruning, not the reuse of
+(k − 1)-prefix work: a far-apart candidate's g2 bound falls below the retention score and
+below the running top-K cut and it is skipped after the bound, and in a long window most
+candidates are far apart (the share of near candidates falls like the prefixes per candidate
+x = P / C ≈ (k − 1) / W); the per-prefix cost is small (about 14 ns per prefix with five
+strata against 27 ns per candidate). For every order the CPU window benchmark therefore adds
+a *long-window curve*: at up to three window lengths between the ladder's last window and
+the longest window of the order's grid (ratio ≤ 4 between neighbours), the window is
+*thinned* (whole prefix groups, the middle one of each of at least 8 equal runs; beyond
+that every s-th completion, at least 8 per group) to about the benchmark target time and run
+with `top_k` scaled by the thinned fraction, which keeps the top-K cut at the same quantile of
+the scores as in the full scan. With the hit annotation off, the difference between that scan
+and one a third of its size gives the engine seconds per candidate m(x) (fixed cost removed);
+one plain and one annotated run keeping at least 300 hits give the annotation seconds per
+retained hit h (exact p; 0.6 ms per hit at k = 2 with five strata) and the retained hits H
+of the full window (at most `top_k`). A window longer than the ladder's last one is priced
+`h · H + C · m(x)`, with m interpolated in log x – log m and h, H in log x (flat beyond the
+measured range); `prefix_count(topo, L, c)` (in `hgsse.allocator`) is the exact number of
+prefix groups P the engine forms. The curve is reported under
+`cost_model["cpu"]["k=… window"]["long_windows"]`.
+
+The same top-K effect makes a large split or dilated configuration cheaper per candidate
+than its benchmark scan (a split key was overestimated about 2× on the coalescent design of
+`validation/allocator_cost.py`). On the CPU each non-window key re-runs its benchmark scan
+without the annotation, once with the plan's `top_k` and once with `top_k` scaled by
+C_bench / C_target for the key's largest configuration (and for the geometric midpoint when
+the two are more than 100× apart); m(C) is interpolated in log C and a configuration above
+the benchmark is priced `h · H + C · m(C)` (`cost_model[...]["large_scans"]`).
+
+Extra benchmark cost on the CPU, per order: two plain re-runs of the ladder's last window
+and, per long length (at most three), six scans of at most about the target time; per
+non-window key: two re-runs of its benchmark scan per target size plus two at `top_k`
+(`bench_seconds` in `long_windows` / `large_scans`). This is more than the M8 benchmark:
+planning the whole budget ladder of `validation/allocator.py` (orders 2–6, three families,
+default `bench_seconds`) on the CPU took 4 → 7–8 s (EUR founders), 3 → 7–8 s (AFR
+founders) and 17 → 44–48 s (all founders, five strata; 78 → 168–190 s with
+`bench_seconds=1.0`), M8 → M8b (two runs); GPU planning 4–7 s, 43–48 s with strata (M8: 5–6 s,
+44 s). The GPU keeps the affine fit: its seconds
+per candidate are constant beyond the fixed-cost range (founders, k = 3, W = 300 → 750 →
+2,000: 0.136 / 0.14 ns per candidate single ancestry, 0.60 / 0.62 ns with strata). Since M8b
+the GPU window ladder never stops at a single point: with sample strata the annotation of
+the retained hits can reach the target time alone, and the fit then fell back to the seed
+rate (2× over for long k = 3 windows on the quick founders slice).
 
 **Structure input.** `structure=` a `StructureReport`: with `treatments` "strata" the plan
 takes the labeling it recommends from a dict `strata={name: labels}` (fewest counted
