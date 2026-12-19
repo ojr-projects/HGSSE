@@ -372,7 +372,10 @@ on any sequence length (`params["widen_scope"] = "all"`). `widen=True` keeps the
 levels `(2, 1), (2, 2), (4, 4)`.
 
 **The k = 3 tolerance exception is empirical: what loosening the frequency match does**
-(owner decision 2026-12-18, plan §21.6; evidence consolidated in plan §21.8). Under
+(owner decision 2026-12-18, plan §21.6; evidence consolidated in plan §21.8; kept again on
+2026-12-19 after two unification investigations, plan §21.9: dropping the tolerance levels
+passes calibration but cuts k = 3 power from 0.61 to 0.45 where twins are scarce, and the
+order-specific rules have separate causes, `validation/results/twins_unify_confirm.md`). Under
 `search="staged"` the default `widen="auto"` loosens the MAF match only at k = 3, and only as a last resort; at k = 2 the same kind of
 loosening is the opt-in `WIDEN_K2_TOLERANCE_TAIL`; at k ≥ 4 it is never automatic. Gate per
 null design throughout: z_rank mean within ±0.15 and 5 % rejections inside the exact binomial

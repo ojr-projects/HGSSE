@@ -2845,6 +2845,34 @@ VALIDATION_DATA.md §7 (part 2 statuses, datasets that could not test the questi
 21 regimes). Docstring and code comments in `python/hgsse/calibrate.py` are not changed here;
 sentences that are now incomplete are listed in the change report.
 
+### 21.9 Owner decision: the twins engine stays as it is; unification closed (2026-12-19)
+
+The owner asked whether the order-specific twins rules could be unified into something
+simpler or replaced by one adjustment method. Two investigations followed (entries below:
+"Twins unification investigation", `validation/twins_unify.py`; "Twins variant S:
+confirmatory run", `validation/twins_unify_confirm.py`, gates committed before the runs).
+**Decision: keep the current engine (`search="staged"`, `widen="auto"`, g2 rank).** Neither
+candidate is adopted, also not as an option.
+
+- The rules have separate causes, each measured: twin supply decays as q^k (combinatorial);
+  loosening the frequency match at k = 2 biases the test on dependent samples (phylogeny,
+  population structure), which no per-tuple statistic removes (0 of 10 shifts); table
+  sparseness is behind the k >= 4 shift-only rule. One sparseness scalar does not carry the
+  correction (its slope changes sign between designs at the same k).
+- Variant S (shift-only at every k, randomised exact conditional p as the ranked statistic)
+  would delete the k = 3 exception, the k = 2 scope and the per-k tables, and passes the
+  calibration gates (93 of 100 rows against 88 for the defaults), but it loses k = 3 twins
+  (MLST 3.2-7.7 → 0.6-1.7 per target, Pfam 6.2-7.9 → 0.7-3.2) and power where twins are
+  scarce: 0.61 → 0.45 over 24 rows, more than 0.03 lower in 19 of them. This is the
+  evidence that the k = 3 exception (§21.6) buys detection power.
+- Variant R (current twin selection, randomised exact p rank) removes the k = 4 EUR offset
+  (+0.146 → +0.004) and passes 90 of 100 rows, but deletes no rule, adds a seed on which
+  the 5 % decision depends (two seeds disagree 8-10 % of the time at k = 3-4; averaging 16
+  draws leaves 1-3 % and makes the test conservative, 81 of 100 rows), and costs up to
+  18.7× the twins call on dense tables without native code.
+- Not tested on HIVdb, GB1, SELEX or the pathogen sets; not needed since nothing is adopted.
+- Known limitation kept: residual k = 4 offset of about +0.1 under dense LD (§14).
+
 ### Twins unification investigation (owner request, 2026-12-18)
 
 **Result: the order-specific twin rules are not symptoms of one cause.** H1 (supply decays

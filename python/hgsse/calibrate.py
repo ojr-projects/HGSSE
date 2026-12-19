@@ -775,26 +775,32 @@ _DEFAULT_WIDEN = ((2.0, 1.0), (2.0, 2.0), (4.0, 4.0))          # widen=True (opt
 # strongly on the site frequencies: z_rank +0.25 on real EUR k = 4 nulls (twins.md Q1).
 # At k = 3 two tolerance levels follow as a last resort for every target still short after
 # x16 (in practice short sequences, where the shift range is capped at L - 1). This exception
-# is empirical (owner decision 2026-12-18, plan §21.6): the same loosening was
-# anti-conservative at k = 2 (HIVdb) and k = 4 (1000 Genomes EUR), and nothing explains why
-# k = 3 is safe; it stays because the k = 3 nulls that use it pass, or fail only on the
-# conservative side (one protein phylogeny null; evidence table in
-# STATISTICS.md, validation/results/twins_k3_exception.md).
+# is empirical (owner decisions 2026-12-18 and 2026-12-19, plan §21.6, §21.8, §21.9): the
+# same loosening was anti-conservative at k = 2 (HIVdb, Neisseria MLST, chrMT; it moved
+# z_rank down on Pfam WW and phylogeny nulls) and at k = 4 (1000 Genomes EUR). At k = 3 it
+# moves z_rank both ways (-0.25 to +0.15) but inside the gate: no anti-conservative failure
+# in 68 gated null designs. It stays because it keeps twins and power: without the two
+# tolerance levels k = 3 targets on short, rare-variant and phylogeny data keep 0.6-3.2
+# twins of 8 and power falls from 0.61 to 0.45 (validation/results/twins_unify_confirm.md).
+# The order-specific rules have separate causes (sample dependence at k = 2, table
+# sparseness at k >= 4, supply decaying as q^k), so they are not unified (plan §21.9).
+# Evidence: STATISTICS.md, validation/results/twins_k3_exception.md, twins_external*.md.
 _AUTO_WIDEN = ((2.0, 1.0), (4.0, 1.0), (8.0, 1.0), (16.0, 1.0))
 _AUTO_WIDEN_K3 = _AUTO_WIDEN + ((16.0, 2.0), (16.0, 4.0))
 # widen="auto" at k = 2 (M7.6c): shift range only, applied only to short-sequence targets
 # whose unwidened range does not reach both ends; long-sequence k = 2 targets are never
 # widened. M7.6d added two tolerance levels here; M7.6e (owner decision 2026-12-18, plan
 # §20.4-20.5) took them out again: on real short-sequence data (HIVdb) they made the k = 2
-# aggregate anti-conservative (z_rank mean +0.14 to +0.66, 5 % rejection up to 18 %).
+# aggregate anti-conservative (z_rank mean +0.14 to +0.66, 5 % rejection up to 18 %); the
+# same upward bias was later reproduced on Neisseria MLST and chrMT nulls (plan §21.8).
 _AUTO_WIDEN_K2_SHIFT = ((2.0, 1.0), (4.0, 1.0))
 _AUTO_WIDEN_K2 = _AUTO_WIDEN_K2_SHIFT
 #: Opt-in ``widen=`` levels for k = 2 twins on short sequences (M7.6d, opt-in since M7.6e):
 #: the ``"auto"`` shift-only levels ``(2, 1), (4, 1)`` followed by two MAF-tolerance levels
 #: ``(16, 2), (16, 4)``. On short sequences with many invalid columns they find 7.5-8 twins
 #: of 8 where the shift range alone finds 2-6, but on real short-sequence data (HIVdb,
-#: plan §20.4) the aggregate p of pre-specified k = 2 targets was anti-conservative with
-#: them. Use them for lambda-style rescaling (pooled lambda, ``log10_p_twin``), not for the
+#: plan §20.4; also Neisseria MLST and chrMT nulls, plan §21.8) the aggregate p of
+#: pre-specified k = 2 targets was anti-conservative with them. Use them for lambda-style rescaling (pooled lambda, ``log10_p_twin``), not for the
 #: aggregate p. Passed explicitly they apply to every target that is short of twins (as any
 #: explicit sequence, ``params["widen_scope"] = "all"``), not only to short-sequence ones.
 WIDEN_K2_TOLERANCE_TAIL = _AUTO_WIDEN_K2_SHIFT + ((16.0, 2.0), (16.0, 4.0))
@@ -1975,7 +1981,8 @@ def twin_background(ds, targets, n_twins: int = 8, *, metric: str = "g2", blocks
         ``(16, 4)`` as a last resort for targets still short of twins (in practice short
         sequences, where the shift range is capped at ``L - 1``); this k = 3 exception is
         empirical, not derived (the same loosening was anti-conservative at k = 2 and k = 4;
-        evidence table in STATISTICS.md, "The k = 3 tolerance exception is empirical", and
+        at k = 3 it moves z_rank both ways inside the calibration gate and keeps twins and
+        power on short, rare-variant and phylogeny data; evidence table in STATISTICS.md, "The k = 3 tolerance exception is empirical", and
         ``validation/results/twins_k3_exception.md``, plan §21.6); at k = 2
         ``((2, 1), (4, 1))``, shift range only and only for targets on a short sequence
         whose unwidened range does not reach both ends,
@@ -1987,8 +1994,8 @@ def twin_background(ds, targets, n_twins: int = 8, *, metric: str = "g2", blocks
         **k = 2 tolerance tail (opt-in):** ``widen=hgsse.calibrate.WIDEN_K2_TOLERANCE_TAIL``
         (``((2, 1), (4, 1), (16, 2), (16, 4))``) adds two MAF-tolerance levels and finds
         7.5-8 twins of 8 on short sequences with many invalid columns (the shift range alone:
-        2-6). It is not the default because on real short-sequence data (HIVdb, plan §20.4)
-        it made the aggregate p of pre-specified k = 2 targets anti-conservative (z_rank mean
+        2-6). It is not the default because on real short-sequence data (HIVdb, plan §20.4;
+        also Neisseria MLST and chrMT nulls, plan §21.8) it made the aggregate p of pre-specified k = 2 targets anti-conservative (z_rank mean
         +0.14 to +0.66, 5 % rejection up to 18 %); with it, read the twins for lambda-style
         rescaling (pooled lambda, ``log10_p_twin``), not the aggregate p.
         ``params["widen_tol_available"]``, ``params["widen_tol_scope"]`` (``"all"`` or
