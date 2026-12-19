@@ -386,37 +386,46 @@ tail against the k = 2 defaults. "Loosened" = share of the used targets with at 
 whose MAF differs from the target's by more than `maf_tol` in some column (HIVdb records only
 the share of targets at a tolerance level). A comparison in which an arm uses fewer than 5
 targets per set is *degenerate* (p_rank can rarely fall below 0.05, so both arms read "low"
-whatever the bias) and is left out of the verdicts.
+whatever the bias) and is left out of the verdicts. The phylogeny-null figures below are from
+the reproducible rebuild of 2026-12-19 (single-threaded FastTree, one-thread IQ-TREE / AliSim
+with explicit seeds; plan, "Reproducible phylogeny nulls"); several per-design results moved
+against the earlier, multi-threaded build, which is why individual designs are quoted with
+care: on the nulls whose tree is a FastTree tree, the sign of the k = 2 tail's shift on a given
+design is not robust to the tree estimate.
 
 *Established:*
 
 1. **k = 3 defaults: no gated null design has failed anti-conservatively**, in every data
    type that can exercise the loosening (table below, 68 gated designs). The failures are on
-   the conservative side: the 3uyi phylogeny null (z_rank −0.243, 36 of 1,000, range 37–64;
-   shift-only on the same targets +0.003, 47) and two pathogen designs that are degenerate.
+   the conservative side: the 3uyi phylogeny null (z_rank −0.183, 34 of 1,000, range 37–64;
+   shift-only on the same targets +0.016, 64) and two pathogen designs that are degenerate.
 2. **The k = 3 loosening is not neutral, and it does not only lower z_rank.** It lowers it on
-   the protein phylogeny nulls of the fold-switch MSAs (Δz −0.10 to −0.25 on three of four)
-   and on MLST gdh (−0.098 ± 0.030), and it raises it, inside the gate, on the Pfam PDZ seed
+   the 3uyi phylogeny null (Δz −0.20; the other three fold-switch nulls −0.04 to +0.04)
+   and on MLST pgm (−0.134 ± 0.066), and it raises it, inside the gate, on the Pfam PDZ seed
    null (+0.149 ± 0.053, z_rank +0.117) and on the compact chrMT permutation null (+0.106 ±
    0.017 at 1,000 sets, z_rank +0.106; 14 of 200 rejections at 200 sets). The earlier
    statement that the tolerance levels never move z_rank up at k = 3 (plan §21.6) is
    superseded; on HIVdb the arm means already differed by −0.04 to +0.13.
 3. **The k = 2 tail is anti-conservative on several data types and stays opt-in.** It goes
    **up** on HIVdb (z_rank +0.14 to +0.66, 5 of 9 designs above the range in the M7.6d run,
-   plan §20.4), on Neisseria MLST (Δz +0.05 to +0.49; abcZ, adk, fumC, gdh above the range
-   at 1,000 sets, 71–132 rejections against at most 64) and on mitochondrial genomes wherever
-   twins exist (chrMT `min_maf` 0.01 and compact designs: Δz +0.18 to +0.33, all four above
-   the range); **down** on Pfam WW (−0.20 full, −0.18 seed, seed below the range) and on the
-   simulated fold-switch phylogeny nulls (difference of arm means −0.07 to −0.19 at 1,000 sets
-   on three of four, all three below the range); about **neutral** on Pfam SH3, PDZ and
-   zf-C2H2 (−0.05 to +0.07; PDZ full sits one rejection above the range with the tail, but the defaults are at the ceiling on the
-   same targets and Δz is −0.03), on the 1000 Genomes / coalescent segments and HGDP
+   plan §20.4), on Neisseria MLST (Δz +0.09 to +0.49 in 5 of 7 loci; abcZ, adk, fumC above
+   the range at 1,000 sets, 73–124 rejections against at most 64), on mitochondrial genomes
+   wherever twins exist (chrMT `min_maf` 0.01 permutation and compact designs: Δz +0.29 to
+   +0.36, all three above the range) and on the Pfam SH3_1 full phylogeny null (+0.099 ±
+   0.019, 71 of 1,000, above the range) and WW full (+0.150 ± 0.050, inside); **down** on Pfam
+   WW seed (−0.175 ± 0.024, below the range), on MLST gdh (−0.082 ± 0.015) and on the
+   simulated fold-switch phylogeny nulls (difference of arm means −0.15 to −0.20 on three of
+   four; 3uyi and 4aal below the range at 1,000 sets); about **neutral** on Pfam PDZ and
+   zf-C2H2 (−0.07 to +0.07), on the 1000 Genomes / coalescent segments and HGDP
    permutations (little or no use: 0–2 %, HGDP `drop_site` 0.1 66 %, Δz ≈ 0) and on the
    synthetic short-sequence chains (z_rank −0.12 to +0.09); **inside the range in all 16**
    gated pathogen designs (SARS-CoV-2 RBD, *P. falciparum* csp / pfcrt, *M. tuberculosis*
    rpoB; Δz −0.14 to +0.11), where twins are scarce (0.2–5.3 of 8 with the tail).
-4. **The k = 2 defaults (shift range only) pass in every gated design** of these sets (HIVdb
-   9 / 9, `twins_external` 20 / 20, pathogen 16 / 16).
+4. **The k = 2 defaults (shift range only) pass in all but one gated design** of these sets
+   (HIVdb 9 / 9, `twins_external` 19 / 20, pathogen 16 / 16). The exception is the MLST gdh
+   phylogeny null: 66 of 1,000 rejections against at most 64, z_rank +0.050 (inside at 200
+   sets, 6 of 200). One design in 20 outside a 95 % range is what chance allows; there is no
+   second sign of a bias in the k = 2 defaults, but by the gate it is a failure.
 
 Evidence for the k = 3 exception (`validation/twins_k3_exception.py`,
 `validation/twins_external.py`, `validation/twins_external_pathogen.py`, stored
@@ -430,11 +439,11 @@ Evidence for the k = 3 exception (`validation/twins_k3_exception.py`,
 | 1000 Genomes EUR / AFR founders, chr21 × chr22 segments of 100 / 300 SNPs | `twins_k3_exception.py` | 3 × 200 (EUR 100: 1,000) | 7–59 % | 7.9–8.0 (5.4–7.8) | −0.11 to −0.04 | −0.02 to 0.00 | 3 / 3 |
 | neutral coalescent (OOA, EUR), segments of 100 / 300 SNPs | same | 2 × 200 | 22–80 % | 7.8–8.0 (3.9–7.3) | −0.08 to +0.05 | −0.10, −0.02 | 2 / 2 |
 | HGDP chr21 carriers, permuted within sites, `drop_site` 0.1 / 0.3 | same | 2 × 200 | 16–92 % | 3.0–8.0 (0.9–7.3) | −0.06 to +0.00 | −0.06, −0.07 | 2 / 2 |
-| AliSim phylogeny nulls of the four cleaned fold-switch MSAs, L = 67–183 | same | 4 × 200 (two: 1,000) | 65–96 % | 7.8–8.0 (2.6–5.1) | −0.24 to +0.05 | −0.25 to 0.00 | 3 / 4 (3uyi low) |
+| AliSim phylogeny nulls of the four cleaned fold-switch MSAs, L = 67–183 | same | 4 × 200 (3uyi: 1,000) | 65–97 % | 7.8–8.0 (2.3–5.1) | −0.18 to +0.06 | −0.20 to +0.04 | 3 / 4 (3uyi low) |
 | `twins.py` Q1 coalescent windows (the only Q1 row ≥ 5 %) | `twins.py` | 1 × 250 | 5 % | 8.0 | −0.03 | – | 1 / 1 |
-| Pfam SH3 / PDZ / WW / zf-C2H2, full and seed, AliSim nulls (full: FastTree tree; seed: published seed tree), L = 23–77 | `twins_external.py` | 8 × 200 (WW full: 1,000) | 90–100 % | 6.0–7.8 (0.4–3.1) | −0.09 to +0.12 | −0.11 to +0.15 (PDZ seed +0.149 ± 0.053) | 8 / 8 |
-| Neisseria MLST, 7 loci, AliSim nulls, L = 433–501 | same | 7 × 200 (gdh: 1,000) | 92–100 % | 2.9–7.7 (0.6–1.7) | −0.10 to +0.05 | −0.10 to +0.04 (gdh −0.098 ± 0.030) | 7 / 7 |
-| 1000 Genomes chrMT, `min_maf` 0.01 by position and compact (valid loci only), permuted within super-population and AliSim | same | 4 × 200 (compact permutation: 1,000) | 46–55 % | 0.5–7.9 (0.3–5.4) | −0.11 to +0.11 | −0.06 to +0.11 (compact permutation +0.106 ± 0.017) | 4 / 4 |
+| Pfam SH3 / PDZ / WW / zf-C2H2, full and seed, AliSim nulls (full: FastTree tree; seed: published seed tree), L = 23–77 | `twins_external.py` | 8 × 200 | 90–100 % | 6.3–7.8 (0.6–3.1) | −0.09 to +0.12 | −0.11 to +0.15 (PDZ seed +0.149 ± 0.053) | 8 / 8 |
+| Neisseria MLST, 7 loci, AliSim nulls, L = 433–501 | same | 7 × 200 | 95–99 % | 2.7–7.6 (0.5–1.6) | −0.09 to +0.00 | −0.13 to +0.05 (pgm −0.134 ± 0.066) | 7 / 7 |
+| 1000 Genomes chrMT, `min_maf` 0.01 by position and compact (valid loci only), permuted within super-population and AliSim | same | 4 × 200 (compact permutation: 1,000) | 46–54 % | 0.5–7.9 (0.3–5.4) | −0.09 to +0.11 | −0.01 to +0.11 (compact permutation +0.106 ± 0.017) | 4 / 4 |
 | SARS-CoV-2 RBD nt / aa (Nextstrain; permuted globally / within clade, tree simulation), *P. falciparum* csp / pfcrt nt / aa (Pf7; permuted globally / within population) | `twins_external_pathogen.py` | 11 × 250 (four: 1,000) | 23–97 % | 0.01–0.86 (0.00–0.11) | −0.05 to +0.05 | −0.16 to +0.12 (none beyond 2 SE) | 9 / 11 (2 low; 10 of 11 degenerate) |
 
 Left out as degenerate or untestable at k = 3: chrMT at `min_maf` 0.05 by position (0.01–0.05
@@ -457,12 +466,14 @@ segments use it for 3 % of targets.
 anti-conservative at k = 2 (above) and at k = 4 (1000 Genomes EUR, M7.10: z_rank +0.27).
 There is no argument for why k = 3 should be safe; the exception stays because no null that
 exercises it has failed anti-conservatively, and because without it k = 3 targets on short or
-heavily filtered sequences keep few twins (shift-only: 0.4–3.1 of 8 on the Pfam nulls, 0.6–1.7
+heavily filtered sequences keep few twins (shift-only: 0.6–3.1 of 8 on the Pfam nulls, 0.5–1.6
 on MLST, 0.5–0.8 on HIVdb with more than half of the targets left with none). It rests on these calibrations only.
 
 *What sets the direction of the shift.* Three measurements bear on it.
 (a) M7.12 Task C (`validation/results/twins_maf_match.md`; the `twins_k3_exception.py`
-designs, same targets and seeds): on the fold-switch phylogeny nulls the loosened twins are
+designs, same targets and seeds; measured on the fold-switch phylogeny nulls before their
+2026-12-19 rebuild and not re-run, so its phylogeny-null figures are not reproducible from an
+empty cache): on the fold-switch phylogeny nulls the loosened twins are
 more common than their targets (mean ΔMAF +0.009 to +0.046 per column, 53–72 % commoner), the
 commoner twins' null g2 exceeds the target's slightly more often (0.50–0.58 of comparisons
 against 0.47–0.52 for rarer ones), and z_rank falls (−0.13 to −0.24 at k = 2 and 3; 1miq,
@@ -473,13 +484,15 @@ above their target (Spearman −0.52, p 0.04) more than with ΔMAF alone (−0.4
 all 7 rows with |Δz| > 2 se a share above 0.5 goes with Δz < 0, but the per-twin effect is
 small (0.504–0.541).
 (b) `twins_external` (k = 2 tail, 20 testable gated designs): Δz falls with the signed MAF
-difference of the loosened twins (Spearman −0.79): rarer twins on MLST (−0.016 to −0.034
-over all columns) and chrMT (−0.05 to −0.11) go with upward shifts, slightly commoner twins on
-Pfam (+0.010 to +0.023) with downward or no shifts. MLST and chrMT have rare-variant spectra,
-the Pfam domains common-variant ones. At k = 3 the loosened twins' errors are nearly
-symmetric (−0.012 to +0.007 except chrMT compact, −0.048 / −0.033) and Δz has no clear
-relation to them (Spearman +0.37, p 0.12); the largest k = 3 upward shift is on the design
-with the most one-sided difference (chrMT compact permutation).
+difference of the loosened twins (Spearman −0.58, p 0.007): rarer twins on MLST (−0.009 to
+−0.033 over all columns) and chrMT (−0.05 to −0.11) mostly go with upward shifts, slightly
+commoner twins on Pfam (+0.007 to +0.025) mostly with downward or no shifts. The exceptions
+are SH3_1 full and WW full (commoner twins, shift up: +0.099, +0.150) and MLST gdh (rarer
+twins, shift down: −0.082). MLST and chrMT have rare-variant spectra, the Pfam domains
+common-variant ones. At k = 3 the loosened twins' errors are nearly symmetric (−0.009 to
++0.008 except chrMT compact, −0.048 / −0.035) and Δz has no relation to them (Spearman
++0.06, p 0.82); the largest k = 3 upward shift is on the design with the most one-sided
+difference (chrMT compact permutation).
 (c) `twins_external_pathogen`: the signed differences are near zero (−0.005 to +0.009 at both
 orders) and so are the shifts; the sign of the shift matches the sign of the difference in 14
 of 27 rows (Spearman −0.15, p 0.47), which is what near-zero differences predict.
@@ -499,7 +512,8 @@ from which targets get twins at all rather than from the twins' g2 (not separate
 dataset exists on which the k = 3 levels fail anti-conservatively (the closest are the two
 upward shifts above, z_rank +0.106 and +0.117 against the ±0.15 limit). Making the loosened
 window symmetric about the target's MAF does not fix the direction: it overshoots on the
-phylogeny nulls (3uyi k = 3 −0.17 → +0.19) and halves the twins found.
+phylogeny nulls (3uyi k = 3 −0.17 → +0.19, M7.12 on the pre-rebase nulls) and halves the
+twins found.
 
 **k = 2 tolerance tail (opt-in).** `widen=hgsse.calibrate.WIDEN_K2_TOLERANCE_TAIL`
 = `((2, 1), (4, 1), (16, 2), (16, 4))` follows the shift-only levels with two tolerance
@@ -511,8 +525,9 @@ random pre-specified target sets per design, plan §20.4) it made the k = 2 aggr
 anti-conservative: z_rank mean +0.14 to +0.66 and 5 % rejection 4.4–18.0 %, 5 of 9 designs
 above the binomial range (without it: mean −0.09 to +0.13, rejection 1.6–8.0 %, with 2.8–3.2
 twins); the synthetic calibration did not show this. The later nulls (item 3 above) showed
-the same upward bias on MLST and mitochondrial data and the opposite on Pfam WW and protein
-phylogeny nulls, so the tail's aggregate p can be wrong in either direction. With the tail,
+the same upward bias on MLST and mitochondrial data and on the Pfam SH3_1 full null, and the
+opposite on Pfam WW seed, MLST gdh and protein phylogeny nulls, so the tail's aggregate p can
+be wrong in either direction. With the tail,
 read the twins for lambda-style rescaling (pooled lambda, `log10_p_twin`), not for the
 aggregate p. `params["n_widen_tol"]` counts the targets whose twins came from a tolerance
 level; `widen_tol_available` and `widen_tol_scope` say whether and where a tolerance level

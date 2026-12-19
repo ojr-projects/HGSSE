@@ -778,7 +778,7 @@ _DEFAULT_WIDEN = ((2.0, 1.0), (2.0, 2.0), (4.0, 4.0))          # widen=True (opt
 # is empirical (owner decisions 2026-12-18 and 2026-12-19, plan §21.6, §21.8, §21.9): the
 # same loosening was anti-conservative at k = 2 (HIVdb, Neisseria MLST, chrMT; it moved
 # z_rank down on Pfam WW and phylogeny nulls) and at k = 4 (1000 Genomes EUR). At k = 3 it
-# moves z_rank both ways (-0.25 to +0.15) but inside the gate: no anti-conservative failure
+# moves z_rank both ways (-0.20 to +0.15) but inside the gate: no anti-conservative failure
 # in 68 gated null designs. It stays because it keeps twins and power: without the two
 # tolerance levels k = 3 targets on short, rare-variant and phylogeny data keep 0.6-3.2
 # twins of 8 and power falls from 0.61 to 0.45 (validation/results/twins_unify_confirm.md).
