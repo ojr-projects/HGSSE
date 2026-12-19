@@ -4651,3 +4651,18 @@ passed on another run, so they are the known load flakes, not this change.
 - Added annotation cost (single thread, per candidate): the score is 2.6–31 µs; annotate with
   exact=False 7.6–28 µs including it (so a substantial share of exact=False annotation, small
   against exact=True at large M_s: 0.49–0.74 ms).
+
+**Stored validation results.** `validation/human_strata.py` re-run, quick (227 s) and full
+(7,192 s), 4 threads, machine loaded (load average ≈ 16–21). Every scan record (λ, rejection
+rates asymptotic and exact, Bonferroni counts asymptotic / exact / testable, index counts)
+is unchanged against the stored files. What changed: timings, thread count and provenance,
+and the structure-report section (twins λ / z_paired / n_used at k = 3–4, new keys
+`remainders`, `remainder_checks`, `relatedness`, `z_rank`, `treatments`, findings text). The
+stored files dated from e8a3ae9 (M6b-era); a quick run with a pre-M11 build (6ff2948) gives
+exactly the same non-timing numbers as this branch, so those changes come from the
+structure-report work of M7–M9, not from M11. Both files are committed re-run.
+
+**Tests.** `scripts/test.sh` (CUDA build, OMP 4 threads, load ≈ 20): `2 failed, 1467 passed,
+1 skipped`; the failures are `test_allocator.py::test_time_estimates_gpu_all_modes_two_sizes`
+[strata-size1] and [local_null-size1] (known wall-clock flakes); re-run alone: 8 passed.
+`tests/test_strata_m11.py`: 18 tests.
