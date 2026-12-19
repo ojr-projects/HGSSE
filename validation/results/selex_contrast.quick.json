@@ -4,15 +4,15 @@
  "quick": true,
  "device": "cpu",
  "device_requested": "cpu",
- "threads": 8,
+ "threads": 6,
  "seed": 20261217,
- "git_commit": "0201e7c",
+ "git_commit": "b35a015",
  "hgsse_version": "0.1.0",
  "min_group_size": 20,
  "p_value_note": "Exact conditional p (log10_p_exact_bonf) is primary for 2-group contrast; asymptotic log10_p_bonf is also reported for side-by-side comparison with selex_replicates.json.",
  "previous_run": {
   "source": "git:HEAD:validation/results/selex_contrast.quick.json",
-  "git_commit": "314f2c8",
+  "git_commit": "0201e7c",
   "quick": true,
   "gate2_superseded_passed": false,
   "gate2_superseded_summary": [
@@ -54,7 +54,13 @@
     "mean_contrast_rho_z": 0.031700086355638375,
     "mean_selected_rho_z": 0.2325688653435604,
     "mean_contrast_idx_rep_asym": 0.0,
-    "mean_selected_idx_rep_asym": 0.5800865800865801
+    "mean_contrast_fg_idx_rep_asym": 0.0,
+    "mean_selected_idx_rep_asym": 0.5800865800865801,
+    "mean_contrast_idx_rep_exact": 0.0,
+    "mean_contrast_fg_idx_rep_exact": 0.0,
+    "mean_contrast_bonf_rep_exact": 0.0,
+    "mean_contrast_fg_bonf_rep_exact": 0.0,
+    "fg_reaches_selected_idx_rep_asym": false
    },
    {
     "frame": "motif_aligned",
@@ -64,7 +70,13 @@
     "mean_contrast_rho_z": 0.022727175620227608,
     "mean_selected_rho_z": 0.06980525499124655,
     "mean_contrast_idx_rep_asym": null,
-    "mean_selected_idx_rep_asym": 0.4666666666666666
+    "mean_contrast_fg_idx_rep_asym": null,
+    "mean_selected_idx_rep_asym": 0.4666666666666666,
+    "mean_contrast_idx_rep_exact": null,
+    "mean_contrast_fg_idx_rep_exact": null,
+    "mean_contrast_bonf_rep_exact": null,
+    "mean_contrast_fg_bonf_rep_exact": null,
+    "fg_reaches_selected_idx_rep_asym": null
    },
    {
     "frame": "motif_aligned",
@@ -74,7 +86,13 @@
     "mean_contrast_rho_z": 0.033182105893994764,
     "mean_selected_rho_z": 0.41703886013507946,
     "mean_contrast_idx_rep_asym": 0.0,
-    "mean_selected_idx_rep_asym": 0.44949494949494956
+    "mean_contrast_fg_idx_rep_asym": 0.0,
+    "mean_selected_idx_rep_asym": 0.44949494949494956,
+    "mean_contrast_idx_rep_exact": 0.0,
+    "mean_contrast_fg_idx_rep_exact": 0.0,
+    "mean_contrast_bonf_rep_exact": 0.0,
+    "mean_contrast_fg_bonf_rep_exact": 0.0,
+    "fg_reaches_selected_idx_rep_asym": false
    },
    {
     "frame": "motif_aligned",
@@ -84,7 +102,13 @@
     "mean_contrast_rho_z": 0.014974606563902005,
     "mean_selected_rho_z": 0.07664998583013281,
     "mean_contrast_idx_rep_asym": null,
-    "mean_selected_idx_rep_asym": 0.0
+    "mean_contrast_fg_idx_rep_asym": null,
+    "mean_selected_idx_rep_asym": 0.0,
+    "mean_contrast_idx_rep_exact": null,
+    "mean_contrast_fg_idx_rep_exact": null,
+    "mean_contrast_bonf_rep_exact": null,
+    "mean_contrast_fg_bonf_rep_exact": null,
+    "fg_reaches_selected_idx_rep_asym": null
    },
    {
     "frame": "raw_read",
@@ -94,7 +118,13 @@
     "mean_contrast_rho_z": 0.3770262488068752,
     "mean_selected_rho_z": 0.3943957782203343,
     "mean_contrast_idx_rep_asym": 0.48611111111111105,
-    "mean_selected_idx_rep_asym": 0.5029815146094216
+    "mean_contrast_fg_idx_rep_asym": 0.43253968253968256,
+    "mean_selected_idx_rep_asym": 0.5029815146094216,
+    "mean_contrast_idx_rep_exact": 0.48611111111111105,
+    "mean_contrast_fg_idx_rep_exact": 0.43253968253968256,
+    "mean_contrast_bonf_rep_exact": 0.343948585975957,
+    "mean_contrast_fg_bonf_rep_exact": 0.31138216403162056,
+    "fg_reaches_selected_idx_rep_asym": false
    },
    {
     "frame": "raw_read",
@@ -104,7 +134,13 @@
     "mean_contrast_rho_z": 0.20647767081285096,
     "mean_selected_rho_z": 0.2182704665589929,
     "mean_contrast_idx_rep_asym": 0.23197602679358365,
-    "mean_selected_idx_rep_asym": 0.347723704866562
+    "mean_contrast_fg_idx_rep_asym": 0.22677322677322675,
+    "mean_selected_idx_rep_asym": 0.347723704866562,
+    "mean_contrast_idx_rep_exact": 0.23396293656450462,
+    "mean_contrast_fg_idx_rep_exact": 0.22878787878787876,
+    "mean_contrast_bonf_rep_exact": 0.20381166057049127,
+    "mean_contrast_fg_bonf_rep_exact": 0.19258845181582493,
+    "fg_reaches_selected_idx_rep_asym": false
    },
    {
     "frame": "raw_read",
@@ -114,7 +150,13 @@
     "mean_contrast_rho_z": 0.3202454696963155,
     "mean_selected_rho_z": 0.35458136437461096,
     "mean_contrast_idx_rep_asym": 0.31186868686868685,
-    "mean_selected_idx_rep_asym": 0.3651059085841694
+    "mean_contrast_fg_idx_rep_asym": 0.27099483204134367,
+    "mean_selected_idx_rep_asym": 0.3651059085841694,
+    "mean_contrast_idx_rep_exact": 0.31186868686868685,
+    "mean_contrast_fg_idx_rep_exact": 0.27099483204134367,
+    "mean_contrast_bonf_rep_exact": 0.2489235598245149,
+    "mean_contrast_fg_bonf_rep_exact": 0.21460754645561608,
+    "fg_reaches_selected_idx_rep_asym": false
    },
    {
     "frame": "raw_read",
@@ -124,7 +166,13 @@
     "mean_contrast_rho_z": 0.17836960182163275,
     "mean_selected_rho_z": 0.21606271140852923,
     "mean_contrast_idx_rep_asym": 0.18333333333333332,
-    "mean_selected_idx_rep_asym": 0.163334827431645
+    "mean_contrast_fg_idx_rep_asym": 0.16477272727272727,
+    "mean_selected_idx_rep_asym": 0.163334827431645,
+    "mean_contrast_idx_rep_exact": 0.1875,
+    "mean_contrast_fg_idx_rep_exact": 0.1686046511627907,
+    "mean_contrast_bonf_rep_exact": 0.16213780674017195,
+    "mean_contrast_fg_bonf_rep_exact": 0.15417444651907175,
+    "fg_reaches_selected_idx_rep_asym": true
    }
   ]
  },
@@ -4079,7 +4127,7 @@
    "exact_bonf_frac_any_in_core": 0.42105263157894735,
    "asym_bonf_frac_all_in_core": 0.05263157894736842,
    "engine_seconds": 0.001,
-   "seconds": 0.024
+   "seconds": 0.038
   },
   {
    "regime": "selex_contrast",
@@ -4194,7 +4242,7 @@
     }
    },
    "engine_seconds": 0.0,
-   "seconds": 0.003
+   "seconds": 0.005
   },
   {
    "regime": "selex_contrast",
@@ -4231,7 +4279,7 @@
    "exact_bonf_frac_any_in_core": 0.18018018018018017,
    "asym_bonf_frac_all_in_core": 0.0045045045045045045,
    "engine_seconds": 0.0,
-   "seconds": 0.006
+   "seconds": 0.014
   },
   {
    "regime": "selex_contrast",
@@ -4268,7 +4316,7 @@
    "exact_bonf_frac_any_in_core": 1.0,
    "asym_bonf_frac_all_in_core": 1.0,
    "engine_seconds": 0.0,
-   "seconds": 0.001
+   "seconds": 0.002
   },
   {
    "regime": "selex_contrast",
@@ -4348,8 +4396,8 @@
      "frac_any_in_core": null
     }
    },
-   "engine_seconds": 0.0,
-   "seconds": 0.004
+   "engine_seconds": 0.001,
+   "seconds": 0.007
   },
   {
    "regime": "selex_contrast",
@@ -4386,7 +4434,7 @@
    "exact_bonf_frac_any_in_core": 0.0,
    "asym_bonf_frac_all_in_core": 0.0,
    "engine_seconds": 0.001,
-   "seconds": 0.001
+   "seconds": 0.002
   },
   {
    "regime": "selex_contrast",
@@ -4422,8 +4470,8 @@
    "exact_bonf_frac_all_in_core": null,
    "exact_bonf_frac_any_in_core": null,
    "asym_bonf_frac_all_in_core": null,
-   "engine_seconds": 0.0,
-   "seconds": 0.001
+   "engine_seconds": 0.001,
+   "seconds": 0.002
   },
   {
    "regime": "selex_contrast",
@@ -4500,8 +4548,8 @@
      "frac_any_in_core": null
     }
    },
-   "engine_seconds": 0.003,
-   "seconds": 0.004
+   "engine_seconds": 0.004,
+   "seconds": 0.005
   },
   {
    "regime": "selex_contrast",
@@ -4537,8 +4585,8 @@
    "exact_bonf_frac_all_in_core": 0.0,
    "exact_bonf_frac_any_in_core": 0.2834293026231606,
    "asym_bonf_frac_all_in_core": 0.0,
-   "engine_seconds": 0.001,
-   "seconds": 0.011
+   "engine_seconds": 0.002,
+   "seconds": 0.026
   },
   {
    "regime": "selex_contrast",
@@ -4655,8 +4703,8 @@
      "frac_any_in_core": null
     }
    },
-   "engine_seconds": 0.004,
-   "seconds": 0.007
+   "engine_seconds": 0.007,
+   "seconds": 0.011
   },
   {
    "regime": "selex_contrast",
@@ -4693,7 +4741,7 @@
    "exact_bonf_frac_any_in_core": 0.4,
    "asym_bonf_frac_all_in_core": 0.05714285714285714,
    "engine_seconds": 0.0,
-   "seconds": 0.001
+   "seconds": 0.002
   },
   {
    "regime": "selex_contrast",
@@ -4808,7 +4856,7 @@
     }
    },
    "engine_seconds": 0.0,
-   "seconds": 0.001
+   "seconds": 0.002
   },
   {
    "regime": "selex_contrast",
@@ -4845,7 +4893,7 @@
    "exact_bonf_frac_any_in_core": 0.6470588235294118,
    "asym_bonf_frac_all_in_core": 0.2222222222222222,
    "engine_seconds": 0.0,
-   "seconds": 0.001
+   "seconds": 0.002
   },
   {
    "regime": "selex_contrast",
@@ -4959,8 +5007,8 @@
      "frac_any_in_core": null
     }
    },
-   "engine_seconds": 0.0,
-   "seconds": 0.001
+   "engine_seconds": 0.001,
+   "seconds": 0.002
   },
   {
    "regime": "selex_contrast",
@@ -4997,7 +5045,7 @@
    "exact_bonf_frac_any_in_core": null,
    "asym_bonf_frac_all_in_core": null,
    "engine_seconds": 0.001,
-   "seconds": 0.001
+   "seconds": 0.002
   },
   {
    "regime": "selex_contrast",
@@ -5033,8 +5081,8 @@
    "exact_bonf_frac_all_in_core": null,
    "exact_bonf_frac_any_in_core": null,
    "asym_bonf_frac_all_in_core": null,
-   "engine_seconds": 0.0,
-   "seconds": 0.001
+   "engine_seconds": 0.001,
+   "seconds": 0.002
   },
   {
    "regime": "selex_contrast",
@@ -5111,8 +5159,8 @@
      "frac_any_in_core": null
     }
    },
-   "engine_seconds": 0.003,
-   "seconds": 0.004
+   "engine_seconds": 0.004,
+   "seconds": 0.005
   },
   {
    "regime": "selex_contrast",
@@ -5149,7 +5197,7 @@
    "exact_bonf_frac_any_in_core": 0.25,
    "asym_bonf_frac_all_in_core": 0.0,
    "engine_seconds": 0.001,
-   "seconds": 0.001
+   "seconds": 0.002
   },
   {
    "regime": "selex_contrast",
@@ -5186,7 +5234,7 @@
    "exact_bonf_frac_any_in_core": null,
    "asym_bonf_frac_all_in_core": null,
    "engine_seconds": 0.001,
-   "seconds": 0.001
+   "seconds": 0.002
   },
   {
    "regime": "selex_contrast",
@@ -5263,8 +5311,8 @@
      "frac_any_in_core": null
     }
    },
-   "engine_seconds": 0.005,
-   "seconds": 0.006
+   "engine_seconds": 0.006,
+   "seconds": 0.008
   },
   {
    "regime": "selex_contrast",
@@ -5301,7 +5349,7 @@
    "exact_bonf_frac_any_in_core": 0.1623931623931624,
    "asym_bonf_frac_all_in_core": 0.0,
    "engine_seconds": 0.0,
-   "seconds": 0.003
+   "seconds": 0.005
   },
   {
    "regime": "selex_contrast",
@@ -5420,7 +5468,7 @@
     }
    },
    "engine_seconds": 0.0,
-   "seconds": 0.004
+   "seconds": 0.006
   },
   {
    "regime": "selex_contrast",
@@ -5457,7 +5505,7 @@
    "exact_bonf_frac_any_in_core": 0.08133971291866028,
    "asym_bonf_frac_all_in_core": 0.0,
    "engine_seconds": 0.0,
-   "seconds": 0.002
+   "seconds": 0.004
   },
   {
    "regime": "selex_contrast",
@@ -5574,7 +5622,7 @@
     }
    },
    "engine_seconds": 0.0,
-   "seconds": 0.001
+   "seconds": 0.002
   },
   {
    "regime": "selex_contrast",
@@ -5611,7 +5659,7 @@
    "exact_bonf_frac_any_in_core": 0.5434782608695652,
    "asym_bonf_frac_all_in_core": 0.0,
    "engine_seconds": 0.001,
-   "seconds": 0.002
+   "seconds": 0.004
   },
   {
    "regime": "selex_contrast",
@@ -5725,8 +5773,8 @@
      "frac_any_in_core": null
     }
    },
-   "engine_seconds": 0.003,
-   "seconds": 0.004
+   "engine_seconds": 0.004,
+   "seconds": 0.007
   },
   {
    "regime": "selex_contrast",
@@ -5762,8 +5810,8 @@
    "exact_bonf_frac_all_in_core": 0.0,
    "exact_bonf_frac_any_in_core": 0.11776447105788423,
    "asym_bonf_frac_all_in_core": 0.0,
-   "engine_seconds": 0.001,
-   "seconds": 0.003
+   "engine_seconds": 0.006,
+   "seconds": 0.013
   },
   {
    "regime": "selex_contrast",
@@ -5800,7 +5848,7 @@
    "exact_bonf_frac_any_in_core": null,
    "asym_bonf_frac_all_in_core": null,
    "engine_seconds": 0.0,
-   "seconds": 0.001
+   "seconds": 0.002
   },
   {
    "regime": "selex_contrast",
@@ -5877,8 +5925,8 @@
      "frac_any_in_core": null
     }
    },
-   "engine_seconds": 0.004,
-   "seconds": 0.004
+   "engine_seconds": 0.005,
+   "seconds": 0.007
   },
   {
    "regime": "selex_contrast",
@@ -5915,7 +5963,7 @@
    "exact_bonf_frac_any_in_core": 0.2159090909090909,
    "asym_bonf_frac_all_in_core": 0.0,
    "engine_seconds": 0.0,
-   "seconds": 0.003
+   "seconds": 0.004
   },
   {
    "regime": "selex_contrast",
@@ -6034,7 +6082,7 @@
     }
    },
    "engine_seconds": 0.0,
-   "seconds": 0.003
+   "seconds": 0.005
   },
   {
    "regime": "selex_contrast",
@@ -6186,7 +6234,7 @@
     }
    },
    "engine_seconds": 0.0,
-   "seconds": 0.001
+   "seconds": 0.002
   },
   {
    "regime": "selex_contrast",
@@ -6223,7 +6271,7 @@
    "exact_bonf_frac_any_in_core": 0.4,
    "asym_bonf_frac_all_in_core": 0.0,
    "engine_seconds": 0.001,
-   "seconds": 0.002
+   "seconds": 0.003
   },
   {
    "regime": "selex_contrast",
@@ -6337,8 +6385,8 @@
      "frac_any_in_core": null
     }
    },
-   "engine_seconds": 0.003,
-   "seconds": 0.004
+   "engine_seconds": 0.004,
+   "seconds": 0.006
   },
   {
    "regime": "selex_contrast",
@@ -6489,8 +6537,8 @@
      "frac_any_in_core": null
     }
    },
-   "engine_seconds": 0.003,
-   "seconds": 0.004
+   "engine_seconds": 0.004,
+   "seconds": 0.005
   },
   {
    "regime": "selex_contrast",
@@ -6526,8 +6574,8 @@
    "exact_bonf_frac_all_in_core": null,
    "exact_bonf_frac_any_in_core": null,
    "asym_bonf_frac_all_in_core": null,
-   "engine_seconds": 0.0,
-   "seconds": 0.045
+   "engine_seconds": 0.001,
+   "seconds": 0.095
   },
   {
    "regime": "selex_contrast",
@@ -6563,8 +6611,8 @@
    "exact_bonf_frac_all_in_core": null,
    "exact_bonf_frac_any_in_core": null,
    "asym_bonf_frac_all_in_core": null,
-   "engine_seconds": 0.0,
-   "seconds": 0.034
+   "engine_seconds": 0.001,
+   "seconds": 0.084
   },
   {
    "regime": "selex_contrast",
@@ -6624,8 +6672,8 @@
     "reversed": 290
    },
    "core_by_direction_exact": null,
-   "engine_seconds": 0.001,
-   "seconds": 0.394
+   "engine_seconds": 0.002,
+   "seconds": 0.858
   },
   {
    "regime": "selex_contrast",
@@ -6662,7 +6710,7 @@
    "exact_bonf_frac_any_in_core": null,
    "asym_bonf_frac_all_in_core": null,
    "engine_seconds": 0.0,
-   "seconds": 0.042
+   "seconds": 0.09
   },
   {
    "regime": "selex_contrast",
@@ -6699,7 +6747,7 @@
    "exact_bonf_frac_any_in_core": null,
    "asym_bonf_frac_all_in_core": null,
    "engine_seconds": 0.0,
-   "seconds": 0.002
+   "seconds": 0.003
   },
   {
    "regime": "selex_contrast",
@@ -6758,8 +6806,8 @@
     "reversed": 33
    },
    "core_by_direction_exact": null,
-   "engine_seconds": 0.001,
-   "seconds": 0.037
+   "engine_seconds": 0.002,
+   "seconds": 0.083
   },
   {
    "regime": "selex_contrast",
@@ -6795,8 +6843,8 @@
    "exact_bonf_frac_all_in_core": null,
    "exact_bonf_frac_any_in_core": null,
    "asym_bonf_frac_all_in_core": null,
-   "engine_seconds": 0.005,
-   "seconds": 0.115
+   "engine_seconds": 0.008,
+   "seconds": 0.251
   },
   {
    "regime": "selex_contrast",
@@ -6832,8 +6880,8 @@
    "exact_bonf_frac_all_in_core": null,
    "exact_bonf_frac_any_in_core": null,
    "asym_bonf_frac_all_in_core": null,
-   "engine_seconds": 0.009,
-   "seconds": 0.011
+   "engine_seconds": 0.015,
+   "seconds": 0.02
   },
   {
    "regime": "selex_contrast",
@@ -6892,8 +6940,8 @@
     "reversed": 442
    },
    "core_by_direction_exact": null,
-   "engine_seconds": 0.03,
-   "seconds": 0.976
+   "engine_seconds": 0.054,
+   "seconds": 2.144
   },
   {
    "regime": "selex_contrast",
@@ -6929,8 +6977,8 @@
    "exact_bonf_frac_all_in_core": null,
    "exact_bonf_frac_any_in_core": null,
    "asym_bonf_frac_all_in_core": null,
-   "engine_seconds": 0.005,
-   "seconds": 0.12
+   "engine_seconds": 0.007,
+   "seconds": 0.265
   },
   {
    "regime": "selex_contrast",
@@ -6966,8 +7014,8 @@
    "exact_bonf_frac_all_in_core": null,
    "exact_bonf_frac_any_in_core": null,
    "asym_bonf_frac_all_in_core": null,
-   "engine_seconds": 0.003,
-   "seconds": 0.003
+   "engine_seconds": 0.004,
+   "seconds": 0.005
   },
   {
    "regime": "selex_contrast",
@@ -7026,8 +7074,8 @@
     "reversed": 202
    },
    "core_by_direction_exact": null,
-   "engine_seconds": 0.022,
-   "seconds": 0.065
+   "engine_seconds": 0.036,
+   "seconds": 0.141
   },
   {
    "regime": "selex_contrast",
@@ -7064,7 +7112,7 @@
    "exact_bonf_frac_any_in_core": null,
    "asym_bonf_frac_all_in_core": null,
    "engine_seconds": 0.0,
-   "seconds": 0.033
+   "seconds": 0.075
   },
   {
    "regime": "selex_contrast",
@@ -7100,8 +7148,8 @@
    "exact_bonf_frac_all_in_core": null,
    "exact_bonf_frac_any_in_core": null,
    "asym_bonf_frac_all_in_core": null,
-   "engine_seconds": 0.0,
-   "seconds": 0.032
+   "engine_seconds": 0.001,
+   "seconds": 0.083
   },
   {
    "regime": "selex_contrast",
@@ -7161,8 +7209,8 @@
     "reversed": 249
    },
    "core_by_direction_exact": null,
-   "engine_seconds": 0.001,
-   "seconds": 0.34
+   "engine_seconds": 0.002,
+   "seconds": 0.716
   },
   {
    "regime": "selex_contrast",
@@ -7199,7 +7247,7 @@
    "exact_bonf_frac_any_in_core": null,
    "asym_bonf_frac_all_in_core": null,
    "engine_seconds": 0.0,
-   "seconds": 0.015
+   "seconds": 0.034
   },
   {
    "regime": "selex_contrast",
@@ -7236,7 +7284,7 @@
    "exact_bonf_frac_any_in_core": null,
    "asym_bonf_frac_all_in_core": null,
    "engine_seconds": 0.0,
-   "seconds": 0.002
+   "seconds": 0.003
   },
   {
    "regime": "selex_contrast",
@@ -7295,8 +7343,8 @@
     "reversed": 8
    },
    "core_by_direction_exact": null,
-   "engine_seconds": 0.001,
-   "seconds": 0.01
+   "engine_seconds": 0.002,
+   "seconds": 0.021
   },
   {
    "regime": "selex_contrast",
@@ -7332,8 +7380,8 @@
    "exact_bonf_frac_all_in_core": null,
    "exact_bonf_frac_any_in_core": null,
    "asym_bonf_frac_all_in_core": null,
-   "engine_seconds": 0.005,
-   "seconds": 0.073
+   "engine_seconds": 0.007,
+   "seconds": 0.157
   },
   {
    "regime": "selex_contrast",
@@ -7369,8 +7417,8 @@
    "exact_bonf_frac_all_in_core": null,
    "exact_bonf_frac_any_in_core": null,
    "asym_bonf_frac_all_in_core": null,
-   "engine_seconds": 0.008,
-   "seconds": 0.011
+   "engine_seconds": 0.013,
+   "seconds": 0.02
   },
   {
    "regime": "selex_contrast",
@@ -7429,8 +7477,8 @@
     "reversed": 333
    },
    "core_by_direction_exact": null,
-   "engine_seconds": 0.029,
-   "seconds": 0.667
+   "engine_seconds": 0.05,
+   "seconds": 1.481
   },
   {
    "regime": "selex_contrast",
@@ -7466,8 +7514,8 @@
    "exact_bonf_frac_all_in_core": null,
    "exact_bonf_frac_any_in_core": null,
    "asym_bonf_frac_all_in_core": null,
-   "engine_seconds": 0.004,
-   "seconds": 0.007
+   "engine_seconds": 0.005,
+   "seconds": 0.009
   },
   {
    "regime": "selex_contrast",
@@ -7503,8 +7551,8 @@
    "exact_bonf_frac_all_in_core": null,
    "exact_bonf_frac_any_in_core": null,
    "asym_bonf_frac_all_in_core": null,
-   "engine_seconds": 0.003,
-   "seconds": 0.004
+   "engine_seconds": 0.004,
+   "seconds": 0.006
   },
   {
    "regime": "selex_contrast",
@@ -7562,8 +7610,8 @@
     "reversed": 1
    },
    "core_by_direction_exact": null,
-   "engine_seconds": 0.025,
-   "seconds": 0.027
+   "engine_seconds": 0.034,
+   "seconds": 0.037
   },
   {
    "regime": "selex_contrast",
@@ -7600,7 +7648,7 @@
    "exact_bonf_frac_any_in_core": 0.375,
    "asym_bonf_frac_all_in_core": 0.005434782608695652,
    "engine_seconds": 0.0,
-   "seconds": 0.002
+   "seconds": 0.005
   },
   {
    "regime": "selex_contrast",
@@ -7637,7 +7685,7 @@
    "exact_bonf_frac_any_in_core": null,
    "asym_bonf_frac_all_in_core": null,
    "engine_seconds": 0.0,
-   "seconds": 0.001
+   "seconds": 0.002
   },
   {
    "regime": "selex_contrast",
@@ -7717,7 +7765,7 @@
     }
    },
    "engine_seconds": 0.0,
-   "seconds": 0.001
+   "seconds": 0.003
   },
   {
    "regime": "selex_contrast",
@@ -7754,7 +7802,7 @@
    "exact_bonf_frac_any_in_core": 0.5526992287917738,
    "asym_bonf_frac_all_in_core": 0.0,
    "engine_seconds": 0.001,
-   "seconds": 0.002
+   "seconds": 0.003
   },
   {
    "regime": "selex_contrast",
@@ -7791,7 +7839,7 @@
    "exact_bonf_frac_any_in_core": null,
    "asym_bonf_frac_all_in_core": null,
    "engine_seconds": 0.001,
-   "seconds": 0.001
+   "seconds": 0.002
   },
   {
    "regime": "selex_contrast",
@@ -7868,8 +7916,8 @@
      "frac_any_in_core": null
     }
    },
-   "engine_seconds": 0.002,
-   "seconds": 0.003
+   "engine_seconds": 0.003,
+   "seconds": 0.005
   },
   {
    "regime": "selex_contrast",
@@ -7906,7 +7954,7 @@
    "exact_bonf_frac_any_in_core": 0.39634146341463417,
    "asym_bonf_frac_all_in_core": 0.012195121951219513,
    "engine_seconds": 0.0,
-   "seconds": 0.002
+   "seconds": 0.004
   },
   {
    "regime": "selex_contrast",
@@ -8060,7 +8108,7 @@
    "exact_bonf_frac_any_in_core": 0.5494505494505495,
    "asym_bonf_frac_all_in_core": 0.0,
    "engine_seconds": 0.001,
-   "seconds": 0.002
+   "seconds": 0.003
   },
   {
    "regime": "selex_contrast",
@@ -8097,7 +8145,7 @@
    "exact_bonf_frac_any_in_core": null,
    "asym_bonf_frac_all_in_core": null,
    "engine_seconds": 0.001,
-   "seconds": 0.001
+   "seconds": 0.002
   },
   {
    "regime": "selex_contrast",
@@ -8174,8 +8222,8 @@
      "frac_any_in_core": null
     }
    },
-   "engine_seconds": 0.002,
-   "seconds": 0.003
+   "engine_seconds": 0.003,
+   "seconds": 0.005
   },
   {
    "regime": "selex_contrast",
@@ -8212,7 +8260,7 @@
    "exact_bonf_frac_any_in_core": null,
    "asym_bonf_frac_all_in_core": null,
    "engine_seconds": 0.0,
-   "seconds": 0.031
+   "seconds": 0.058
   },
   {
    "regime": "selex_contrast",
@@ -8248,8 +8296,8 @@
    "exact_bonf_frac_all_in_core": null,
    "exact_bonf_frac_any_in_core": null,
    "asym_bonf_frac_all_in_core": null,
-   "engine_seconds": 0.0,
-   "seconds": 0.031
+   "engine_seconds": 0.001,
+   "seconds": 0.059
   },
   {
    "regime": "selex_contrast",
@@ -8309,8 +8357,8 @@
     "reversed": 203
    },
    "core_by_direction_exact": null,
-   "engine_seconds": 0.001,
-   "seconds": 0.235
+   "engine_seconds": 0.002,
+   "seconds": 0.561
   },
   {
    "regime": "selex_contrast",
@@ -8347,7 +8395,7 @@
    "exact_bonf_frac_any_in_core": null,
    "asym_bonf_frac_all_in_core": null,
    "engine_seconds": 0.0,
-   "seconds": 0.04
+   "seconds": 0.091
   },
   {
    "regime": "selex_contrast",
@@ -8383,8 +8431,8 @@
    "exact_bonf_frac_all_in_core": null,
    "exact_bonf_frac_any_in_core": null,
    "asym_bonf_frac_all_in_core": null,
-   "engine_seconds": 0.0,
-   "seconds": 0.044
+   "engine_seconds": 0.001,
+   "seconds": 0.082
   },
   {
    "regime": "selex_contrast",
@@ -8444,8 +8492,8 @@
     "reversed": 309
    },
    "core_by_direction_exact": null,
-   "engine_seconds": 0.001,
-   "seconds": 0.335
+   "engine_seconds": 0.002,
+   "seconds": 0.727
   },
   {
    "regime": "selex_contrast",
@@ -8481,8 +8529,8 @@
    "exact_bonf_frac_all_in_core": null,
    "exact_bonf_frac_any_in_core": null,
    "asym_bonf_frac_all_in_core": null,
-   "engine_seconds": 0.005,
-   "seconds": 0.073
+   "engine_seconds": 0.006,
+   "seconds": 0.159
   },
   {
    "regime": "selex_contrast",
@@ -8518,8 +8566,8 @@
    "exact_bonf_frac_all_in_core": null,
    "exact_bonf_frac_any_in_core": null,
    "asym_bonf_frac_all_in_core": null,
-   "engine_seconds": 0.008,
-   "seconds": 0.009
+   "engine_seconds": 0.015,
+   "seconds": 0.018
   },
   {
    "regime": "selex_contrast",
@@ -8578,8 +8626,8 @@
     "reversed": 314
    },
    "core_by_direction_exact": null,
-   "engine_seconds": 0.033,
-   "seconds": 0.704
+   "engine_seconds": 0.052,
+   "seconds": 1.492
   },
   {
    "regime": "selex_contrast",
@@ -8616,7 +8664,7 @@
    "exact_bonf_frac_any_in_core": null,
    "asym_bonf_frac_all_in_core": null,
    "engine_seconds": 0.008,
-   "seconds": 0.166
+   "seconds": 0.34
   },
   {
    "regime": "selex_contrast",
@@ -8652,8 +8700,8 @@
    "exact_bonf_frac_all_in_core": null,
    "exact_bonf_frac_any_in_core": null,
    "asym_bonf_frac_all_in_core": null,
-   "engine_seconds": 0.008,
-   "seconds": 0.009
+   "engine_seconds": 0.014,
+   "seconds": 0.017
   },
   {
    "regime": "selex_contrast",
@@ -8712,8 +8760,8 @@
     "reversed": 538
    },
    "core_by_direction_exact": null,
-   "engine_seconds": 0.03,
-   "seconds": 1.2
+   "engine_seconds": 0.053,
+   "seconds": 2.63
   },
   {
    "regime": "selex_contrast",
@@ -8750,7 +8798,7 @@
    "exact_bonf_frac_any_in_core": null,
    "asym_bonf_frac_all_in_core": null,
    "engine_seconds": 0.0,
-   "seconds": 0.029
+   "seconds": 0.057
   },
   {
    "regime": "selex_contrast",
@@ -8786,8 +8834,8 @@
    "exact_bonf_frac_all_in_core": null,
    "exact_bonf_frac_any_in_core": null,
    "asym_bonf_frac_all_in_core": null,
-   "engine_seconds": 0.0,
-   "seconds": 0.031
+   "engine_seconds": 0.001,
+   "seconds": 0.06
   },
   {
    "regime": "selex_contrast",
@@ -8847,8 +8895,8 @@
     "reversed": 201
    },
    "core_by_direction_exact": null,
-   "engine_seconds": 0.001,
-   "seconds": 0.241
+   "engine_seconds": 0.002,
+   "seconds": 0.531
   },
   {
    "regime": "selex_contrast",
@@ -8885,7 +8933,7 @@
    "exact_bonf_frac_any_in_core": null,
    "asym_bonf_frac_all_in_core": null,
    "engine_seconds": 0.0,
-   "seconds": 0.029
+   "seconds": 0.066
   },
   {
    "regime": "selex_contrast",
@@ -8921,8 +8969,8 @@
    "exact_bonf_frac_all_in_core": null,
    "exact_bonf_frac_any_in_core": null,
    "asym_bonf_frac_all_in_core": null,
-   "engine_seconds": 0.0,
-   "seconds": 0.043
+   "engine_seconds": 0.001,
+   "seconds": 0.087
   },
   {
    "regime": "selex_contrast",
@@ -8982,8 +9030,8 @@
     "reversed": 252
    },
    "core_by_direction_exact": null,
-   "engine_seconds": 0.001,
-   "seconds": 0.264
+   "engine_seconds": 0.002,
+   "seconds": 0.524
   },
   {
    "regime": "selex_contrast",
@@ -9019,8 +9067,8 @@
    "exact_bonf_frac_all_in_core": null,
    "exact_bonf_frac_any_in_core": null,
    "asym_bonf_frac_all_in_core": null,
-   "engine_seconds": 0.005,
-   "seconds": 0.073
+   "engine_seconds": 0.007,
+   "seconds": 0.153
   },
   {
    "regime": "selex_contrast",
@@ -9056,8 +9104,8 @@
    "exact_bonf_frac_all_in_core": null,
    "exact_bonf_frac_any_in_core": null,
    "asym_bonf_frac_all_in_core": null,
-   "engine_seconds": 0.008,
-   "seconds": 0.01
+   "engine_seconds": 0.016,
+   "seconds": 0.018
   },
   {
    "regime": "selex_contrast",
@@ -9116,8 +9164,8 @@
     "reversed": 307
    },
    "core_by_direction_exact": null,
-   "engine_seconds": 0.028,
-   "seconds": 0.668
+   "engine_seconds": 0.05,
+   "seconds": 1.461
   },
   {
    "regime": "selex_contrast",
@@ -9153,8 +9201,8 @@
    "exact_bonf_frac_all_in_core": null,
    "exact_bonf_frac_any_in_core": null,
    "asym_bonf_frac_all_in_core": null,
-   "engine_seconds": 0.004,
-   "seconds": 0.083
+   "engine_seconds": 0.006,
+   "seconds": 0.177
   },
   {
    "regime": "selex_contrast",
@@ -9190,8 +9238,8 @@
    "exact_bonf_frac_all_in_core": null,
    "exact_bonf_frac_any_in_core": null,
    "asym_bonf_frac_all_in_core": null,
-   "engine_seconds": 0.008,
-   "seconds": 0.01
+   "engine_seconds": 0.016,
+   "seconds": 0.019
   },
   {
    "regime": "selex_contrast",
@@ -9250,8 +9298,8 @@
     "reversed": 338
    },
    "core_by_direction_exact": null,
-   "engine_seconds": 0.028,
-   "seconds": 0.694
+   "engine_seconds": 0.051,
+   "seconds": 1.543
   }
  ],
  "comparisons": [
@@ -9340,7 +9388,7 @@
    "selected_alone_ref": {
     "spearman_z": 0.0383504601972969,
     "n_bonf_A": 38,
-    "n_bonf_B": 471,
+    "n_bonf_B": 444,
     "n_bonf_shared_same_sign": 14,
     "n_index_A": 7,
     "n_index_B": 15,
@@ -9435,7 +9483,7 @@
    "selected_alone_ref": {
     "spearman_z": 0.0471607329819727,
     "n_bonf_A": 1,
-    "n_bonf_B": 3391,
+    "n_bonf_B": 3126,
     "n_bonf_shared_same_sign": 0,
     "n_index_A": 1,
     "n_index_B": 26,
@@ -9718,10 +9766,10 @@
    },
    "bg_replicated_check": null,
    "selected_alone_ref": {
-    "spearman_z": 0.23438000680926058,
-    "n_bonf_A": 136,
-    "n_bonf_B": 226,
-    "n_bonf_shared_same_sign": 51,
+    "spearman_z": 0.22003209649347433,
+    "n_bonf_A": 117,
+    "n_bonf_B": 209,
+    "n_bonf_shared_same_sign": 43,
     "n_index_A": 11,
     "n_index_B": 11,
     "frac_index_A_in_B_bonf": 0.45454545454545453,
@@ -9813,10 +9861,10 @@
    },
    "bg_replicated_check": null,
    "selected_alone_ref": {
-    "spearman_z": 0.0860191752047972,
-    "n_bonf_A": 71,
-    "n_bonf_B": 1120,
-    "n_bonf_shared_same_sign": 21,
+    "spearman_z": 0.07783887346396498,
+    "n_bonf_A": 46,
+    "n_bonf_B": 1002,
+    "n_bonf_shared_same_sign": 13,
     "n_index_A": 10,
     "n_index_B": 14,
     "frac_index_A_in_B_bonf": 0.4,
@@ -9908,10 +9956,10 @@
    },
    "bg_replicated_check": null,
    "selected_alone_ref": {
-    "spearman_z": 0.40695381433034644,
-    "n_bonf_A": 107,
-    "n_bonf_B": 12,
-    "n_bonf_shared_same_sign": 8,
+    "spearman_z": 0.3805315995295118,
+    "n_bonf_A": 88,
+    "n_bonf_B": 7,
+    "n_bonf_shared_same_sign": 5,
     "n_index_A": 11,
     "n_index_B": 4,
     "frac_index_A_in_B_bonf": 0.18181818181818182,
@@ -10003,8 +10051,8 @@
    },
    "bg_replicated_check": null,
    "selected_alone_ref": {
-    "spearman_z": 0.08176207334771113,
-    "n_bonf_A": 28,
+    "spearman_z": 0.06436340481098443,
+    "n_bonf_A": 20,
     "n_bonf_B": 0,
     "n_bonf_shared_same_sign": 0,
     "n_index_A": 4,
@@ -11183,7 +11231,7 @@
    "k": 2,
    "n_pairs": 3,
    "mean_contrast_rho_z": 0.031700086355638375,
-   "mean_selected_rho_z": 0.2325688653435604,
+   "mean_selected_rho_z": 0.22778622857163167,
    "mean_contrast_idx_rep_asym": 0.0,
    "mean_contrast_fg_idx_rep_asym": 0.0,
    "mean_selected_idx_rep_asym": 0.5800865800865801,
@@ -11199,7 +11247,7 @@
    "k": 3,
    "n_pairs": 3,
    "mean_contrast_rho_z": 0.022727175620227608,
-   "mean_selected_rho_z": 0.06980525499124655,
+   "mean_selected_rho_z": 0.06707848774430247,
    "mean_contrast_idx_rep_asym": null,
    "mean_contrast_fg_idx_rep_asym": null,
    "mean_selected_idx_rep_asym": 0.4666666666666666,
@@ -11215,7 +11263,7 @@
    "k": 2,
    "n_pairs": 3,
    "mean_contrast_rho_z": 0.033182105893994764,
-   "mean_selected_rho_z": 0.41703886013507946,
+   "mean_selected_rho_z": 0.4082314552014679,
    "mean_contrast_idx_rep_asym": 0.0,
    "mean_contrast_fg_idx_rep_asym": 0.0,
    "mean_selected_idx_rep_asym": 0.44949494949494956,
@@ -11231,7 +11279,7 @@
    "k": 3,
    "n_pairs": 3,
    "mean_contrast_rho_z": 0.014974606563902005,
-   "mean_selected_rho_z": 0.07664998583013281,
+   "mean_selected_rho_z": 0.07085042965122391,
    "mean_contrast_idx_rep_asym": null,
    "mean_contrast_fg_idx_rep_asym": null,
    "mean_selected_idx_rep_asym": 0.0,
@@ -12287,7 +12335,7 @@
     "level": "warn",
     "warn": true,
     "message": "5.2 % of the 4418 samples are extra copies of another row (4189 distinct rows; the most repeated row occurs 10 times): duplicates inflate the k-way tests; consider scanning the distinct rows (hgsse.samples.collapse_duplicates)",
-    "seconds": 0.0019791419981629588
+    "seconds": 0.0037248690059641376
    },
    "bg": {
     "n_samples": 71,
@@ -12299,7 +12347,7 @@
     "level": "ok",
     "warn": false,
     "message": null,
-    "seconds": 0.00013572700117947534
+    "seconds": 0.00025019299937412143
    }
   },
   {
@@ -12316,7 +12364,7 @@
     "level": "strong",
     "warn": true,
     "message": "88.1 % of the 12926 samples are extra copies of another row (1533 distinct rows; the most repeated row occurs 1567 times): duplicate rows (PCR jackpots, repeated reads) inflate every order of the k-way test and dominate the hit list (SELEX raw reads: up to 16,611 three-way Bonferroni hits that mostly vanished after de-duplication). Collapse them before scanning: hgsse.samples.collapse_duplicates(seq).unique",
-    "seconds": 0.005678055000316817
+    "seconds": 0.009649175000959076
    },
    "bg": {
     "n_samples": 134,
@@ -12328,7 +12376,7 @@
     "level": "ok",
     "warn": false,
     "message": null,
-    "seconds": 0.00016509200213477015
+    "seconds": 0.00021657900651916862
    }
   },
   {
@@ -12345,7 +12393,7 @@
     "level": "ok",
     "warn": false,
     "message": null,
-    "seconds": 0.0018229970009997487
+    "seconds": 0.003385238000191748
    },
    "bg": {
     "n_samples": 71,
@@ -12357,7 +12405,7 @@
     "level": "ok",
     "warn": false,
     "message": null,
-    "seconds": 0.00012859300477430224
+    "seconds": 0.00022408401127904654
    }
   },
   {
@@ -12374,7 +12422,7 @@
     "level": "ok",
     "warn": false,
     "message": null,
-    "seconds": 0.0007035899980110116
+    "seconds": 0.0008606969931861386
    },
    "bg": {
     "n_samples": 134,
@@ -12386,7 +12434,7 @@
     "level": "ok",
     "warn": false,
     "message": null,
-    "seconds": 0.00016308799968101084
+    "seconds": 0.0001735279947752133
    }
   },
   {
@@ -12403,7 +12451,7 @@
     "level": "strong",
     "warn": true,
     "message": "42.6 % of the 16012 samples are extra copies of another row (9184 distinct rows; the most repeated row occurs 53 times): duplicate rows (PCR jackpots, repeated reads) inflate every order of the k-way test and dominate the hit list (SELEX raw reads: up to 16,611 three-way Bonferroni hits that mostly vanished after de-duplication). Collapse them before scanning: hgsse.samples.collapse_duplicates(seq).unique",
-    "seconds": 0.008101708001049701
+    "seconds": 0.009896416988340206
    },
    "bg": {
     "n_samples": 1516,
@@ -12415,7 +12463,7 @@
     "level": "ok",
     "warn": false,
     "message": null,
-    "seconds": 0.0006007260017213412
+    "seconds": 0.0007346380007220432
    }
   },
   {
@@ -12432,7 +12480,7 @@
     "level": "strong",
     "warn": true,
     "message": "63.7 % of the 4551 samples are extra copies of another row (1650 distinct rows; the most repeated row occurs 278 times): duplicate rows (PCR jackpots, repeated reads) inflate every order of the k-way test and dominate the hit list (SELEX raw reads: up to 16,611 three-way Bonferroni hits that mostly vanished after de-duplication). Collapse them before scanning: hgsse.samples.collapse_duplicates(seq).unique",
-    "seconds": 0.0017647260028752498
+    "seconds": 0.0032498110085725784
    },
    "bg": {
     "n_samples": 105,
@@ -12444,7 +12492,7 @@
     "level": "ok",
     "warn": false,
     "message": null,
-    "seconds": 0.0001395740036969073
+    "seconds": 0.0002298339968547225
    }
   },
   {
@@ -12461,7 +12509,7 @@
     "level": "strong",
     "warn": true,
     "message": "30.2 % of the 13159 samples are extra copies of another row (9184 distinct rows; the most repeated row occurs 37 times): duplicate rows (PCR jackpots, repeated reads) inflate every order of the k-way test and dominate the hit list (SELEX raw reads: up to 16,611 three-way Bonferroni hits that mostly vanished after de-duplication). Collapse them before scanning: hgsse.samples.collapse_duplicates(seq).unique",
-    "seconds": 0.006241540999326389
+    "seconds": 0.006470999011071399
    },
    "bg": {
     "n_samples": 1513,
@@ -12473,7 +12521,7 @@
     "level": "ok",
     "warn": false,
     "message": null,
-    "seconds": 0.0006586660019820556
+    "seconds": 0.0008376630139537156
    }
   },
   {
@@ -12490,7 +12538,7 @@
     "level": "ok",
     "warn": false,
     "message": null,
-    "seconds": 0.0006707390057272278
+    "seconds": 0.0013297629920998588
    },
    "bg": {
     "n_samples": 104,
@@ -12502,7 +12550,7 @@
     "level": "ok",
     "warn": false,
     "message": null,
-    "seconds": 0.0001146869981312193
+    "seconds": 0.0002110089990310371
    }
   },
   {
@@ -12519,7 +12567,7 @@
     "level": "warn",
     "warn": true,
     "message": "14.3 % of the 20000 samples are extra copies of another row (17135 distinct rows; the most repeated row occurs 9 times): duplicates inflate the k-way tests; consider scanning the distinct rows (hgsse.samples.collapse_duplicates)",
-    "seconds": 0.011505885006044991
+    "seconds": 0.017039509999449365
    },
    "bg": {
     "n_samples": 100000,
@@ -12531,7 +12579,7 @@
     "level": "ok",
     "warn": false,
     "message": null,
-    "seconds": 0.04989229100465309
+    "seconds": 0.08865745400544256
    }
   },
   {
@@ -12548,7 +12596,7 @@
     "level": "warn",
     "warn": true,
     "message": "15.1 % of the 20000 samples are extra copies of another row (16973 distinct rows; the most repeated row occurs 276 times): duplicates inflate the k-way tests; consider scanning the distinct rows (hgsse.samples.collapse_duplicates)",
-    "seconds": 0.011100147996330634
+    "seconds": 0.01702825700340327
    },
    "bg": {
     "n_samples": 8716,
@@ -12560,7 +12608,7 @@
     "level": "ok",
     "warn": false,
     "message": null,
-    "seconds": 0.0035216879987274297
+    "seconds": 0.006510450999485329
    }
   },
   {
@@ -12577,7 +12625,7 @@
     "level": "ok",
     "warn": false,
     "message": null,
-    "seconds": 0.007825553002476227
+    "seconds": 0.01364412899420131
    },
    "bg": {
     "n_samples": 99813,
@@ -12589,7 +12637,7 @@
     "level": "ok",
     "warn": false,
     "message": null,
-    "seconds": 0.04818147599871736
+    "seconds": 0.07816219099913724
    }
   },
   {
@@ -12606,7 +12654,7 @@
     "level": "ok",
     "warn": false,
     "message": null,
-    "seconds": 0.0074142939993180335
+    "seconds": 0.013100589989335276
    },
    "bg": {
     "n_samples": 8678,
@@ -12618,7 +12666,7 @@
     "level": "ok",
     "warn": false,
     "message": null,
-    "seconds": 0.003569939006411005
+    "seconds": 0.006618134008022025
    }
   },
   {
@@ -12635,7 +12683,7 @@
     "level": "strong",
     "warn": true,
     "message": "39.0 % of the 7795 samples are extra copies of another row (4755 distinct rows; the most repeated row occurs 112 times): duplicate rows (PCR jackpots, repeated reads) inflate every order of the k-way test and dominate the hit list (SELEX raw reads: up to 16,611 three-way Bonferroni hits that mostly vanished after de-duplication). Collapse them before scanning: hgsse.samples.collapse_duplicates(seq).unique",
-    "seconds": 0.0038508700017700903
+    "seconds": 0.0060547250031959265
    },
    "bg": {
     "n_samples": 59,
@@ -12647,7 +12695,7 @@
     "level": "ok",
     "warn": false,
     "message": null,
-    "seconds": 0.00016237700037891045
+    "seconds": 0.00025627399736549705
    }
   },
   {
@@ -12664,7 +12712,7 @@
     "level": "warn",
     "warn": true,
     "message": "19.4 % of the 5900 samples are extra copies of another row (4755 distinct rows; the most repeated row occurs 62 times): duplicates inflate the k-way tests; consider scanning the distinct rows (hgsse.samples.collapse_duplicates)",
-    "seconds": 0.002679495002666954
+    "seconds": 0.004997419004212134
    },
    "bg": {
     "n_samples": 58,
@@ -12676,7 +12724,7 @@
     "level": "ok",
     "warn": false,
     "message": null,
-    "seconds": 0.00020475700148381293
+    "seconds": 0.00025248699239455163
    }
   },
   {
@@ -12693,7 +12741,7 @@
     "level": "ok",
     "warn": false,
     "message": null,
-    "seconds": 0.011735683998267632
+    "seconds": 0.01661996000621002
    },
    "bg": {
     "n_samples": 100000,
@@ -12705,7 +12753,7 @@
     "level": "ok",
     "warn": false,
     "message": null,
-    "seconds": 0.05025143999955617
+    "seconds": 0.08107215500785969
    }
   },
   {
@@ -12722,7 +12770,7 @@
     "level": "warn",
     "warn": true,
     "message": "16.9 % of the 20000 samples are extra copies of another row (16612 distinct rows; the most repeated row occurs 49 times): duplicates inflate the k-way tests; consider scanning the distinct rows (hgsse.samples.collapse_duplicates)",
-    "seconds": 0.011440134003350977
+    "seconds": 0.016774692994658835
    },
    "bg": {
     "n_samples": 99372,
@@ -12734,7 +12782,7 @@
     "level": "ok",
     "warn": false,
     "message": null,
-    "seconds": 0.05023760399490129
+    "seconds": 0.06586235199938528
    }
   },
   {
@@ -12751,7 +12799,7 @@
     "level": "ok",
     "warn": false,
     "message": null,
-    "seconds": 0.008820825001748744
+    "seconds": 0.014768855005968362
    },
    "bg": {
     "n_samples": 99668,
@@ -12763,7 +12811,7 @@
     "level": "ok",
     "warn": false,
     "message": null,
-    "seconds": 0.04826737800613046
+    "seconds": 0.08451638699625619
    }
   },
   {
@@ -12780,7 +12828,7 @@
     "level": "ok",
     "warn": false,
     "message": null,
-    "seconds": 0.00770781199389603
+    "seconds": 0.012937773004523478
    },
    "bg": {
     "n_samples": 98881,
@@ -12792,10 +12840,10 @@
     "level": "ok",
     "warn": false,
     "message": null,
-    "seconds": 0.048580679002043325
+    "seconds": 0.08660310400591698
    }
   }
  ],
  "warnings_recorded": [],
- "seconds": 20.48
+ "seconds": 38.26
 }
