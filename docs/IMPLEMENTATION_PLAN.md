@@ -3417,3 +3417,38 @@ long-window curve is CPU-only and the GPU's affine fit relies on reaching its sa
 at `bench_seconds` 0.1. The extra CPU planning time (founders 17 → 44–48 s) was not reduced:
 most of it is the exact-p annotation runs under strata, which could share one run per order.
 §14's bullet on the M8 CPU cost model is stale (not edited by instruction).
+
+### Runner housekeeping (2026-12-19)
+
+**Quick summary.** `run_all.py --summary-only --summary-quick` failed on 11 regimes because
+their extractors read records that only the full designs produce: human_ld (quick split
+topologies use gap ≥ 1500 and other inner widths, orders 2–4), human_strata and yeast (orders
+2–4, not 2–5), coalescent (strata arm k = 2–3 cross-chr and k = 3 windows only), hgdp_missing
+(far pairs at gap ≥ 400, 3 null designs), hgdp_batch (no `population_flat` /
+`region_x_population` strata), msa (one MSA, no onehot complete-case records), msa_phylo (one
+replicate, clade strata S = 8 only), selex (ALX3 only, no ATF7), gb1 (no `top10pct` /
+`additive_exp_weighted` comparisons) and gb1_contrast (20k / 50k draws instead of 100k / 400k).
+No quick JSON was missing or unparseable and none was regenerated. In a quick build the
+extractors now take orders, topologies, S and draw sizes from the quick JSON and mark what the
+quick design does not produce as "not in quick run" (a row, a cell or a paragraph clause; the
+source list names the missing records); a note under the conventions says the prose is written
+for the full run. Result: `SUMMARY.quick.md` covers all 21 regimes, 33 rows, 2 marked "not in
+quick run" (hgdp_batch flat labels; selex ATF7 duplicates), exit 0. Every helper is the
+identity in a full build: `SUMMARY.md` regenerates byte-identically (`cmp` before / after).
+`run_all.py` has no self-check section, so no test was added.
+
+**twins_external through the runner.** `run_all.py --only twins_external --compare
+--no-summary --workers 6 --phylo-threads 6` (new `--phylo-threads` option of the script,
+default 8; extension built in the worktree with `HGSSE_CUDA=OFF`, 6 jobs): exit 0, 1,134.6 s.
+The gitignored `validation/cache/twins_external/` did not exist anywhere on the machine, so
+the Pfam / MLST / chrMT phylogeny nulls were rebuilt. The comparison with the committed JSON
+gives 2,066 non-timing differences: the real-data matrices and spectra are identical, but the
+FastTree trees, IQ-TREE fits (alpha, tree length) and AliSim null alignments differ, and so
+does everything scored on the nulls (survey `n_valid`, null and confirm z / rejections; the
+confirm list has 15 entries instead of 19). FastTreeMP is not reproducible run to run: two
+6-thread runs on the same MLST adk alignment gave different trees. The gate verdicts are
+unchanged (k = 2 defaults PASS, 21/21 testable gated nulls pass vs 20/20 stored; k = 2 tail
+FAIL, 13/21 pass with 7 anti-conservative vs 11/20 and 8; k = 3 PASS, 19/19). A second runner
+run with the caches in place reproduced the first one exactly (0 differences), so the engine
+and script are deterministic given the caches. The regenerated results were **not**
+committed; the stored JSON stays the record. `SUMMARY.md` regenerates unchanged.
