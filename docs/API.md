@@ -858,7 +858,8 @@ plan = hgsse.allocate(ds, budget_minutes=15.0, *, orders=None, eps_cap=0.5,
                       split_shapes=None, device="auto", strata=None,
                       min_stratum_size=None, strata_score="common", structure=None,
                       local_null=None, calibration="sample", n_calibration=20000,
-                      n_power_samples=1000, benchmark=True, bench_seconds=0.1,
+                      n_power_samples=1000, benchmark=True,
+                      bench_seconds=0.1,  # or "auto" (M8c)
                       retain_factor=100.0, n_threads=None, seed=0,
                       split_gap="auto") -> Plan
 plan.print_summary()
@@ -929,8 +930,9 @@ through these summaries of random candidates.
 candidates / rate per (device, key), in
 the plan's mode (top-K at the plan's retention threshold, histogram, sample strata,
 complete-case, local null). Per (device, k) window scans of growing size on the dataset
-itself give the fixed cost and rate (affine fit of the two largest, best of two runs
-each; the ladder grows until a scan takes the target time and at least twice the smallest
+itself give the fixed cost and rate (affine fit of the two largest; per point the engine
+best of two runs plus the hit annotation timed once, on the second run's hits, since M8c;
+the ladder grows until a scan takes the target time and at least twice the smallest
 benchmark scan, so that the slope does not come from the fixed-cost range); every other family / shape gets its own rate from one scan of its own kind sized
 to about the target time (`bench_seconds`, GPU 3×). `device="auto"` runs each scan on the
 device with the smaller estimate, within the capability table (complete-case: CPU); the
@@ -960,9 +962,13 @@ that every s-th completion, at least 8 per group) to about the benchmark target 
 with `top_k` scaled by the thinned fraction, which keeps the top-K cut at the same quantile of
 the scores as in the full scan. With the hit annotation off, the difference between that scan
 and one a third of its size gives the engine seconds per candidate m(x) (fixed cost removed);
-one plain and one annotated run keeping at least 300 hits give the annotation seconds per
-retained hit h (exact p; 0.6 ms per hit at k = 2 with five strata) and the retained hits H
-of the full window (at most `top_k`). A window longer than the ladder's last one is priced
+one annotated run keeping at least 300 hits, timed in parts (engine, annotation), gives the
+annotation seconds per retained hit h (exact p; 0.4–0.7 ms per hit at k = 2 with five
+strata) and the retained hits H of the full window (at most `top_k`); when the thinned scan
+keeps fewer hits than its `top_k` (the cut does not bind) its second engine run is that
+annotated run (M8c). h is measured per window length: it is not constant within an order
+(k = 2 with five strata: 0.38 ms per hit in the ladder's W = 2 window, 0.73 ms in the long
+windows), so one annotation run per order would misprice long k = 2 windows. A window longer than the ladder's last one is priced
 `h · H + C · m(x)`, with m interpolated in log x – log m and h, H in log x (flat beyond the
 measured range); `prefix_count(topo, L, c)` (in `hgsse.allocator`) is the exact number of
 prefix groups P the engine forms. The curve is reported under
@@ -970,26 +976,48 @@ prefix groups P the engine forms. The curve is reported under
 
 The same top-K effect makes a large split or dilated configuration cheaper per candidate
 than its benchmark scan (a split key was overestimated about 2× on the coalescent design of
-`validation/allocator_cost.py`). On the CPU each non-window key re-runs its benchmark scan
-without the annotation, once with the plan's `top_k` and once with `top_k` scaled by
-C_bench / C_target for the key's largest configuration (and for the geometric midpoint when
-the two are more than 100× apart); m(C) is interpolated in log C and a configuration above
+`validation/allocator_cost.py`). On the CPU each non-window key takes the engine seconds of
+its benchmark scan at the plan's `top_k` (from the timed parts) and re-runs that scan
+without the annotation with `top_k` scaled by C_bench / C_target for the key's largest
+configuration (and for the geometric midpoint when the two are more than 100× apart); the
+re-run is skipped when the benchmark scan kept no more hits than the scaled `top_k` (the
+cut never binds, so it would do the same work; M8c); m(C) is interpolated in log C and a configuration above
 the benchmark is priced `h · H + C · m(C)` (`cost_model[...]["large_scans"]`).
 
-Extra benchmark cost on the CPU, per order: two plain re-runs of the ladder's last window
-and, per long length (at most three), six scans of at most about the target time; per
-non-window key: two re-runs of its benchmark scan per target size plus two at `top_k`
-(`bench_seconds` in `long_windows` / `large_scans`). This is more than the M8 benchmark:
-planning the whole budget ladder of `validation/allocator.py` (orders 2–6, three families,
-default `bench_seconds`) on the CPU took 4 → 7–8 s (EUR founders), 3 → 7–8 s (AFR
-founders) and 17 → 44–48 s (all founders, five strata; 78 → 168–190 s with
-`bench_seconds=1.0`), M8 → M8b (two runs); GPU planning 4–7 s, 43–48 s with strata (M8: 5–6 s,
-44 s). The GPU keeps the affine fit: its seconds
+Extra benchmark cost on the CPU, per order: the long-window curve (per long length, at most
+three: two engine runs of the thinned window, two of one a third of its size, and one
+annotated run unless the second engine run already is it); per non-window key: one
+engine-only re-run of its benchmark scan per target size whose scaled `top_k` the scan's
+hits exceed (`bench_seconds` in `long_windows` / `large_scans`). Planning the whole budget
+ladder of `validation/allocator.py` (orders 2–6, three families, default `bench_seconds`,
+12 threads, cold; medians of three on a machine shared with another job) M8 → M8b → M8c
+(`validation/allocator_plan_time.py`): CPU 3.5 → 7.3 → 4.6 s (EUR founders), 3.6 → 8.9 → 4.4 s
+(AFR founders), 14.5 → 46.5 → 14.4 s (all founders, five strata), 72 → 190 → 87 s (the same
+with `bench_seconds=1.0`); GPU 4.1 → 4.4 → 3.8 s, 5.1 → 6.8 → 4.8 s, 42.5 → 47.5 → 29.2 s.
+M8c removed benchmark work, not cost-model terms: the prefix groups of a pattern table are
+found as runs of its sorted rows (`np.unique` on rows took 15–17 s of the founders' M8b
+planning), a benchmark point annotates its hits once (M8b: twice), the engine / annotation
+split of the ladder's last window and of each shape's benchmark scan is reused instead of
+re-run, a scaled-`top_k` re-run is skipped when the cut cannot bind, and the annotation of
+more than 2,000 hits is projected from 1,000 evenly spaced ones when that projects to at
+least 0.5 s (exact p with sample strata; within 0–3 % of the full annotation on the
+founders, 3.9–7.6 s for 10,000 hits). The GPU keeps the affine fit: its seconds
 per candidate are constant beyond the fixed-cost range (founders, k = 3, W = 300 → 750 →
 2,000: 0.136 / 0.14 ns per candidate single ancestry, 0.60 / 0.62 ns with strata). Since M8b
 the GPU window ladder never stops at a single point: with sample strata the annotation of
 the retained hits can reach the target time alone, and the fit then fell back to the seed
 rate (2× over for long k = 3 windows on the quick founders slice).
+
+*Planning time and the budget (M8c).* The benchmark is a fixed cost of planning: every
+order and shape that is powered is benchmarked once per planner, whatever the budget (one
+`allocate` at 30 s, 2 min or 10 min costs about what the whole `marginal_return` ladder
+does). A plan whose `plan_seconds` exceed `PLAN_TIME_WARN_FRACTION` (0.25) of its budget
+carries the note "planning took … s, … % of the …-s budget …" and a `PlanWarning`.
+`bench_seconds="auto"` (opt-in; the default stays 0.1) scales the CPU benchmark target with
+the budget, budget / 1200 within [0.025, 0.1] s, and keeps the GPU target at 0.3 s (a GPU
+target inside the GPU's fixed-cost range is not representative: M8b,
+`validation/results/allocator_cost.md`); `marginal_return` sizes it for the largest budget
+of its ladder. Its effect on planning time and accuracy is in the M8c progress log.
 
 **Structure input.** `structure=` a `StructureReport`: with `treatments` "strata" the plan
 takes the labeling it recommends from a dict `strata={name: labels}` (fewest counted

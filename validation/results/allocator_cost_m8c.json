@@ -1,0 +1,6219 @@
+{
+ "time": {
+  "M": 2744,
+  "L": 10000,
+  "scale": 0.25,
+  "budgets_equivalent": [
+   10.0,
+   30.0,
+   120.0,
+   600.0
+  ],
+  "bench_seconds": 0.025,
+  "rows": [
+   {
+    "est": 0.6915313458886153,
+    "est_adj": 0.6915313458886153,
+    "actual": 0.4986597280076239,
+    "ratio": 0.7210949018758477,
+    "budget": 2.5,
+    "n_scans": 3,
+    "scans": [
+     {
+      "name": "window_k4_W4",
+      "k": 4,
+      "family": "window",
+      "device": "cpu",
+      "W": 4,
+      "candidates": 39985,
+      "est": 0.030230700881305937,
+      "actual": 0.028665895006270148,
+      "ratio": 0.948237856569067
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cpu",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 0.2726515070489797,
+      "actual": 0.2124351850070525,
+      "ratio": 0.7791454641359828
+     },
+     {
+      "name": "split_1plus1_w10_gap2001",
+      "k": 2,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 31996000,
+      "est": 0.38864913795832967,
+      "actual": 0.25743232801323757,
+      "ratio": 0.662377200591756
+     }
+    ],
+    "plan_seconds": 1.7326247220044024,
+    "device": "cpu",
+    "mode": "plain",
+    "model": "old",
+    "budget_eq": 10.0,
+    "ok_15": true,
+    "ok_2": true,
+    "ok_dev": true
+   },
+   {
+    "est": 4.411046581081395,
+    "est_adj": 4.411046581081395,
+    "actual": 2.300968487994396,
+    "ratio": 0.5216377668426933,
+    "budget": 7.5,
+    "n_scans": 4,
+    "scans": [
+     {
+      "name": "window_k4_W4",
+      "k": 4,
+      "family": "window",
+      "device": "cpu",
+      "W": 4,
+      "candidates": 39985,
+      "est": 0.030230700881305937,
+      "actual": 0.02773782798612956,
+      "ratio": 0.9175383691908406
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cpu",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 0.2726515070489797,
+      "actual": 0.19271609399584122,
+      "ratio": 0.7068220384390587
+     },
+     {
+      "name": "split_1plus1_w10_gap2001",
+      "k": 2,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 31996000,
+      "est": 0.38864913795832967,
+      "actual": 0.26196634498774074,
+      "ratio": 0.6740432935575643
+     },
+     {
+      "name": "window_k3_W200",
+      "k": 3,
+      "family": "window",
+      "device": "cpu",
+      "W": 200,
+      "candidates": 196333400,
+      "est": 3.71951523519278,
+      "actual": 1.8184176729992032,
+      "ratio": 0.48888566332353145
+     }
+    ],
+    "plan_seconds": 0.5346525020140689,
+    "device": "cpu",
+    "mode": "plain",
+    "model": "old",
+    "budget_eq": 30.0,
+    "ok_15": false,
+    "ok_2": true,
+    "ok_dev": true
+   },
+   {
+    "est": 24.287223318538725,
+    "est_adj": 24.287223318538725,
+    "actual": 9.613145808005356,
+    "ratio": 0.39581082126697986,
+    "budget": 30.0,
+    "n_scans": 5,
+    "scans": [
+     {
+      "name": "window_k4_W4",
+      "k": 4,
+      "family": "window",
+      "device": "cpu",
+      "W": 4,
+      "candidates": 39985,
+      "est": 0.030230700881305937,
+      "actual": 0.025224564000382088,
+      "ratio": 0.8344022224102802
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cpu",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 0.2726515070489797,
+      "actual": 0.19317902700277045,
+      "ratio": 0.7085199311517737
+     },
+     {
+      "name": "split_1plus1_w10_gap2001",
+      "k": 2,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 31996000,
+      "est": 0.38864913795832967,
+      "actual": 0.25606967900239397,
+      "ratio": 0.6588710844634611
+     },
+     {
+      "name": "window_k3_W300",
+      "k": 3,
+      "family": "window",
+      "device": "cpu",
+      "W": 300,
+      "candidates": 439500100,
+      "est": 8.278473240693693,
+      "actual": 3.584483785991324,
+      "ratio": 0.4329885090853979
+     },
+     {
+      "name": "split_1plus2_w20_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 638241540,
+      "est": 15.317218731956416,
+      "actual": 5.55400225899939,
+      "ratio": 0.36259861246298175
+     }
+    ],
+    "plan_seconds": 0.5350490790006006,
+    "device": "cpu",
+    "mode": "plain",
+    "model": "old",
+    "budget_eq": 120.0,
+    "ok_15": false,
+    "ok_2": false,
+    "ok_dev": false
+   },
+   {
+    "est": 145.1509781478922,
+    "est_adj": 145.1509781478922,
+    "actual": 52.487560188994394,
+    "ratio": 0.36160665852017604,
+    "budget": 150.0,
+    "n_scans": 6,
+    "scans": [
+     {
+      "name": "window_k4_W4",
+      "k": 4,
+      "family": "window",
+      "device": "cpu",
+      "W": 4,
+      "candidates": 39985,
+      "est": 0.030230700881305937,
+      "actual": 0.03732123599911574,
+      "ratio": 1.2345474934785403
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cpu",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 0.2726515070489797,
+      "actual": 0.19200752000324428,
+      "ratio": 0.7042232118260459
+     },
+     {
+      "name": "split_1plus1_w10_gap2001",
+      "k": 2,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 31996000,
+      "est": 0.38864913795832967,
+      "actual": 0.2546699999948032,
+      "ratio": 0.6552696896039649
+     },
+     {
+      "name": "split_2plus1_w40_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 1273291480,
+      "est": 26.551727225198146,
+      "actual": 9.609184346001712,
+      "ratio": 0.36190430341881463
+     },
+     {
+      "name": "split_1plus2_w40_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 1273291480,
+      "est": 30.509881384602746,
+      "actual": 10.258189513013349,
+      "ratio": 0.3362251522285594
+     },
+     {
+      "name": "window_k3_W1000",
+      "k": 3,
+      "family": "window",
+      "device": "cpu",
+      "W": 1000,
+      "candidates": 4661667000,
+      "est": 87.3978381922027,
+      "actual": 32.13597805101017,
+      "ratio": 0.36769763092237695
+     }
+    ],
+    "plan_seconds": 0.5354329200054053,
+    "device": "cpu",
+    "mode": "plain",
+    "model": "old",
+    "budget_eq": 600.0,
+    "ok_15": false,
+    "ok_2": false,
+    "ok_dev": false,
+    "cost_model": {
+     "cpu": {
+      "k=2 split 1+1": {
+       "overhead": 0.04688858940912352,
+       "rate": 107290449.12372543,
+       "source": "measured (shape)"
+      },
+      "k=2 window": {
+       "overhead": 0.058100986874007,
+       "rate": 93294460.64139941,
+       "source": "measured (fixed-cost dominated)"
+      },
+      "k=3 split 1+2": {
+       "overhead": 0.0018524391874574012,
+       "rate": 41814350.65910959,
+       "source": "measured (shape)"
+      },
+      "k=3 split 2+1": {
+       "overhead": 0.005118238583029035,
+       "rate": 48051972.94859301,
+       "source": "measured (shape)"
+      },
+      "k=3 window": {
+       "overhead": 0.011450084753328454,
+       "rate": 53365967.10819275,
+       "source": "measured"
+      },
+      "k=4 window": {
+       "overhead": 0.0014972679562636898,
+       "rate": 68971296.67926209,
+       "source": "measured"
+      }
+     }
+    }
+   },
+   {
+    "est": 2.392167221440477,
+    "est_adj": 2.392167221440477,
+    "actual": 2.2699089829984587,
+    "ratio": 0.9488922691748953,
+    "budget": 2.5,
+    "n_scans": 4,
+    "scans": [
+     {
+      "name": "window_k4_W4",
+      "k": 4,
+      "family": "window",
+      "device": "cpu",
+      "W": 4,
+      "candidates": 39985,
+      "est": 0.023936566501024915,
+      "actual": 0.02616981099708937,
+      "ratio": 1.0932984476269323
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cpu",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 0.21978413982685358,
+      "actual": 0.19013106400961988,
+      "ratio": 0.8650809114770772
+     },
+     {
+      "name": "split_1plus1_w10_gap2001",
+      "k": 2,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 31996000,
+      "est": 0.26439245079272367,
+      "actual": 0.2550323820032645,
+      "ratio": 0.9645978213016483
+     },
+     {
+      "name": "window_k3_W200",
+      "k": 3,
+      "family": "window",
+      "device": "cpu",
+      "W": 200,
+      "candidates": 196333400,
+      "est": 1.884054064319875,
+      "actual": 1.7984295299829682,
+      "ratio": 0.9545530375383275
+     }
+    ],
+    "plan_seconds": 4.014501637997455,
+    "device": "cpu",
+    "mode": "plain",
+    "model": "new",
+    "budget_eq": 10.0,
+    "ok_15": true,
+    "ok_2": true,
+    "ok_dev": true
+   },
+   {
+    "est": 4.196524553479132,
+    "est_adj": 4.196524553479132,
+    "actual": 4.124516746000154,
+    "ratio": 0.9828410851500249,
+    "budget": 7.5,
+    "n_scans": 4,
+    "scans": [
+     {
+      "name": "window_k4_W4",
+      "k": 4,
+      "family": "window",
+      "device": "cpu",
+      "W": 4,
+      "candidates": 39985,
+      "est": 0.023936566501024915,
+      "actual": 0.03796092398988549,
+      "ratio": 1.5858967905133794
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cpu",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 0.21978413982685358,
+      "actual": 0.18998433301749174,
+      "ratio": 0.864413297370601
+     },
+     {
+      "name": "split_1plus1_w10_gap2001",
+      "k": 2,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 31996000,
+      "est": 0.26439245079272367,
+      "actual": 0.2555974370043259,
+      "ratio": 0.966735004112153
+     },
+     {
+      "name": "window_k3_W300",
+      "k": 3,
+      "family": "window",
+      "device": "cpu",
+      "W": 300,
+      "candidates": 439500100,
+      "est": 3.6884113963585294,
+      "actual": 3.640839637009776,
+      "ratio": 0.9871023716617622
+     }
+    ],
+    "plan_seconds": 0.5682468379964121,
+    "device": "cpu",
+    "mode": "plain",
+    "model": "new",
+    "budget_eq": 30.0,
+    "ok_15": true,
+    "ok_2": true,
+    "ok_dev": true
+   },
+   {
+    "est": 28.736120293267255,
+    "est_adj": 28.736120293267255,
+    "actual": 26.697137884999393,
+    "ratio": 0.9290446174550019,
+    "budget": 30.0,
+    "n_scans": 6,
+    "scans": [
+     {
+      "name": "window_k4_W4",
+      "k": 4,
+      "family": "window",
+      "device": "cpu",
+      "W": 4,
+      "candidates": 39985,
+      "est": 0.023936566501024915,
+      "actual": 0.023400096004479565,
+      "ratio": 0.9775878258679088
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cpu",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 0.21978413982685358,
+      "actual": 0.1973026750056306,
+      "ratio": 0.8977111595088985
+     },
+     {
+      "name": "split_1plus1_w10_gap2001",
+      "k": 2,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 31996000,
+      "est": 0.26439245079272367,
+      "actual": 0.25471957099216525,
+      "ratio": 0.9634146898992146
+     },
+     {
+      "name": "split_1plus2_w30_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 956164960,
+      "est": 8.661576932070705,
+      "actual": 7.88179748498078,
+      "ratio": 0.9099725773718313
+     },
+     {
+      "name": "window_k3_W500",
+      "k": 3,
+      "family": "window",
+      "device": "cpu",
+      "W": 500,
+      "candidates": 1205833500,
+      "est": 8.697238659189715,
+      "actual": 8.838985257985769,
+      "ratio": 1.0162978853806985
+     },
+     {
+      "name": "split_2plus1_w40_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 1273291480,
+      "est": 10.869191544886233,
+      "actual": 9.500725056001102,
+      "ratio": 0.8740967547371109
+     }
+    ],
+    "plan_seconds": 0.5685732459969586,
+    "device": "cpu",
+    "mode": "plain",
+    "model": "new",
+    "budget_eq": 120.0,
+    "ok_15": true,
+    "ok_2": true,
+    "ok_dev": true
+   },
+   {
+    "est": 147.81495880370483,
+    "est_adj": 147.81495880370483,
+    "actual": 135.10104444999888,
+    "ratio": 0.9139876338862987,
+    "budget": 150.0,
+    "n_scans": 6,
+    "scans": [
+     {
+      "name": "window_k4_W4",
+      "k": 4,
+      "family": "window",
+      "device": "cpu",
+      "W": 4,
+      "candidates": 39985,
+      "est": 0.023936566501024915,
+      "actual": 0.03612482800963335,
+      "ratio": 1.5091900506318046
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cpu",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 0.21978413982685358,
+      "actual": 0.19034461901173927,
+      "ratio": 0.8660525694060235
+     },
+     {
+      "name": "split_1plus1_w10_gap2001",
+      "k": 2,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 31996000,
+      "est": 0.26439245079272367,
+      "actual": 0.25687164400005713,
+      "ratio": 0.9715543814881362
+     },
+     {
+      "name": "split_2plus1_w40_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 1273291480,
+      "est": 10.869191544886233,
+      "actual": 9.532039194993558,
+      "ratio": 0.876977754567056
+     },
+     {
+      "name": "split_1plus2_w40_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 1273291480,
+      "est": 11.280669010614309,
+      "actual": 10.193667957981233,
+      "ratio": 0.9036403734911215
+     },
+     {
+      "name": "window_k3_W2000",
+      "k": 3,
+      "family": "window",
+      "device": "cpu",
+      "W": 2000,
+      "candidates": 17323334000,
+      "est": 125.15698509108367,
+      "actual": 114.89177654001105,
+      "ratio": 0.9179813372493588
+     }
+    ],
+    "plan_seconds": 0.5688863289833535,
+    "device": "cpu",
+    "mode": "plain",
+    "model": "new",
+    "budget_eq": 600.0,
+    "ok_15": true,
+    "ok_2": true,
+    "ok_dev": true,
+    "cost_model": {
+     "cpu": {
+      "k=2 split 1+1": {
+       "overhead": 0.04788181578892558,
+       "rate": 99821120.23494458,
+       "source": "measured (shape)",
+       "large_scans": {
+        "bench_seconds": 0.04220044199610129,
+        "annotate_seconds_per_hit": 5.2603518997784705e-06,
+        "hits_bench": 10000,
+        "curve": [
+         {
+          "candidates": 3972159,
+          "seconds_per_candidate": 8.8292205842718e-09,
+          "top_k": 10000
+         },
+         {
+          "candidates": 31996000,
+          "seconds_per_candidate": 5.312028294449101e-09,
+          "top_k": 1241
+         }
+        ]
+       }
+      },
+      "k=2 window": {
+       "overhead": 0.05853610587403768,
+       "rate": 93294460.64139941,
+       "source": "measured (fixed-cost dominated)",
+       "long_windows": {
+        "W_ladder": 8,
+        "bench_seconds": 0.050019880014588125,
+        "curve": [
+         {
+          "W": 8,
+          "x": 0.12504376969636335,
+          "seconds_per_candidate": 9.535916163091558e-08,
+          "source": "ladder (engine)"
+         },
+         {
+          "W": 2000,
+          "x": 0.0005555308628257125,
+          "seconds_per_candidate": 6.3140170942352096e-09,
+          "source": "thinned"
+         }
+        ]
+       }
+      },
+      "k=3 split 1+2": {
+       "overhead": 0.004533056912240069,
+       "rate": 57520042.28629601,
+       "source": "measured (shape)",
+       "large_scans": {
+        "bench_seconds": 0.10228435799945146,
+        "annotate_seconds_per_hit": 1.8961955996928736e-06,
+        "hits_bench": 10000,
+        "curve": [
+         {
+          "candidates": 2632575,
+          "seconds_per_candidate": 1.1904337392070672e-08,
+          "top_k": 10000
+         },
+         {
+          "candidates": 57896764,
+          "seconds_per_candidate": 1.0619450160047021e-08,
+          "top_k": 455
+         },
+         {
+          "candidates": 1273291480,
+          "seconds_per_candidate": 8.807224863352398e-09,
+          "top_k": 21
+         }
+        ]
+       }
+      },
+      "k=3 split 2+1": {
+       "overhead": 0.005244594697234137,
+       "rate": 57033010.488708556,
+       "source": "measured (shape)",
+       "large_scans": {
+        "bench_seconds": 0.09496009998838417,
+        "annotate_seconds_per_hit": 2.0847816005698407e-06,
+        "hits_bench": 10000,
+        "curve": [
+         {
+          "candidates": 2632575,
+          "seconds_per_candidate": 1.1606724595135289e-08,
+          "top_k": 10000
+         },
+         {
+          "candidates": 57896764,
+          "seconds_per_candidate": 9.568054853776556e-09,
+          "top_k": 455
+         },
+         {
+          "candidates": 1273291480,
+          "seconds_per_candidate": 8.467537672245338e-09,
+          "top_k": 21
+         }
+        ]
+       }
+      },
+      "k=3 window": {
+       "overhead": 0.018614409320466152,
+       "rate": 58565565.264752045,
+       "source": "measured",
+       "long_windows": {
+        "W_ladder": 40,
+        "bench_seconds": 0.2417824609874515,
+        "curve": [
+         {
+          "W": 40,
+          "x": 0.05003175345945585,
+          "seconds_per_candidate": 1.695067106548292e-08,
+          "source": "ladder (engine)"
+         },
+         {
+          "W": 150,
+          "x": 0.01336655667048286,
+          "seconds_per_candidate": 9.823037463674799e-09,
+          "source": "thinned"
+         },
+         {
+          "W": 500,
+          "x": 0.004034347196358369,
+          "seconds_per_candidate": 7.129371027402013e-09,
+          "source": "thinned"
+         },
+         {
+          "W": 2000,
+          "x": 0.0010384260327717517,
+          "seconds_per_candidate": 7.218893065106429e-09,
+          "source": "thinned"
+         }
+        ]
+       }
+      },
+      "k=4 window": {
+       "overhead": 0.0015684641841912997,
+       "rate": 70472015.765838,
+       "source": "measured",
+       "long_windows": {
+        "W_ladder": 12,
+        "bench_seconds": 0.2961930799501715,
+        "curve": [
+         {
+          "W": 12,
+          "x": 0.2500187682990916,
+          "seconds_per_candidate": 1.4267195063204329e-08,
+          "source": "ladder (engine)"
+         },
+         {
+          "W": 40,
+          "x": 0.07502319632871078,
+          "seconds_per_candidate": 1.3702838821984168e-08,
+          "source": "thinned"
+         },
+         {
+          "W": 100,
+          "x": 0.030024435095851072,
+          "seconds_per_candidate": 1.0433816404827507e-08,
+          "source": "thinned"
+         },
+         {
+          "W": 300,
+          "x": 0.010025321635931145,
+          "seconds_per_candidate": 1.0511831336040244e-08,
+          "source": "thinned"
+         }
+        ]
+       }
+      }
+     }
+    }
+   },
+   {
+    "est": 2.4961517806673514,
+    "est_adj": 2.4961517806673514,
+    "actual": 2.8199123889935436,
+    "ratio": 1.1297038949448956,
+    "budget": 2.5,
+    "n_scans": 2,
+    "scans": [
+     {
+      "name": "window_k4_W20",
+      "k": 4,
+      "family": "window",
+      "device": "cpu",
+      "W": 20,
+      "candidates": 11382045,
+      "est": 0.33308442706094715,
+      "actual": 0.3247479379933793,
+      "ratio": 0.9749718438021047
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cpu",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 2.1630673536064045,
+      "actual": 2.4950907210004516,
+      "ratio": 1.1534965459307018
+     }
+    ],
+    "plan_seconds": 1.3798608590150252,
+    "device": "cpu",
+    "mode": "strata",
+    "model": "old",
+    "budget_eq": 10.0,
+    "ok_15": true,
+    "ok_2": true,
+    "ok_dev": true
+   },
+   {
+    "est": 3.304357792565818,
+    "est_adj": 3.304357792565818,
+    "actual": 3.6171009480021894,
+    "ratio": 1.0946456694671456,
+    "budget": 7.5,
+    "n_scans": 3,
+    "scans": [
+     {
+      "name": "window_k4_W20",
+      "k": 4,
+      "family": "window",
+      "device": "cpu",
+      "W": 20,
+      "candidates": 11382045,
+      "est": 0.33308442706094715,
+      "actual": 0.33304498699726537,
+      "ratio": 0.9998815913910182
+     },
+     {
+      "name": "split_1plus1_w10_gap2001",
+      "k": 2,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 31996000,
+      "est": 0.8082060118984664,
+      "actual": 0.7847137619974092,
+      "ratio": 0.9709328444045173
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cpu",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 2.1630673536064045,
+      "actual": 2.499233524009469,
+      "ratio": 1.1554117905032346
+     }
+    ],
+    "plan_seconds": 0.5515758740075398,
+    "device": "cpu",
+    "mode": "strata",
+    "model": "old",
+    "budget_eq": 30.0,
+    "ok_15": true,
+    "ok_2": true,
+    "ok_dev": true
+   },
+   {
+    "est": 20.85153117713247,
+    "est_adj": 20.85153117713247,
+    "actual": 20.057441003009444,
+    "ratio": 0.9619169370643682,
+    "budget": 30.0,
+    "n_scans": 5,
+    "scans": [
+     {
+      "name": "window_k4_W20",
+      "k": 4,
+      "family": "window",
+      "device": "cpu",
+      "W": 20,
+      "candidates": 11382045,
+      "est": 0.33308442706094715,
+      "actual": 0.3401849390065763,
+      "ratio": 1.021317453980909
+     },
+     {
+      "name": "split_1plus1_w10_gap2001",
+      "k": 2,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 31996000,
+      "est": 0.8082060118984664,
+      "actual": 0.7427420130115934,
+      "ratio": 0.9190008513632572
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cpu",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 2.1630673536064045,
+      "actual": 2.5002703220088733,
+      "ratio": 1.155891108910808
+     },
+     {
+      "name": "split_1plus3_w5_gap2001",
+      "k": 4,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 319640105,
+      "est": 7.538569078549297,
+      "actual": 10.405868249988998,
+      "ratio": 1.380350586638317
+     },
+     {
+      "name": "window_k3_W200",
+      "k": 3,
+      "family": "window",
+      "device": "cpu",
+      "W": 200,
+      "candidates": 196333400,
+      "est": 10.008604306017354,
+      "actual": 6.06817225299892,
+      "ratio": 0.6062955500549287
+     }
+    ],
+    "plan_seconds": 0.5524027090141317,
+    "device": "cpu",
+    "mode": "strata",
+    "model": "old",
+    "budget_eq": 120.0,
+    "ok_15": true,
+    "ok_2": true,
+    "ok_dev": true
+   },
+   {
+    "est": 126.77797602713694,
+    "est_adj": 126.77797602713694,
+    "actual": 120.77949221800372,
+    "ratio": 0.9526851272034093,
+    "budget": 150.0,
+    "n_scans": 7,
+    "scans": [
+     {
+      "name": "window_k4_W20",
+      "k": 4,
+      "family": "window",
+      "device": "cpu",
+      "W": 20,
+      "candidates": 11382045,
+      "est": 0.33308442706094715,
+      "actual": 0.4968243940093089,
+      "ratio": 1.4915869780918964
+     },
+     {
+      "name": "split_1plus1_w10_gap2001",
+      "k": 2,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 31996000,
+      "est": 0.8082060118984664,
+      "actual": 0.6953106870059855,
+      "ratio": 0.8603136784057185
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cpu",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 2.1630673536064045,
+      "actual": 2.507688990008319,
+      "ratio": 1.1593208070138634
+     },
+     {
+      "name": "split_1plus3_w5_gap2001",
+      "k": 4,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 319640105,
+      "est": 7.538569078549297,
+      "actual": 10.394567316019675,
+      "ratio": 1.378851504537779
+     },
+     {
+      "name": "split_2plus1_w40_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 1273291480,
+      "est": 26.655245581238045,
+      "actual": 36.52898852698854,
+      "ratio": 1.3704240096253466
+     },
+     {
+      "name": "split_1plus2_w40_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 1273291480,
+      "est": 28.03324062597585,
+      "actual": 38.67901671602158,
+      "ratio": 1.3797554564626844
+     },
+     {
+      "name": "window_k3_W500",
+      "k": 3,
+      "family": "window",
+      "device": "cpu",
+      "W": 500,
+      "candidates": 1205833500,
+      "est": 61.24656294880793,
+      "actual": 31.47681361499417,
+      "ratio": 0.5139360006422502
+     }
+    ],
+    "plan_seconds": 0.5529704750078963,
+    "device": "cpu",
+    "mode": "strata",
+    "model": "old",
+    "budget_eq": 600.0,
+    "ok_15": true,
+    "ok_2": true,
+    "ok_dev": true,
+    "cost_model": {
+     "cpu": {
+      "k=2 split 1+1": {
+       "overhead": 0.0020683682928119545,
+       "rate": 42210483.56256575,
+       "source": "measured (shape)"
+      },
+      "k=2 window": {
+       "overhead": 0.949844487547029,
+       "rate": 15294173.875639249,
+       "source": "measured (fixed-cost dominated)"
+      },
+      "k=3 split 1+2": {
+       "overhead": 0.002277949014747236,
+       "rate": 45527116.25978013,
+       "source": "measured (shape)"
+      },
+      "k=3 split 2+1": {
+       "overhead": 0.0036715967412703013,
+       "rate": 47905831.59498822,
+       "source": "measured (shape)"
+      },
+      "k=3 window": {
+       "overhead": 0.0003592465499657957,
+       "rate": 19700656.832102954,
+       "source": "measured"
+      },
+      "k=4 split 1+3": {
+       "overhead": 0.004097762567125449,
+       "rate": 42821640.31341483,
+       "source": "measured (shape, 1 point)"
+      },
+      "k=4 window": {
+       "overhead": 0.004097762567125449,
+       "rate": 37978766.35548622,
+       "source": "measured"
+      }
+     }
+    }
+   },
+   {
+    "est": 2.40112199283694,
+    "est_adj": 2.40112199283694,
+    "actual": 2.8769836840074277,
+    "ratio": 1.1981830546678114,
+    "budget": 2.5,
+    "n_scans": 2,
+    "scans": [
+     {
+      "name": "window_k4_W20",
+      "k": 4,
+      "family": "window",
+      "device": "cpu",
+      "W": 20,
+      "candidates": 11382045,
+      "est": 0.40108936138758355,
+      "actual": 0.33544832200277597,
+      "ratio": 0.8363431052927458
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cpu",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 2.0000326314493564,
+      "actual": 2.5414574250025908,
+      "ratio": 1.2707079799797476
+     }
+    ],
+    "plan_seconds": 4.050182809005491,
+    "device": "cpu",
+    "mode": "strata",
+    "model": "new",
+    "budget_eq": 10.0,
+    "ok_15": true,
+    "ok_2": true,
+    "ok_dev": true
+   },
+   {
+    "est": 3.365619724095507,
+    "est_adj": 3.365619724095507,
+    "actual": 3.6868445290019736,
+    "ratio": 1.0954429885844559,
+    "budget": 7.5,
+    "n_scans": 3,
+    "scans": [
+     {
+      "name": "window_k4_W20",
+      "k": 4,
+      "family": "window",
+      "device": "cpu",
+      "W": 20,
+      "candidates": 11382045,
+      "est": 0.40108936138758355,
+      "actual": 0.34063334099482745,
+      "ratio": 0.8492704464072389
+     },
+     {
+      "name": "split_1plus1_w10_gap2001",
+      "k": 2,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 31996000,
+      "est": 0.9644977312585667,
+      "actual": 0.7892633209994528,
+      "ratio": 0.8183153732975073
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cpu",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 2.0000326314493564,
+      "actual": 2.556839412005502,
+      "ratio": 1.278398847999118
+     }
+    ],
+    "plan_seconds": 0.5284588109934703,
+    "device": "cpu",
+    "mode": "strata",
+    "model": "new",
+    "budget_eq": 30.0,
+    "ok_15": true,
+    "ok_2": true,
+    "ok_dev": true
+   },
+   {
+    "est": 28.542667266204,
+    "est_adj": 28.542667266204,
+    "actual": 26.347340259992052,
+    "ratio": 0.9230861297671599,
+    "budget": 30.0,
+    "n_scans": 5,
+    "scans": [
+     {
+      "name": "window_k4_W20",
+      "k": 4,
+      "family": "window",
+      "device": "cpu",
+      "W": 20,
+      "candidates": 11382045,
+      "est": 0.40108936138758355,
+      "actual": 0.32642005500383675,
+      "ratio": 0.8138337398792489
+     },
+     {
+      "name": "split_1plus1_w10_gap2001",
+      "k": 2,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 31996000,
+      "est": 0.9644977312585667,
+      "actual": 0.7384217539947713,
+      "ratio": 0.7656023752707117
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cpu",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 2.0000326314493564,
+      "actual": 2.569437165002455,
+      "ratio": 1.2846976217285366
+     },
+     {
+      "name": "split_1plus3_w5_gap2001",
+      "k": 4,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 319640105,
+      "est": 9.518003837414748,
+      "actual": 10.331962835000013,
+      "ratio": 1.0855178261628387
+     },
+     {
+      "name": "window_k3_W300",
+      "k": 3,
+      "family": "window",
+      "device": "cpu",
+      "W": 300,
+      "candidates": 439500100,
+      "est": 15.659043704693746,
+      "actual": 12.380887210994842,
+      "ratio": 0.7906541066287281
+     }
+    ],
+    "plan_seconds": 0.5285893370019039,
+    "device": "cpu",
+    "mode": "strata",
+    "model": "new",
+    "budget_eq": 120.0,
+    "ok_15": true,
+    "ok_2": true,
+    "ok_dev": true
+   },
+   {
+    "est": 121.92319517805181,
+    "est_adj": 121.92319517805181,
+    "actual": 120.97655585200118,
+    "ratio": 0.9922357733106634,
+    "budget": 150.0,
+    "n_scans": 7,
+    "scans": [
+     {
+      "name": "window_k4_W20",
+      "k": 4,
+      "family": "window",
+      "device": "cpu",
+      "W": 20,
+      "candidates": 11382045,
+      "est": 0.40108936138758355,
+      "actual": 0.339208260003943,
+      "ratio": 0.8457174202537794
+     },
+     {
+      "name": "split_1plus1_w10_gap2001",
+      "k": 2,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 31996000,
+      "est": 0.9644977312585667,
+      "actual": 0.6942204639926786,
+      "ratio": 0.7197740766966811
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cpu",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 2.0000326314493564,
+      "actual": 2.5373694589943625,
+      "ratio": 1.2686640303241534
+     },
+     {
+      "name": "split_1plus3_w5_gap2001",
+      "k": 4,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 319640105,
+      "est": 9.518003837414748,
+      "actual": 10.291833155002678,
+      "ratio": 1.0813016395881299
+     },
+     {
+      "name": "split_1plus2_w40_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 1273291480,
+      "est": 33.40554443779477,
+      "actual": 38.617379322007764,
+      "ratio": 1.1560170615964087
+     },
+     {
+      "name": "split_2plus1_w40_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 1273291480,
+      "est": 36.509115166447614,
+      "actual": 36.92731008100964,
+      "ratio": 1.011454534371908
+     },
+     {
+      "name": "window_k3_W500",
+      "k": 3,
+      "family": "window",
+      "device": "cpu",
+      "W": 500,
+      "candidates": 1205833500,
+      "est": 39.12491201229918,
+      "actual": 31.568938557989895,
+      "ratio": 0.8068756435302906
+     }
+    ],
+    "plan_seconds": 0.5292938810016494,
+    "device": "cpu",
+    "mode": "strata",
+    "model": "new",
+    "budget_eq": 600.0,
+    "ok_15": true,
+    "ok_2": true,
+    "ok_dev": true,
+    "cost_model": {
+     "cpu": {
+      "k=2 split 1+1": {
+       "overhead": 0.0019336984339651912,
+       "rate": 40381553.18389295,
+       "source": "measured (shape)",
+       "large_scans": {
+        "bench_seconds": 0.0,
+        "annotate_seconds_per_hit": 0.0014553180080838501,
+        "hits_bench": 1,
+        "curve": [
+         {
+          "candidates": 517855,
+          "seconds_per_candidate": 2.56875554193233e-08,
+          "top_k": 10000
+         },
+         {
+          "candidates": 31996000,
+          "seconds_per_candidate": 2.56875554193233e-08,
+          "top_k": 162
+         }
+        ]
+       }
+      },
+      "k=2 window": {
+       "overhead": 1.1037050746353039,
+       "rate": 15294173.875639249,
+       "source": "measured (fixed-cost dominated)",
+       "long_windows": {
+        "W_ladder": 2,
+        "bench_seconds": 0.6321134559984785,
+        "curve": [
+         {
+          "W": 2,
+          "x": 0.5000250037505626,
+          "seconds_per_candidate": 4.917625643416976e-07,
+          "source": "ladder (engine)"
+         },
+         {
+          "W": 200,
+          "x": 0.0050502550633870396,
+          "seconds_per_candidate": 1.76992288210106e-07,
+          "source": "thinned"
+         },
+         {
+          "W": 2000,
+          "x": 0.0005555308628257125,
+          "seconds_per_candidate": 4.4960444332294476e-08,
+          "source": "thinned"
+         }
+        ]
+       }
+      },
+      "k=3 split 1+2": {
+       "overhead": 0.00239071534412013,
+       "rate": 41204581.61409749,
+       "source": "measured (shape)",
+       "large_scans": {
+        "bench_seconds": 0.037152074015466496,
+        "annotate_seconds_per_hit": 4.606166621670127e-05,
+        "hits_bench": 15,
+        "curve": [
+         {
+          "candidates": 719055,
+          "seconds_per_candidate": 2.6633068408774493e-08,
+          "top_k": 10000
+         },
+         {
+          "candidates": 30258331,
+          "seconds_per_candidate": 2.6633068408774493e-08,
+          "top_k": 238
+         },
+         {
+          "candidates": 1273291480,
+          "seconds_per_candidate": 2.5833958470121545e-08,
+          "top_k": 6
+         }
+        ]
+       }
+      },
+      "k=3 split 2+1": {
+       "overhead": 0.0035627758247872322,
+       "rate": 43616066.27927522,
+       "source": "measured (shape)",
+       "large_scans": {
+        "bench_seconds": 0.04078047600341961,
+        "annotate_seconds_per_hit": 3.410395517924123e-05,
+        "hits_bench": 22,
+        "curve": [
+         {
+          "candidates": 719055,
+          "seconds_per_candidate": 2.6838699393774552e-08,
+          "top_k": 10000
+         },
+         {
+          "candidates": 30258331,
+          "seconds_per_candidate": 2.6838699393774552e-08,
+          "top_k": 238
+         },
+         {
+          "candidates": 1273291480,
+          "seconds_per_candidate": 2.8356993556417526e-08,
+          "top_k": 6
+         }
+        ]
+       }
+      },
+      "k=3 window": {
+       "overhead": 0.0008437409869883547,
+       "rate": 18826044.42328988,
+       "source": "measured",
+       "long_windows": {
+        "W_ladder": 15,
+        "bench_seconds": 0.2692431630130159,
+        "curve": [
+         {
+          "W": 15,
+          "x": 0.13336225306994126,
+          "seconds_per_candidate": 2.982415338213512e-08,
+          "source": "ladder (engine)"
+         },
+         {
+          "W": 75,
+          "x": 0.026699276333422676,
+          "seconds_per_candidate": 4.4834928403212115e-08,
+          "source": "thinned"
+         },
+         {
+          "W": 500,
+          "x": 0.004034347196358369,
+          "seconds_per_candidate": 3.232251652044776e-08,
+          "source": "thinned"
+         },
+         {
+          "W": 2000,
+          "x": 0.0010384260327717517,
+          "seconds_per_candidate": 2.7693226739030173e-08,
+          "source": "thinned"
+         }
+        ]
+       }
+      },
+      "k=4 split 1+3": {
+       "overhead": 0.0028854082998344827,
+       "rate": 37170626.41333014,
+       "source": "measured (shape, 1 point)",
+       "large_scans": {
+        "bench_seconds": 0.0627067879831884,
+        "annotate_seconds_per_hit": 0.0001421864981239196,
+        "hits_bench": 4,
+        "curve": [
+         {
+          "candidates": 1078740,
+          "seconds_per_candidate": 2.9050526529821158e-08,
+          "top_k": 10000
+         },
+         {
+          "candidates": 163518674,
+          "seconds_per_candidate": 2.9050526529821158e-08,
+          "top_k": 66
+         },
+         {
+          "candidates": 24786655790,
+          "seconds_per_candidate": 2.9064829330139053e-08,
+          "top_k": 1
+         }
+        ]
+       }
+      },
+      "k=4 window": {
+       "overhead": 0.0028854082998344827,
+       "rate": 35862527.519393004,
+       "source": "measured",
+       "long_windows": {
+        "W_ladder": 12,
+        "bench_seconds": 0.247946267016232,
+        "curve": [
+         {
+          "W": 12,
+          "x": 0.2500187682990916,
+          "seconds_per_candidate": 2.869206567677104e-08,
+          "source": "ladder (engine)"
+         },
+         {
+          "W": 40,
+          "x": 0.07502319632871078,
+          "seconds_per_candidate": 2.6979558096017123e-08,
+          "source": "thinned"
+         },
+         {
+          "W": 100,
+          "x": 0.030024435095851072,
+          "seconds_per_candidate": 2.8989212834134264e-08,
+          "source": "thinned"
+         },
+         {
+          "W": 300,
+          "x": 0.010025321635931145,
+          "seconds_per_candidate": 3.1574458761653974e-08,
+          "source": "thinned"
+         }
+        ]
+       }
+      }
+     }
+    }
+   },
+   {
+    "est": 0.8749804739785206,
+    "est_adj": 0.8749804739785206,
+    "actual": 0.5961107429902768,
+    "ratio": 0.6812846237353982,
+    "budget": 2.5,
+    "n_scans": 3,
+    "scans": [
+     {
+      "name": "window_k4_W4",
+      "k": 4,
+      "family": "window",
+      "device": "cpu",
+      "W": 4,
+      "candidates": 39985,
+      "est": 0.022934588214943777,
+      "actual": 0.02834063899354078,
+      "ratio": 1.2357160602985893
+     },
+     {
+      "name": "split_1plus1_w10_gap2001",
+      "k": 2,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 31996000,
+      "est": 0.385747824571102,
+      "actual": 0.33030182200309355,
+      "ratio": 0.8562636027055843
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cpu",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 0.46629806119247486,
+      "actual": 0.23736481598461978,
+      "ratio": 0.5090409670106739
+     }
+    ],
+    "plan_seconds": 1.6968448780098697,
+    "device": "cpu",
+    "mode": "complete-case",
+    "model": "old",
+    "budget_eq": 10.0,
+    "ok_15": true,
+    "ok_2": true,
+    "ok_dev": true
+   },
+   {
+    "est": 5.234303733730109,
+    "est_adj": 5.234303733730109,
+    "actual": 3.1263912949943915,
+    "ratio": 0.5972888571306577,
+    "budget": 7.5,
+    "n_scans": 4,
+    "scans": [
+     {
+      "name": "window_k4_W4",
+      "k": 4,
+      "family": "window",
+      "device": "cpu",
+      "W": 4,
+      "candidates": 39985,
+      "est": 0.022934588214943777,
+      "actual": 0.02551363399834372,
+      "ratio": 1.1124522384805446
+     },
+     {
+      "name": "split_1plus1_w10_gap2001",
+      "k": 2,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 31996000,
+      "est": 0.385747824571102,
+      "actual": 0.3234337419999065,
+      "ratio": 0.8384590175188152
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cpu",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 0.46629806119247486,
+      "actual": 0.22090570299769752,
+      "ratio": 0.47374355885754754
+     },
+     {
+      "name": "window_k3_W200",
+      "k": 3,
+      "family": "window",
+      "device": "cpu",
+      "W": 200,
+      "candidates": 196333400,
+      "est": 4.359323259751589,
+      "actual": 2.5563886949967127,
+      "ratio": 0.586418703700901
+     }
+    ],
+    "plan_seconds": 0.5064355219947174,
+    "device": "cpu",
+    "mode": "complete-case",
+    "model": "old",
+    "budget_eq": 30.0,
+    "ok_15": false,
+    "ok_2": true,
+    "ok_dev": true
+   },
+   {
+    "est": 28.99374562061064,
+    "est_adj": 28.99374562061064,
+    "actual": 14.144677906006109,
+    "ratio": 0.4878527283467353,
+    "budget": 30.0,
+    "n_scans": 5,
+    "scans": [
+     {
+      "name": "window_k4_W4",
+      "k": 4,
+      "family": "window",
+      "device": "cpu",
+      "W": 4,
+      "candidates": 39985,
+      "est": 0.022934588214943777,
+      "actual": 0.03878002100100275,
+      "ratio": 1.6908967642041364
+     },
+     {
+      "name": "split_1plus1_w10_gap2001",
+      "k": 2,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 31996000,
+      "est": 0.385747824571102,
+      "actual": 0.34989755299466196,
+      "ratio": 0.9070629325873696
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cpu",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 0.46629806119247486,
+      "actual": 0.2369368819927331,
+      "ratio": 0.5081232407160539
+     },
+     {
+      "name": "window_k3_W300",
+      "k": 3,
+      "family": "window",
+      "device": "cpu",
+      "W": 300,
+      "candidates": 439500100,
+      "est": 9.708480391300816,
+      "actual": 5.289762741987943,
+      "ratio": 0.5448600119466462
+     },
+     {
+      "name": "split_1plus2_w20_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 638241540,
+      "est": 18.410284755331304,
+      "actual": 8.229115277994424,
+      "ratio": 0.44698468205992375
+     }
+    ],
+    "plan_seconds": 0.50667509601044,
+    "device": "cpu",
+    "mode": "complete-case",
+    "model": "old",
+    "budget_eq": 120.0,
+    "ok_15": false,
+    "ok_2": false,
+    "ok_dev": false
+   },
+   {
+    "est": 129.07255509261242,
+    "est_adj": 129.07255509261242,
+    "actual": 49.577844585001,
+    "ratio": 0.38410833774405256,
+    "budget": 150.0,
+    "n_scans": 6,
+    "scans": [
+     {
+      "name": "window_k4_W4",
+      "k": 4,
+      "family": "window",
+      "device": "cpu",
+      "W": 4,
+      "candidates": 39985,
+      "est": 0.022934588214943777,
+      "actual": 0.028973381005926058,
+      "ratio": 1.263305045391986
+     },
+     {
+      "name": "split_1plus1_w10_gap2001",
+      "k": 2,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 31996000,
+      "est": 0.385747824571102,
+      "actual": 0.30719595299160574,
+      "ratio": 0.796364706225278
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cpu",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 0.46629806119247486,
+      "actual": 0.22088405698013958,
+      "ratio": 0.47369713786771417
+     },
+     {
+      "name": "split_2plus1_w40_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 1273291480,
+      "est": 32.81924458204197,
+      "actual": 11.98349223799596,
+      "ratio": 0.3651361385859895
+     },
+     {
+      "name": "split_1plus2_w40_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 1273291480,
+      "est": 36.669712038722636,
+      "actual": 12.86905584098713,
+      "ratio": 0.35094510225216957
+     },
+     {
+      "name": "window_k3_W750",
+      "k": 3,
+      "family": "window",
+      "device": "cpu",
+      "W": 750,
+      "candidates": 2668125250,
+      "est": 58.708617997869304,
+      "actual": 24.16803942900151,
+      "ratio": 0.4116608473031785
+     }
+    ],
+    "plan_seconds": 0.5072609190101502,
+    "device": "cpu",
+    "mode": "complete-case",
+    "model": "old",
+    "budget_eq": 600.0,
+    "ok_15": false,
+    "ok_2": false,
+    "ok_dev": false,
+    "cost_model": {
+     "cpu": {
+      "k=2 split 1+1": {
+       "overhead": 0.05009185452962925,
+       "rate": 109150018.4448795,
+       "source": "measured (shape)"
+      },
+      "k=2 window": {
+       "overhead": 0.050034922364818414,
+       "rate": 46647230.32069971,
+       "source": "measured (fixed-cost dominated)"
+      },
+      "k=3 split 1+2": {
+       "overhead": 0.0008544907574593585,
+       "rate": 34779036.27141975,
+       "source": "measured (shape)"
+      },
+      "k=3 split 2+1": {
+       "overhead": 0.003967653412794182,
+       "rate": 38874599.10888686,
+       "source": "measured (shape)"
+      },
+      "k=3 window": {
+       "overhead": 0.010667041779111042,
+       "rate": 45481786.476346746,
+       "source": "measured"
+      },
+      "k=4 window": {
+       "overhead": 0.0016581033141503249,
+       "rate": 55295924.458369255,
+       "source": "measured"
+      }
+     }
+    }
+   },
+   {
+    "est": 0.5142487486578883,
+    "est_adj": 0.5142487486578883,
+    "actual": 0.4886503250017995,
+    "ratio": 0.9502217093908409,
+    "budget": 2.5,
+    "n_scans": 3,
+    "scans": [
+     {
+      "name": "window_k4_W4",
+      "k": 4,
+      "family": "window",
+      "device": "cpu",
+      "W": 4,
+      "candidates": 39985,
+      "est": 0.02073352369826586,
+      "actual": 0.03727591599454172,
+      "ratio": 1.797857254609329
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cpu",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 0.22320596129401193,
+      "actual": 0.18360099699930288,
+      "ratio": 0.8225631427355092
+     },
+     {
+      "name": "split_1plus1_w10_gap2001",
+      "k": 2,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 31996000,
+      "est": 0.2703092636656105,
+      "actual": 0.2676599289989099,
+      "ratio": 0.990198875795918
+     }
+    ],
+    "plan_seconds": 3.097868712997297,
+    "device": "cpu",
+    "mode": "complete-case",
+    "model": "new",
+    "budget_eq": 10.0,
+    "ok_15": true,
+    "ok_2": true,
+    "ok_dev": true
+   },
+   {
+    "est": 5.328894937411226,
+    "est_adj": 5.328894937411226,
+    "actual": 5.256332682009088,
+    "ratio": 0.9863832452592153,
+    "budget": 7.5,
+    "n_scans": 4,
+    "scans": [
+     {
+      "name": "window_k4_W4",
+      "k": 4,
+      "family": "window",
+      "device": "cpu",
+      "W": 4,
+      "candidates": 39985,
+      "est": 0.02073352369826586,
+      "actual": 0.023462552999262698,
+      "ratio": 1.1316239989261976
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cpu",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 0.22320596129401193,
+      "actual": 0.18822415500471834,
+      "ratio": 0.8432756630401337
+     },
+     {
+      "name": "split_1plus1_w10_gap2001",
+      "k": 2,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 31996000,
+      "est": 0.2703092636656105,
+      "actual": 0.2853427560039563,
+      "ratio": 1.0556158976369496
+     },
+     {
+      "name": "window_k3_W300",
+      "k": 3,
+      "family": "window",
+      "device": "cpu",
+      "W": 300,
+      "candidates": 439500100,
+      "est": 4.814646188753338,
+      "actual": 4.759164957024041,
+      "ratio": 0.988476571371143
+     }
+    ],
+    "plan_seconds": 0.4513179279892938,
+    "device": "cpu",
+    "mode": "complete-case",
+    "model": "new",
+    "budget_eq": 30.0,
+    "ok_15": true,
+    "ok_2": true,
+    "ok_dev": true
+   },
+   {
+    "est": 29.116487083693862,
+    "est_adj": 29.116487083693862,
+    "actual": 27.3718351360003,
+    "ratio": 0.9400802733283501,
+    "budget": 30.0,
+    "n_scans": 6,
+    "scans": [
+     {
+      "name": "window_k4_W4",
+      "k": 4,
+      "family": "window",
+      "device": "cpu",
+      "W": 4,
+      "candidates": 39985,
+      "est": 0.02073352369826586,
+      "actual": 0.02391289699880872,
+      "ratio": 1.1533445711791277
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cpu",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 0.22320596129401193,
+      "actual": 0.18355076400621329,
+      "ratio": 0.8223380905335054
+     },
+     {
+      "name": "split_1plus1_w10_gap2001",
+      "k": 2,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 31996000,
+      "est": 0.2703092636656105,
+      "actual": 0.2785053290135693,
+      "ratio": 1.030321067198414
+     },
+     {
+      "name": "window_k3_W300",
+      "k": 3,
+      "family": "window",
+      "device": "cpu",
+      "W": 300,
+      "candidates": 439500100,
+      "est": 4.814646188753338,
+      "actual": 4.329456728999503,
+      "ratio": 0.8992263521072011
+     },
+     {
+      "name": "split_1plus2_w30_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 956164960,
+      "est": 10.813464815825872,
+      "actual": 10.020344905002275,
+      "ratio": 0.9266544142574137
+     },
+     {
+      "name": "split_2plus1_w40_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 1273291480,
+      "est": 12.974127330456763,
+      "actual": 12.535850807995303,
+      "ratio": 0.9662191906015438
+     }
+    ],
+    "plan_seconds": 0.4524334949965123,
+    "device": "cpu",
+    "mode": "complete-case",
+    "model": "new",
+    "budget_eq": 120.0,
+    "ok_15": true,
+    "ok_2": true,
+    "ok_dev": true
+   },
+   {
+    "est": 119.2138264905601,
+    "est_adj": 119.2138264905601,
+    "actual": 126.24341770200408,
+    "ratio": 1.058966240899923,
+    "budget": 150.0,
+    "n_scans": 6,
+    "scans": [
+     {
+      "name": "window_k4_W4",
+      "k": 4,
+      "family": "window",
+      "device": "cpu",
+      "W": 4,
+      "candidates": 39985,
+      "est": 0.02073352369826586,
+      "actual": 0.023672593000810593,
+      "ratio": 1.1417544526109933
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cpu",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 0.22320596129401193,
+      "actual": 0.1809185850142967,
+      "ratio": 0.8105454888634747
+     },
+     {
+      "name": "split_1plus1_w10_gap2001",
+      "k": 2,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 31996000,
+      "est": 0.2703092636656105,
+      "actual": 0.27662411899655126,
+      "ratio": 1.0233615942173282
+     },
+     {
+      "name": "split_2plus1_w40_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 1273291480,
+      "est": 12.974127330456763,
+      "actual": 11.65059668199683,
+      "ratio": 0.8979869231471974
+     },
+     {
+      "name": "split_1plus2_w40_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 1273291480,
+      "est": 14.168661674958932,
+      "actual": 12.616734162991634,
+      "ratio": 0.8904676004290436
+     },
+     {
+      "name": "window_k3_W1500",
+      "k": 3,
+      "family": "window",
+      "device": "cpu",
+      "W": 1500,
+      "candidates": 10117500500,
+      "est": 91.55678873648651,
+      "actual": 101.49463871600165,
+      "ratio": 1.1085430159430087
+     }
+    ],
+    "plan_seconds": 0.4517234550003195,
+    "device": "cpu",
+    "mode": "complete-case",
+    "model": "new",
+    "budget_eq": 600.0,
+    "ok_15": true,
+    "ok_2": true,
+    "ok_dev": true,
+    "cost_model": {
+     "cpu": {
+      "k=2 split 1+1": {
+       "overhead": 0.038753464649739305,
+       "rate": 113193677.01724944,
+       "source": "measured (shape)",
+       "large_scans": {
+        "bench_seconds": 0.024626569997053593,
+        "annotate_seconds_per_hit": 3.513583799940534e-06,
+        "hits_bench": 10000,
+        "curve": [
+         {
+          "candidates": 2022847,
+          "seconds_per_candidate": 1.0622799446828532e-08,
+          "top_k": 10000
+         },
+         {
+          "candidates": 31996000,
+          "seconds_per_candidate": 6.087106438859092e-09,
+          "top_k": 632
+         }
+        ]
+       }
+      },
+      "k=2 window": {
+       "overhead": 0.040911619368659814,
+       "rate": 46647230.32069971,
+       "source": "measured (fixed-cost dominated)",
+       "long_windows": {
+        "W_ladder": 4,
+        "bench_seconds": 0.10501035598281305,
+        "curve": [
+         {
+          "W": 4,
+          "x": 0.2500375093773443,
+          "seconds_per_candidate": 1.1680755179927823e-07,
+          "source": "ladder (engine)"
+         },
+         {
+          "W": 300,
+          "x": 0.0033839281181785876,
+          "seconds_per_candidate": 1.3190843006641683e-08,
+          "source": "thinned"
+         },
+         {
+          "W": 2000,
+          "x": 0.0005555308628257125,
+          "seconds_per_candidate": 7.980926732203242e-09,
+          "source": "thinned"
+         }
+        ]
+       }
+      },
+      "k=3 split 1+2": {
+       "overhead": 0.0004413631280282791,
+       "rate": 43988433.42225236,
+       "source": "measured (shape)",
+       "large_scans": {
+        "bench_seconds": 0.0654994299984537,
+        "annotate_seconds_per_hit": 1.2739346959442162e-06,
+        "hits_bench": 9984,
+        "curve": [
+         {
+          "candidates": 1357535,
+          "seconds_per_candidate": 1.3689208744519937e-08,
+          "top_k": 10000
+         },
+         {
+          "candidates": 41575686,
+          "seconds_per_candidate": 1.3052923130484017e-08,
+          "top_k": 327
+         },
+         {
+          "candidates": 1273291480,
+          "seconds_per_candidate": 1.1071475134921186e-08,
+          "top_k": 11
+         }
+        ]
+       }
+      },
+      "k=3 split 2+1": {
+       "overhead": 0.0035181503285243824,
+       "rate": 47254632.89163856,
+       "source": "measured (shape)",
+       "large_scans": {
+        "bench_seconds": 0.059509543993044645,
+        "annotate_seconds_per_hit": 1.332732499577105e-06,
+        "hits_bench": 10000,
+        "curve": [
+         {
+          "candidates": 1357535,
+          "seconds_per_candidate": 1.3936221163676247e-08,
+          "top_k": 10000
+         },
+         {
+          "candidates": 41575686,
+          "seconds_per_candidate": 1.1792828173104499e-08,
+          "top_k": 327
+         },
+         {
+          "candidates": 1273291480,
+          "seconds_per_candidate": 1.0125407449934555e-08,
+          "top_k": 11
+         }
+        ]
+       }
+      },
+      "k=3 window": {
+       "overhead": 0.00866496185021079,
+       "rate": 52608200.18666554,
+       "source": "measured",
+       "long_windows": {
+        "W_ladder": 40,
+        "bench_seconds": 0.23232158002792858,
+        "curve": [
+         {
+          "W": 40,
+          "x": 0.05003175345945585,
+          "seconds_per_candidate": 1.821921919919375e-08,
+          "source": "ladder (engine)"
+         },
+         {
+          "W": 150,
+          "x": 0.01336655667048286,
+          "seconds_per_candidate": 1.183284754541765e-08,
+          "source": "thinned"
+         },
+         {
+          "W": 500,
+          "x": 0.004034347196358369,
+          "seconds_per_candidate": 1.0047166757404841e-08,
+          "source": "thinned"
+         },
+         {
+          "W": 2000,
+          "x": 0.0010384260327717517,
+          "seconds_per_candidate": 8.799775502621702e-09,
+          "source": "thinned"
+         }
+        ]
+       }
+      },
+      "k=4 window": {
+       "overhead": 0.0010497410949024191,
+       "rate": 61044450.169404425,
+       "source": "measured",
+       "long_windows": {
+        "W_ladder": 12,
+        "bench_seconds": 0.2709194680064684,
+        "curve": [
+         {
+          "W": 12,
+          "x": 0.2500187682990916,
+          "seconds_per_candidate": 1.62845306026031e-08,
+          "source": "ladder (engine)"
+         },
+         {
+          "W": 40,
+          "x": 0.07502319632871078,
+          "seconds_per_candidate": 1.523081894733074e-08,
+          "source": "thinned"
+         },
+         {
+          "W": 100,
+          "x": 0.030024435095851072,
+          "seconds_per_candidate": 1.2246573463013099e-08,
+          "source": "thinned"
+         },
+         {
+          "W": 300,
+          "x": 0.010025321635931145,
+          "seconds_per_candidate": 1.1573017636779998e-08,
+          "source": "thinned"
+         }
+        ]
+       }
+      }
+     }
+    }
+   }
+  ],
+  "data": "coalescent out-of-Africa simulation (validation/cache/coalescent_OOA_5000_s0.npz; strata = the four population labels)"
+ },
+ "meta": {
+  "script": "validation/allocator_cost.py",
+  "argv": [
+   "--part",
+   "time",
+   "--devices",
+   "cuda",
+   "--scale",
+   "1",
+   "--key",
+   "time_gpu_scale1",
+   "--out",
+   "validation/results/allocator_cost_m8c"
+  ],
+  "quick": false,
+  "threads": 12,
+  "seed": 0,
+  "seconds_by_part": {
+   "time": 777.9,
+   "time_run2": 765.3,
+   "time_gpu_scale1": 228.6
+  },
+  "total_seconds": 1771.8
+ },
+ "time_run2": {
+  "M": 2744,
+  "L": 10000,
+  "scale": 0.25,
+  "budgets_equivalent": [
+   10.0,
+   30.0,
+   120.0,
+   600.0
+  ],
+  "bench_seconds": 0.025,
+  "rows": [
+   {
+    "est": 1.5975822682743164,
+    "est_adj": 1.5975822682743164,
+    "actual": 0.7182045879890211,
+    "ratio": 0.4495571854116875,
+    "budget": 2.5,
+    "n_scans": 3,
+    "scans": [
+     {
+      "name": "window_k4_W4",
+      "k": 4,
+      "family": "window",
+      "device": "cpu",
+      "W": 4,
+      "candidates": 39985,
+      "est": 0.040860149557590916,
+      "actual": 0.0407994949928252,
+      "ratio": 0.9985155569565348
+     },
+     {
+      "name": "split_1plus1_w10_gap2001",
+      "k": 2,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 31996000,
+      "est": 0.564772654614105,
+      "actual": 0.3852111179876374,
+      "ratio": 0.6820640391147169
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cpu",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 0.9919494641026205,
+      "actual": 0.2919909310003277,
+      "ratio": 0.29436069232063244
+     }
+    ],
+    "plan_seconds": 2.884190918994136,
+    "device": "cpu",
+    "mode": "plain",
+    "model": "old",
+    "budget_eq": 10.0,
+    "ok_15": false,
+    "ok_2": false,
+    "ok_dev": false
+   },
+   {
+    "est": 1.5975822682743164,
+    "est_adj": 1.5975822682743164,
+    "actual": 0.7645518960052868,
+    "ratio": 0.4785680907883035,
+    "budget": 7.5,
+    "n_scans": 3,
+    "scans": [
+     {
+      "name": "window_k4_W4",
+      "k": 4,
+      "family": "window",
+      "device": "cpu",
+      "W": 4,
+      "candidates": 39985,
+      "est": 0.040860149557590916,
+      "actual": 0.05518787901382893,
+      "ratio": 1.3506528882387863
+     },
+     {
+      "name": "split_1plus1_w10_gap2001",
+      "k": 2,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 31996000,
+      "est": 0.564772654614105,
+      "actual": 0.39407392201246694,
+      "ratio": 0.6977567323646854
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cpu",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 0.9919494641026205,
+      "actual": 0.3146500089933397,
+      "ratio": 0.317203668513488
+     }
+    ],
+    "plan_seconds": 0.9589970169909066,
+    "device": "cpu",
+    "mode": "plain",
+    "model": "old",
+    "budget_eq": 30.0,
+    "ok_15": false,
+    "ok_2": false,
+    "ok_dev": false
+   },
+   {
+    "est": 17.74306719131068,
+    "est_adj": 17.74306719131068,
+    "actual": 3.479463481999119,
+    "ratio": 0.19610270560791868,
+    "budget": 30.0,
+    "n_scans": 4,
+    "scans": [
+     {
+      "name": "window_k4_W4",
+      "k": 4,
+      "family": "window",
+      "device": "cpu",
+      "W": 4,
+      "candidates": 39985,
+      "est": 0.040860149557590916,
+      "actual": 0.07728856700123288,
+      "ratio": 1.89153901388191
+     },
+     {
+      "name": "split_1plus1_w10_gap2001",
+      "k": 2,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 31996000,
+      "est": 0.564772654614105,
+      "actual": 0.45018996100407094,
+      "ratio": 0.7971171361185582
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cpu",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 0.9919494641026205,
+      "actual": 0.35886868998932187,
+      "ratio": 0.3617812227097445
+     },
+     {
+      "name": "window_k3_W200",
+      "k": 3,
+      "family": "window",
+      "device": "cpu",
+      "W": 200,
+      "candidates": 196333400,
+      "est": 16.145484923036364,
+      "actual": 2.59282177699788,
+      "ratio": 0.1605911367393149
+     }
+    ],
+    "plan_seconds": 0.9602686139842262,
+    "device": "cpu",
+    "mode": "plain",
+    "model": "old",
+    "budget_eq": 120.0,
+    "ok_15": false,
+    "ok_2": false,
+    "ok_dev": false
+   },
+   {
+    "est": 131.25891749456568,
+    "est_adj": 131.25891749456568,
+    "actual": 22.049194202001672,
+    "ratio": 0.16798244738620935,
+    "budget": 150.0,
+    "n_scans": 6,
+    "scans": [
+     {
+      "name": "window_k4_W4",
+      "k": 4,
+      "family": "window",
+      "device": "cpu",
+      "W": 4,
+      "candidates": 39985,
+      "est": 0.040860149557590916,
+      "actual": 0.17372595399501733,
+      "ratio": 4.251720952468782
+     },
+     {
+      "name": "split_1plus1_w10_gap2001",
+      "k": 2,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 31996000,
+      "est": 0.564772654614105,
+      "actual": 0.8371726409968687,
+      "ratio": 1.4823179453843915
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cpu",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 0.9919494641026205,
+      "actual": 0.6233336460136343,
+      "ratio": 0.6283925427365807
+     },
+     {
+      "name": "window_k3_W200",
+      "k": 3,
+      "family": "window",
+      "device": "cpu",
+      "W": 200,
+      "candidates": 196333400,
+      "est": 16.145484923036364,
+      "actual": 4.369555120007135,
+      "ratio": 0.2706363507095818
+     },
+     {
+      "name": "split_1plus2_w20_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 638241540,
+      "est": 50.64165579772538,
+      "actual": 9.145316800000728,
+      "ratio": 0.1805888187489221
+     },
+     {
+      "name": "split_2plus1_w30_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 956164960,
+      "est": 62.87419450552963,
+      "actual": 6.8998371720081195,
+      "ratio": 0.10974036687501891
+     }
+    ],
+    "plan_seconds": 0.9590053799911402,
+    "device": "cpu",
+    "mode": "plain",
+    "model": "old",
+    "budget_eq": 600.0,
+    "ok_15": false,
+    "ok_2": false,
+    "ok_dev": false,
+    "cost_model": {
+     "cpu": {
+      "k=2 split 1+1": {
+       "overhead": 0.15342336699541193,
+       "rate": 93294460.64139941,
+       "source": "window rate (shape point fixed-cost dominated)"
+      },
+      "k=2 window": {
+       "overhead": 0.7672901998423471,
+       "rate": 93294460.64139941,
+       "source": "measured (fixed-cost dominated)"
+      },
+      "k=3 split 1+2": {
+       "overhead": 0.018328366712345688,
+       "rate": 12619674.002286855,
+       "source": "measured (shape)"
+      },
+      "k=3 split 2+1": {
+       "overhead": 0.0,
+       "rate": 15218205.436105961,
+       "source": "measured (shape, 1 point)"
+      },
+      "k=3 window": {
+       "overhead": 0.0,
+       "rate": 12185071.412845619,
+       "source": "measured"
+      },
+      "k=4 window": {
+       "overhead": 0.0,
+       "rate": 29997452.04324826,
+       "source": "measured"
+      }
+     }
+    }
+   },
+   {
+    "est": 2.2609359732009584,
+    "est_adj": 2.2609359732009584,
+    "actual": 2.183438196996576,
+    "ratio": 0.9657231442539863,
+    "budget": 2.5,
+    "n_scans": 4,
+    "scans": [
+     {
+      "name": "window_k4_W4",
+      "k": 4,
+      "family": "window",
+      "device": "cpu",
+      "W": 4,
+      "candidates": 39985,
+      "est": 0.03066191370770944,
+      "actual": 0.02778093899542,
+      "ratio": 0.9060406098669223
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cpu",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 0.1881340492760893,
+      "actual": 0.18328085698885843,
+      "ratio": 0.9742035410075678
+     },
+     {
+      "name": "split_1plus1_w10_gap2001",
+      "k": 2,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 31996000,
+      "est": 0.2735429326638956,
+      "actual": 0.24464682099642232,
+      "ratio": 0.894363523173241
+     },
+     {
+      "name": "window_k3_W200",
+      "k": 3,
+      "family": "window",
+      "device": "cpu",
+      "W": 200,
+      "candidates": 196333400,
+      "est": 1.7685970775532642,
+      "actual": 1.7275182209996274,
+      "ratio": 0.976773196634212
+     }
+    ],
+    "plan_seconds": 3.8316695960093057,
+    "device": "cpu",
+    "mode": "plain",
+    "model": "new",
+    "budget_eq": 10.0,
+    "ok_15": true,
+    "ok_2": true,
+    "ok_dev": true
+   },
+   {
+    "est": 4.182468366941536,
+    "est_adj": 4.182468366941536,
+    "actual": 3.9852081819990417,
+    "ratio": 0.9528364191582058,
+    "budget": 7.5,
+    "n_scans": 4,
+    "scans": [
+     {
+      "name": "window_k4_W4",
+      "k": 4,
+      "family": "window",
+      "device": "cpu",
+      "W": 4,
+      "candidates": 39985,
+      "est": 0.03066191370770944,
+      "actual": 0.06172220500593539,
+      "ratio": 2.012992587296218
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cpu",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 0.1881340492760893,
+      "actual": 0.1870699939900078,
+      "ratio": 0.9943441642266468
+     },
+     {
+      "name": "split_1plus1_w10_gap2001",
+      "k": 2,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 31996000,
+      "est": 0.2735429326638956,
+      "actual": 0.2423935260012513,
+      "ratio": 0.8861260776899038
+     },
+     {
+      "name": "window_k3_W300",
+      "k": 3,
+      "family": "window",
+      "device": "cpu",
+      "W": 300,
+      "candidates": 439500100,
+      "est": 3.6901294712938415,
+      "actual": 3.4938434480136493,
+      "ratio": 0.9468078221083744
+     }
+    ],
+    "plan_seconds": 0.7762810300046112,
+    "device": "cpu",
+    "mode": "plain",
+    "model": "new",
+    "budget_eq": 30.0,
+    "ok_15": true,
+    "ok_2": true,
+    "ok_dev": true
+   },
+   {
+    "est": 29.525518519890912,
+    "est_adj": 29.525518519890912,
+    "actual": 34.00021678299527,
+    "ratio": 1.151553587791856,
+    "budget": 30.0,
+    "n_scans": 6,
+    "scans": [
+     {
+      "name": "window_k4_W4",
+      "k": 4,
+      "family": "window",
+      "device": "cpu",
+      "W": 4,
+      "candidates": 39985,
+      "est": 0.03066191370770944,
+      "actual": 0.031802563986275345,
+      "ratio": 1.0372008834621145
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cpu",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 0.1881340492760893,
+      "actual": 0.169152414004202,
+      "ratio": 0.8991057953362207
+     },
+     {
+      "name": "split_1plus1_w10_gap2001",
+      "k": 2,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 31996000,
+      "est": 0.2735429326638956,
+      "actual": 0.23976504099846352,
+      "ratio": 0.8765170376127565
+     },
+     {
+      "name": "split_2plus1_w40_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 1273291480,
+      "est": 8.84760341811052,
+      "actual": 9.722194181013037,
+      "ratio": 1.0988505837764249
+     },
+     {
+      "name": "window_k3_W500",
+      "k": 3,
+      "family": "window",
+      "device": "cpu",
+      "W": 500,
+      "candidates": 1205833500,
+      "est": 9.403847651522433,
+      "actual": 11.194128420975176,
+      "ratio": 1.1903774748161626
+     },
+     {
+      "name": "split_1plus2_w40_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 1273291480,
+      "est": 10.781728554610266,
+      "actual": 12.642855309997685,
+      "ratio": 1.1726185876374713
+     }
+    ],
+    "plan_seconds": 0.776933322995319,
+    "device": "cpu",
+    "mode": "plain",
+    "model": "new",
+    "budget_eq": 120.0,
+    "ok_15": true,
+    "ok_2": true,
+    "ok_dev": true
+   },
+   {
+    "est": 130.29089610704833,
+    "est_adj": 130.29089610704833,
+    "actual": 130.9631266320066,
+    "ratio": 1.0051594589111275,
+    "budget": 150.0,
+    "n_scans": 6,
+    "scans": [
+     {
+      "name": "window_k4_W4",
+      "k": 4,
+      "family": "window",
+      "device": "cpu",
+      "W": 4,
+      "candidates": 39985,
+      "est": 0.03066191370770944,
+      "actual": 0.07634841500839684,
+      "ratio": 2.4900081494000252
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cpu",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 0.1881340492760893,
+      "actual": 0.21023885800968856,
+      "ratio": 1.1174949926324085
+     },
+     {
+      "name": "split_1plus1_w10_gap2001",
+      "k": 2,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 31996000,
+      "est": 0.2735429326638956,
+      "actual": 0.3208144249947509,
+      "ratio": 1.1728119672860937
+     },
+     {
+      "name": "split_2plus1_w40_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 1273291480,
+      "est": 8.84760341811052,
+      "actual": 10.756573598002433,
+      "ratio": 1.2157612733844245
+     },
+     {
+      "name": "split_1plus2_w40_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 1273291480,
+      "est": 10.781728554610266,
+      "actual": 12.609121282002889,
+      "ratio": 1.1694897731970102
+     },
+     {
+      "name": "window_k3_W2000",
+      "k": 3,
+      "family": "window",
+      "device": "cpu",
+      "W": 2000,
+      "candidates": 17323334000,
+      "est": 110.16922523867986,
+      "actual": 106.98972124999273,
+      "ratio": 0.9711398171149993
+     }
+    ],
+    "plan_seconds": 0.779411955998512,
+    "device": "cpu",
+    "mode": "plain",
+    "model": "new",
+    "budget_eq": 600.0,
+    "ok_15": true,
+    "ok_2": true,
+    "ok_dev": true,
+    "cost_model": {
+     "cpu": {
+      "k=2 split 1+1": {
+       "overhead": 0.0309676709719144,
+       "rate": 59426476.635252506,
+       "source": "measured (shape)",
+       "large_scans": {
+        "bench_seconds": 0.04043227600050159,
+        "annotate_seconds_per_hit": 6.518803699873388e-06,
+        "hits_bench": 10000,
+        "curve": [
+         {
+          "candidates": 3972159,
+          "seconds_per_candidate": 8.212461789431586e-09,
+          "top_k": 10000
+         },
+         {
+          "candidates": 31996000,
+          "seconds_per_candidate": 5.089458402911564e-09,
+          "top_k": 1241
+         }
+        ]
+       }
+      },
+      "k=2 window": {
+       "overhead": 0.04809846885949032,
+       "rate": 93294460.64139941,
+       "source": "measured (fixed-cost dominated)",
+       "long_windows": {
+        "W_ladder": 8,
+        "bench_seconds": 0.043459678010549396,
+        "curve": [
+         {
+          "W": 8,
+          "x": 0.12504376969636335,
+          "seconds_per_candidate": 9.47508503011172e-08,
+          "source": "ladder (engine)"
+         },
+         {
+          "W": 2000,
+          "x": 0.0005555308628257125,
+          "seconds_per_candidate": 5.3572616530964144e-09,
+          "source": "thinned"
+         }
+        ]
+       }
+      },
+      "k=3 split 1+2": {
+       "overhead": 0.003484871218034674,
+       "rate": 60730106.95488671,
+       "source": "measured (shape)",
+       "large_scans": {
+        "bench_seconds": 0.09601665800437331,
+        "annotate_seconds_per_hit": 1.7083123006159439e-06,
+        "hits_bench": 10000,
+        "curve": [
+         {
+          "candidates": 2632575,
+          "seconds_per_candidate": 1.1300916779965108e-08,
+          "top_k": 10000
+         },
+         {
+          "candidates": 57896764,
+          "seconds_per_candidate": 9.83350217898961e-09,
+          "top_k": 455
+         },
+         {
+          "candidates": 1273291480,
+          "seconds_per_candidate": 8.402760416448945e-09,
+          "top_k": 21
+         }
+        ]
+       }
+      },
+      "k=3 split 2+1": {
+       "overhead": 0.005269317359180681,
+       "rate": 63426841.7892149,
+       "source": "measured (shape)",
+       "large_scans": {
+        "bench_seconds": 0.08325511199655011,
+        "annotate_seconds_per_hit": 1.989063499786425e-06,
+        "hits_bench": 10000,
+        "curve": [
+         {
+          "candidates": 2632575,
+          "seconds_per_candidate": 1.0212197181296549e-08,
+          "top_k": 10000
+         },
+         {
+          "candidates": 57896764,
+          "seconds_per_candidate": 8.921564248472685e-09,
+          "top_k": 455
+         },
+         {
+          "candidates": 1273291480,
+          "seconds_per_candidate": 6.890922004824963e-09,
+          "top_k": 21
+         }
+        ]
+       }
+      },
+      "k=3 window": {
+       "overhead": 0.01741513988982367,
+       "rate": 63207444.1817195,
+       "source": "measured",
+       "long_windows": {
+        "W_ladder": 40,
+        "bench_seconds": 0.23110241907124873,
+        "curve": [
+         {
+          "W": 40,
+          "x": 0.05003175345945585,
+          "seconds_per_candidate": 1.5918532706254048e-08,
+          "source": "ladder (engine)"
+         },
+         {
+          "W": 150,
+          "x": 0.01336655667048286,
+          "seconds_per_candidate": 8.844725048657557e-09,
+          "source": "thinned"
+         },
+         {
+          "W": 500,
+          "x": 0.004034347196358369,
+          "seconds_per_candidate": 7.722553254456331e-09,
+          "source": "thinned"
+         },
+         {
+          "W": 2000,
+          "x": 0.0010384260327717517,
+          "seconds_per_candidate": 6.354310400841088e-09,
+          "source": "thinned"
+         }
+        ]
+       }
+      },
+      "k=4 window": {
+       "overhead": 0.0021327448729140074,
+       "rate": 78275498.71079776,
+       "source": "measured",
+       "long_windows": {
+        "W_ladder": 12,
+        "bench_seconds": 0.28961838301620446,
+        "curve": [
+         {
+          "W": 12,
+          "x": 0.2500187682990916,
+          "seconds_per_candidate": 1.3092354592057276e-08,
+          "source": "ladder (engine)"
+         },
+         {
+          "W": 40,
+          "x": 0.07502319632871078,
+          "seconds_per_candidate": 1.28057616414698e-08,
+          "source": "thinned"
+         },
+         {
+          "W": 100,
+          "x": 0.030024435095851072,
+          "seconds_per_candidate": 9.976971652191659e-09,
+          "source": "thinned"
+         },
+         {
+          "W": 300,
+          "x": 0.010025321635931145,
+          "seconds_per_candidate": 8.253248220244724e-09,
+          "source": "thinned"
+         }
+        ]
+       }
+      }
+     }
+    }
+   },
+   {
+    "est": 2.3647237018041207,
+    "est_adj": 2.3647237018041207,
+    "actual": 2.832117585989181,
+    "ratio": 1.1976526406989836,
+    "budget": 2.5,
+    "n_scans": 2,
+    "scans": [
+     {
+      "name": "window_k4_W20",
+      "k": 4,
+      "family": "window",
+      "device": "cpu",
+      "W": 20,
+      "candidates": 11382045,
+      "est": 0.339590969350842,
+      "actual": 0.3353929309960222,
+      "ratio": 0.9876379564425852
+     },
+     {
+      "name": "window_k2_W1500",
+      "k": 2,
+      "family": "window",
+      "device": "cpu",
+      "W": 1500,
+      "candidates": 13874250,
+      "est": 2.0251327324532786,
+      "actual": 2.4966415490052896,
+      "ratio": 1.2328285988350094
+     }
+    ],
+    "plan_seconds": 1.4779850050108507,
+    "device": "cpu",
+    "mode": "strata",
+    "model": "old",
+    "budget_eq": 10.0,
+    "ok_15": true,
+    "ok_2": true,
+    "ok_dev": true
+   },
+   {
+    "est": 3.5274361814601454,
+    "est_adj": 3.5274361814601454,
+    "actual": 3.6568089369975496,
+    "ratio": 1.0366761434883995,
+    "budget": 7.5,
+    "n_scans": 3,
+    "scans": [
+     {
+      "name": "window_k4_W20",
+      "k": 4,
+      "family": "window",
+      "device": "cpu",
+      "W": 20,
+      "candidates": 11382045,
+      "est": 0.339590969350842,
+      "actual": 0.33681274398986716,
+      "ratio": 0.9918189068269817
+     },
+     {
+      "name": "split_1plus1_w10_gap2001",
+      "k": 2,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 31996000,
+      "est": 0.8932294388062708,
+      "actual": 0.7702076020068489,
+      "ratio": 0.8622729710254169
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cpu",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 2.2946157733030326,
+      "actual": 2.5496755500062136,
+      "ratio": 1.1111557671967145
+     }
+    ],
+    "plan_seconds": 0.6113888370164204,
+    "device": "cpu",
+    "mode": "strata",
+    "model": "old",
+    "budget_eq": 30.0,
+    "ok_15": true,
+    "ok_2": true,
+    "ok_dev": true
+   },
+   {
+    "est": 21.691009810425275,
+    "est_adj": 21.691009810425275,
+    "actual": 19.87752906199603,
+    "ratio": 0.9163948214362229,
+    "budget": 30.0,
+    "n_scans": 5,
+    "scans": [
+     {
+      "name": "window_k4_W20",
+      "k": 4,
+      "family": "window",
+      "device": "cpu",
+      "W": 20,
+      "candidates": 11382045,
+      "est": 0.339590969350842,
+      "actual": 0.32491684501292184,
+      "ratio": 0.9567888263755334
+     },
+     {
+      "name": "split_1plus1_w10_gap2001",
+      "k": 2,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 31996000,
+      "est": 0.8932294388062708,
+      "actual": 0.7492843030049698,
+      "ratio": 0.8388486434194645
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cpu",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 2.2946157733030326,
+      "actual": 2.551814346006722,
+      "ratio": 1.1120878605020046
+     },
+     {
+      "name": "split_1plus3_w5_gap2001",
+      "k": 4,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 319640105,
+      "est": 8.234267674767619,
+      "actual": 10.234464990993729,
+      "ratio": 1.2429113790356054
+     },
+     {
+      "name": "window_k3_W200",
+      "k": 3,
+      "family": "window",
+      "device": "cpu",
+      "W": 200,
+      "candidates": 196333400,
+      "est": 9.929305954197511,
+      "actual": 6.016836276001413,
+      "ratio": 0.6059674567141179
+     }
+    ],
+    "plan_seconds": 0.6118480080040172,
+    "device": "cpu",
+    "mode": "strata",
+    "model": "old",
+    "budget_eq": 120.0,
+    "ok_15": true,
+    "ok_2": true,
+    "ok_dev": true
+   },
+   {
+    "est": 130.90396749088978,
+    "est_adj": 130.90396749088978,
+    "actual": 120.6423884830001,
+    "ratio": 0.9216098701622331,
+    "budget": 150.0,
+    "n_scans": 7,
+    "scans": [
+     {
+      "name": "window_k4_W20",
+      "k": 4,
+      "family": "window",
+      "device": "cpu",
+      "W": 20,
+      "candidates": 11382045,
+      "est": 0.339590969350842,
+      "actual": 0.3213000550022116,
+      "ratio": 0.9461383958955237
+     },
+     {
+      "name": "split_1plus1_w10_gap2001",
+      "k": 2,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 31996000,
+      "est": 0.8932294388062708,
+      "actual": 0.7073017120128497,
+      "ratio": 0.7918477395439424
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cpu",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 2.2946157733030326,
+      "actual": 2.5432973739953013,
+      "ratio": 1.1083761401736985
+     },
+     {
+      "name": "split_1plus3_w5_gap2001",
+      "k": 4,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 319640105,
+      "est": 8.234267674767619,
+      "actual": 9.97198446499533,
+      "ratio": 1.211034770651508
+     },
+     {
+      "name": "split_2plus1_w40_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 1273291480,
+      "est": 26.457307822188216,
+      "actual": 36.43025924300309,
+      "ratio": 1.3769450575939226
+     },
+     {
+      "name": "split_1plus2_w40_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 1273291480,
+      "est": 31.93706859987733,
+      "actual": 39.23744056599389,
+      "ratio": 1.2285861629186783
+     },
+     {
+      "name": "window_k3_W500",
+      "k": 3,
+      "family": "window",
+      "device": "cpu",
+      "W": 500,
+      "candidates": 1205833500,
+      "est": 60.74788721259649,
+      "actual": 31.430535646009957,
+      "ratio": 0.5173930664619497
+     }
+    ],
+    "plan_seconds": 0.6126373570004944,
+    "device": "cpu",
+    "mode": "strata",
+    "model": "old",
+    "budget_eq": 600.0,
+    "ok_15": true,
+    "ok_2": true,
+    "ok_dev": true,
+    "cost_model": {
+     "cpu": {
+      "k=2 split 1+1": {
+       "overhead": 0.0019691708084133668,
+       "rate": 38019833.14363366,
+       "source": "measured (shape)"
+      },
+      "k=2 window": {
+       "overhead": 1.079077308732753,
+       "rate": 15294173.875639249,
+       "source": "measured (fixed-cost dominated)"
+      },
+      "k=3 split 1+2": {
+       "overhead": 0.002359307860374492,
+       "rate": 39954340.76237225,
+       "source": "measured (shape)"
+      },
+      "k=3 split 2+1": {
+       "overhead": 0.004169891412372839,
+       "rate": 48263941.29208508,
+       "source": "measured (shape)"
+      },
+      "k=3 window": {
+       "overhead": 0.0016790062370443185,
+       "rate": 19864100.843556345,
+       "source": "measured"
+      },
+      "k=4 split 1+3": {
+       "overhead": 0.00402513780987223,
+       "rate": 39150741.411115,
+       "source": "measured (shape, 1 point)"
+      },
+      "k=4 window": {
+       "overhead": 0.00402513780987223,
+       "rate": 38449070.56212317,
+       "source": "measured"
+      }
+     }
+    }
+   },
+   {
+    "est": 2.3743998108585087,
+    "est_adj": 2.3743998108585087,
+    "actual": 2.845148052001605,
+    "ratio": 1.1982598882421946,
+    "budget": 2.5,
+    "n_scans": 2,
+    "scans": [
+     {
+      "name": "window_k4_W20",
+      "k": 4,
+      "family": "window",
+      "device": "cpu",
+      "W": 20,
+      "candidates": 11382045,
+      "est": 0.36663624286692376,
+      "actual": 0.32407087499450427,
+      "ratio": 0.8839030000428265
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cpu",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 2.007763567991585,
+      "actual": 2.521000220993301,
+      "ratio": 1.255626041424349
+     }
+    ],
+    "plan_seconds": 3.6803815079911146,
+    "device": "cpu",
+    "mode": "strata",
+    "model": "new",
+    "budget_eq": 10.0,
+    "ok_15": true,
+    "ok_2": true,
+    "ok_dev": true
+   },
+   {
+    "est": 3.4562210978011483,
+    "est_adj": 3.4562210978011483,
+    "actual": 3.6403637409966905,
+    "ratio": 1.053278606311585,
+    "budget": 7.5,
+    "n_scans": 3,
+    "scans": [
+     {
+      "name": "window_k4_W20",
+      "k": 4,
+      "family": "window",
+      "device": "cpu",
+      "W": 20,
+      "candidates": 11382045,
+      "est": 0.36663624286692376,
+      "actual": 0.32374392700148746,
+      "ratio": 0.8830112497061434
+     },
+     {
+      "name": "split_1plus1_w10_gap2001",
+      "k": 2,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 31996000,
+      "est": 1.0818212869426396,
+      "actual": 0.795443549999618,
+      "ratio": 0.7352818433141018
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cpu",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 2.007763567991585,
+      "actual": 2.5210648740030592,
+      "ratio": 1.2556582429299392
+     }
+    ],
+    "plan_seconds": 0.5650820009905146,
+    "device": "cpu",
+    "mode": "strata",
+    "model": "new",
+    "budget_eq": 30.0,
+    "ok_15": true,
+    "ok_2": true,
+    "ok_dev": true
+   },
+   {
+    "est": 27.159950275496662,
+    "est_adj": 27.159950275496662,
+    "actual": 26.043347997008823,
+    "ratio": 0.9588879115329153,
+    "budget": 30.0,
+    "n_scans": 5,
+    "scans": [
+     {
+      "name": "window_k4_W20",
+      "k": 4,
+      "family": "window",
+      "device": "cpu",
+      "W": 20,
+      "candidates": 11382045,
+      "est": 0.36663624286692376,
+      "actual": 0.32230657699983567,
+      "ratio": 0.8790908789582534
+     },
+     {
+      "name": "split_1plus1_w10_gap2001",
+      "k": 2,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 31996000,
+      "est": 1.0818212869426396,
+      "actual": 0.7321102400019299,
+      "ratio": 0.6767386155535576
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cpu",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 2.007763567991585,
+      "actual": 2.5474342160014203,
+      "ratio": 1.2687919317859129
+     },
+     {
+      "name": "split_1plus3_w5_gap2001",
+      "k": 4,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 319640105,
+      "est": 9.261440942505098,
+      "actual": 10.045889799992437,
+      "ratio": 1.0847005193206098
+     },
+     {
+      "name": "window_k3_W300",
+      "k": 3,
+      "family": "window",
+      "device": "cpu",
+      "W": 300,
+      "candidates": 439500100,
+      "est": 14.442288235190414,
+      "actual": 12.395417994994204,
+      "ratio": 0.8582724422291504
+     }
+    ],
+    "plan_seconds": 0.5660344810021343,
+    "device": "cpu",
+    "mode": "strata",
+    "model": "new",
+    "budget_eq": 120.0,
+    "ok_15": true,
+    "ok_2": true,
+    "ok_dev": true
+   },
+   {
+    "est": 116.56718328961269,
+    "est_adj": 116.56718328961269,
+    "actual": 120.75392089599336,
+    "ratio": 1.03591694924959,
+    "budget": 150.0,
+    "n_scans": 7,
+    "scans": [
+     {
+      "name": "window_k4_W20",
+      "k": 4,
+      "family": "window",
+      "device": "cpu",
+      "W": 20,
+      "candidates": 11382045,
+      "est": 0.36663624286692376,
+      "actual": 0.34339185399585404,
+      "ratio": 0.9366009516972205
+     },
+     {
+      "name": "split_1plus1_w10_gap2001",
+      "k": 2,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 31996000,
+      "est": 1.0818212869426396,
+      "actual": 0.7103473519964609,
+      "ratio": 0.656621717995576
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cpu",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 2.007763567991585,
+      "actual": 2.5425044530129526,
+      "ratio": 1.2663365814313894
+     },
+     {
+      "name": "split_1plus3_w5_gap2001",
+      "k": 4,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 319640105,
+      "est": 9.261440942505098,
+      "actual": 10.128206756999134,
+      "ratio": 1.0935886564385506
+     },
+     {
+      "name": "split_2plus1_w40_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 1273291480,
+      "est": 32.75117490988626,
+      "actual": 37.08363311299763,
+      "ratio": 1.132284054389865
+     },
+     {
+      "name": "window_k3_W500",
+      "k": 3,
+      "family": "window",
+      "device": "cpu",
+      "W": 500,
+      "candidates": 1205833500,
+      "est": 35.450975468830165,
+      "actual": 31.758679250007845,
+      "ratio": 0.8958478244958668
+     },
+     {
+      "name": "split_1plus2_w40_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 1273291480,
+      "est": 35.64737087059001,
+      "actual": 38.186863159018685,
+      "ratio": 1.071239259064792
+     }
+    ],
+    "plan_seconds": 0.5666722509922693,
+    "device": "cpu",
+    "mode": "strata",
+    "model": "new",
+    "budget_eq": 600.0,
+    "ok_15": true,
+    "ok_2": true,
+    "ok_dev": true,
+    "cost_model": {
+     "cpu": {
+      "k=2 split 1+1": {
+       "overhead": 0.0016110331179309476,
+       "rate": 34323503.705142274,
+       "source": "measured (shape)",
+       "large_scans": {
+        "bench_seconds": 0.0,
+        "annotate_seconds_per_hit": 0.001948671997524798,
+        "hits_bench": 1,
+        "curve": [
+         {
+          "candidates": 517855,
+          "seconds_per_candidate": 2.848255979378562e-08,
+          "top_k": 10000
+         },
+         {
+          "candidates": 31996000,
+          "seconds_per_candidate": 2.848255979378562e-08,
+          "top_k": 162
+         }
+        ]
+       }
+      },
+      "k=2 window": {
+       "overhead": 1.0303765606339716,
+       "rate": 15294173.875639249,
+       "source": "measured (fixed-cost dominated)",
+       "long_windows": {
+        "W_ladder": 2,
+        "bench_seconds": 0.6275830570084509,
+        "curve": [
+         {
+          "W": 2,
+          "x": 0.5000250037505626,
+          "seconds_per_candidate": 5.308232231490564e-07,
+          "source": "ladder (engine)"
+         },
+         {
+          "W": 200,
+          "x": 0.0050502550633870396,
+          "seconds_per_candidate": 1.7319208315968952e-07,
+          "source": "thinned"
+         },
+         {
+          "W": 2000,
+          "x": 0.0005555308628257125,
+          "seconds_per_candidate": 4.384036118507437e-08,
+          "source": "thinned"
+         }
+        ]
+       }
+      },
+      "k=3 split 1+2": {
+       "overhead": 0.0026047184946945516,
+       "rate": 42006974.76671908,
+       "source": "measured (shape)",
+       "large_scans": {
+        "bench_seconds": 0.03967656797613017,
+        "annotate_seconds_per_hit": 4.4973000573615236e-05,
+        "hits_bench": 15,
+        "curve": [
+         {
+          "candidates": 719055,
+          "seconds_per_candidate": 2.6489820658969752e-08,
+          "top_k": 10000
+         },
+         {
+          "candidates": 30258331,
+          "seconds_per_candidate": 2.6489820658969752e-08,
+          "top_k": 238
+         },
+         {
+          "candidates": 1273291480,
+          "seconds_per_candidate": 2.758938327118939e-08,
+          "top_k": 6
+         }
+        ]
+       }
+      },
+      "k=3 split 2+1": {
+       "overhead": 0.0035549213957938516,
+       "rate": 46951602.89117837,
+       "source": "measured (shape)",
+       "large_scans": {
+        "bench_seconds": 0.03654499599360861,
+        "annotate_seconds_per_hit": 3.326286373935132e-05,
+        "hits_bench": 22,
+        "curve": [
+         {
+          "candidates": 719055,
+          "seconds_per_candidate": 2.5224706042173047e-08,
+          "top_k": 10000
+         },
+         {
+          "candidates": 30258331,
+          "seconds_per_candidate": 2.5224706042173047e-08,
+          "top_k": 238
+         },
+         {
+          "candidates": 1273291480,
+          "seconds_per_candidate": 2.5411822456980766e-08,
+          "top_k": 6
+         }
+        ]
+       }
+      },
+      "k=3 window": {
+       "overhead": 0.002807095061744709,
+       "rate": 20271978.665366452,
+       "source": "measured",
+       "long_windows": {
+        "W_ladder": 15,
+        "bench_seconds": 0.3022087539866334,
+        "curve": [
+         {
+          "W": 15,
+          "x": 0.13336225306994126,
+          "seconds_per_candidate": 3.028551026430673e-08,
+          "source": "ladder (engine)"
+         },
+         {
+          "W": 75,
+          "x": 0.026699276333422676,
+          "seconds_per_candidate": 4.3372027606436373e-08,
+          "source": "thinned"
+         },
+         {
+          "W": 500,
+          "x": 0.004034347196358369,
+          "seconds_per_candidate": 2.9281495984787118e-08,
+          "source": "thinned"
+         },
+         {
+          "W": 2000,
+          "x": 0.0010384260327717517,
+          "seconds_per_candidate": 2.7800770326229272e-08,
+          "source": "thinned"
+         }
+        ]
+       }
+      },
+      "k=4 split 1+3": {
+       "overhead": 0.005240084369953629,
+       "rate": 41543015.88062348,
+       "source": "measured (shape, 1 point)",
+       "large_scans": {
+        "bench_seconds": 0.05884328199317679,
+        "annotate_seconds_per_hit": 0.00015036424883874133,
+        "hits_bench": 4,
+        "curve": [
+         {
+          "candidates": 1078740,
+          "seconds_per_candidate": 2.8371476906742304e-08,
+          "top_k": 10000
+         },
+         {
+          "candidates": 163518674,
+          "seconds_per_candidate": 2.8371476906742304e-08,
+          "top_k": 66
+         },
+         {
+          "candidates": 24786655790,
+          "seconds_per_candidate": 2.7274079941958575e-08,
+          "top_k": 1
+         }
+        ]
+       }
+      },
+      "k=4 window": {
+       "overhead": 0.005240084369953629,
+       "rate": 37971434.47439749,
+       "source": "measured",
+       "long_windows": {
+        "W_ladder": 12,
+        "bench_seconds": 0.26683626703743357,
+        "curve": [
+         {
+          "W": 12,
+          "x": 0.2500187682990916,
+          "seconds_per_candidate": 2.831075980652658e-08,
+          "source": "ladder (engine)"
+         },
+         {
+          "W": 40,
+          "x": 0.07502319632871078,
+          "seconds_per_candidate": 2.6371200777953158e-08,
+          "source": "thinned"
+         },
+         {
+          "W": 100,
+          "x": 0.030024435095851072,
+          "seconds_per_candidate": 2.699228942629558e-08,
+          "source": "thinned"
+         },
+         {
+          "W": 300,
+          "x": 0.010025321635931145,
+          "seconds_per_candidate": 3.1733111145967424e-08,
+          "source": "thinned"
+         }
+        ]
+       }
+      }
+     }
+    }
+   },
+   {
+    "est": 1.0126239524608784,
+    "est_adj": 1.0126239524608784,
+    "actual": 0.6062586069892859,
+    "ratio": 0.5987006385894353,
+    "budget": 2.5,
+    "n_scans": 3,
+    "scans": [
+     {
+      "name": "window_k4_W4",
+      "k": 4,
+      "family": "window",
+      "device": "cpu",
+      "W": 4,
+      "candidates": 39985,
+      "est": 0.02300366273727184,
+      "actual": 0.026075925008626655,
+      "ratio": 1.1335553518778105
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cpu",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 0.47091230415620056,
+      "actual": 0.2539400669920724,
+      "ratio": 0.5392512889360416
+     },
+     {
+      "name": "split_1plus1_w10_gap2001",
+      "k": 2,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 31996000,
+      "est": 0.5187079855674059,
+      "actual": 0.3261375970032532,
+      "ratio": 0.628749905684403
+     }
+    ],
+    "plan_seconds": 1.6588282870070543,
+    "device": "cpu",
+    "mode": "complete-case",
+    "model": "old",
+    "budget_eq": 10.0,
+    "ok_15": false,
+    "ok_2": true,
+    "ok_dev": true
+   },
+   {
+    "est": 5.391714426530315,
+    "est_adj": 5.391714426530315,
+    "actual": 3.1199761879979633,
+    "ratio": 0.5786612459751017,
+    "budget": 7.5,
+    "n_scans": 4,
+    "scans": [
+     {
+      "name": "window_k4_W4",
+      "k": 4,
+      "family": "window",
+      "device": "cpu",
+      "W": 4,
+      "candidates": 39985,
+      "est": 0.02300366273727184,
+      "actual": 0.027343120993464254,
+      "ratio": 1.188642056952147
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cpu",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 0.47091230415620056,
+      "actual": 0.23218053601158317,
+      "ratio": 0.49304410600953297
+     },
+     {
+      "name": "split_1plus1_w10_gap2001",
+      "k": 2,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 31996000,
+      "est": 0.5187079855674059,
+      "actual": 0.32892775401705876,
+      "ratio": 0.6341289572730411
+     },
+     {
+      "name": "window_k3_W200",
+      "k": 3,
+      "family": "window",
+      "device": "cpu",
+      "W": 200,
+      "candidates": 196333400,
+      "est": 4.379090474069437,
+      "actual": 2.5313739830016857,
+      "ratio": 0.5780593020379663
+     }
+    ],
+    "plan_seconds": 0.4947995930124307,
+    "device": "cpu",
+    "mode": "complete-case",
+    "model": "old",
+    "budget_eq": 30.0,
+    "ok_15": false,
+    "ok_2": true,
+    "ok_dev": true
+   },
+   {
+    "est": 27.518332650984387,
+    "est_adj": 27.518332650984387,
+    "actual": 13.706633591005811,
+    "ratio": 0.49809099137100143,
+    "budget": 30.0,
+    "n_scans": 5,
+    "scans": [
+     {
+      "name": "window_k4_W4",
+      "k": 4,
+      "family": "window",
+      "device": "cpu",
+      "W": 4,
+      "candidates": 39985,
+      "est": 0.02300366273727184,
+      "actual": 0.02444698200270068,
+      "ratio": 1.0627430197492111
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cpu",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 0.47091230415620056,
+      "actual": 0.21400676200573798,
+      "ratio": 0.45445141296361713
+     },
+     {
+      "name": "split_1plus1_w10_gap2001",
+      "k": 2,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 31996000,
+      "est": 0.5187079855674059,
+      "actual": 0.33373673699679784,
+      "ratio": 0.643400036788963
+     },
+     {
+      "name": "window_k3_W300",
+      "k": 3,
+      "family": "window",
+      "device": "cpu",
+      "W": 300,
+      "candidates": 439500100,
+      "est": 9.758168683095496,
+      "actual": 5.209815478010569,
+      "ratio": 0.5338927463957208
+     },
+     {
+      "name": "split_1plus2_w20_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 638241540,
+      "est": 16.74754001542801,
+      "actual": 7.924440357994172,
+      "ratio": 0.4731704089492602
+     }
+    ],
+    "plan_seconds": 0.4951285050192382,
+    "device": "cpu",
+    "mode": "complete-case",
+    "model": "old",
+    "budget_eq": 120.0,
+    "ok_15": false,
+    "ok_2": false,
+    "ok_dev": false
+   },
+   {
+    "est": 128.07280409648604,
+    "est_adj": 128.07280409648604,
+    "actual": 58.7943952170026,
+    "ratio": 0.459070101820436,
+    "budget": 150.0,
+    "n_scans": 6,
+    "scans": [
+     {
+      "name": "window_k4_W4",
+      "k": 4,
+      "family": "window",
+      "device": "cpu",
+      "W": 4,
+      "candidates": 39985,
+      "est": 0.02300366273727184,
+      "actual": 0.03861199799575843,
+      "ratio": 1.6785152189349863
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cpu",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 0.47091230415620056,
+      "actual": 0.23265171200910117,
+      "ratio": 0.49404466597231045
+     },
+     {
+      "name": "split_1plus1_w10_gap2001",
+      "k": 2,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 31996000,
+      "est": 0.5187079855674059,
+      "actual": 0.3333622479985934,
+      "ratio": 0.6426780718132458
+     },
+     {
+      "name": "split_1plus2_w40_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 1273291480,
+      "est": 33.35775261738662,
+      "actual": 14.991634942998644,
+      "ratio": 0.44941981298778355
+     },
+     {
+      "name": "split_2plus1_w40_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 1273291480,
+      "est": 34.705881370995996,
+      "actual": 14.372184448991902,
+      "ratio": 0.414113800924902
+     },
+     {
+      "name": "window_k3_W750",
+      "k": 3,
+      "family": "window",
+      "device": "cpu",
+      "W": 750,
+      "candidates": 2668125250,
+      "est": 58.99654615564253,
+      "actual": 28.82571657700464,
+      "ratio": 0.4886000699254104
+     }
+    ],
+    "plan_seconds": 0.4955618490057532,
+    "device": "cpu",
+    "mode": "complete-case",
+    "model": "old",
+    "budget_eq": 600.0,
+    "ok_15": false,
+    "ok_2": false,
+    "ok_dev": false,
+    "cost_model": {
+     "cpu": {
+      "k=2 split 1+1": {
+       "overhead": 0.04269329071791016,
+       "rate": 77427551.85995385,
+       "source": "measured (shape)"
+      },
+      "k=2 window": {
+       "overhead": 0.052181600366554705,
+       "rate": 46647230.32069971,
+       "source": "measured (fixed-cost dominated)"
+      },
+      "k=3 split 1+2": {
+       "overhead": 0.0019470063585631664,
+       "rate": 38227540.77458186,
+       "source": "measured (shape)"
+      },
+      "k=3 split 2+1": {
+       "overhead": 0.0014518022065019218,
+       "rate": 36754219.79045497,
+       "source": "measured (shape)"
+      },
+      "k=3 window": {
+       "overhead": 0.01023622971009902,
+       "rate": 45259868.46685602,
+       "source": "measured"
+      },
+      "k=4 window": {
+       "overhead": 0.0015349127595753742,
+       "rate": 56104434.726785116,
+       "source": "measured"
+      }
+     }
+    }
+   },
+   {
+    "est": 0.6549134717316297,
+    "est_adj": 0.6549134717316297,
+    "actual": 0.587194293999346,
+    "ratio": 0.8965982825895606,
+    "budget": 2.5,
+    "n_scans": 3,
+    "scans": [
+     {
+      "name": "window_k4_W4",
+      "k": 4,
+      "family": "window",
+      "device": "cpu",
+      "W": 4,
+      "candidates": 39985,
+      "est": 0.031805730869864345,
+      "actual": 0.03379688099084888,
+      "ratio": 1.062603501524033
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cpu",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 0.27285013263945274,
+      "actual": 0.2321441879903432,
+      "ratio": 0.8508120767421475
+     },
+     {
+      "name": "split_1plus1_w10_gap2001",
+      "k": 2,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 31996000,
+      "est": 0.35025760822231267,
+      "actual": 0.3211364830058301,
+      "ratio": 0.9168579795759952
+     }
+    ],
+    "plan_seconds": 3.429651564991218,
+    "device": "cpu",
+    "mode": "complete-case",
+    "model": "new",
+    "budget_eq": 10.0,
+    "ok_15": true,
+    "ok_2": true,
+    "ok_dev": true
+   },
+   {
+    "est": 5.62730245756597,
+    "est_adj": 5.62730245756597,
+    "actual": 5.8931197070050985,
+    "ratio": 1.0472370645515479,
+    "budget": 7.5,
+    "n_scans": 4,
+    "scans": [
+     {
+      "name": "window_k4_W4",
+      "k": 4,
+      "family": "window",
+      "device": "cpu",
+      "W": 4,
+      "candidates": 39985,
+      "est": 0.031805730869864345,
+      "actual": 0.03930512099759653,
+      "ratio": 1.2357873855632036
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cpu",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 0.27285013263945274,
+      "actual": 0.2247611859929748,
+      "ratio": 0.823753259046338
+     },
+     {
+      "name": "split_1plus1_w10_gap2001",
+      "k": 2,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 31996000,
+      "est": 0.35025760822231267,
+      "actual": 0.31187635599053465,
+      "ratio": 0.890419932841496
+     },
+     {
+      "name": "window_k3_W300",
+      "k": 3,
+      "family": "window",
+      "device": "cpu",
+      "W": 300,
+      "candidates": 439500100,
+      "est": 4.972388985834341,
+      "actual": 5.317028122997726,
+      "ratio": 1.0693105744834557
+     }
+    ],
+    "plan_seconds": 0.49213379398861434,
+    "device": "cpu",
+    "mode": "complete-case",
+    "model": "new",
+    "budget_eq": 30.0,
+    "ok_15": true,
+    "ok_2": true,
+    "ok_dev": true
+   },
+   {
+    "est": 27.7949894572089,
+    "est_adj": 27.7949894572089,
+    "actual": 26.187909173007938,
+    "ratio": 0.9421809356439907,
+    "budget": 30.0,
+    "n_scans": 6,
+    "scans": [
+     {
+      "name": "window_k4_W4",
+      "k": 4,
+      "family": "window",
+      "device": "cpu",
+      "W": 4,
+      "candidates": 39985,
+      "est": 0.031805730869864345,
+      "actual": 0.03296026901807636,
+      "ratio": 1.0362996892898295
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cpu",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 0.27285013263945274,
+      "actual": 0.22936453999136575,
+      "ratio": 0.8406246233878532
+     },
+     {
+      "name": "split_1plus1_w10_gap2001",
+      "k": 2,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 31996000,
+      "est": 0.35025760822231267,
+      "actual": 0.3260950120020425,
+      "ratio": 0.9310147855376952
+     },
+     {
+      "name": "window_k3_W300",
+      "k": 3,
+      "family": "window",
+      "device": "cpu",
+      "W": 300,
+      "candidates": 439500100,
+      "est": 4.972388985834341,
+      "actual": 5.487144868995529,
+      "ratio": 1.103522850812287
+     },
+     {
+      "name": "split_1plus2_w20_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 638241540,
+      "est": 8.992409995102369,
+      "actual": 9.009879199991701,
+      "ratio": 1.0019426610773805
+     },
+     {
+      "name": "split_2plus1_w30_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 956164960,
+      "est": 13.17527700454056,
+      "actual": 11.102235273996484,
+      "ratio": 0.8426566872309669
+     }
+    ],
+    "plan_seconds": 0.4931074789928971,
+    "device": "cpu",
+    "mode": "complete-case",
+    "model": "new",
+    "budget_eq": 120.0,
+    "ok_15": true,
+    "ok_2": true,
+    "ok_dev": true
+   },
+   {
+    "est": 145.87354952922936,
+    "est_adj": 145.87354952922936,
+    "actual": 139.40431296599854,
+    "ratio": 0.9556517505462184,
+    "budget": 150.0,
+    "n_scans": 6,
+    "scans": [
+     {
+      "name": "window_k4_W4",
+      "k": 4,
+      "family": "window",
+      "device": "cpu",
+      "W": 4,
+      "candidates": 39985,
+      "est": 0.031805730869864345,
+      "actual": 0.043083490018034354,
+      "ratio": 1.3545826126214124
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cpu",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 0.27285013263945274,
+      "actual": 0.22563552399515174,
+      "ratio": 0.8269577214877484
+     },
+     {
+      "name": "split_1plus1_w10_gap2001",
+      "k": 2,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 31996000,
+      "est": 0.35025760822231267,
+      "actual": 0.3235035420075292,
+      "ratio": 0.9236160312103703
+     },
+     {
+      "name": "split_1plus2_w40_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 1273291480,
+      "est": 17.432609079883626,
+      "actual": 15.292644436995033,
+      "ratio": 0.8772435822381857
+     },
+     {
+      "name": "split_2plus1_w40_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cpu",
+      "W": null,
+      "candidates": 1273291480,
+      "est": 17.534400777862047,
+      "actual": 14.790467120008543,
+      "ratio": 0.8435114097929232
+     },
+     {
+      "name": "window_k3_W1500",
+      "k": 3,
+      "family": "window",
+      "device": "cpu",
+      "W": 1500,
+      "candidates": 10117500500,
+      "est": 110.25162619975207,
+      "actual": 108.72876258498582,
+      "ratio": 0.9861873818350112
+     }
+    ],
+    "plan_seconds": 0.49341679298959207,
+    "device": "cpu",
+    "mode": "complete-case",
+    "model": "new",
+    "budget_eq": 600.0,
+    "ok_15": true,
+    "ok_2": true,
+    "ok_dev": true,
+    "cost_model": {
+     "cpu": {
+      "k=2 split 1+1": {
+       "overhead": 0.03988366741096335,
+       "rate": 65063662.40165894,
+       "source": "measured (shape)",
+       "large_scans": {
+        "bench_seconds": 0.03330645200912841,
+        "annotate_seconds_per_hit": 4.472095900564454e-06,
+        "hits_bench": 10000,
+        "curve": [
+         {
+          "candidates": 2022847,
+          "seconds_per_candidate": 1.2978233647346371e-08,
+          "top_k": 10000
+         },
+         {
+          "candidates": 31996000,
+          "seconds_per_candidate": 8.232568258777952e-09,
+          "top_k": 632
+         }
+        ]
+       }
+      },
+      "k=2 window": {
+       "overhead": 0.050358399376807285,
+       "rate": 46647230.32069971,
+       "source": "measured (fixed-cost dominated)",
+       "long_windows": {
+        "W_ladder": 4,
+        "bench_seconds": 0.11136147100478411,
+        "curve": [
+         {
+          "W": 4,
+          "x": 0.2500375093773443,
+          "seconds_per_candidate": 1.3158962236045226e-07,
+          "source": "ladder (engine)"
+         },
+         {
+          "W": 300,
+          "x": 0.0033839281181785876,
+          "seconds_per_candidate": 1.5448902585166647e-08,
+          "source": "thinned"
+         },
+         {
+          "W": 2000,
+          "x": 0.0005555308628257125,
+          "seconds_per_candidate": 9.152222726188897e-09,
+          "source": "thinned"
+         }
+        ]
+       }
+      },
+      "k=3 split 1+2": {
+       "overhead": 0.0023744185961715528,
+       "rate": 37435400.697445944,
+       "source": "measured (shape)",
+       "large_scans": {
+        "bench_seconds": 0.07893304000026546,
+        "annotate_seconds_per_hit": 1.7114248804225495e-06,
+        "hits_bench": 9984,
+        "curve": [
+         {
+          "candidates": 1357535,
+          "seconds_per_candidate": 1.5875063997227845e-08,
+          "top_k": 10000
+         },
+         {
+          "candidates": 41575686,
+          "seconds_per_candidate": 1.5440912384279162e-08,
+          "top_k": 327
+         },
+         {
+          "candidates": 1273291480,
+          "seconds_per_candidate": 1.3631280966266299e-08,
+          "top_k": 11
+         }
+        ]
+       }
+      },
+      "k=3 split 2+1": {
+       "overhead": 0.0035464062948860203,
+       "rate": 38649987.52596056,
+       "source": "measured (shape)",
+       "large_scans": {
+        "bench_seconds": 0.07430349200149067,
+        "annotate_seconds_per_hit": 1.7136955997557379e-06,
+        "hits_bench": 10000,
+        "curve": [
+         {
+          "candidates": 1357535,
+          "seconds_per_candidate": 1.5862033020756864e-08,
+          "top_k": 10000
+         },
+         {
+          "candidates": 41575686,
+          "seconds_per_candidate": 1.3662706300649579e-08,
+          "top_k": 327
+         },
+         {
+          "candidates": 1273291480,
+          "seconds_per_candidate": 1.3704356795878565e-08,
+          "top_k": 11
+         }
+        ]
+       }
+      },
+      "k=3 window": {
+       "overhead": 0.013613211797823821,
+       "rate": 47184125.75468801,
+       "source": "measured",
+       "long_windows": {
+        "W_ladder": 40,
+        "bench_seconds": 0.27562699899135623,
+        "curve": [
+         {
+          "W": 40,
+          "x": 0.05003175345945585,
+          "seconds_per_candidate": 2.056234283922908e-08,
+          "source": "ladder (engine)"
+         },
+         {
+          "W": 150,
+          "x": 0.01336655667048286,
+          "seconds_per_candidate": 1.2373592200465098e-08,
+          "source": "thinned"
+         },
+         {
+          "W": 500,
+          "x": 0.004034347196358369,
+          "seconds_per_candidate": 1.0258907047403073e-08,
+          "source": "thinned"
+         },
+         {
+          "W": 2000,
+          "x": 0.0010384260327717517,
+          "seconds_per_candidate": 1.105277247940174e-08,
+          "source": "thinned"
+         }
+        ]
+       }
+      },
+      "k=4 window": {
+       "overhead": 0.0030363757285358714,
+       "rate": 54867138.24249793,
+       "source": "measured",
+       "long_windows": {
+        "W_ladder": 12,
+        "bench_seconds": 0.22589040895400103,
+        "curve": [
+         {
+          "W": 12,
+          "x": 0.2500187682990916,
+          "seconds_per_candidate": 1.8874492631696822e-08,
+          "source": "ladder (engine)"
+         },
+         {
+          "W": 40,
+          "x": 0.07502319632871078,
+          "seconds_per_candidate": 1.7535040692227453e-08,
+          "source": "thinned"
+         },
+         {
+          "W": 100,
+          "x": 0.030024435095851072,
+          "seconds_per_candidate": 1.6570763019420183e-08,
+          "source": "thinned"
+         },
+         {
+          "W": 300,
+          "x": 0.010025321635931145,
+          "seconds_per_candidate": 1.5303201972970053e-08,
+          "source": "thinned"
+         }
+        ]
+       }
+      }
+     }
+    }
+   }
+  ],
+  "data": "coalescent out-of-Africa simulation (validation/cache/coalescent_OOA_5000_s0.npz; strata = the four population labels)"
+ },
+ "time_gpu_scale1": {
+  "M": 2744,
+  "L": 10000,
+  "scale": 1.0,
+  "budgets_equivalent": [
+   10.0,
+   30.0,
+   120.0,
+   600.0
+  ],
+  "bench_seconds": 0.1,
+  "rows": [
+   {
+    "est": 7.3388195087745265,
+    "est_adj": 7.038829136758199,
+    "actual": 6.990224363995367,
+    "ratio": 0.9930947645100506,
+    "budget": 10.0,
+    "n_scans": 6,
+    "scans": [
+     {
+      "name": "window_k4_W4",
+      "k": 4,
+      "family": "window",
+      "device": "cuda",
+      "W": 4,
+      "candidates": 39985,
+      "est": 0.0650229918737848,
+      "actual": 0.03502501999901142,
+      "ratio": 0.5386559275371086
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cuda",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 0.10794145725274831,
+      "actual": 0.11310055499779992,
+      "ratio": 1.0477953316210231
+     },
+     {
+      "name": "split_1plus1_w10_gap2001",
+      "k": 2,
+      "family": "split",
+      "device": "cuda",
+      "W": null,
+      "candidates": 31996000,
+      "est": 0.17034543465796928,
+      "actual": 0.1404771879897453,
+      "ratio": 0.8246607152801282
+     },
+     {
+      "name": "split_1plus2_w40_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cuda",
+      "W": null,
+      "candidates": 1273291480,
+      "est": 0.5278300731620584,
+      "actual": 0.4727859289996559,
+      "ratio": 0.8957161651804889
+     },
+     {
+      "name": "split_2plus1_w40_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cuda",
+      "W": null,
+      "candidates": 1273291480,
+      "est": 1.399309895460125,
+      "actual": 1.327661937000812,
+      "ratio": 0.9487976475462903
+     },
+     {
+      "name": "window_k3_W2000",
+      "k": 3,
+      "family": "window",
+      "device": "cuda",
+      "W": 2000,
+      "candidates": 17323334000,
+      "est": 4.768369656367841,
+      "actual": 4.900877598003717,
+      "ratio": 1.0277889407040666
+     }
+    ],
+    "plan_seconds": 13.970640405008453,
+    "device": "cuda",
+    "mode": "plain",
+    "model": "old",
+    "budget_eq": 10.0,
+    "ok_15": true,
+    "ok_2": true,
+    "ok_dev": true
+   },
+   {
+    "est": 7.3388195087745265,
+    "est_adj": 7.038831038780831,
+    "actual": 7.009542904008413,
+    "ratio": 0.9958390626780138,
+    "budget": 30.0,
+    "n_scans": 6,
+    "scans": [
+     {
+      "name": "window_k4_W4",
+      "k": 4,
+      "family": "window",
+      "device": "cuda",
+      "W": 4,
+      "candidates": 39985,
+      "est": 0.0650229918737848,
+      "actual": 0.03213703200162854,
+      "ratio": 0.4942410534416699
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cuda",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 0.10794145725274831,
+      "actual": 0.10778472499805503,
+      "ratio": 0.9985479883384722
+     },
+     {
+      "name": "split_1plus1_w10_gap2001",
+      "k": 2,
+      "family": "split",
+      "device": "cuda",
+      "W": null,
+      "candidates": 31996000,
+      "est": 0.17034543465796928,
+      "actual": 0.14787912600149866,
+      "ratio": 0.8681132329634783
+     },
+     {
+      "name": "split_1plus2_w40_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cuda",
+      "W": null,
+      "candidates": 1273291480,
+      "est": 0.5278300731620584,
+      "actual": 0.4703835800028173,
+      "ratio": 0.8911647970054115
+     },
+     {
+      "name": "split_2plus1_w40_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cuda",
+      "W": null,
+      "candidates": 1273291480,
+      "est": 1.399309895460125,
+      "actual": 1.3489262470102403,
+      "ratio": 0.9639939311418094
+     },
+     {
+      "name": "window_k3_W2000",
+      "k": 3,
+      "family": "window",
+      "device": "cuda",
+      "W": 2000,
+      "candidates": 17323334000,
+      "est": 4.768369656367841,
+      "actual": 4.902138433011714,
+      "ratio": 1.0280533570767179
+     }
+    ],
+    "plan_seconds": 0.5270807210181374,
+    "device": "cuda",
+    "mode": "plain",
+    "model": "old",
+    "budget_eq": 30.0,
+    "ok_15": true,
+    "ok_2": true,
+    "ok_dev": true
+   },
+   {
+    "est": 7.3388195087745265,
+    "est_adj": 7.038830327788805,
+    "actual": 6.963160874991445,
+    "ratio": 0.9892497120581778,
+    "budget": 120.0,
+    "n_scans": 6,
+    "scans": [
+     {
+      "name": "window_k4_W4",
+      "k": 4,
+      "family": "window",
+      "device": "cuda",
+      "W": 4,
+      "candidates": 39985,
+      "est": 0.0650229918737848,
+      "actual": 0.030186142001184635,
+      "ratio": 0.4642379738505193
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cuda",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 0.10794145725274831,
+      "actual": 0.10265110900218133,
+      "ratio": 0.9509887268042021
+     },
+     {
+      "name": "split_1plus1_w10_gap2001",
+      "k": 2,
+      "family": "split",
+      "device": "cuda",
+      "W": null,
+      "candidates": 31996000,
+      "est": 0.17034543465796928,
+      "actual": 0.147703348993673,
+      "ratio": 0.8670813473236981
+     },
+     {
+      "name": "split_1plus2_w40_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cuda",
+      "W": null,
+      "candidates": 1273291480,
+      "est": 0.5278300731620584,
+      "actual": 0.47312082299322356,
+      "ratio": 0.8963506383009033
+     },
+     {
+      "name": "split_2plus1_w40_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cuda",
+      "W": null,
+      "candidates": 1273291480,
+      "est": 1.399309895460125,
+      "actual": 1.3325360570015619,
+      "ratio": 0.9522808788280551
+     },
+     {
+      "name": "window_k3_W2000",
+      "k": 3,
+      "family": "window",
+      "device": "cuda",
+      "W": 2000,
+      "candidates": 17323334000,
+      "est": 4.768369656367841,
+      "actual": 4.876686345000053,
+      "ratio": 1.0227156651933564
+     }
+    ],
+    "plan_seconds": 0.5269607170048403,
+    "device": "cuda",
+    "mode": "plain",
+    "model": "old",
+    "budget_eq": 120.0,
+    "ok_15": true,
+    "ok_2": true,
+    "ok_dev": true
+   },
+   {
+    "est": 7.3388195087745265,
+    "est_adj": 7.038829477753229,
+    "actual": 6.965374420993612,
+    "ratio": 0.9895643079589047,
+    "budget": 600.0,
+    "n_scans": 6,
+    "scans": [
+     {
+      "name": "window_k4_W4",
+      "k": 4,
+      "family": "window",
+      "device": "cuda",
+      "W": 4,
+      "candidates": 39985,
+      "est": 0.0650229918737848,
+      "actual": 0.033346159994835034,
+      "ratio": 0.5128364449849184
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cuda",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 0.10794145725274831,
+      "actual": 0.10449767801037524,
+      "ratio": 0.9680958611267462
+     },
+     {
+      "name": "split_1plus1_w10_gap2001",
+      "k": 2,
+      "family": "split",
+      "device": "cuda",
+      "W": null,
+      "candidates": 31996000,
+      "est": 0.17034543465796928,
+      "actual": 0.13757192099001259,
+      "ratio": 0.8076055649289251
+     },
+     {
+      "name": "split_1plus2_w40_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cuda",
+      "W": null,
+      "candidates": 1273291480,
+      "est": 0.5278300731620584,
+      "actual": 0.46898528600286227,
+      "ratio": 0.8885156603399345
+     },
+     {
+      "name": "split_2plus1_w40_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cuda",
+      "W": null,
+      "candidates": 1273291480,
+      "est": 1.399309895460125,
+      "actual": 1.3335916670039296,
+      "ratio": 0.9530352578300135
+     },
+     {
+      "name": "window_k3_W2000",
+      "k": 3,
+      "family": "window",
+      "device": "cuda",
+      "W": 2000,
+      "candidates": 17323334000,
+      "est": 4.768369656367841,
+      "actual": 4.887121545994887,
+      "ratio": 1.0249040863408023
+     }
+    ],
+    "plan_seconds": 0.5270246940053767,
+    "device": "cuda",
+    "mode": "plain",
+    "model": "old",
+    "budget_eq": 600.0,
+    "ok_15": true,
+    "ok_2": true,
+    "ok_dev": true,
+    "cost_model": {
+     "cuda": {
+      "k=2 split 1+1": {
+       "overhead": 0.06879628682127255,
+       "rate": 914295922.4863648,
+       "source": "measured (shape)"
+      },
+      "k=2 window": {
+       "overhead": 0.07185218153658975,
+       "rate": 2985422740.524781,
+       "source": "measured (fixed-cost dominated)"
+      },
+      "k=3 split 1+2": {
+       "overhead": 0.04768698661463465,
+       "rate": 3075002952.737953,
+       "source": "measured (shape)"
+      },
+      "k=3 split 2+1": {
+       "overhead": 0.048055699795650136,
+       "rate": 978079953.4057641,
+       "source": "measured (shape)"
+      },
+      "k=3 window": {
+       "overhead": 0.07807434278363368,
+       "rate": 3722329580.632058,
+       "source": "measured"
+      },
+      "k=4 window": {
+       "overhead": 0.03868757454118432,
+       "rate": 1707074915.9028468,
+       "source": "measured"
+      }
+     }
+    }
+   },
+   {
+    "est": 7.250758695900935,
+    "est_adj": 6.950770146904892,
+    "actual": 6.962038755998947,
+    "ratio": 1.0016212029539018,
+    "budget": 10.0,
+    "n_scans": 6,
+    "scans": [
+     {
+      "name": "window_k4_W4",
+      "k": 4,
+      "family": "window",
+      "device": "cuda",
+      "W": 4,
+      "candidates": 39985,
+      "est": 0.06531135192307275,
+      "actual": 0.03302834999340121,
+      "ratio": 0.5057061141882928
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cuda",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 0.11174764154610131,
+      "actual": 0.10085875199001748,
+      "ratio": 0.9025582159459568
+     },
+     {
+      "name": "split_1plus1_w10_gap2001",
+      "k": 2,
+      "family": "split",
+      "device": "cuda",
+      "W": null,
+      "candidates": 31996000,
+      "est": 0.16151827031153335,
+      "actual": 0.14459152299968991,
+      "ratio": 0.8952022747693159
+     },
+     {
+      "name": "split_1plus2_w40_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cuda",
+      "W": null,
+      "candidates": 1273291480,
+      "est": 0.5392875281790712,
+      "actual": 0.4802753929980099,
+      "ratio": 0.8905738922234704
+     },
+     {
+      "name": "split_2plus1_w40_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cuda",
+      "W": null,
+      "candidates": 1273291480,
+      "est": 1.354206226709132,
+      "actual": 1.3215151260083076,
+      "ratio": 0.9758595847101758
+     },
+     {
+      "name": "window_k3_W2000",
+      "k": 3,
+      "family": "window",
+      "device": "cuda",
+      "W": 2000,
+      "candidates": 17323334000,
+      "est": 4.718687677232025,
+      "actual": 4.8814741729875095,
+      "ratio": 1.0344982560598235
+     }
+    ],
+    "plan_seconds": 13.55107086301723,
+    "device": "cuda",
+    "mode": "plain",
+    "model": "new",
+    "budget_eq": 10.0,
+    "ok_15": true,
+    "ok_2": true,
+    "ok_dev": true
+   },
+   {
+    "est": 7.250758695900935,
+    "est_adj": 6.950769974915806,
+    "actual": 6.947428016006597,
+    "ratio": 0.999519195870203,
+    "budget": 30.0,
+    "n_scans": 6,
+    "scans": [
+     {
+      "name": "window_k4_W4",
+      "k": 4,
+      "family": "window",
+      "device": "cuda",
+      "W": 4,
+      "candidates": 39985,
+      "est": 0.06531135192307275,
+      "actual": 0.02712671500921715,
+      "ratio": 0.41534456431354333
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cuda",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 0.11174764154610131,
+      "actual": 0.12392748500860762,
+      "ratio": 1.1089941881008873
+     },
+     {
+      "name": "split_1plus1_w10_gap2001",
+      "k": 2,
+      "family": "split",
+      "device": "cuda",
+      "W": null,
+      "candidates": 31996000,
+      "est": 0.16151827031153335,
+      "actual": 0.14296104801178444,
+      "ratio": 0.8851075964102632
+     },
+     {
+      "name": "split_1plus2_w40_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cuda",
+      "W": null,
+      "candidates": 1273291480,
+      "est": 0.5392875281790712,
+      "actual": 0.47081782699387986,
+      "ratio": 0.8730367427253836
+     },
+     {
+      "name": "split_2plus1_w40_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cuda",
+      "W": null,
+      "candidates": 1273291480,
+      "est": 1.354206226709132,
+      "actual": 1.3147037210001145,
+      "ratio": 0.970829771027554
+     },
+     {
+      "name": "window_k3_W2000",
+      "k": 3,
+      "family": "window",
+      "device": "cuda",
+      "W": 2000,
+      "candidates": 17323334000,
+      "est": 4.718687677232025,
+      "actual": 4.867599689998315,
+      "ratio": 1.0315579294397466
+     }
+    ],
+    "plan_seconds": 0.5312991160026286,
+    "device": "cuda",
+    "mode": "plain",
+    "model": "new",
+    "budget_eq": 30.0,
+    "ok_15": true,
+    "ok_2": true,
+    "ok_dev": true
+   },
+   {
+    "est": 7.250758695900935,
+    "est_adj": 6.950769515890192,
+    "actual": 6.980966022994835,
+    "ratio": 1.0043443401533616,
+    "budget": 120.0,
+    "n_scans": 6,
+    "scans": [
+     {
+      "name": "window_k4_W4",
+      "k": 4,
+      "family": "window",
+      "device": "cuda",
+      "W": 4,
+      "candidates": 39985,
+      "est": 0.06531135192307275,
+      "actual": 0.06555732099513989,
+      "ratio": 1.0037660998406044
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cuda",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 0.11174764154610131,
+      "actual": 0.10452458601503167,
+      "ratio": 0.9353627921705195
+     },
+     {
+      "name": "split_1plus1_w10_gap2001",
+      "k": 2,
+      "family": "split",
+      "device": "cuda",
+      "W": null,
+      "candidates": 31996000,
+      "est": 0.16151827031153335,
+      "actual": 0.14024757899460383,
+      "ratio": 0.8683078312075593
+     },
+     {
+      "name": "split_1plus2_w40_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cuda",
+      "W": null,
+      "candidates": 1273291480,
+      "est": 0.5392875281790712,
+      "actual": 0.47205068699258845,
+      "ratio": 0.8753228330469444
+     },
+     {
+      "name": "split_2plus1_w40_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cuda",
+      "W": null,
+      "candidates": 1273291480,
+      "est": 1.354206226709132,
+      "actual": 1.3230574990011519,
+      "ratio": 0.9769985345705618
+     },
+     {
+      "name": "window_k3_W2000",
+      "k": 3,
+      "family": "window",
+      "device": "cuda",
+      "W": 2000,
+      "candidates": 17323334000,
+      "est": 4.718687677232025,
+      "actual": 4.875239921006141,
+      "ratio": 1.0331770726275211
+     }
+    ],
+    "plan_seconds": 0.5314772330020787,
+    "device": "cuda",
+    "mode": "plain",
+    "model": "new",
+    "budget_eq": 120.0,
+    "ok_15": true,
+    "ok_2": true,
+    "ok_dev": true
+   },
+   {
+    "est": 7.250758695900935,
+    "est_adj": 6.950769714916737,
+    "actual": 7.017641889004153,
+    "ratio": 1.0096208300418736,
+    "budget": 600.0,
+    "n_scans": 6,
+    "scans": [
+     {
+      "name": "window_k4_W4",
+      "k": 4,
+      "family": "window",
+      "device": "cuda",
+      "W": 4,
+      "candidates": 39985,
+      "est": 0.06531135192307275,
+      "actual": 0.03234803599480074,
+      "ratio": 0.4952896401976491
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cuda",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 0.11174764154610131,
+      "actual": 0.1199890760181006,
+      "ratio": 1.0737504108182838
+     },
+     {
+      "name": "split_1plus1_w10_gap2001",
+      "k": 2,
+      "family": "split",
+      "device": "cuda",
+      "W": null,
+      "candidates": 31996000,
+      "est": 0.16151827031153335,
+      "actual": 0.1405506649898598,
+      "ratio": 0.8701843123924518
+     },
+     {
+      "name": "split_1plus2_w40_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cuda",
+      "W": null,
+      "candidates": 1273291480,
+      "est": 0.5392875281790712,
+      "actual": 0.4882652530068299,
+      "ratio": 0.9053894768445316
+     },
+     {
+      "name": "split_2plus1_w40_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cuda",
+      "W": null,
+      "candidates": 1273291480,
+      "est": 1.354206226709132,
+      "actual": 1.320095659000799,
+      "ratio": 0.9748113935414215
+     },
+     {
+      "name": "window_k3_W2000",
+      "k": 3,
+      "family": "window",
+      "device": "cuda",
+      "W": 2000,
+      "candidates": 17323334000,
+      "est": 4.718687677232025,
+      "actual": 4.916123932998744,
+      "ratio": 1.0418413485425961
+     }
+    ],
+    "plan_seconds": 0.5315726470144,
+    "device": "cuda",
+    "mode": "plain",
+    "model": "new",
+    "budget_eq": 600.0,
+    "ok_15": true,
+    "ok_2": true,
+    "ok_dev": true,
+    "cost_model": {
+     "cuda": {
+      "k=2 split 1+1": {
+       "overhead": 0.06578413727746608,
+       "rate": 923977247.0698282,
+       "source": "measured (shape)"
+      },
+      "k=2 window": {
+       "overhead": 0.0765019845353458,
+       "rate": 2985422740.524781,
+       "source": "measured (fixed-cost dominated)"
+      },
+      "k=3 split 1+2": {
+       "overhead": 0.04659232852053913,
+       "rate": 2980719059.417181,
+       "source": "measured (shape)"
+      },
+      "k=3 split 2+1": {
+       "overhead": 0.05120203818775404,
+       "rate": 1017586507.8593745,
+       "source": "measured (shape)"
+      },
+      "k=3 window": {
+       "overhead": 0.08304518041054432,
+       "rate": 3761403532.364287,
+       "source": "measured"
+      },
+      "k=4 window": {
+       "overhead": 0.038626952353248534,
+       "rate": 1712828884.6102936,
+       "source": "measured"
+      }
+     }
+    }
+   },
+   {
+    "est": 8.85688682536529,
+    "est_adj": 8.55690093136618,
+    "actual": 8.752275666003698,
+    "ratio": 1.022832417507763,
+    "budget": 10.0,
+    "n_scans": 7,
+    "scans": [
+     {
+      "name": "window_k4_W20",
+      "k": 4,
+      "family": "window",
+      "device": "cuda",
+      "W": 20,
+      "candidates": 11382045,
+      "est": 0.05407000823672851,
+      "actual": 0.047475332001340576,
+      "ratio": 0.8780344880563876
+     },
+     {
+      "name": "split_1plus1_w10_gap2001",
+      "k": 2,
+      "family": "split",
+      "device": "cuda",
+      "W": null,
+      "candidates": 31996000,
+      "est": 0.0983287105684784,
+      "actual": 0.09403316401585471,
+      "ratio": 0.9563144220259842
+     },
+     {
+      "name": "split_1plus2_w40_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cuda",
+      "W": null,
+      "candidates": 1273291480,
+      "est": 0.6369865379099922,
+      "actual": 0.5577861159981694,
+      "ratio": 0.8756638999441241
+     },
+     {
+      "name": "split_2plus1_w40_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cuda",
+      "W": null,
+      "candidates": 1273291480,
+      "est": 1.360914828360816,
+      "actual": 1.4219461470056558,
+      "ratio": 1.0448458032589376
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cuda",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 2.010272205184296,
+      "actual": 2.032468459001393,
+      "ratio": 1.0110414170577773
+     },
+     {
+      "name": "split_1plus3_w15_gap2001",
+      "k": 4,
+      "family": "split",
+      "device": "cuda",
+      "W": null,
+      "candidates": 3350627140,
+      "est": 2.0607837269240594,
+      "actual": 2.2640675049915444,
+      "ratio": 1.0986439165893978
+     },
+     {
+      "name": "window_k3_W1000",
+      "k": 3,
+      "family": "window",
+      "device": "cuda",
+      "W": 1000,
+      "candidates": 4661667000,
+      "est": 2.33553080818092,
+      "actual": 2.334122528991429,
+      "ratio": 0.9993970196477144
+     }
+    ],
+    "plan_seconds": 21.71381948000635,
+    "device": "cuda",
+    "mode": "strata",
+    "model": "old",
+    "budget_eq": 10.0,
+    "ok_15": true,
+    "ok_2": true,
+    "ok_dev": true
+   },
+   {
+    "est": 13.969701201756255,
+    "est_adj": 13.669713484765964,
+    "actual": 13.849466214000131,
+    "ratio": 1.0131497071562245,
+    "budget": 30.0,
+    "n_scans": 7,
+    "scans": [
+     {
+      "name": "window_k4_W20",
+      "k": 4,
+      "family": "window",
+      "device": "cuda",
+      "W": 20,
+      "candidates": 11382045,
+      "est": 0.05407000823672851,
+      "actual": 0.045409591009956785,
+      "ratio": 0.839829555992394
+     },
+     {
+      "name": "split_1plus1_w10_gap2001",
+      "k": 2,
+      "family": "split",
+      "device": "cuda",
+      "W": null,
+      "candidates": 31996000,
+      "est": 0.0983287105684784,
+      "actual": 0.08437688699632417,
+      "ratio": 0.858110378021912
+     },
+     {
+      "name": "split_1plus2_w40_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cuda",
+      "W": null,
+      "candidates": 1273291480,
+      "est": 0.6369865379099922,
+      "actual": 0.5550386660179356,
+      "ratio": 0.8713507005015607
+     },
+     {
+      "name": "split_2plus1_w40_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cuda",
+      "W": null,
+      "candidates": 1273291480,
+      "est": 1.360914828360816,
+      "actual": 1.3855479739868315,
+      "ratio": 1.0181004314984836
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cuda",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 2.010272205184296,
+      "actual": 2.050040143993101,
+      "ratio": 1.0197823651474898
+     },
+     {
+      "name": "split_1plus3_w15_gap2001",
+      "k": 4,
+      "family": "split",
+      "device": "cuda",
+      "W": null,
+      "candidates": 3350627140,
+      "est": 2.0607837269240594,
+      "actual": 2.308518710997305,
+      "ratio": 1.120213965607646
+     },
+     {
+      "name": "window_k3_W2000",
+      "k": 3,
+      "family": "window",
+      "device": "cuda",
+      "W": 2000,
+      "candidates": 17323334000,
+      "est": 7.448345184571884,
+      "actual": 7.420187285999418,
+      "ratio": 0.9962195765804746
+     }
+    ],
+    "plan_seconds": 0.5325117780157598,
+    "device": "cuda",
+    "mode": "strata",
+    "model": "old",
+    "budget_eq": 30.0,
+    "ok_15": true,
+    "ok_2": true,
+    "ok_dev": true
+   },
+   {
+    "est": 13.969701201756255,
+    "est_adj": 13.669714556761903,
+    "actual": 13.84277544899669,
+    "ratio": 1.0126601686901486,
+    "budget": 120.0,
+    "n_scans": 7,
+    "scans": [
+     {
+      "name": "window_k4_W20",
+      "k": 4,
+      "family": "window",
+      "device": "cuda",
+      "W": 20,
+      "candidates": 11382045,
+      "est": 0.05407000823672851,
+      "actual": 0.05642112100031227,
+      "ratio": 1.0434827520885543
+     },
+     {
+      "name": "split_1plus1_w10_gap2001",
+      "k": 2,
+      "family": "split",
+      "device": "cuda",
+      "W": null,
+      "candidates": 31996000,
+      "est": 0.0983287105684784,
+      "actual": 0.0844074970082147,
+      "ratio": 0.8584216809131384
+     },
+     {
+      "name": "split_1plus2_w40_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cuda",
+      "W": null,
+      "candidates": 1273291480,
+      "est": 0.6369865379099922,
+      "actual": 0.558335984009318,
+      "ratio": 0.8765271332754796
+     },
+     {
+      "name": "split_2plus1_w40_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cuda",
+      "W": null,
+      "candidates": 1273291480,
+      "est": 1.360914828360816,
+      "actual": 1.386442002010881,
+      "ratio": 1.0187573631487372
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cuda",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 2.010272205184296,
+      "actual": 2.0239521929906914,
+      "ratio": 1.0068050425067392
+     },
+     {
+      "name": "split_1plus3_w15_gap2001",
+      "k": 4,
+      "family": "split",
+      "device": "cuda",
+      "W": null,
+      "candidates": 3350627140,
+      "est": 2.0607837269240594,
+      "actual": 2.28810339399206,
+      "ratio": 1.1103073865045021
+     },
+     {
+      "name": "window_k3_W2000",
+      "k": 3,
+      "family": "window",
+      "device": "cuda",
+      "W": 2000,
+      "candidates": 17323334000,
+      "est": 7.448345184571884,
+      "actual": 7.444753738993313,
+      "ratio": 0.9995178196646941
+     }
+    ],
+    "plan_seconds": 0.5321362930117175,
+    "device": "cuda",
+    "mode": "strata",
+    "model": "old",
+    "budget_eq": 120.0,
+    "ok_15": true,
+    "ok_2": true,
+    "ok_dev": true
+   },
+   {
+    "est": 13.969701201756255,
+    "est_adj": 13.66971500775486,
+    "actual": 13.795862743994803,
+    "ratio": 1.009228263805674,
+    "budget": 600.0,
+    "n_scans": 7,
+    "scans": [
+     {
+      "name": "window_k4_W20",
+      "k": 4,
+      "family": "window",
+      "device": "cuda",
+      "W": 20,
+      "candidates": 11382045,
+      "est": 0.05407000823672851,
+      "actual": 0.04314108000835404,
+      "ratio": 0.7978744856016001
+     },
+     {
+      "name": "split_1plus1_w10_gap2001",
+      "k": 2,
+      "family": "split",
+      "device": "cuda",
+      "W": null,
+      "candidates": 31996000,
+      "est": 0.0983287105684784,
+      "actual": 0.08516596598201431,
+      "ratio": 0.8661352873401381
+     },
+     {
+      "name": "split_1plus2_w40_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cuda",
+      "W": null,
+      "candidates": 1273291480,
+      "est": 0.6369865379099922,
+      "actual": 0.5544577590044355,
+      "ratio": 0.8704387392921352
+     },
+     {
+      "name": "split_2plus1_w40_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cuda",
+      "W": null,
+      "candidates": 1273291480,
+      "est": 1.360914828360816,
+      "actual": 1.405281946004834,
+      "ratio": 1.0326009510069467
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cuda",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 2.010272205184296,
+      "actual": 2.035397675994318,
+      "ratio": 1.0124985416130343
+     },
+     {
+      "name": "split_1plus3_w15_gap2001",
+      "k": 4,
+      "family": "split",
+      "device": "cuda",
+      "W": null,
+      "candidates": 3350627140,
+      "est": 2.0607837269240594,
+      "actual": 2.231509166987962,
+      "ratio": 1.0828449088729601
+     },
+     {
+      "name": "window_k3_W2000",
+      "k": 3,
+      "family": "window",
+      "device": "cuda",
+      "W": 2000,
+      "candidates": 17323334000,
+      "est": 7.448345184571884,
+      "actual": 7.440544073004276,
+      "ratio": 0.9989526382875263
+     }
+    ],
+    "plan_seconds": 0.5317701040039537,
+    "device": "cuda",
+    "mode": "strata",
+    "model": "old",
+    "budget_eq": 600.0,
+    "ok_15": true,
+    "ok_2": true,
+    "ok_dev": true,
+    "cost_model": {
+     "cuda": {
+      "k=2 split 1+1": {
+       "overhead": 0.012419882404464205,
+       "rate": 920579616.8172343,
+       "source": "measured (shape)"
+      },
+      "k=2 window": {
+       "overhead": 1.9566726327757364,
+       "rate": 1243926141.8853257,
+       "source": "measured (fixed-cost dominated)"
+      },
+      "k=3 split 1+2": {
+       "overhead": 0.010080584495576528,
+       "rate": 2282406587.6420717,
+       "source": "measured (shape)"
+      },
+      "k=3 split 2+1": {
+       "overhead": 0.01983741609492226,
+       "rate": 1004837625.0263693,
+       "source": "measured (shape)"
+      },
+      "k=3 window": {
+       "overhead": 0.408186723665394,
+       "rate": 2476920828.678992,
+       "source": "measured"
+      },
+      "k=4 split 1+3": {
+       "overhead": 0.037834168808058344,
+       "rate": 1702138926.9992568,
+       "source": "measured (shape)"
+      },
+      "k=4 window": {
+       "overhead": 0.0025174745698501866,
+       "rate": 1341363375.6723273,
+       "source": "measured"
+      }
+     }
+    }
+   },
+   {
+    "est": 8.977087416034907,
+    "est_adj": 8.677101443048,
+    "actual": 8.767128444000264,
+    "ratio": 1.0103752389600553,
+    "budget": 10.0,
+    "n_scans": 7,
+    "scans": [
+     {
+      "name": "window_k4_W20",
+      "k": 4,
+      "family": "window",
+      "device": "cuda",
+      "W": 20,
+      "candidates": 11382045,
+      "est": 0.047992655507791145,
+      "actual": 0.05297038400021847,
+      "ratio": 1.1037185469268156
+     },
+     {
+      "name": "split_1plus1_w10_gap2001",
+      "k": 2,
+      "family": "split",
+      "device": "cuda",
+      "W": null,
+      "candidates": 31996000,
+      "est": 0.11224235485092468,
+      "actual": 0.0850989290047437,
+      "ratio": 0.758171272491283
+     },
+     {
+      "name": "split_1plus2_w40_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cuda",
+      "W": null,
+      "candidates": 1273291480,
+      "est": 0.6273849637811846,
+      "actual": 0.5605766830121865,
+      "ratio": 0.8935130986143637
+     },
+     {
+      "name": "split_2plus1_w40_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cuda",
+      "W": null,
+      "candidates": 1273291480,
+      "est": 1.3632063681479325,
+      "actual": 1.3926995800138684,
+      "ratio": 1.02163517758944
+     },
+     {
+      "name": "split_1plus3_w15_gap2001",
+      "k": 4,
+      "family": "split",
+      "device": "cuda",
+      "W": null,
+      "candidates": 3350627140,
+      "est": 2.0825113792122982,
+      "actual": 2.056963258990436,
+      "ratio": 0.9877320621261019
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cuda",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 2.098552303100436,
+      "actual": 2.0422613400005503,
+      "ratio": 0.9731762877595567
+     },
+     {
+      "name": "window_k3_W1000",
+      "k": 3,
+      "family": "window",
+      "device": "cuda",
+      "W": 1000,
+      "candidates": 4661667000,
+      "est": 2.34519739143434,
+      "actual": 2.5761947709979722,
+      "ratio": 1.0984980541114933
+     }
+    ],
+    "plan_seconds": 22.306763832006254,
+    "device": "cuda",
+    "mode": "strata",
+    "model": "new",
+    "budget_eq": 10.0,
+    "ok_15": true,
+    "ok_2": true,
+    "ok_dev": true
+   },
+   {
+    "est": 13.877922745842893,
+    "est_adj": 13.577936699834476,
+    "actual": 13.816130581006291,
+    "ratio": 1.0175427155419512,
+    "budget": 30.0,
+    "n_scans": 7,
+    "scans": [
+     {
+      "name": "window_k4_W20",
+      "k": 4,
+      "family": "window",
+      "device": "cuda",
+      "W": 20,
+      "candidates": 11382045,
+      "est": 0.047992655507791145,
+      "actual": 0.05602408599224873,
+      "ratio": 1.1673470742445948
+     },
+     {
+      "name": "split_1plus1_w10_gap2001",
+      "k": 2,
+      "family": "split",
+      "device": "cuda",
+      "W": null,
+      "candidates": 31996000,
+      "est": 0.11224235485092468,
+      "actual": 0.08426489299745299,
+      "ratio": 0.7507406015257777
+     },
+     {
+      "name": "split_1plus2_w40_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cuda",
+      "W": null,
+      "candidates": 1273291480,
+      "est": 0.6273849637811846,
+      "actual": 0.5599105050059734,
+      "ratio": 0.8924512656973008
+     },
+     {
+      "name": "split_2plus1_w40_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cuda",
+      "W": null,
+      "candidates": 1273291480,
+      "est": 1.3632063681479325,
+      "actual": 1.378081447997829,
+      "ratio": 1.0109118327184063
+     },
+     {
+      "name": "split_1plus3_w15_gap2001",
+      "k": 4,
+      "family": "split",
+      "device": "cuda",
+      "W": null,
+      "candidates": 3350627140,
+      "est": 2.0825113792122982,
+      "actual": 2.057337619989994,
+      "ratio": 0.9879118263296952
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cuda",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 2.098552303100436,
+      "actual": 2.0334529930114513,
+      "ratio": 0.9689789432492076
+     },
+     {
+      "name": "window_k3_W2000",
+      "k": 3,
+      "family": "window",
+      "device": "cuda",
+      "W": 2000,
+      "candidates": 17323334000,
+      "est": 7.246032721242326,
+      "actual": 7.646681860991521,
+      "ratio": 1.0552922068064445
+     }
+    ],
+    "plan_seconds": 0.5865542220126372,
+    "device": "cuda",
+    "mode": "strata",
+    "model": "new",
+    "budget_eq": 30.0,
+    "ok_15": true,
+    "ok_2": true,
+    "ok_dev": true
+   },
+   {
+    "est": 13.877922745842893,
+    "est_adj": 13.57793652185,
+    "actual": 13.787471064002602,
+    "ratio": 1.0154319871664896,
+    "budget": 120.0,
+    "n_scans": 7,
+    "scans": [
+     {
+      "name": "window_k4_W20",
+      "k": 4,
+      "family": "window",
+      "device": "cuda",
+      "W": 20,
+      "candidates": 11382045,
+      "est": 0.047992655507791145,
+      "actual": 0.045072576001985,
+      "ratio": 0.939155700493962
+     },
+     {
+      "name": "split_1plus1_w10_gap2001",
+      "k": 2,
+      "family": "split",
+      "device": "cuda",
+      "W": null,
+      "candidates": 31996000,
+      "est": 0.11224235485092468,
+      "actual": 0.08298329600074794,
+      "ratio": 0.7393224786753866
+     },
+     {
+      "name": "split_1plus2_w40_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cuda",
+      "W": null,
+      "candidates": 1273291480,
+      "est": 0.6273849637811846,
+      "actual": 0.5687999170040712,
+      "ratio": 0.9066202568451316
+     },
+     {
+      "name": "split_2plus1_w40_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cuda",
+      "W": null,
+      "candidates": 1273291480,
+      "est": 1.3632063681479325,
+      "actual": 1.385343361995183,
+      "ratio": 1.0162389161058027
+     },
+     {
+      "name": "split_1plus3_w15_gap2001",
+      "k": 4,
+      "family": "split",
+      "device": "cuda",
+      "W": null,
+      "candidates": 3350627140,
+      "est": 2.0825113792122982,
+      "actual": 2.060947991994908,
+      "ratio": 0.9896454888877744
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cuda",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 2.098552303100436,
+      "actual": 2.012357225015876,
+      "ratio": 0.958926409431295
+     },
+     {
+      "name": "window_k3_W2000",
+      "k": 3,
+      "family": "window",
+      "device": "cuda",
+      "W": 2000,
+      "candidates": 17323334000,
+      "est": 7.246032721242326,
+      "actual": 7.6316084589925595,
+      "ratio": 1.0532119785520548
+     }
+    ],
+    "plan_seconds": 0.5863601860037306,
+    "device": "cuda",
+    "mode": "strata",
+    "model": "new",
+    "budget_eq": 120.0,
+    "ok_15": true,
+    "ok_2": true,
+    "ok_dev": true
+   },
+   {
+    "est": 13.877922745842893,
+    "est_adj": 13.577936020842111,
+    "actual": 13.82760490301007,
+    "ratio": 1.0183878375759554,
+    "budget": 600.0,
+    "n_scans": 7,
+    "scans": [
+     {
+      "name": "window_k4_W20",
+      "k": 4,
+      "family": "window",
+      "device": "cuda",
+      "W": 20,
+      "candidates": 11382045,
+      "est": 0.047992655507791145,
+      "actual": 0.04561403099796735,
+      "ratio": 0.9504377391778697
+     },
+     {
+      "name": "split_1plus1_w10_gap2001",
+      "k": 2,
+      "family": "split",
+      "device": "cuda",
+      "W": null,
+      "candidates": 31996000,
+      "est": 0.11224235485092468,
+      "actual": 0.089662792001036,
+      "ratio": 0.798832064064605
+     },
+     {
+      "name": "split_1plus2_w40_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cuda",
+      "W": null,
+      "candidates": 1273291480,
+      "est": 0.6273849637811846,
+      "actual": 0.5555872489931062,
+      "ratio": 0.8855603514063184
+     },
+     {
+      "name": "split_2plus1_w40_gap2001",
+      "k": 3,
+      "family": "split",
+      "device": "cuda",
+      "W": null,
+      "candidates": 1273291480,
+      "est": 1.3632063681479325,
+      "actual": 1.3854220239882125,
+      "ratio": 1.0162966197630534
+     },
+     {
+      "name": "split_1plus3_w15_gap2001",
+      "k": 4,
+      "family": "split",
+      "device": "cuda",
+      "W": null,
+      "candidates": 3350627140,
+      "est": 2.0825113792122982,
+      "actual": 2.0618939270061674,
+      "ratio": 0.9900997169033816
+     },
+     {
+      "name": "window_k2_W2000",
+      "k": 2,
+      "family": "window",
+      "device": "cuda",
+      "W": 2000,
+      "candidates": 17999000,
+      "est": 2.098552303100436,
+      "actual": 2.050993703014683,
+      "ratio": 0.9773374244637653
+     },
+     {
+      "name": "window_k3_W2000",
+      "k": 3,
+      "family": "window",
+      "device": "cuda",
+      "W": 2000,
+      "candidates": 17323334000,
+      "est": 7.246032721242326,
+      "actual": 7.638084285004879,
+      "ratio": 1.0541056849789296
+     }
+    ],
+    "plan_seconds": 0.5863968000048772,
+    "device": "cuda",
+    "mode": "strata",
+    "model": "new",
+    "budget_eq": 600.0,
+    "ok_15": true,
+    "ok_2": true,
+    "ok_dev": true,
+    "cost_model": {
+     "cuda": {
+      "k=2 split 1+1": {
+       "overhead": 0.0068595175421843554,
+       "rate": 602849694.682993,
+       "source": "measured (shape)"
+      },
+      "k=2 window": {
+       "overhead": 2.0436215867230216,
+       "rate": 1243926141.8853257,
+       "source": "measured (fixed-cost dominated)"
+      },
+      "k=3 split 1+2": {
+       "overhead": 0.011413003195303029,
+       "rate": 2322687954.795375,
+       "source": "measured (shape)"
+      },
+      "k=3 split 2+1": {
+       "overhead": 0.020112977008094335,
+       "rate": 1007829873.9080681,
+       "source": "measured (shape)"
+      },
+      "k=3 window": {
+       "overhead": 0.497856534544465,
+       "rate": 2585491471.5464973,
+       "source": "measured"
+      },
+      "k=4 split 1+3": {
+       "overhead": 0.03806079474334534,
+       "rate": 1697366281.7829022,
+       "source": "measured (shape)"
+      },
+      "k=4 window": {
+       "overhead": 0.0002978167718206137,
+       "rate": 1338366513.6779919,
+       "source": "measured"
+      }
+     }
+    }
+   }
+  ],
+  "data": "coalescent out-of-Africa simulation (validation/cache/coalescent_OOA_5000_s0.npz; strata = the four population labels)"
+ }
+}
