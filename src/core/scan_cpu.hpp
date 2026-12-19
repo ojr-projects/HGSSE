@@ -73,6 +73,16 @@ struct ScanSpec {
   // it is identifiable; uninformative candidates score 0 and count in n_unidentifiable.
   const BitMatrix* presence = nullptr;
   std::int64_t min_complete = 1;
+
+  // M12 full Tarone testability (opt-in, metric g2, not with contrast groups). false: nothing
+  // below is read and every code path runs unchanged. true: every testable candidate (the
+  // ones not counted in n_unidentifiable) adds a lower bound on log10 of its smallest
+  // attainable exact p-value to a kTaroneBins histogram (core/tarone.hpp); candidates whose
+  // p_min is provably <= tarone_alpha / (rank-space size) go to bin 0. Integer counts that
+  // depend only on each candidate's table: identical across paths, thread counts and bound
+  // skipping.
+  bool tarone_full = false;
+  double tarone_alpha = 0.05;
 };
 
 struct Hit {
@@ -112,6 +122,10 @@ struct ScanResult {
   std::int64_t strat_n_regions = 0;
   int strat_n_maf_bins = 0;
   int strat_n_span_bins = 0;
+  // M12 (only when spec.tarone_full): the p_min histogram and how its entries were obtained
+  // (shortcut "certainly testable", exact p_min, proven lower bound).
+  std::vector<std::int64_t> tarone_hist;
+  std::uint64_t tarone_n_certain = 0, tarone_n_exact = 0, tarone_n_bound = 0;
 };
 
 // Bounded top-K accumulator (a heap whose top is the current worst kept hit).

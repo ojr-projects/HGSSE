@@ -23,7 +23,12 @@ from .topology import Topology
 __all__ = ["scan", "scan_bits", "ScanResult", "HitArrays", "METRICS", "HIST_EDGES",
            "min_score_for_bonferroni", "device_capabilities", "select_device",
            "gpu_expected_faster",
-           "DeviceFallbackWarning", "DEVICES", "AUTO_GPU_MIN_CANDIDATES"]
+           "DeviceFallbackWarning", "DEVICES", "AUTO_GPU_MIN_CANDIDATES", "TARONE_MODES",
+           "tarone_solve"]
+
+#: Accepted values of ``tarone=`` (M12): ``"minimal"`` (default; ``n_testable`` only) or
+#: ``"full"`` (also the full-Tarone count, CPU only; see docs/STATISTICS.md).
+TARONE_MODES = ("minimal", "full")
 
 METRICS = ("g2", "coinfo", "parity")
 #: Accepted values of ``device=``; ``"auto"`` is the default of :func:`scan`,
@@ -90,6 +95,9 @@ class ScanResult:
     lambda_q95 : float | None   (property) Q95(g2)/3.841 from the histogram (g2 only)
     lambda_gc_censored, lambda_q95_censored : bool | None  (properties) the lambda is only a
                                 lower bound (its quantile is in the |z| >= 65536 bin)
+    n_testable_tarone : int | None  (property; ``tarone="full"`` only) the full-Tarone
+                                denominator at ``tarone_alpha`` (``extra["tarone"]`` has the
+                                p_min histogram; :meth:`tarone_count` for another alpha)
     dataset : hgsse.Dataset | None  the scanned dataset (set by :func:`scan`; used by
                                 :meth:`twins`)
 
@@ -134,6 +142,29 @@ class ScanResult:
         conditional support, so it cannot reject; Bonferroni over this count is valid for
         the exact conditional p-value (``log10_p_exact_testable_bonf``)."""
         return self.n_evaluated - self.n_unidentifiable
+
+    @property
+    def n_testable_tarone(self) -> int | None:
+        """Full-Tarone denominator (M12, ``scan(..., tarone="full")``; None otherwise):
+        ``j = min{j >= 1 : m(alpha / j) <= j}`` with ``m(d)`` an upper bound on the number of
+        candidates whose smallest attainable exact p is ``<= d``, at ``alpha =
+        extra["tarone"]["alpha"]``. Rejecting exact ``p <= alpha / j`` controls the
+        family-wise error at ``alpha`` (column ``log10_p_exact_tarone_bonf``). Always
+        ``<= n_testable`` (when ``n_testable >= 1``)."""
+        t = self.extra.get("tarone")
+        return None if t is None else int(t["n_testable_tarone"])
+
+    def tarone_count(self, alpha: float) -> dict:
+        """The full-Tarone solve at another ``alpha`` from this scan's p_min histogram:
+        ``{"alpha", "n_testable_tarone" (j), "n_tarone_family" (candidates counted at
+        alpha / j, <= j)}``. Valid for any alpha in (0, 1); for alpha below the scan's
+        ``tarone_alpha`` it may be conservative (the scan's "certainly testable" shortcut
+        used that alpha)."""
+        t = self.extra.get("tarone")
+        if t is None:
+            raise ValueError("tarone_count needs a scan with tarone='full'")
+        j, fam = tarone_solve(t["histogram"], alpha)
+        return dict(alpha=float(alpha), n_testable_tarone=j, n_tarone_family=fam)
 
     def _hist_lambda(self, quantile: float):
         if self.metric != "g2" or self.histogram is None or self.n_evaluated == 0:
@@ -299,6 +330,8 @@ def device_capabilities() -> dict:
                                "CPU; the observed scan follows the device"),
         "path='simple'": (True, False, "CPU cross-check path (the GPU ignores path)"),
         "g2_bound_skip=False": (True, False, "CPU option of scan_bits"),
+        "tarone='full'": (True, False, "M12 full-Tarone count is CPU-only (explicit "
+                          "device='cuda' raises NotImplementedError); not with contrast"),
     }
     return {name: dict(cpu=c, cuda=g, note=n) for name, (c, g, n) in rows.items()}
 
@@ -323,10 +356,12 @@ def _cuda_is_usable() -> bool:
 
 def _cpu_only_reason(*, complete_case=False, path="fast", g2_bound_skip=True,
                      sample_strata_counted=None, histogram=False, local_null_span_edges=None,
-                     contrast=False):
+                     contrast=False, tarone=False):
     """First reason the combination cannot run on the GPU, or None (capability table)."""
     if complete_case:
         return "complete_case is CPU-only"
+    if tarone:
+        return "tarone='full' is CPU-only"
     if contrast and histogram:
         return "contrast with a histogram is CPU-only"
     if path != "fast":
@@ -403,7 +438,7 @@ def select_device(device: str = "auto", *, topology=None, L: int | None = None,
                   g2_bound_skip: bool = True, sample_strata_counted=None,
                   local_null_span_edges=None, preferred: str | None = None,
                   warn: bool = True, stacklevel: int = 3,
-                  contrast: bool = False) -> tuple[str, str]:
+                  contrast: bool = False, tarone: bool = False) -> tuple[str, str]:
     """Resolve ``device`` to ``("cpu" | "cuda", reason)`` (spec §16.13).
 
     Explicit ``"cpu"`` / ``"cuda"`` are returned unchanged (reason ``"requested"``; an
@@ -427,7 +462,7 @@ def select_device(device: str = "auto", *, topology=None, L: int | None = None,
                                sample_strata_counted=sample_strata_counted,
                                histogram=histogram,
                                local_null_span_edges=local_null_span_edges,
-                               contrast=contrast)
+                               contrast=contrast, tarone=tarone)
     if preferred in ("cpu", "cuda"):
         faster, reason = preferred == "cuda", f"profile device ({preferred})"
     else:
@@ -459,7 +494,8 @@ def scan_bits(bits, c: int, col_valid, topology, *, metric: str = "g2", top_k: i
               n_threads: int | None = None, path: str = "fast",
               g2_bound_skip: bool = True, strata: dict | None = None,
               sample_strata=None, strata_score: str = "common", presence=None,
-              min_complete: int | None = None) -> ScanResult:
+              min_complete: int | None = None, tarone: str = "minimal",
+              tarone_alpha: float = 0.05) -> ScanResult:
     """Scan a packed ``hgsse._core.BitMatrix`` directly (columns ``locus * c + channel``).
 
     ``col_valid``: uint8 array of length ``n_cols`` (non-zero = valid) or None (all valid).
@@ -476,17 +512,22 @@ def scan_bits(bits, c: int, col_valid, topology, *, metric: str = "g2", top_k: i
     unstratified complete-count floor (default 1); with ``sample_strata`` its stratum-sorted
     copy is built and kept on the SampleStrata object.
     ``device``: "auto" (default; see :func:`select_device`), "cpu" or "cuda".
+    ``tarone`` / ``tarone_alpha``: M12 full-Tarone count (see :func:`scan`).
     See :func:`scan` for the other arguments.
     """
     import time
 
     if metric not in METRICS:
         raise ValueError(f"unknown metric {metric!r}; expected one of {METRICS}")
+    tarone_full = _check_tarone(tarone, tarone_alpha, metric, sample_strata)
     device_requested = device
     device, device_reason = _resolve_device(
         device, bits=bits, c=c, topology=topology, metric=metric,
         histogram=histogram, n_threads=n_threads, path=path, g2_bound_skip=g2_bound_skip,
-        strata=strata, sample_strata=sample_strata, presence=presence)
+        strata=strata, sample_strata=sample_strata, presence=presence, tarone=tarone_full)
+    if tarone_full and device == "cuda":
+        raise NotImplementedError("tarone='full' is CPU-only (the GPU scan does not compute "
+                                  "the p_min histogram); use device='cpu' or 'auto'")
     if presence is not None:  # M7.3 complete-case counting (CPU only)
         from .complete_case import check_scan
         min_complete = check_scan(metric=metric, device=device, min_complete=min_complete)
@@ -503,7 +544,8 @@ def scan_bits(bits, c: int, col_valid, topology, *, metric: str = "g2", top_k: i
                         min_score=min_score, histogram=histogram, n_threads=n_threads,
                         path=path, g2_bound_skip=g2_bound_skip, strata=strata,
                         sample_strata=sample_strata, strata_score=strata_score,
-                        presence=presence, min_complete=min_complete)
+                        presence=presence, min_complete=min_complete,
+                        tarone_full=tarone_full, tarone_alpha=float(tarone_alpha))
     res.device_requested = device_requested
     if res.device_reason is None:
         res.device_reason = device_reason
@@ -512,7 +554,7 @@ def scan_bits(bits, c: int, col_valid, topology, *, metric: str = "g2", top_k: i
 
 def _resolve_device(device, *, bits, c, topology, metric, histogram, n_threads, path,
                     g2_bound_skip, strata, sample_strata, presence, preferred=None,
-                    stacklevel=4):
+                    stacklevel=4, tarone=False):
     """``select_device`` with the arguments of :func:`scan_bits`."""
     if device not in DEVICES:
         raise ValueError(f"unknown device {device!r}; expected one of {DEVICES}")
@@ -532,7 +574,34 @@ def _resolve_device(device, *, bits, c, topology, metric, histogram, n_threads, 
         complete_case=presence is not None, path=path, g2_bound_skip=g2_bound_skip,
         sample_strata_counted=n_counted,
         local_null_span_edges=(len(strata.get("span_edges", ())) if strata else None),
-        preferred=preferred, stacklevel=stacklevel, contrast=_is_contrast(sample_strata))
+        preferred=preferred, stacklevel=stacklevel, contrast=_is_contrast(sample_strata),
+        tarone=bool(tarone))
+
+
+def _check_tarone(tarone, tarone_alpha, metric, sample_strata) -> bool:
+    """Validate ``tarone=`` / ``tarone_alpha`` (M12); True for the full count."""
+    if tarone not in TARONE_MODES:
+        raise ValueError(f"tarone must be one of {TARONE_MODES}, got {tarone!r}")
+    a = float(tarone_alpha)
+    if not (0.0 < a < 1.0):
+        raise ValueError("tarone_alpha must be in (0, 1)")
+    if tarone != "full":
+        return False
+    if metric != "g2":
+        raise ValueError("tarone='full' needs metric='g2' (the exact conditional p-value)")
+    if _is_contrast(sample_strata):
+        raise ValueError("tarone='full' is not available for group contrasts (contrast=): the "
+                         "smallest attainable p of the contrast's exact test is not bounded by "
+                         "the scan; use the default tarone='minimal' (n_testable)")
+    return True
+
+
+def tarone_solve(histogram, alpha: float) -> tuple[int, int]:
+    """(j, family): full-Tarone denominator and the count at alpha / j from a p_min
+    histogram (``extra["tarone"]["histogram"]``; see :meth:`ScanResult.tarone_count`)."""
+    h = np.ascontiguousarray(np.asarray(histogram, dtype=np.int64))
+    j, fam = core().tarone_solve(h, float(alpha))
+    return int(j), int(fam)
 
 
 def _is_contrast(ss) -> bool:
@@ -542,7 +611,8 @@ def _is_contrast(ss) -> bool:
 
 def _scan_bits_on(device, bits, c: int, col_valid, topology, *, metric, top_k, min_score,
                   histogram, n_threads, path, g2_bound_skip, strata, sample_strata,
-                  strata_score, presence, min_complete) -> ScanResult:
+                  strata_score, presence, min_complete, tarone_full=False,
+                  tarone_alpha=0.05) -> ScanResult:
     """:func:`scan_bits` on a resolved device."""
     import time
     # ``truncated``: the engine keeps one hit more than asked; if it fills that slot, more
@@ -573,6 +643,8 @@ def _scan_bits_on(device, bits, c: int, col_valid, topology, *, metric, top_k, m
             from .complete_case import stratify_presence
             presence = stratify_presence(sample_strata, presence, n_threads).bits
         ss_kw.update(presence=presence, min_complete=int(min_complete))
+    if tarone_full:  # M12 (keywords absent otherwise: the default call is unchanged)
+        ss_kw.update(tarone_full=True, tarone_alpha=float(tarone_alpha))
     t0 = time.perf_counter()
     d = core().scan_cpu(bits, int(c), col_valid, topo.native, metric, k_engine,
                         None if min_score is None else float(min_score), bool(histogram),
@@ -600,8 +672,21 @@ def _scan_bits_on(device, bits, c: int, col_valid, topology, *, metric, top_k, m
                **({"sample_strata": sample_strata, "strata_score": strata_score}
                   if sample_strata is not None else {}),
                **({"complete_case": True, "min_complete": int(min_complete)}
-                  if presence is not None else {})},
+                  if presence is not None else {}),
+               **({"tarone": _tarone_extra(d, tarone_alpha)} if tarone_full else {})},
     ), top_k)
+
+
+def _tarone_extra(d: dict, alpha: float) -> dict:
+    """``extra["tarone"]`` of a ``tarone="full"`` scan (M12)."""
+    hist = np.asarray(d["tarone_hist"], dtype=np.int64)
+    j, fam = tarone_solve(hist, alpha)
+    return dict(alpha=float(alpha), n_testable_tarone=j, n_tarone_family=fam,
+                histogram=hist, n_counted=int(hist.sum()),
+                n_certain=int(d["tarone_n_certain"]), n_exact=int(d["tarone_n_exact"]),
+                n_bound=int(d["tarone_n_bound"]),
+                bins=dict(lo=float(core().TARONE_LO), width=float(core().TARONE_BIN_WIDTH),
+                          margin=float(core().TARONE_MARGIN)))
 
 
 #: top_k at or above which no extra hit is requested (``truncated`` is then None).
@@ -704,7 +789,7 @@ def scan(ds, topology=None, *, metric: str | None = None, top_k: int = 100,
          min_stratum_size: int | None = None, strata_score: str = "common",
          strata_tables: bool = False, max_log10_p_bonf: float | None = None,
          min_complete: int | None = None, contrast=None, min_group_size: int | None = None,
-         reference=None) -> ScanResult:
+         reference=None, tarone: str = "minimal", tarone_alpha: float = 0.05) -> ScanResult:
     """Exhaustive scan of every candidate of ``topology`` on dataset ``ds``.
 
     Parameters
@@ -795,6 +880,18 @@ def scan(ds, topology=None, *, metric: str | None = None, top_k: int = 100,
         Without strata it is also the per-candidate minimum of a group's (complete) count.
     reference : the reference group (default: the first label in sorted order); for two
         groups ``theta_diff = theta_other - theta_reference`` and z_contrast has its sign.
+    tarone : ``"minimal"`` (default: only ``n_testable``, candidates with a support of more
+        than one point) or ``"full"`` (M12, opt-in): the scan also bins a lower bound on
+        every testable candidate's smallest attainable exact p-value (p_min) and solves the
+        full-Tarone denominator ``n_testable_tarone`` at ``tarone_alpha`` (default 0.05):
+        the smallest j with at most j candidates whose p_min can reach ``alpha / j``. Hits
+        then get ``log10_p_min`` and ``log10_p_exact_tarone_bonf`` (exact p times
+        ``n_testable_tarone``; compare with ``log10(tarone_alpha)``: the denominator
+        depends on alpha, see :meth:`ScanResult.tarone_count`). Metric g2, with or without
+        ``strata=`` and complete-case data; not with ``contrast=`` (ValueError); CPU only
+        (``device="auto"`` runs on the CPU, an explicit ``"cuda"`` raises). Existing
+        columns and ``n_testable`` are unchanged. Validity, cost and caveats:
+        docs/STATISTICS.md "Multiple testing".
 
     ``metric`` also accepts the blueprint aliases ``"interaction_info"`` (= ``"coinfo"``)
     and ``"walsh_parity"`` (= ``"parity"``). ``histogram`` defaults to False, or to the
@@ -890,6 +987,7 @@ def scan(ds, topology=None, *, metric: str | None = None, top_k: int = 100,
     elif min_complete is not None:
         raise ValueError("min_complete needs a complete-case dataset "
                          "(Dataset.from_numpy(..., missing='complete_case'))")
+    tarone_full = _check_tarone(tarone, tarone_alpha, metric, sample_ss)
     topo = _as_topology(topology)
     # M7.9: resolve device="auto" here (scan_bits gets the resolved device); a tuned
     # profile's device is honoured under "auto"
@@ -898,7 +996,7 @@ def scan(ds, topology=None, *, metric: str | None = None, top_k: int = 100,
         device, bits=ds.bits, c=ds.c, topology=topo, metric=metric,
         histogram=bool(histogram), n_threads=n_threads, path=path, g2_bound_skip=True,
         strata=strata, sample_strata=sample_ss, presence=presence, preferred=preferred,
-        stacklevel=4)
+        stacklevel=4, tarone=tarone_full)
     if max_log10_p_bonf is not None:
         if min_score is not None:
             raise ValueError("pass either min_score or max_log10_p_bonf, not both")
@@ -914,7 +1012,9 @@ def scan(ds, topology=None, *, metric: str | None = None, top_k: int = 100,
                     **({"sample_strata": sample_ss, "strata_score": strata_score}
                        if sample_ss is not None else {}),
                     **({"presence": presence, "min_complete": min_complete}
-                       if presence is not None else {}))
+                       if presence is not None else {}),
+                    **({"tarone": "full", "tarone_alpha": float(tarone_alpha)}
+                       if tarone_full else {}))
     res.dataset = ds
     res.device_requested = device_requested
     if res.device_reason in (None, "requested"):
@@ -949,6 +1049,8 @@ def scan(ds, topology=None, *, metric: str | None = None, top_k: int = 100,
         if contrast is not None:
             args.update(contrast=True, min_group_size=int(sample_ss.min_group_size),
                         reference=sample_ss.reference)
+        if tarone_full:
+            args.update(tarone="full", tarone_alpha=float(tarone_alpha))
         res.hits = _annotate(res, ds, exact=exact_p, local_null=res.local_null,
                              permutation_null=res.permutation_null, n_threads=n_threads,
                              scan_args=args,

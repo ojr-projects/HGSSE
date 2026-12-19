@@ -11,6 +11,7 @@
 
 #include "core/complete_case.hpp"
 #include "core/counts.hpp"
+#include "core/tarone.hpp"
 
 namespace hgsse {
 
@@ -28,6 +29,10 @@ struct ThreadState {
   std::vector<std::int64_t> sunid;      // [maf_bin][span_bin] unidentifiable counts
   bool shist_dirty = false;
   std::uint64_t n_unident = 0;
+  // M12 full Tarone (only when spec.tarone_full): p_min histogram and evaluator scratch.
+  std::vector<std::int64_t> thist;
+  std::uint64_t t_certain = 0, t_exact = 0, t_bound = 0;
+  TaroneEval tev{nullptr, 0.0};
   ThreadState(const ScanSpec& spec)
       : top(spec.top_k, spec.has_min_score, spec.min_score),
         hist(spec.histogram ? kHistBins : 0, 0) {
@@ -98,6 +103,21 @@ inline void flush_strat(const ScanContext& cx, ThreadState& st, std::int64_t a1)
   st.shist_dirty = false;
 }
 
+// M12: add one testable candidate's p_min (lower bound) to the thread's Tarone histogram.
+inline void tarone_add(ThreadState& st, const TaroneValue& v) {
+  ++st.thist[static_cast<std::size_t>(tarone_bin(v.log10_p))];
+  if (v.kind == TaroneKind::certain) ++st.t_certain;
+  else if (v.kind == TaroneKind::exact) ++st.t_exact;
+  else ++st.t_bound;
+}
+inline void tarone_plain(ThreadState& st, const std::int64_t* cells, int k) {
+  tarone_add(st, st.tev.table(cells, k));
+}
+inline void tarone_strata(ThreadState& st, const std::int64_t* cells, int n_strata, int k,
+                          std::int64_t min_size) {
+  tarone_add(st, st.tev.strata(cells, n_strata, k, min_size));
+}
+
 // Both a +cell and a -cell empty (the g2 convention for an empty feasible interval).
 inline bool unidentifiable_table(const std::int64_t* cells, int k) noexcept {
   bool zp = false, zm = false;
@@ -162,6 +182,7 @@ void simple_anchor(const ScanContext& cx, ThreadState& st, std::int64_t a1) {
         continue;
       }
       const Score s = score_columns(cx.bits, cols, k, cx.spec.metric, cells);
+      if (cx.spec.tarone_full && !unidentifiable_table(cells, k)) tarone_plain(st, cells, k);
       record(st, cx, s.score, s.hist_value, base + q, loci, cols, cells);
     }
   }
@@ -181,6 +202,7 @@ class FastScanner {
     for (int j = 0; j < K - 1; ++j) nqp_ *= static_cast<std::uint64_t>(cx.c);
     bound_ = cx.spec.metric == Metric::g2 && cx.spec.g2_bound_skip && !cx.spec.histogram &&
              !cx.spec.stratified_histogram;
+    tarone_ = cx.spec.tarone_full;
     // Absolute rounding of the computed g2 is ~ M * eps; keep a generous margin.
     margin_ = 1e-11 * static_cast<double>(cx.M);
   }
@@ -251,6 +273,7 @@ class FastScanner {
             continue;
           }
           kern_.cells(v, cx_.colpop[col], cells);
+          if (tarone_ && !unidentifiable_table(cells, K)) tarone_plain(st_, cells, K);  // M12
           if (bound_ && unidentifiable_table(cells, K)) {
             // g2 = z = 0 by convention (exactly what metric_score returns): record it before
             // any bound so that n_unidentifiable is exact under bound skipping.
@@ -287,6 +310,7 @@ class FastScanner {
   XorPrefix<K> xk_;
   std::uint64_t nqp_ = 1;
   bool bound_ = false;
+  bool tarone_ = false;
   double margin_ = 0.0;
   std::int64_t prefix_[K] = {};
   std::vector<Item> group_;
@@ -400,6 +424,8 @@ void simple_anchor_strata(const ScanContext& cx, ThreadState& st, std::int64_t a
       }
       const StratScore s = score_columns_strata(cx.bits, *cx.ss, cols, k, cx.spec.strata_score,
                                                 cells.data(), solver);
+      if (cx.spec.tarone_full && s.n_informative > 0)  // M12
+        tarone_strata(st, cells.data(), cx.ss->n_strata(), k, cx.ss->min_stratum_size);
       record_strat(st, cx, s.score, s.hist_value, s.n_informative == 0, base + q, loci, cols);
     }
   }
@@ -540,6 +566,7 @@ class StratFastScanner {
     nqp_ = 1;
     for (int j = 0; j < K - 1; ++j) nqp_ *= static_cast<std::uint64_t>(cx.c);
     bound_ = cx.spec.g2_bound_skip && !cx.spec.histogram && !cx.spec.stratified_histogram;
+    tarone_ = cx.spec.tarone_full;
     margin_ = 1e-11 * static_cast<double>(cx.M);
   }
 
@@ -625,6 +652,7 @@ class StratFastScanner {
             record_strat(st_, cx_, 0.0, 0.0, true, rank, loci, pcols);
             continue;
           }
+          if (tarone_) tarone_strata(st_, cells_.data(), S, K, ss.min_stratum_size);  // M12
           if (bound_) {
             // No histogram: only the score matters. Stage 1: cheap bounds on g2_sum; stage 2
             // (after the per-stratum null fits): common -> concavity bound on g2_common;
@@ -679,6 +707,7 @@ class StratFastScanner {
   ContrastSolver csolver_;  // M9
   std::uint64_t nqp_ = 1;
   bool bound_ = false;
+  bool tarone_ = false;
   double margin_ = 0.0;
   std::int64_t prefix_[K] = {};
   std::vector<Item> group_;
@@ -896,6 +925,7 @@ class CCFastScanner {
     nqp_ = 1;
     for (int j = 0; j < K - 1; ++j) nqp_ *= static_cast<std::uint64_t>(cx.c);
     bound_ = cx.spec.g2_bound_skip && !cx.spec.histogram && !cx.spec.stratified_histogram;
+    tarone_ = cx.spec.tarone_full;
     // Bounds are functions of the integer table only (valid for any table total); the
     // rounding margin uses the full M >= every complete count, so it stays conservative.
     margin_ = 1e-11 * static_cast<double>(cx.M);
@@ -941,6 +971,7 @@ class CCFastScanner {
       record_strat(st_, cx_, 0.0, 0.0, true, rank, loci, pcols);
       return;
     }
+    if (tarone_) tarone_plain(st_, cells, K);  // M12
     if (bound_ && (st_.top.full() || cx_.spec.has_min_score)) {
       const double c0 = cut();
       double U = g2_upper_bound(cells, K) * (1.0 + 1e-6) + 1e-9 + margin_;
@@ -979,6 +1010,7 @@ class CCFastScanner {
       record_strat(st_, cx_, 0.0, 0.0, true, rank, loci, pcols);
       return;
     }
+    if (tarone_) tarone_strata(st_, cells_.data(), S, K, mins);  // M12
     if (bound_) {
       const bool gate = st_.top.full() || cx_.spec.has_min_score;
       const double c0 = cut();
@@ -1076,6 +1108,7 @@ class CCFastScanner {
   ContrastSolver csolver_;  // M9
   std::uint64_t nqp_ = 1;
   bool bound_ = false;
+  bool tarone_ = false;
   double margin_ = 0.0;
   std::int64_t prefix_[K] = {};
   std::vector<Item> group_;
@@ -1114,10 +1147,13 @@ void simple_anchor_cc(const ScanContext& cx, ThreadState& st, std::int64_t a1,
         const StratScore s = strata_score(
             solver.solve(cells.data(), lay.n_strata(), k, lay.min_stratum_size),
             cx.spec.strata_score);
+        if (cx.spec.tarone_full && s.n_informative > 0)  // M12
+          tarone_strata(st, cells.data(), lay.n_strata(), k, lay.min_stratum_size);
         record_strat(st, cx, s.score, s.hist_value, s.n_informative == 0, base + q, loci, cols);
       } else {
         bool inf = false;
         const Score s = cc_score(cells.data(), k, lay.min_stratum_size, &inf);
+        if (cx.spec.tarone_full && inf) tarone_plain(st, cells.data(), k);  // M12
         record_strat(st, cx, s.score, s.hist_value, !inf, base + q, loci, cols);
       }
     }
@@ -1257,6 +1293,25 @@ ScanResult scan_cpu(const BitMatrix& bits, std::int64_t c, const std::uint8_t* c
   states.reserve(static_cast<std::size_t>(nt));
   for (int i = 0; i < nt; ++i) states.emplace_back(spec);
 
+  // M12 full Tarone: ln(n!) table up to the largest possible cell, shortcut level
+  // alpha / (rank-space size) (>= the final Tarone level, whose denominator is at most the
+  // number of testable candidates).
+  LnFact tarone_lf;
+  if (spec.tarone_full) {
+    if (spec.metric != Metric::g2) throw std::invalid_argument("tarone='full' needs metric g2");
+    if (cx.ss && cx.ss->has_groups())
+      throw std::invalid_argument("tarone='full' is not available for group contrasts");
+    if (!(spec.tarone_alpha > 0.0 && spec.tarone_alpha < 1.0))
+      throw std::invalid_argument("tarone_alpha must be in (0, 1)");
+    tarone_lf = LnFact(std::min<std::int64_t>(cx.M, std::int64_t{1} << 22));
+    const double ln_cut = std::log(spec.tarone_alpha) -
+                          std::log(std::max<double>(1.0, static_cast<double>(cx.lay.total)));
+    for (ThreadState& st : states) {
+      st.thist.assign(static_cast<std::size_t>(kTaroneBins), 0);
+      st.tev = TaroneEval(&tarone_lf, ln_cut);
+    }
+  }
+
   if (spec.presence) {  // M7.3 complete-case counting
     if (spec.metric != Metric::g2)
       throw std::invalid_argument("complete-case counting needs metric g2");
@@ -1328,6 +1383,14 @@ ScanResult scan_cpu(const BitMatrix& bits, std::int64_t c, const std::uint8_t* c
     res.n_skipped_invalid += st.n_skip;
     res.n_bound_skipped += st.n_bound;
     res.n_unidentifiable += st.n_unident;
+    if (spec.tarone_full) {  // M12
+      if (res.tarone_hist.empty()) res.tarone_hist.assign(static_cast<std::size_t>(kTaroneBins), 0);
+      for (int i = 0; i < kTaroneBins; ++i)
+        res.tarone_hist[static_cast<std::size_t>(i)] += st.thist[static_cast<std::size_t>(i)];
+      res.tarone_n_certain += st.t_certain;
+      res.tarone_n_exact += st.t_exact;
+      res.tarone_n_bound += st.t_bound;
+    }
     if (spec.histogram)
       for (int i = 0; i < kHistBins; ++i) res.histogram[static_cast<std::size_t>(i)] += st.hist[static_cast<std::size_t>(i)];
   }

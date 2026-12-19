@@ -15,6 +15,11 @@ top-K arrays (``rank``, ``loci``, ``columns``, ``score``; :class:`Hits` subclass
 ``log10_p_exact_bonf`` Bonferroni over ``n_evaluated`` (exact p)
 ``log10_p_exact_testable_bonf``  Bonferroni over ``n_testable = n_evaluated -
                        n_unidentifiable`` (exact p; unidentifiable tables cannot reject)
+``log10_p_min``        (``tarone="full"`` only, M12) log10 of the smallest exact p the
+                       hit's (k−1)-margins allow
+``log10_p_exact_tarone_bonf``  (``tarone="full"`` only) exact p times the full-Tarone
+                       denominator ``n_testable_tarone`` (compare with
+                       ``log10(tarone_alpha)``)
 ``log10_q_bh``         Benjamini–Hochberg over ``n_evaluated`` (asymptotic p; see
                        :func:`hgsse.calibrate.bh_log10_tail` — ``bh_exact`` marks values
                        that are exact rather than upper bounds)
@@ -512,6 +517,10 @@ def annotate(res, ds=None, *, exact: bool = True, local_null=None, permutation_n
     n_unid = int(extra.get("n_unidentifiable", 0))
     n_testable = max(n_eval - n_unid, 0)
     data["log10_p_exact_testable_bonf"] = cal.bonferroni_log10(a["log10_p_exact"], n_testable)
+    tarone = extra.get("tarone")
+    if tarone is not None:  # M12 full Tarone (opt-in)
+        _tarone_columns(data, a, sa if (sample_ss is not None and not is_contrast) else None,
+                        sample_ss, tarone, n_threads)
     prefix = res.metric == "g2" and (sample_ss is None or extra.get("strata_score") == "common"
                                      or (is_contrast and sample_ss.n_groups == 2))
     q, ex = cal.bh_log10_tail(a["log10_p"], max(n_eval, n), is_prefix=prefix)
@@ -621,6 +630,13 @@ def annotate(res, ds=None, *, exact: bool = True, local_null=None, permutation_n
     if cc:
         meta["complete_case"] = _cc.describe(ds, extra.get("min_complete"),
                                              extra.get("n_unidentifiable"))
+    if tarone is not None:  # M12
+        meta["multiple_testing"].update(
+            n_testable_tarone=int(tarone["n_testable_tarone"]),
+            tarone_alpha=float(tarone["alpha"]),
+            tarone="full Tarone: Bonferroni of the exact p over n_testable_tarone, valid at "
+                   "tarone_alpha (docs/STATISTICS.md)")
+        meta["tarone"] = _tarone_meta(tarone)
     meta = _clean(meta)
     out = Hits(rank=h.rank, loci=h.loci, columns=h.columns, score=h.score, data=data,
                meta=meta)
@@ -628,6 +644,36 @@ def annotate(res, ds=None, *, exact: bool = True, local_null=None, permutation_n
         out._sample_strata = sample_ss
         out._strata_score = extra.get("strata_score", "common")
     return out
+
+
+def _tarone_columns(data: dict, a: dict, sa, sample_ss, tarone: dict, n_threads) -> None:
+    """M12 columns ``log10_p_min`` and ``log10_p_exact_tarone_bonf``."""
+    from . import calibrate as cal
+    nt = 0 if n_threads is None else int(n_threads)
+    if sa is not None:
+        tab = np.ascontiguousarray(np.asarray(sa["strata_table"], dtype=np.int64))
+        mss = int(sample_ss.min_stratum_size)
+    else:
+        tab = np.ascontiguousarray(np.asarray(a["table"], dtype=np.int64))
+        mss = 0
+    if tab.shape[0] == 0:
+        data["log10_p_min"] = np.zeros(0, dtype=np.float64)
+    else:
+        data["log10_p_min"] = np.asarray(core().tarone_log10_p_min(tab, mss, nt))
+    data["log10_p_exact_tarone_bonf"] = cal.bonferroni_log10(
+        a["log10_p_exact"], max(int(tarone["n_testable_tarone"]), 1))
+
+
+def _tarone_meta(tarone: dict) -> dict:
+    """JSON summary of ``extra["tarone"]`` (histogram stored sparsely: enough to recompute
+    the denominator for another alpha with :func:`hgsse.scan.tarone_solve`)."""
+    h = np.asarray(tarone["histogram"], dtype=np.int64)
+    nz = np.flatnonzero(h)
+    return dict({k: v for k, v in tarone.items() if k != "histogram"},
+                histogram_bins=nz.tolist(), histogram_counts=h[nz].tolist(),
+                histogram_size=int(h.size))
+
+
 
 
 def _annotate_contrast(cs, ds, cols, *, exact: bool, n_threads) -> dict:
