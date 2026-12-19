@@ -366,10 +366,14 @@ by the data (§21.8).
 - *`validation/hivdb.py` twins section* still passes the hand-set overrides
   (`min_shift=1, max_shift=L, exclude_targets=False, widen=True`), which loosen the match;
   `hivdb_twins.py` holds the defaults result.
-- *M8 cost model on the CPU at long windows:* the affine cost per (device, k) overestimates
-  long k = 3 CPU windows 2.5–4× (prefix reuse), so CPU plans at large budgets underspend
-  (gate 4: 2 of 31 plan totals outside 2×); a prefix-aware cost term would fix it. The
-  plan's split `gap_min` comes from the pooled LD decay even under strata.
+- *Allocator planning cost (M8b):* the CPU cost model now prices long windows from thinned
+  runs (the fall in cost per candidate is top-K pruning, not prefix reuse; gate 4: 31 of 31
+  plan totals within tolerance, actual / estimate 0.86–1.24) and the split `gap_min` under
+  strata comes from the within-stratum LD decay. Left open: CPU planning takes about 2.5×
+  longer than in M8 (founders with strata 17 s → 44–48 s; the exact-p annotation runs could
+  share one run per order), and at a 0.25× scaled-down benchmark the GPU estimates fail
+  (3 of 8 within 1.5×; the target time sits inside the GPU's fixed cost), while at the
+  default benchmark length they pass 8 of 8.
 - *Contrast:* GPU only 1.6–2.7× the CPU (every survivor of the `g2_sum` screen is rescored
   on the host); exact p only for two groups without strata; contrast histogram CPU-only and
   two-group only.
