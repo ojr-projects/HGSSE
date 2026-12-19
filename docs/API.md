@@ -558,7 +558,7 @@ column. Added columns:
 | `z_score` | (n,) | M11 conditional score of the common effect, `Σ_h E_h[u] / sqrt(Σ_h Var_h[u])` under each informative stratum's exact conditional null (= (t_obs − E t)/sd t for t = Σ_x s_x c_x; sign of θ̂; 0 without informative strata) |
 | `log10_p_score` | (n,) | its two-sided normal log10 p, `log10 2Φ(−\|z\|)`; **NaN with fewer than 3 informative strata** (not calibrated there: read `log10_p_exact`), 0 without informative strata |
 | `mfc` | (n,) | mean over informative strata of the smallest fitted null cell `min_x (c^h_x − δ_h(0) s_x)` (each stratum's own no-k-way fit) |
-| `sparse_strata` | (n,) bool | k ≥ 3, at least one informative stratum and `mfc` < 3: the χ²₁ `log10_p` (and its Bonferroni / BH columns) is anti-conservative for this hit; read `log10_p_exact` (valid at any size) or `log10_p_score` |
+| `sparse_strata` | (n,) bool | k ≥ 3, at least one informative stratum and `mfc` < 3: the χ²₁ `log10_p` (and its Bonferroni / BH columns) is anti-conservative for this hit; read `log10_p_exact` (valid at any size); `log10_p_score` is near nominal at 5 % but anti-conservative at small p (10⁻⁴: up to 15–20× with few informative strata), so it is a diagnostic, not a p to correct |
 
 `meta["sample_strata"]` records `names`, `sizes`, `min_stratum_size`, `n_counted`,
 `score`, `n_unidentifiable` and (M11) `n_sparse_strata`, `sparse_strata_rule` and

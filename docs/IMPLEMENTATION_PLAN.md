@@ -4536,3 +4536,118 @@ failures are four wall-clock `test_allocator.py::test_time_estimates_*` cases an
 throughput). Re-run alone: the example passes; the `test_time_estimates_*` set fails a
 different single case on each re-run (strata-size0, then local_null-size0), each of which
 passed on another run, so they are the known load flakes, not this change.
+
+### M11 progress log (fast exact stratified p; conditional score and sparse-strata flag; 2026-12-19)
+
+**Shortfalls first.**
+
+- The contrast exact p (`exact_log10_p_contrast`, M9c, cap 2·10⁷ work units, `exact_capped`)
+  does **not** use the tilted technique yet; the cap is not lifted. What it would take: for
+  two groups (with or without strata) the numerator is `Σ_v W₀(v) W₁(−v)` over the two
+  selected tails and the denominator the all-cells convolution at 0. Both factors can be
+  computed as tilted windows (tilt θ on group 0 and −θ on group 1, the window placed at each
+  crossing), with error ≤ `D₀·sup G̃₁ + sup G̃₀·D₁` plus rounding, and the denominator by the
+  M11 code applied to all cells. That is a self-contained ~300-line addition plus a gate
+  against the M9c reference. Three or more groups need a multidimensional tilt (one θ per
+  group) and a bound for a lattice region rather than a tail; that is not contained. Not done
+  in M11 for time.
+- `log10_p_score` is calibrated near 5 % (and at 0.1 % with ≥ 3 informative strata) but is
+  **anti-conservative in the far tail** when strata are sparse: k = 4, 10 strata × 100
+  (3 informative): 15× nominal at 10⁻⁴, 91× at 10⁻⁵; 26 strata (6 informative): 10× / 52×.
+  It is documented as a diagnostic, not a p to correct for multiple testing. The exact p
+  remains the reported p for flagged hits (as asked).
+- No separate `n_informative_strata` column: the stratified hits already carry
+  `n_informative` (informative strata per hit, the same number); a second name for it would
+  be a duplicate. Docs point to `n_informative`.
+- 2 of 2,000 P1a tables (and 2 of 26,612 tilted calls over the whole validation) were not
+  certified and fell back to the convolution (correct value, old cost).
+- The certified bound covers truncation and the floating-point error of the convolution, not
+  the rounding of `lgamma` that both codes share (≈ 10⁻¹¹–10⁻¹⁰ log10 at M = 10⁶).
+- The first certification tolerance (10⁻¹⁰ in ln p) was too tight for thousands of strata (the
+  rounding bound is ≈ 10⁻¹⁴ per stratum): S = 5,000 × 200 fell back and took 178 s. The
+  tolerance is now 2·10⁻⁹ in ln p (8.7·10⁻¹⁰ log10, inside the 10⁻⁹ log10 requirement), and
+  an attempt stops deepening once rounding alone exceeds half of it.
+- The audit's Python prototype of the tilted p is wrong at M = 10⁶ for some tables (k = 2,
+  S = 10 planted: prototype −15.854, engine −11.791; S = 100: −9.290 vs −7.426; S = 2:
+  −8.012 vs −7.922). The engine agrees with an independent linear-space numpy convolution on
+  the same tables to ≤ 1.6·10⁻¹¹; the audit's large-M "agreement" numbers should not be
+  reused.
+- Timings were taken with the machine loaded (load average ≈ 16 at the start of the full run,
+  other agents building); single-threaded medians of 3.
+
+**What was built.**
+
+- `src/core/strata.{hpp,cpp}`: `exact_stratified` (method automatic / convolution / tilted,
+  switch at `kExactTiltedSwitchPairs` = 10⁶ predicted pair terms, `kExactTiltedMaxLnError`),
+  the tilted truncated linear-space convolution with an enforced a-posteriori bound
+  (derivation: STATISTICS.md "Exact stratified p: tilted computation"), process counters,
+  `conditional_score`, `mean_min_fitted_cell`. The old convolution is unchanged and used
+  below the switch and as the fallback. `exact_log10_p_stratified` now dispatches through it.
+- `_core`: `exact_log10_p_stratified(..., method="auto", switch_pairs=)`,
+  `exact_stratified_detail`, `exact_stratified_counters`, `reset_exact_stratified_counters`,
+  `conditional_score_stratified`, `EXACT_TILTED_SWITCH_PAIRS`, `EXACT_TILTED_MAX_LN_ERROR`;
+  `annotate_strata` / `annotate_strata_cc` return `z_score`, `log10_p_score`, `mfc`,
+  `exact_method`.
+- `Hits` (strata scans): `z_score`, `log10_p_score` (NaN with < 3 informative strata), `mfc`,
+  `sparse_strata` (k ≥ 3 and mfc < 3); `meta["sample_strata"]` gains `n_sparse_strata`,
+  `sparse_strata_rule`, `exact_methods`; one `StrataWarning` when ≥ 10 % of retained hits are
+  flagged. Nothing in the scan, ranking or existing columns changes.
+- Tuner: `TestableEstimate.sparse_strata_fraction` and `Profile.sparse_strata_fraction`
+  (estimated share of testable candidates that would be flagged; 0 at k < 3).
+- `hgsse.reference.conditional_score_stratified`, `reference.mean_min_fitted_cell`
+  (executable definitions); `validation/strata_m11.py` (all gates; results in
+  `validation/results/strata_m11{,.quick}.{json,md}`); `tests/test_strata_m11.py` (18 tests).
+
+**Gates (full run, `validation/results/strata_m11.md`).**
+
+- P1a: 2,000 random tables (k = 2–6, S = 2–100, balanced / rare, null / strong; drawn 4,404,
+  convolution-feasible ≤ 3·10⁷ pair terms): max |Δlog10 p| tilted vs convolution 1.8·10⁻¹²,
+  median 0; min log10 p −8,199 (138 below 10⁻³⁰⁸); largest certified bound 1.7·10⁻¹¹ ln;
+  2 fallbacks. Python reference (300 small tables): 4.5·10⁻¹². Large M (convolution
+  infeasible, 8 tables to M = 10⁶): engine vs independent linear-space numpy ≤ 1.6·10⁻¹¹.
+- P1b: 3,000 / 3,000 tables below the switch bit-identical to the convolution; every existing
+  test passes unchanged.
+- Switch measurement: the tilted code is faster in 97–100 % of tables from 3·10⁴ pair terms
+  on; the switch was kept at 10⁶ (convolution ≤ ≈ 10 ms there) to keep almost every current
+  table bit-identical.
+- P1c (single thread, median of 3; before = convolution, measured where feasible, else its
+  cost model): at M = 10⁶ balanced, null / planted hit: k = 2: S = 2 1.4 / 3.0 ms, S = 10
+  3.5 / 9.3 ms, S = 100 12.8 / 31.6 ms (before 9.5–19 min); k = 3: 0.5 / 2.5, 1.5 / 3.7,
+  3.9 / 10.8 ms (before 2.4–4.5 min); k = 4: 0.3 / 1.1, 0.7 / 2.6, 2.4 / 6.0 ms (before
+  31 s – 1 min). Rare alleles at M = 10⁶: ≤ 2.1 ms (before up to 9.8 s at k = 2). The 50 ms
+  target at M = 10⁶ is met in every cell. Full grid M = 5·10³ … 10⁶ in the results file.
+- P1d: S = 1,000 / 2,000 / 5,000, k = 2–4, 20–200 samples per stratum: 0 fallbacks; vs the
+  convolution where feasible (42 designs) ≤ 8.3·10⁻¹²; cost ≤ 18 ms at S = 1,000, ≤ 54 ms at
+  S = 2,000, ≤ 164 ms at S = 5,000 (k = 2, 200 per stratum: 2.8·10¹⁰ pair terms for the
+  convolution).
+- P2a: `z_score` = −(audit z) to 1.4·10⁻¹¹; engine vs `reference.conditional_score_stratified`
+  (z, log10 p; 253 tables) 2.8·10⁻¹³; `mfc` vs reference 1.0·10⁻¹². At k = 2 the score equals
+  the CMH statistic without continuity correction (test).
+- P2b (audit Q3 grid and seeds, engine columns): score rejection at 5 % 4.3–5.6 % in every
+  pooled (k, mfc) bin (g2_common up to 22–23 %, exact 1.4–4.7 %); at 0.1 %: with ≥ 3
+  informative strata 0.04–0.16 % at k = 2–4 (one bin of 683 at 0.44 %), k = 5 up to 0.48 %;
+  with 1 informative stratum 0.33–1.41 % at k ≥ 3, with 2 0.10–0.82 % → `log10_p_score` is
+  NaN below 3 informative strata (a single stratum's exact p is already the closed-form p;
+  NaN rather than flagged so that it cannot be read as a p). Per grid cell (≈ 3,000
+  candidates) most cells are within 4–6 %, small cells (≤ 500 testable) scatter 0–8.5 %.
+  Real 1000 Genomes founders, 26 populations: k = 3/4/5 g2c 5.6 / 9.3 / 23.2 %, score
+  5.1 / 4.5 / 4.8 %, exact 4.4 / 3.2 / 1.6 %; 5 super-populations k = 4/5 g2c 6.2 / 9.7 %,
+  score 5.4 / 4.5 %.
+- P2c (370,000–1,000,000 null candidates per row): k = 3, 25 strata × 50 (17 informative):
+  score 0.94× / 0.79× / 0.67× / 1.30× nominal at 10⁻² … 10⁻⁵ (all within or near the CP
+  interval). k = 4, 10 × 100 (3 inf.): 1.37× / 3.5× / 15× / 91×; k = 4, 26 × 100 (6 inf.):
+  1.18× / 2.5× / 9.8× / 52×; k = 4, 50 × 50 (4 inf.): 1.5× / 4.2× / 19× / 117×; k = 5,
+  10 × 100 (1 inf.): up to 702×; exact p ≤ 0.7× nominal everywhere; g2_common 2.2×–194×.
+  Honest reading: the score fixes the 5 % level, not the tail.
+- P2d: flag mfc < 3 at k ≥ 3 vs "g2_common rejects > 6 % at 5 %": over (k, mfc) bins 4 %
+  false alarms, 7 % misses (mfc < 2: 0 % / 12 %; mfc < 4: 8 % / 8 %); over grid cells (audit
+  rule > 6 % or λ_q95 > 1.1, 258 cells, 168 bad, 21 of them at k = 2): 9 % / 15 %. The
+  audit's rule is kept (k ≥ 3, mfc < 3).
+- P2e: the same six stratified scans (k = 2–4, M = 400–20,000, 2–10 strata, top_k = 400,
+  exact p on; 1,864 hits, 30 pre-M11 columns each) with a pre-M11 build (6ff2948, CPU) and
+  this branch: every pre-M11 column identical except `log10_p_exact` (and its Bonferroni
+  columns) on 71 hits at M = 20,000 that took the tilted path, which differ by ≤ 1.6·10⁻¹⁵
+  log10. The only new columns are `z_score`, `log10_p_score`, `mfc`, `sparse_strata`.
+- Added annotation cost (single thread, per candidate): the score is 2.6–31 µs; annotate with
+  exact=False 7.6–28 µs including it (so a substantial share of exact=False annotation, small
+  against exact=True at large M_s: 0.49–0.74 ms).

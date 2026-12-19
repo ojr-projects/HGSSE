@@ -932,12 +932,23 @@ certified error bound. Tables below the switch run the old code unchanged (bit-i
   convolution shares: at M = 10⁶ a cell weight `ln (c!)` ≈ 10⁷ carries ≈ 10⁻⁹ absolute
   rounding in either code, so the two agree only to about 10⁻¹¹–10⁻¹⁰ in log10 at that size
   even though both are "exact".
-- **Agreement and cost** (`validation/results/strata_m11.md`): see the M11 progress log of
-  the implementation plan for the numbers; in short, the tilted p agrees with the convolution
-  to ≤ 10⁻¹² log10 on thousands of random tables (k = 2–6, S = 2–100, p down to 10⁻²⁰⁰⁰), and
-  at M = 10⁶ with 100 balanced strata a hit costs ≈ 10–25 ms (k = 2) against minutes before.
-  `annotate_strata` records the path per hit (`exact_method`: 0 closed form or single
-  stratum, 1 convolution, 2 tilted).
+- **Agreement and cost** (`validation/results/strata_m11.md`, single thread, median of 3).
+  On 2,000 random tables (k = 2–6, S = 2–100, balanced and rare, null and strong, log10 p
+  down to −8,199) the tilted p agrees with the convolution to 1.8·10⁻¹² in log10 (median 0);
+  2 tables were not certified and fell back to the convolution. With S = 1,000–5,000 strata:
+  ≤ 8.3·10⁻¹² where the convolution is feasible, 0 fallbacks. Cost per hit at M = 10⁶ and
+  balanced alleles (before: convolution, mostly from its cost model, it is not runnable):
+
+  | k | S = 2 | S = 10 | S = 100 | before |
+  |---|---|---|---|---|
+  | 2 | 1.4 / 3.0 ms | 3.5 / 9.3 ms | 12.8 / 31.6 ms | 9.5–19 min |
+  | 3 | 0.5 / 2.5 ms | 1.5 / 3.7 ms | 3.9 / 10.8 ms | 2.4–4.5 min |
+  | 4 | 0.3 / 1.1 ms | 0.7 / 2.6 ms | 2.4 / 6.0 ms | 31 s – 1 min |
+
+  (null / planted hit). Rare-allele tables were already cheap and stay ≤ 3 ms. S = 5,000 at
+  k = 2 with 200 samples per stratum: 79 / 164 ms (the convolution would need 3·10¹⁰ pair
+  terms). `annotate_strata` records the path per hit (`exact_method`: 0 closed form or
+  single stratum, 1 convolution, 2 tilted).
 
 ### Sparse strata: conditional score and flag
 
@@ -968,11 +979,25 @@ ranking, or any existing column):
   `testable_fraction` report `sparse_strata_fraction`, the estimated share of testable
   candidates that would be flagged, before the scan.
 
-Calibration (`validation/results/strata_m11.md`): see the M11 progress log for the full
-tables. The score p is close to nominal at 5 % where the χ²₁ p of `g2_common` is
-anti-conservative (sparse k = 4 tables), but with few informative strata it is
-anti-conservative in the far tail (10⁻⁴, 10⁻⁵), so it is a diagnostic and a second opinion,
-not a replacement for the exact p.
+Calibration (`validation/results/strata_m11.md`; the audit's null grid of k = 2–5, S =
+2–50, 25–400 samples per stratum, three allele-frequency regimes, columns from the engine):
+
+- At 5 % the score rejects 4.3–5.6 % in every pooled (k, mfc) bin, where the χ²₁ p of
+  `g2_common` reaches 22–23 % at k = 4–5 and mfc < 0.5 and the exact p is conservative
+  (1.4–4.7 %). On the 1000 Genomes founders with 26 population strata: k = 4 g2_common 9.3 %
+  (λ_q95 1.36), score 4.5 % (0.95), exact 3.2 %; k = 5 23.2 % / 4.8 % / 1.6 %.
+- At 0.1 % the score is still near nominal with ≥ 3 informative strata (0.04–0.16 % at
+  k = 2–4 in every mfc bin but one of 683 candidates) but not with 1–2 (k = 4: 1.0 % with one, 0.23 % with two); hence the NaN rule.
+- In the far tail the score is **not** calibrated when strata are sparse: k = 4, 10 strata of
+  100 (mfc 0.48, 3 informative strata): 1.4× nominal at 10⁻², 3.5× at 10⁻³, 15× at 10⁻⁴,
+  91× at 10⁻⁵; with 26 strata (6 informative) 10× and 52× at 10⁻⁴ / 10⁻⁵. Only with many
+  informative strata (k = 3, 25 strata, 17 informative) is it within its interval at 10⁻⁵.
+  The exact p stays ≤ nominal at every level. So `log10_p_score` is a diagnostic, not a
+  p to correct for multiple testing; the exact p is the one to read.
+- The flag (k ≥ 3, mfc < 3) against "g2_common rejects > 6 % at 5 %" over (k, mfc) bins:
+  4 % false alarms, 7 % misses; over grid cells (bad: > 6 % or λ_q95 > 1.1): 9 % / 15 %
+  (lower thresholds trade misses for false alarms; k = 2 cells are never flagged, and 21 of
+  the 168 bad cells are at k = 2).
 
 ### LD decay within strata (allocator split gap, M8b)
 

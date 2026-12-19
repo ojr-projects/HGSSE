@@ -100,7 +100,8 @@ def sparse_strata_message(n_sparse: int, n: int, k: int) -> str | None:
     return (f"{n_sparse} of {n} retained hits (k = {k}) have sparse strata (mfc < "
             f"{SPARSE_MFC:g}: mean smallest fitted null cell per informative stratum): their "
             "asymptotic log10_p (g2_common, chi2_1) is anti-conservative; read log10_p_exact "
-            "(valid at any size) or log10_p_score (calibrated with >= 10 informative strata). "
+            "(valid at any size); log10_p_score is a diagnostic (near nominal at 5 %, "
+            "anti-conservative at small p). "
             "Columns: sparse_strata, mfc, log10_p_score.")
 
 

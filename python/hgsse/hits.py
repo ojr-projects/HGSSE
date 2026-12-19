@@ -62,7 +62,8 @@ output keep working and select on the stratified test:
 ``mfc``                    mean over informative strata of the smallest fitted null cell
                            ``min_x (c_x − δ_h(0) s_x)``
 ``sparse_strata``          k ≥ 3 and ``mfc`` < 3: the χ²₁ ``log10_p`` is anti-conservative;
-                           read ``log10_p_exact`` (or ``log10_p_score``).  One
+                           read ``log10_p_exact`` (``log10_p_score`` is near nominal at
+                           5 % but anti-conservative at small p).  One
                            ``StrataWarning`` when ≥ 10 % of the hits are flagged
 ``g2_pooled``,             the unstratified (pooled-table) statistics for comparison;
 ``delta_pooled``,          ``table``, ``coinfo`` and ``parity`` are also pooled
