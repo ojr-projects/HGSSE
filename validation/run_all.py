@@ -230,7 +230,7 @@ class Src:
     """Collects '<file>: <selector> -> <keys>' lines for one regime."""
 
     def __init__(self, fname):
-        self.fname = fname
+        self.fname = fname.replace(".json", ".quick.json") if QUICK else fname
         self.lines = []
 
     def add(self, what, selector, keys):
@@ -324,6 +324,63 @@ def verdict(ok):
     return {True: "PASS", False: "FAIL", None: "n/a"}[ok]
 
 
+# Quick summary (--summary-quick). The quick JSON comes from smaller designs (fewer orders,
+# datasets, replicates or draws), so some records an extractor reads in the full JSON do not
+# exist there. The helpers below adapt the order lists to what the quick JSON holds and turn a
+# row or paragraph whose records are absent into "not in quick run". In a full build (QUICK
+# False) every helper is the identity: it returns the full-run values unchanged and lets any
+# lookup error propagate, so SUMMARY.md is unaffected.
+QUICK = False
+NQ = "not in quick run"
+_QUICK_GAPS = (LookupError, ValueError, TypeError, ZeroDivisionError)
+
+
+def avail(ks, R, **flt):
+    """The orders in ks that have a record matching flt (full build: ks unchanged)."""
+    if not QUICK:
+        return list(ks)
+    return [k for k in ks if sel(R, k=k, **flt)]
+
+
+def korders(ks):
+    """'2–5' for [2, 3, 4, 5]; '3' for [3]."""
+    return f"{ks[0]}–{ks[-1]}" if len(ks) > 1 else str(ks[0])
+
+
+def qopt(fn):
+    """fn(); in a quick build, None when its records are absent."""
+    if not QUICK:
+        return fn()
+    try:
+        return fn()
+    except _QUICK_GAPS:
+        return None
+
+
+def qrow(build, design, gate, src=None):
+    """build() -> row dict; in a quick build, a 'not in quick run' row when it fails."""
+    if not QUICK:
+        return build()
+    try:
+        return build()
+    except _QUICK_GAPS as e:
+        if src is not None:
+            src.lines.append(f"{NQ}: row '{design}' ({type(e).__name__}: {e})")
+        return dict(design=design, M=NQ, L=NQ, orders=NQ, before=NQ, treatment=NQ, after=NQ,
+                    hits=NQ, testable=NQ, gate=gate, ok=None, nq=True)
+
+
+def qpara(build):
+    """build() -> paragraph; in a quick build, a 'not in quick run' note when it fails."""
+    if not QUICK:
+        return build()
+    try:
+        return build()
+    except _QUICK_GAPS as e:
+        return (f"*Paragraph {NQ}:* it reads records the quick JSON does not hold "
+                f"({type(e).__name__}: {e}). The table rows show what the quick design covers.")
+
+
 # =======================================================================================
 # Summary: one extractor per regime. Each returns dict(rows=[...], paragraph=str,
 # sources=[...], meta=...). A row: dict(design, M, L, orders, before, treatment, after,
@@ -334,6 +391,10 @@ def ex_human_ld(d):
     topo = {2: "split(1+1,gap>=5000)", 3: "split(1+2,inner_w=10,gap>=5000)",
             4: "split(2+2,inner_w=10,gap>=5000)", 5: "split(2+3,inner_w=5,gap>=5000)"}
     ks = [2, 3, 4, 5]
+    if QUICK:  # quick design: k = 2–4, one shorter-gap split topology per order
+        scan = sel(R, subset="EUR", design="cross_chr", lambda_q95=lambda v: v is not None)
+        ks = sorted({r["k"] for r in scan})
+        topo = {k: one(scan, k=k)["topology"] for k in ks}
 
     def arm(sub):
         return {k: one(R, subset=sub, design="cross_chr", topology=topo[k], k=k,
@@ -341,19 +402,21 @@ def ex_human_ld(d):
     eur, pool = arm("EUR"), arm("POOLED")
     s.add("cross-chr λ_q95, Bonferroni, unidentifiable", "records[subset='EUR'|'POOLED', "
           "design='cross_chr', topology=split(..., gap>=5000), k=2..5, scan records (with "
-          "lambda_q95)]",
+          "lambda_q95)]" if not QUICK else "records[subset='EUR'|'POOLED', design='cross_chr', "
+          f"topology in {sorted(topo.values())}, k={korders(ks)}, scan records (with lambda_q95)]",
           "lambda_q95, n_bonferroni_asym, n_bonferroni_local, frac_unidentifiable, rej_local_05")
-    ok_eur = all(eur[k]["lambda_q95"] <= 1.15 for k in (2, 3, 4)) and \
+    k24 = [k for k in (2, 3, 4) if k in ks]
+    ok_eur = all(eur[k]["lambda_q95"] <= 1.15 for k in k24) and \
         sum(eur[k]["n_bonferroni_asym"] for k in ks) == 0
     ok_loc = all(pool[k]["n_bonferroni_local"] <= 5 for k in ks)
     rows = [
         dict(design="cross-chr tuples, single ancestry (EUR)", M=g(eur[2]["M"]), L=g(eur[2]["L"]),
-             orders="2–5", before=slash(lam(eur[k]) for k in ks), treatment="none needed",
+             orders=korders(ks), before=slash(lam(eur[k]) for k in ks), treatment="none needed",
              after="—", hits=slash(hits(eur[k]) for k in ks),
              testable=slash(pct(1 - eur[k]["frac_unidentifiable"], 1) for k in ks),
-             gate="λ_q95 ≤ 1.15 at k = 2–4 and 0 Bonferroni hits", ok=ok_eur),
+             gate=f"λ_q95 ≤ 1.15 at k = {korders(k24)} and 0 Bonferroni hits", ok=ok_eur),
         dict(design="cross-chr tuples, 5 continents pooled (POOLED)", M=g(pool[2]["M"]),
-             L=g(pool[2]["L"]), orders="2–5", before=slash(lam(pool[k]) for k in ks),
+             L=g(pool[2]["L"]), orders=korders(ks), before=slash(lam(pool[k]) for k in ks),
              treatment="site-side local null",
              after="5 % rate " + slash(pct(pool[k]["rej_local_05"]) for k in ks),
              hits=slash(hits(pool[k]) for k in ks) + " → local " +
@@ -362,10 +425,11 @@ def ex_human_ld(d):
              gate="local null leaves ≤ 5 Bonferroni hits per order (expected to fail)", ok=ok_loc),
     ]
     para = (f"Within one ancestry, cross-chromosome tuples (an exact null) read λ_q95 "
-            f"{slash(lam(eur[k]) for k in ks)} at k = 2–5 with "
+            f"{slash(lam(eur[k]) for k in ks)} at k = {korders(ks)} with "
             f"{sum(eur[k]['n_bonferroni_asym'] for k in ks)} Bonferroni hits: the tail is "
             f"calibrated at k = 2–4 and anti-conservative at k = 5, where almost every table is "
-            f"sparse (testable {pct(1 - eur[5]['frac_unidentifiable'], 2)}). Pooling five "
+            f"sparse (testable {pct(1 - eur[ks[-1]]['frac_unidentifiable'], 2)}"
+            f"{'' if ks[-1] == 5 else f' at k = {ks[-1]}'}). Pooling five "
             f"continents inflates every order (λ_q95 {slash(lam(pool[k]) for k in ks)}); the "
             f"site-side local null restores the bulk 5 % rate "
             f"({slash(pct(pool[k]['rej_local_05']) for k in ks)}) but not the Bonferroni tail "
@@ -379,7 +443,7 @@ def ex_human_ld(d):
 
 def ex_human_strata(d):
     R, s = d["records"], Src("human_strata.json")
-    ks = [2, 3, 4, 5]
+    ks = avail([2, 3, 4, 5], R, subset="POOLED_MAGE", labeling="super", design="cross_chr")
 
     def arm(sub, lab):
         return {k: one(R, subset=sub, labeling=lab, design="cross_chr", k=k) for k in ks}
@@ -393,14 +457,14 @@ def ex_human_strata(d):
     ok2 = all(a1[k]["lambda_q95"] <= 1.15 for k in (2, 3, 4))
     rows = [
         dict(design="cross-chr, pooled continents (POOLED_MAGE)", M=g(p0[2]["M"]), L=g(p0[2]["L"]),
-             orders="2–5", before=slash(lam(p0[k]) for k in ks),
+             orders=korders(ks), before=slash(lam(p0[k]) for k in ks),
              treatment="sample strata (super-population, g2_common)",
              after=slash(lam(p1[k]) for k in ks),
              hits=slash(hits(p0[k]) for k in ks) + " → " + slash(hits(p1[k]) for k in ks),
              testable=slash(pct(p1[k]["testable_fraction"], 0) for k in ks),
              gate="strata: λ_q95 ≤ 1.15 at k = 2–4, ≤ 1 Bonferroni hit per order", ok=ok1),
         dict(design="cross-chr, all samples incl. 612 offspring (ALL) with super strata",
-             M=g(a1[2]["M"]), L=g(a1[2]["L"]), orders="2–5",
+             M=g(a1[2]["M"]), L=g(a1[2]["L"]), orders=korders(ks),
              before=slash(lam(a1[k]) for k in ks), treatment="founders only (FOUNDERS, super strata)",
              after=slash(lam(f1[k]) for k in ks),
              hits=slash(hits(a1[k]) for k in ks) + " → " + slash(hits(f1[k]) for k in ks),
@@ -410,7 +474,7 @@ def ex_human_strata(d):
     ]
     para = (f"Super-population strata return pooled cross-chromosome tuples to the single-ancestry "
             f"level at every order: λ_q95 {slash(lam(p0[k]) for k in ks)} → "
-            f"{slash(lam(p1[k]) for k in ks)} (k = 2–5) and Bonferroni hits "
+            f"{slash(lam(p1[k]) for k in ks)} (k = {korders(ks)}) and Bonferroni hits "
             f"{slash(hits(p0[k]) for k in ks)} → {slash(hits(p1[k]) for k in ks)}. Strata do not "
             f"fix relatedness: with offspring included, λ_q95 stays at "
             f"{slash(lam(a1[k]) for k in ks)} against {slash(lam(f1[k]) for k in ks)} for "
@@ -423,17 +487,20 @@ def ex_human_strata(d):
 
 def ex_coalescent(d):
     R, s = d["records"], Src("coalescent.json")
-    ks = [2, 3, 4]
+    ks = avail([2, 3, 4], R, subset="OOA_POOLED", design="cross_chr", arm="strata",
+               strata="population labels")
     no = {k: one(R, subset="OOA_POOLED", design="cross_chr", arm="strata", strata="none", k=k)
           for k in ks}
     st = {k: one(R, subset="OOA_POOLED", design="cross_chr", arm="strata",
                  strata="population labels", k=k) for k in ks}
-    wk = [3, 4]
+    wk = avail([3, 4], R, subset="OOA_POOLED", design="window", arm="strata",
+               strata="population labels")
     w0 = {k: one(R, subset="OOA_POOLED", design="window", arm="strata", strata="none", k=k)
           for k in wk}
     w1 = {k: one(R, subset="OOA_POOLED", design="window", arm="strata",
                  strata="population labels", k=k) for k in wk}
-    eur = {k: one(R, subset="OOA_EUR", design="window", k=k, arm=None) for k in wk}
+    ek = avail([3, 4], R, subset="OOA_EUR", design="window", arm=None)
+    eur = {k: one(R, subset="OOA_EUR", design="window", k=k, arm=None) for k in ek}
     s.add("strata arm", "records[subset='OOA_POOLED', arm='strata', design in cross_chr/window, "
           "strata in none/'population labels', k]", "lambda_q95, n_bonferroni_asym, hits_censored")
     s.add("single-ancestry windows", "records[subset='OOA_EUR', design='window', arm absent, k=3,4]",
@@ -442,42 +509,45 @@ def ex_coalescent(d):
     ok2 = all(w1[k]["n_bonferroni_asym"] <= 5 for k in wk)
     rows = [
         dict(design="simulated cross-chr, 4 populations pooled (OOA_POOLED)", M=g(no[2]["M"]),
-             L=g(no[2]["L"]), orders="2–4", before=slash(lam(no[k]) for k in ks),
+             L=g(no[2]["L"]), orders=korders(ks), before=slash(lam(no[k]) for k in ks),
              treatment="sample strata (true population labels)", after=slash(lam(st[k]) for k in ks),
              hits=slash(hits(no[k]) for k in ks) + " → " + slash(hits(st[k]) for k in ks),
              testable=slash(pct(1 - st[k]["frac_unidentifiable"], 0) for k in ks),
-             gate="strata: λ_q95 ≤ 1.15 and 0 Bonferroni hits, k = 2–4", ok=ok1),
+             gate=f"strata: λ_q95 ≤ 1.15 and 0 Bonferroni hits, k = {korders(ks)}", ok=ok1),
         dict(design="simulated dense windows (k = 3 W = 30, k = 4 W = 20), pooled",
-             M=g(w0[3]["M"]), L=g(w0[3]["L"]), orders="3–4", before=slash(lam(w0[k]) for k in wk),
+             M=g(w0[3]["M"]), L=g(w0[3]["L"]), orders=korders(wk),
+             before=slash(lam(w0[k]) for k in wk),
              treatment="sample strata (true labels)", after=slash(lam(w1[k]) for k in wk),
              hits=slash(hits(w0[k]) for k in wk) + " → " + slash(hits(w1[k]) for k in wk),
              testable=slash(pct(1 - w1[k]["frac_unidentifiable"], 0) for k in wk),
              gate="any treatment removes neutral window terms (expected to fail)", ok=ok2),
     ]
     para = (f"A neutral coalescent model with zero epistasis reproduces both real phenomena. "
-            f"Dense single-ancestry windows (OOA_EUR) give λ_q95 {slash(lam(eur[k]) for k in wk)} "
-            f"and {slash(hits(eur[k]) for k in wk)} Bonferroni hits at k = 3 / 4, and the hits "
+            f"Dense single-ancestry windows (OOA_EUR) give λ_q95 {slash(lam(eur[k]) for k in ek)} "
+            f"and {slash(hits(eur[k]) for k in ek)} Bonferroni hits at k = "
+            f"{slash(str(k) for k in ek)}, and the hits "
             f"replicate across independent halves (same-sign Bonferroni replication "
-            f"{slash(pct(eur[k].get('rep_frac_bonf_same_sign'), 0) for k in wk)}): replication "
+            f"{slash(pct(eur[k].get('rep_frac_bonf_same_sign'), 0) for k in ek)}): replication "
             f"says nothing about interaction. Pooled populations inflate cross-chromosome tuples "
             f"at every order (λ_q95 {slash(lam(no[k]) for k in ks)}), and true-label strata "
             f"remove that completely ({slash(lam(st[k]) for k in ks)}, "
             f"{slash(hits(st[k]) for k in ks)} hits) but leave the window terms "
-            f"({slash(hits(w1[k]) for k in wk)} hits at k = 3 / 4). Write-up: `coalescent.md`, "
+            f"({slash(hits(w1[k]) for k in wk)} hits at k = {slash(str(k) for k in wk)}). "
+            "Write-up: `coalescent.md`, "
             "Answers (a)–(c).")
     return dict(rows=rows, paragraph=para, sources=s.lines)
 
 
 def ex_yeast(d):
     R, s = d["records"], Src("yeast.json")
-    ks = [2, 3, 4, 5]
+    ks = avail([2, 3, 4, 5], R, subset="one_per_tetrad", design="cross_chr")
     a = {k: one(R, subset="all", design="cross_chr", k=k) for k in ks}
     t = {k: one(R, subset="one_per_tetrad", design="cross_chr", k=k) for k in ks}
     s.add("cross-chr λ / Bonferroni", "records[design='cross_chr', subset in all/one_per_tetrad, "
           "k=2..5]", "lambda_gc, lambda_q95, n_bonferroni_asym")
     ok = all(0.95 <= t[k]["lambda_gc"] <= 1.05 and t[k]["lambda_q95"] <= 1.05 for k in ks)
     rows = [dict(design="cross-chr tuples, segregants incl. siblings (all)", M=g(a[2]["M"]),
-                 L=g(a[2].get("n_markers_in_layout")) + " markers", orders="2–5",
+                 L=g(a[2].get("n_markers_in_layout")) + " markers", orders=korders(ks),
                  before="λ_gc " + slash(lam(a[k], "lambda_gc") for k in ks) + "; λ_q95 "
                  + slash(lam(a[k]) for k in ks),
                  treatment=f"one segregant per true tetrad (M = {g(t[2]['M'])})",
@@ -485,10 +555,11 @@ def ex_yeast(d):
                  + slash(lam(t[k]) for k in ks),
                  hits=slash(hits(a[k]) for k in ks) + " → " + slash(hits(t[k]) for k in ks),
                  testable=slash(pct(1 - t[k]["frac_unidentifiable"], 0) for k in ks),
-                 gate="de-duplicated: λ_gc in 0.95–1.05 and λ_q95 ≤ 1.05 at k = 2–5", ok=ok)]
+                 gate=f"de-duplicated: λ_gc in 0.95–1.05 and λ_q95 ≤ 1.05 at k = {korders(ks)}",
+                 ok=ok)]
     para = (f"Sibling spores (2:2 segregation within tetrads) inflate even orders and deflate odd "
             f"ones on a structure-free cross: λ_gc {slash(lam(a[k], 'lambda_gc') for k in ks)} at "
-            f"k = 2–5. One segregant per true tetrad restores "
+            f"k = {korders(ks)}. One segregant per true tetrad restores "
             f"{slash(lam(t[k], 'lambda_gc') for k in ks)}. Tetrads cannot be sample strata "
             "(at most 4 spores; with min_stratum_size 2 the stratified scan is worse than none), "
             "so relatedness needs de-duplication, not strata. The few remaining k = 2 Bonferroni "
@@ -502,15 +573,17 @@ def ex_hgdp_missing(d):
     R, s = d["records"], Src("hgdp_missing.json")
     pol = ["major", "drop_site@0.3", "complete_case"]
     null = {p: sel(R, data="residue_shuffle_null", missing=p) for p in pol}
-    real_cc = one(R, data="real", missing="complete_case", topology="split(1+1,gap>=1000)")
+    far = (lambda t: t.startswith("split(1+1,")) if QUICK else "split(1+1,gap>=1000)"
+    real_cc = one(R, data="real", missing="complete_case", topology=far)
+    ntopo = len(null["complete_case"])
     s.add("shuffle-null λ_q95 / Bonferroni per policy", "records[data='residue_shuffle_null', "
-          "missing=policy] (all 4 topologies)", "lambda_q95, n_bonferroni, frac_testable")
+          f"missing=policy] (all {ntopo} topologies)", "lambda_q95, n_bonferroni, frac_testable")
     s.add("real far pairs", "records[data='real', missing='complete_case', "
-          "topology='split(1+1,gap>=1000)']", "lambda_q95, n_bonferroni")
+          f"topology={real_cc['topology']!r}]", "lambda_q95, n_bonferroni")
     bkey = "n_bonferroni" if "n_bonferroni" in R[0] else "n_bonferroni_asym"
     ok = sum(r.get(bkey) or 0 for r in null["complete_case"]) == 0
     M = d["dataset"].get("M") or d["dataset"].get("n_samples")
-    rows = [dict(design="residue-shuffle null (real missingness kept), 4 designs",
+    rows = [dict(design=f"residue-shuffle null (real missingness kept), {ntopo} designs",
                  M=g(M), L=g(d["dataset"].get("n_sites") or d["dataset"].get("L")), orders="2–3",
                  before="major " + rng([r["lambda_q95"] for r in null["major"]]),
                  treatment="missing='complete_case'",
@@ -541,13 +614,12 @@ def ex_hgdp_batch(d):
     n = {k: r_("BALANCED_3REG", "none", k) for k in ks}
     rg = {k: r_("BALANCED_3REG", "region", k) for k in ks}
     lb = {k: r_("BALANCED_3REG", "region_x_library_type", k) for k in ks}
-    flat = {k: r_("BALANCED_3REG", "population_flat", k) for k in ks}
-    hier = {k: r_("BALANCED_3REG", "region_x_population", k) for k in ks}
+    flat = qopt(lambda: {k: r_("BALANCED_3REG", "population_flat", k) for k in ks})
+    hier = qopt(lambda: {k: r_("BALANCED_3REG", "region_x_population", k) for k in ks})
     s.add("far-split strata comparison", "records[subset='BALANCED_3REG', design='far_split', "
           "missing='complete_case', strata in none/region/region_x_library_type/population_flat/"
           "region_x_population, k=2,3]", "lambda_q95, n_bonferroni_asym, bonferroni_truncated")
     ok1 = all(rg[k]["lambda_q95"] <= 1.2 and rg[k]["n_bonferroni_asym"] == 0 for k in ks)
-    ok2 = all(flat[k]["lambda_q95"] <= 1.2 for k in ks)
     rows = [
         dict(design="far-split pairs/triples, 3 regions (BALANCED_3REG), complete-case",
              M=g(n[2]["M"]), L=g(n[2]["L"]), orders="2–3", before=slash(lam(n[k]) for k in ks),
@@ -556,21 +628,27 @@ def ex_hgdp_batch(d):
              hits=slash(hits(n[k]) for k in ks) + " → " + slash(hits(rg[k]) for k in ks),
              testable=slash(pct(rg[k]["n_testable"] / rg[k]["n_evaluated"], 0) for k in ks),
              gate="region strata: λ_q95 ≤ 1.2 and 0 Bonferroni hits", ok=ok1),
-        dict(design="same, flat population labels with small='merge'", M=g(n[2]["M"]),
-             L=g(n[2]["L"]), orders="2–3", before=slash(lam(n[k]) for k in ks),
-             treatment="flat `population` labels (global remainder '*')",
-             after=slash(lam(flat[k]) for k in ks) + " (hierarchical region→population "
-             + slash(lam(hier[k]) for k in ks) + ")",
-             hits=slash(hits(n[k]) for k in ks) + " → " + slash(hits(flat[k]) for k in ks),
-             testable="—", gate="flat labels restore calibration (expected to fail)", ok=ok2),
+        qrow(lambda: dict(
+            design="same, flat population labels with small='merge'", M=g(n[2]["M"]),
+            L=g(n[2]["L"]), orders="2–3", before=slash(lam(n[k]) for k in ks),
+            treatment="flat `population` labels (global remainder '*')",
+            after=slash(lam(flat[k]) for k in ks) + " (hierarchical region→population "
+            + slash(lam(hier[k]) for k in ks) + ")",
+            hits=slash(hits(n[k]) for k in ks) + " → " + slash(hits(flat[k]) for k in ks),
+            testable="—", gate="flat labels restore calibration (expected to fail)",
+            ok=all(flat[k]["lambda_q95"] <= 1.2 for k in ks)),
+            "same, flat population labels with small='merge'",
+            "flat labels restore calibration (expected to fail)", s),
     ]
+    flat_txt = f"{lam(flat[2])} ({hits(flat[2])} hits)" if flat is not None else NQ
+    hier_txt = lam(hier[2]) if hier is not None else NQ  # None only in a quick build
     para = (f"Region strata remove continental structure on far-apart pairs (λ_q95 "
             f"{lam(n[2])} → {lam(rg[2])} at k = 2, {hits(n[2])} → {hits(rg[2])} Bonferroni hits); "
             f"adding technical batch (library type) changes little ({lam(lb[2])}), so batch is not "
             f"a material confounder at the tested resolution. Flat population labels with "
             f"`small='merge'` pool every small population of every continent into one global "
-            f"remainder and λ_q95 returns to {lam(flat[2])} ({hits(flat[2])} hits); hierarchical "
-            f"region → population labels give {lam(hier[2])}. Since M7.2b `strata_from_labels` "
+            f"remainder and λ_q95 returns to {flat_txt}; hierarchical "
+            f"region → population labels give {hier_txt}. Since M7.2b `strata_from_labels` "
             "warns about that remainder. Per-population batch strata are underpowered "
             "(few population × batch cells reach 20 samples). Write-up: `hgdp_batch.md` §4.")
     return dict(rows=rows, paragraph=para, sources=s.lines)
@@ -600,7 +678,8 @@ def ex_msa(d):
     Ms = [r["M"] for r in imp]
     rows = [dict(design=f"raw gappy MSAs, residue-shuffle null ({len(cc)} major_minor "
                  "configurations)",
-                 M=rng(Ms), L=rng([r["L"] for r in cc]), orders="2–4",
+                 M=rng(Ms), L=rng([r["L"] for r in cc]),
+                 orders=korders(sorted({r["k"] for r in cc})),
                  before="imputing policies, k = 3: " + rng([r["lambda_q95_sample"] for r in imp]),
                  treatment="missing='complete_case'", after=rng([r["lambda_q95"] for r in cc]),
                  hits=rng([r.get("n_bonferroni_asym") for r in imp]) + " → ≤ "
@@ -618,16 +697,18 @@ def ex_msa(d):
                  testable=rng([r.get("frac_testable") for r in cl_real], 2),
                  gate="clean residue-shuffle null λ_q95 ≤ 1.15",
                  ok=max(r["lambda_q95_sample"] for r in cl_null) <= 1.15)]
+    oh_txt = (f"onehot {rng([r['lambda_q95'] for r in cc_oh])}, the top of that range being k = 4 "
+              f"on the smallest alignment, testable fraction down to "
+              f"{g(min(r['frac_testable'] for r in cc_oh), 2)}"
+              if cc_oh or not QUICK else f"onehot complete-case {NQ}")
     para = (f"On raw alignments the shared gap pattern alone fabricates higher-order terms: with "
             f"residues shuffled and gaps kept, imputing policies (`major`, `symbol`, `drop_site`) "
             f"read λ_q95 {rng([r['lambda_q95_sample'] for r in imp])} at k = 3 with "
             f"{rng([r.get('n_bonferroni_asym') for r in imp])} Bonferroni hits. Per-candidate "
             f"complete-case counting removes the artefact without discarding rows or columns "
             f"(major_minor λ_q95 {rng([r['lambda_q95'] for r in cc])}, at most "
-            f"{g(max(r.get('n_bonferroni_asym') or 0 for r in cc))} hit per configuration; onehot "
-            f"{rng([r['lambda_q95'] for r in cc_oh])}, the top of that range being k = 4 on the "
-            f"smallest alignment, testable fraction down to "
-            f"{g(min(r['frac_testable'] for r in cc_oh), 2)}). What "
+            f"{g(max(r.get('n_bonferroni_asym') or 0 for r in cc))} hit per configuration; "
+            f"{oh_txt}). What "
             f"remains on the real data (complete-case λ_q95 "
             f"{rng([r['lambda_q95'] for r in cc_real])}; cleaned alignments "
             f"{rng([r['lambda_q95_sample'] for r in cl_real])}) is phylogeny plus co-evolution, "
@@ -639,19 +720,22 @@ def ex_msa_phylo(d):
     R, s = d["records"], Src("msa_phylo.json")
     cfg = "k3_W30"
     nulls = ("phylo_null_1", "phylo_null_2", "phylo_null_3")
+    S = 32 if not QUICK else max(d["strata_S"])  # quick design: one replicate, S = 8 only
     pn = sel(R, config=cfg, treatment="plain", data=lambda x: x in nulls)
-    tn = sel(R, config=cfg, treatment="filter0.8+clade_strata_S32", data=lambda x: x in nulls)
-    s8 = sel(R, config=cfg, treatment="clade_strata_S32", data=lambda x: x in nulls)
+    tn = sel(R, config=cfg, treatment=f"filter0.8+clade_strata_S{S}", data=lambda x: x in nulls)
+    s8 = sel(R, config=cfg, treatment=f"clade_strata_S{S}", data=lambda x: x in nulls)
     pr = sel(R, config=cfg, treatment="plain", data="real")
-    tr = sel(R, config=cfg, treatment="filter0.8+clade_strata_S32", data="real")
-    s.add("phylogeny null (LG+C20, 3 replicates) and real, k=3 W=30",
-          "records[config='k3_W30', data in phylo_null_1..3 / real, treatment in plain / "
-          "clade_strata_S32 / filter0.8+clade_strata_S32]", "lambda_q95, n_bonferroni_asym")
+    tr = sel(R, config=cfg, treatment=f"filter0.8+clade_strata_S{S}", data="real")
+    nrep = len({r["data"] for r in pn})
+    s.add(f"phylogeny null (LG+C20, {nrep} replicate{'s' if nrep != 1 else ''}) and real, "
+          "k=3 W=30",
+          f"records[config='k3_W30', data in phylo_null_1..{nrep} / real, treatment in plain / "
+          f"clade_strata_S{S} / filter0.8+clade_strata_S{S}]", "lambda_q95, n_bonferroni_asym")
     ok = max(r["lambda_q95"] for r in tn) <= 1.15 and max(r["n_bonferroni_asym"] for r in tn) <= 1
     rows = [dict(design="phylogeny null (AliSim LG+C20 down the inferred tree), k = 3 W = 30",
                  M=rng([r["M"] for r in pn]), L=rng([r["L"] for r in pn]), orders="2–4 (k = 3 shown)",
                  before=rng([r["lambda_q95"] for r in pn]),
-                 treatment="0.8 identity filter + 32 clade strata",
+                 treatment=f"0.8 identity filter + {S} clade strata",
                  after=rng([r["lambda_q95"] for r in tn]) + " (strata alone "
                  + rng([r["lambda_q95"] for r in s8]) + ")",
                  hits=rng([r["n_bonferroni_asym"] for r in pn]) + " → "
@@ -661,7 +745,7 @@ def ex_msa_phylo(d):
     para = (f"Independent-site alignments simulated down each family's own tree reproduce a large "
             f"share of the real excess (λ_q95 on the null {rng([r['lambda_q95'] for r in pn])} vs "
             f"real {rng([r['lambda_q95'] for r in pr])} at k = 3, W = 30). Clade strata remove only "
-            f"part of it: with a 0.8 identity filter plus 32 clade strata the null still reads "
+            f"part of it: with a 0.8 identity filter plus {S} clade strata the null still reads "
             f"{rng([r['lambda_q95'] for r in tn])} with {rng([r['n_bonferroni_asym'] for r in tn])} "
             f"Bonferroni hits (real {rng([r['lambda_q95'] for r in tr])}). No treatment tested is a "
             "full control for phylogeny. Pairwise contact enrichment survives and improves with "
@@ -1058,10 +1142,10 @@ def ex_selex(d):
     bg = sel(R, subset=lambda x: x.startswith("bg") and x != "bg_motif_aligned",
              k=lambda k: k >= 3)
     bg2 = sel(R, subset="bg_full", k=2, reduction="onehot")
-    fg = {k: one(R, dataset="ATF7_TGGGCG30NCGT_AI", reduction="R/Y", subset="fg", k=k)
-          for k in (3, 4)}
-    fd = {k: one(R, dataset="ATF7_TGGGCG30NCGT_AI", reduction="R/Y", subset="fg_dedup", k=k)
-          for k in (3, 4)}
+    fg = qopt(lambda: {k: one(R, dataset="ATF7_TGGGCG30NCGT_AI", reduction="R/Y", subset="fg",
+                              k=k) for k in (3, 4)})
+    fd = qopt(lambda: {k: one(R, dataset="ATF7_TGGGCG30NCGT_AI", reduction="R/Y",
+                              subset="fg_dedup", k=k) for k in (3, 4)})
     s.add("background k ≥ 3", "records[subset startswith 'bg' (not bg_motif_aligned), k>=3]",
           "lambda_gc_sample, lambda_q95_sample, n_bonferroni_asym, rej_asym_5pct")
     s.add("background k = 2", "records[subset='bg_full', reduction='onehot', k=2]",
@@ -1070,7 +1154,8 @@ def ex_selex(d):
           "fg/fg_dedup, k=3,4]", "lambda_gc_sample, n_bonferroni_asym")
     ok = max(r["lambda_gc_sample"] for r in bg) <= 1.1
     rows = [dict(design=f"background (unselected) reads, k ≥ 3 ({len(bg)} configurations)",
-                 M=rng([r["M"] for r in bg]), L=rng([r["L"] for r in bg]), orders="2–4",
+                 M=rng([r["M"] for r in bg]), L=rng([r["L"] for r in bg]),
+                 orders=korders(sorted({r["k"] for r in bg + bg2})),
                  before="λ_gc " + rng([r["lambda_gc_sample"] for r in bg]) + "; λ_q95 "
                  + rng([r["lambda_q95_sample"] for r in bg]),
                  treatment="none (k = 2 is not null: library bias)",
@@ -1078,20 +1163,25 @@ def ex_selex(d):
                  hits=f"{sum(r.get('n_bonferroni_asym') or 0 for r in bg)} in total (k ≥ 3)",
                  testable=rng([1 - r["frac_unidentifiable"] for r in bg], 2),
                  gate="background k ≥ 3: λ_gc ≤ 1.1", ok=ok),
-            dict(design="selected reads, ATF7, R/Y, k = 3 / 4", M=g(fg[3]["M"]), L=g(fg[3]["L"]),
-                 orders="3–4", before="λ_gc " + slash(g(fg[k]["lambda_gc_sample"]) for k in (3, 4)),
-                 treatment=f"collapse PCR duplicates (M = {g(fd[3]['M'])})",
-                 after="λ_gc " + slash(g(fd[k]["lambda_gc_sample"]) for k in (3, 4)),
-                 hits=slash(hits(fg[k]) for k in (3, 4)) + " → " + slash(hits(fd[k]) for k in (3, 4)),
-                 testable="—", gate="(selected reads carry real signal: no null gate)", ok=None)]
+            qrow(lambda: dict(
+                design="selected reads, ATF7, R/Y, k = 3 / 4", M=g(fg[3]["M"]), L=g(fg[3]["L"]),
+                orders="3–4", before="λ_gc " + slash(g(fg[k]["lambda_gc_sample"]) for k in (3, 4)),
+                treatment=f"collapse PCR duplicates (M = {g(fd[3]['M'])})",
+                after="λ_gc " + slash(g(fd[k]["lambda_gc_sample"]) for k in (3, 4)),
+                hits=slash(hits(fg[k]) for k in (3, 4)) + " → " + slash(hits(fd[k]) for k in (3, 4)),
+                testable="—", gate="(selected reads carry real signal: no null gate)", ok=None),
+                "selected reads, ATF7, R/Y, k = 3 / 4",
+                "(selected reads carry real signal: no null gate)", s)]
+    atf7 = (f"{slash(g(fg[k]['lambda_gc_sample']) for k in (3, 4))} → "
+            f"{slash(g(fd[k]['lambda_gc_sample']) for k in (3, 4))}"
+            if fg is not None and fd is not None else NQ)  # None only in a quick build
     para = (f"Unselected background reads are a clean null at k ≥ 3 (λ_gc "
             f"{rng([r['lambda_gc_sample'] for r in bg])} over {len(bg)} configurations, "
             f"{sum(r.get('n_bonferroni_asym') or 0 for r in bg)} Bonferroni hits in total, small "
             f"real effects at large M) but not at k = 2: adjacent-position library bias grows with "
             f"M (full-library onehot λ_gc {rng([r['lambda_gc_sample'] for r in bg2])}). In selected "
             f"reads PCR duplicates dominate the higher-order signal: ATF7 R/Y λ_gc "
-            f"{slash(g(fg[k]['lambda_gc_sample']) for k in (3, 4))} → "
-            f"{slash(g(fd[k]['lambda_gc_sample']) for k in (3, 4))} at k = 3 / 4 after "
+            f"{atf7} at k = 3 / 4 after "
             "de-duplication; a motif at variable offsets makes unaligned scans report dependence "
             "at every order. Write-up: `selex.md`, Findings 1–6.")
     return dict(rows=rows, paragraph=para, sources=s.lines)
@@ -1228,9 +1318,16 @@ def ex_epistasis(d):
 def ex_gb1(d):
     R, C, s = d["records"], d["comparisons"], Src("gb1.json")
     cn = sel(R, subset="complete_20_4_null")
-    thr = one(C, group="top10pct:obs_vs_additive_noiseless", k=2)
-    fw = one(C, group="fitness_weighted_vs_additive_exp_weighted", k=2)
-    fwg = one(C, group="fitness_weighted_vs_global_epistasis_weighted", k=2)
+    # quick design: no top10pct / additive_exp_weighted comparisons (cells -> NQ)
+    thr = qopt(lambda: one(C, group="top10pct:obs_vs_additive_noiseless", k=2))
+    fw = qopt(lambda: one(C, group="fitness_weighted_vs_additive_exp_weighted", k=2))
+    fwg = qopt(lambda: one(C, group="fitness_weighted_vs_global_epistasis_weighted", k=2))
+
+    def rep_(c, nd):
+        return NQ if c is None else pct(c["frac_obs_bonf_reproduced"], nd)
+
+    def nobs(c):
+        return NQ if c is None else g(c["n_bonf_obs"])
     ci = sel(R, subset="resample_count_input", reduction="onehot")
     s.add("complete null", "records[subset='complete_20_4_null']", "max_g2")
     s.add("threshold vs weighting", "comparisons[group in 'top10pct:obs_vs_additive_noiseless', "
@@ -1242,20 +1339,25 @@ def ex_gb1(d):
     ok = max(r["max_g2"] for r in cn) < 1e-6
     rows = [dict(design="complete 20⁴ library (null) and threshold vs weighting controls",
                  M=g(d["dataset"]["n_observed"]), L="4 sites × 20", orders="2–4",
-                 before="additive + top-10 % threshold reproduces "
-                 + pct(thr["frac_obs_bonf_reproduced"], 0) + " of k = 2 Bonferroni hits",
+                 before=("additive + top-10 % threshold reproduces "
+                         + rep_(thr, 0) + " of k = 2 Bonferroni hits") if thr is not None else NQ,
                  treatment="fitness-weighted resampling instead of a threshold",
-                 after="additive reproduces " + pct(fw["frac_obs_bonf_reproduced"], 1)
-                 + " (global epistasis " + pct(fwg["frac_obs_bonf_reproduced"], 1) + ")",
-                 hits=f"{g(thr['n_bonf_obs'])} / {g(fw['n_bonf_obs'])} observed (k = 2)",
+                 after=("additive reproduces " + rep_(fw, 1) if fw is not None else
+                        f"additive {NQ}") + " (global epistasis " + rep_(fwg, 1) + ")",
+                 hits=(f"{nobs(thr)} / {nobs(fw)} observed (k = 2)"
+                       if thr is not None or fw is not None else NQ),
                  testable="—", gate="complete library: max G² = 0", ok=ok)]
+    thr_txt = (f"Thresholding a continuous phenotype manufactures interactions: with top-10 % "
+               f"selection an additive model plus the same threshold reproduces "
+               f"{rep_(thr, 0)} of the {nobs(thr)} pairwise "
+               f"Bonferroni hits, against {rep_(fw, 1)} "
+               f"({rep_(fwg, 1)} for the global-epistasis control) when "
+               f"rows are resampled in proportion to fitness."
+               if thr is not None and fw is not None else  # quick build only
+               f"Threshold vs fitness-weighted controls: {NQ} (global-epistasis control "
+               f"{rep_(fwg, 1)}).")
     para = (f"The complete 20⁴ library is an exact null (max G² {g(max(r['max_g2'] for r in cn))}). "
-            f"Thresholding a continuous phenotype manufactures interactions: with top-10 % "
-            f"selection an additive model plus the same threshold reproduces "
-            f"{pct(thr['frac_obs_bonf_reproduced'], 0)} of the {g(thr['n_bonf_obs'])} pairwise "
-            f"Bonferroni hits, against {pct(fw['frac_obs_bonf_reproduced'], 1)} "
-            f"({pct(fwg['frac_obs_bonf_reproduced'], 1)} for the global-epistasis control) when "
-            f"rows are resampled in proportion to fitness. The unselected input library is not a "
+            f"{thr_txt} The unselected input library is not a "
             f"uniform null: count-weighted resampling shows k = 2–4 structure from mutagenesis bias "
             f"(λ_q95 {slash(lam(r) for r in sorted(ci, key=lambda r: r['k']))} at k = 2–4). "
             "Write-up: `gb1.md` §2–4 and §6.")
@@ -1274,36 +1376,45 @@ def ex_gb1_contrast(d):
     def _ac(m, k, r):
         return one(ac, m_draw_per_group=m, k=k, R=r)
 
-    r1_k3 = _ac(400000, 3, 1)
-    r10_k3 = _ac(400000, 3, 10)
-    r1_k4 = _ac(400000, 4, 1)
-    r10_k4 = _ac(400000, 4, 10)
-    r10_100_k3 = _ac(100000, 3, 10)
-    er_k3 = one(avg["effect_size_readings"], m_draw_per_group=400000, k=3)
-    er_k4 = one(avg["effect_size_readings"], m_draw_per_group=400000, k=4)
+    # draws per group of the scan and of the two averaging cells: 100k / 100k, 400k in the
+    # full run; the quick run uses smaller ones (read from the JSON)
+    m_scan, m_lo, m_hi = 100000, 100000, 400000
+    if QUICK:
+        ms = sorted({c["m_draw_per_group"] for c in ac})
+        m_scan, m_lo, m_hi = d["m_draw_per_group"], ms[0], ms[-1]
+    lo_t, hi_t = f"{m_lo // 1000}k", f"{m_hi // 1000}k"
+    r1_k3 = _ac(m_hi, 3, 1)
+    r10_k3 = _ac(m_hi, 3, 10)
+    r1_k4 = _ac(m_hi, 4, 1)
+    r10_k4 = _ac(m_hi, 4, 10)
+    r10_100_k3 = _ac(m_lo, 3, 10)
+    er_k3 = one(avg["effect_size_readings"], m_draw_per_group=m_hi, k=3)
+    er_k4 = one(avg["effect_size_readings"], m_draw_per_group=m_hi, k=4)
     ctrl_fw2 = one(d["control_agreement"], reference_arm="resample_fitness_weighted", k=2)
     s.add("Gate 1 & survival", "gates.gate1.rows[encoding='onehot', k=2..4].exact",
           "n_input_bonf, n_contrast_input_carried, frac_input_carried, n_input_lib_cb_input, "
           "n_contrast_bonf, n_con_cb_selected, n_con_cb_input, n_con_cb_reversed, con_disagree_count, gate1_pass")
     s.add("Fitness control agreement", "control_agreement[reference_arm='resample_fitness_weighted', k=2]",
           "spearman_z, frac_contrast_in_ref_exact")
-    s.add("Resample averaging", "resample_averaging.cells[m_draw_per_group in 100000/400000, k=3,4, R in 1,10]",
+    s.add("Resample averaging", f"resample_averaging.cells[m_draw_per_group in {m_lo}/{m_hi}, k=3,4, R in 1,10]",
           "mean_z.jaccard_mean, median_exact_log10_p.jaccard_mean, top20_sd_z_median, est_R_total_seconds")
-    s.add("Effect sizes", "resample_averaging.effect_size_readings[m_draw_per_group=400000, k=3,4]",
+    s.add("Effect sizes", f"resample_averaging.effect_size_readings[m_draw_per_group={m_hi}, k=3,4]",
           "consistent_hits_theta_diff_summary.median_abs_theta_diff, borderline_hits_theta_diff_summary.median_abs_theta_diff")
 
     rows = [
-        dict(design="onehot contrast (selected vs input, 100k/group)", M="100,000 / group",
+        dict(design=f"onehot contrast (selected vs input, {m_scan // 1000}k/group)",
+             M=f"{m_scan:,} / group",
              L="4 sites × 20", orders="2–4",
              before=f"input-alone exact Bonf: {g(oh2['n_input_bonf'])} / {g(oh3['n_input_bonf'])} / {g(oh4['n_input_bonf'])}",
              treatment="contrast(reference='input') + carried_by",
              after=f"old input-carried {pct(oh2['frac_input_carried'], 1)} / 0% / 0% "
                    f"(lib cb=='input' {pct(oh2['frac_input_lib_cb_input'], 1)} / 0% / 0%)",
              hits=f"contrast exact Bonf: {g(oh2['n_contrast_bonf'])} / {g(oh3['n_contrast_bonf'])} / {g(oh4['n_contrast_bonf'])}",
-             testable="100% / 84% / 13%",
+             testable="100% / 84% / 13%" if not QUICK else NQ,  # typed full-run values
              gate="Gate 1: old input-carried fraction ≤ 10% (0 when ≤ 5)", ok=g1["passed"]),
-        dict(design="resample averaging across R in {1..10}, M = 400k/group (5 reps)",
-             M="400,000 / group", L="4 sites × 20", orders="2–4 (k = 3, 4 shown)",
+        dict(design=f"resample averaging across R in {{1..10}}, M = {hi_t}/group "
+                    f"({avg['n_reps']} reps)",
+             M=f"{m_hi:,} / group", L="4 sites × 20", orders="2–4 (k = 3, 4 shown)",
              before=f"R = 1 Jaccard (med_lpe / mean_z): k = 3 {g(r1_k3['median_exact_log10_p']['jaccard_mean'])} / "
                     f"{g(r1_k3['mean_z']['jaccard_mean'])}; k = 4 {g(r1_k4['median_exact_log10_p']['jaccard_mean'])} / "
                     f"{g(r1_k4['mean_z']['jaccard_mean'])}",
@@ -1327,14 +1438,14 @@ def ex_gb1_contrast(d):
             f"contrast agrees with fitness-weighted resampling (k = 2 ρ(z) = {g(ctrl_fw2['spearman_z'])}, "
             f"{pct(ctrl_fw2['frac_contrast_in_ref_exact'], 1)} overlap). Averaging R = 10 resamples cuts "
             f"top-20 SD(z) roughly by 3× ({g(r1_k3['top20_sd_z_median'])} → {g(r10_k3['top20_sd_z_median'])} "
-            f"at k = 3, 400k), raising k = 3 Jaccard to {g(r10_k3['mean_z']['jaccard_mean'])} (`mean_z`) / "
-            f"{g(r10_k3['median_exact_log10_p']['jaccard_mean'])} (`med_lpe`) at 400k "
+            f"at k = 3, {hi_t}), raising k = 3 Jaccard to {g(r10_k3['mean_z']['jaccard_mean'])} (`mean_z`) / "
+            f"{g(r10_k3['median_exact_log10_p']['jaccard_mean'])} (`med_lpe`) at {hi_t} "
             f"({g(r10_100_k3['mean_z']['jaccard_mean'])} / {g(r10_100_k3['median_exact_log10_p']['jaccard_mean'])} "
-            f"at 100k), but leaves k = 4 at Jaccard {g(r10_k4['mean_z']['jaccard_mean'])} / "
-            f"{g(r10_k4['median_exact_log10_p']['jaccard_mean'])} (400k, {g(r10_k4['est_R_total_seconds'])} s): "
+            f"at {lo_t}), but leaves k = 4 at Jaccard {g(r10_k4['mean_z']['jaccard_mean'])} / "
+            f"{g(r10_k4['median_exact_log10_p']['jaccard_mean'])} ({hi_t}, {g(r10_k4['est_R_total_seconds'])} s): "
             f"averaging cannot remove finite-M empty-cell untestability or reach full ~87M/45.5M read power, "
             f"though full read multiplicities would require |θ_diff| thresholds alongside significance "
-            f"(400k consistent median |θ_diff| {g(er_k3['consistent_hits_theta_diff_summary']['median_abs_theta_diff'])} "
+            f"({hi_t} consistent median |θ_diff| {g(er_k3['consistent_hits_theta_diff_summary']['median_abs_theta_diff'])} "
             f"at k = 3, {g(er_k4['consistent_hits_theta_diff_summary']['median_abs_theta_diff'])} at k = 4 vs "
             f"borderline {g(er_k3['borderline_hits_theta_diff_summary']['median_abs_theta_diff'])} / "
             f"{g(er_k4['borderline_hits_theta_diff_summary']['median_abs_theta_diff'])}). "
@@ -1694,6 +1805,24 @@ def smoke_section():
 
 
 def build_summary(quick=False):
+    global QUICK
+    QUICK = quick
+    try:
+        return _build_summary(quick)
+    finally:
+        QUICK = False
+
+
+QUICK_NOTE = (
+    "\n**Quick build.** Read from the `*.quick.json` files: smaller designs (fewer orders, "
+    "datasets, replicates or draws per group) than the full run. Orders, topologies and draw "
+    "sizes are taken from what each quick JSON holds; a cell, row or paragraph whose records "
+    f"the quick design does not produce reads *{NQ}*. The prose of each paragraph is written "
+    "for the full run and is not re-judged against the quick numbers, and the gates are "
+    "smoke checks, not the full-run verdicts (see `SUMMARY.md`).\n")
+
+
+def _build_summary(quick):
     out = ["# HGSSE validation summary (M7.7)\n",
            "Generated by `validation/run_all.py --summary-only` from the "
            f"{'quick' if quick else 'full'}-run JSON files in `validation/results/`. No number "
@@ -1708,6 +1837,8 @@ def build_summary(quick=False):
            "is identifiable (measured by the scan, not the M7.11 pre-flight estimate). "
            "*Gate*: the check that decides whether the treatment is adequate in that regime; "
            "`FAIL (expected)` rows document a limitation the regime was designed to expose.\n"]
+    if quick:
+        out.append(QUICK_NOTE)
     meta, missing, errors, regs = [], [], [], []
     for name, label, kind in SCRIPTS:
         d = load(name, quick)
@@ -1736,6 +1867,8 @@ def build_summary(quick=False):
             vtxt = verdict(ok) + (" (expected)" if exp and ok is False else "")
             if exp and ok:
                 vtxt = "PASS (unexpected)"
+            if r.get("nq"):
+                vtxt = NQ
             out.append("| " + " | ".join([
                 f"**{label}** (`{name}`)" if i == 0 else "″", kind if i == 0 else "″",
                 r["design"], r["M"], r["L"], r["orders"], r["before"], r["treatment"],
@@ -1757,7 +1890,10 @@ def build_summary(quick=False):
     path = os.path.join(RESULTS, "SUMMARY.quick.md" if quick else "SUMMARY.md")
     with open(path, "w") as f:
         f.write("".join(out))
-    print(f"[run_all] wrote {os.path.relpath(path, REPO)} ({len(regs)} regimes"
+    nrows = sum(len(res["rows"]) for *_, res in regs)
+    nnq = sum(bool(r.get("nq")) for *_, res in regs for r in res["rows"])
+    print(f"[run_all] wrote {os.path.relpath(path, REPO)} ({len(regs)} regimes, {nrows} rows"
+          f"{f', {nnq} {NQ}' if quick else ''}"
           f"{', errors: ' + '; '.join(errors) if errors else ''})")
     return path, errors
 
