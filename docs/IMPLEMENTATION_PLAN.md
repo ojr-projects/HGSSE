@@ -373,9 +373,14 @@ by the data (§21.8).
   split / dilated scans under 0.4 s are outside the per-scan tolerance (199 of 203); at a
   0.25× scaled-down benchmark the GPU estimates fail (target time inside the GPU's fixed
   cost).
-- *Contrast:* GPU only 1.6–2.7× the CPU (every survivor of the `g2_sum` screen is rescored
-  on the host); exact p only for two groups without strata; contrast histogram CPU-only and
-  two-group only.
+- *Contrast (after M9c):* the GPU screen now bounds the contrast statistic on the device and
+  host rescoring is no longer the bottleneck (stratified M = 32,768, k = 4: survivors
+  478k → 20k); the 10× target over the CPU is met on stratified contrasts and on 4 groups at
+  k = 4, not on unstratified ones (2–10×), where the strata kernel and fixed per-scan costs
+  bound it. Exact p exists for every contrast design, capped on large dense tables
+  (`exact_capped`, asymptotic p to be used there). Contrast histogram still CPU-only and
+  two-group only. Real-data contrast gates (GB1, SELEX) to be re-run by the other model
+  class to confirm unchanged hits.
 - *Per-row multiplicities (§19.2):* deferred; resample averaging suffices at k = 2–3, not at
   k = 4 (§20.4).
 - *Relatedness on haplotype data:* `structure_report` without labels does not flag the 1000
@@ -4423,3 +4428,111 @@ the remedy (expected well below the Python prototype's times) and the switch thr
 *Not known:* the error bound's tightness for S in the thousands (not measured), and how many
 hits real stratified runs annotate at large M (it decides whether the documentation note
 alone is enough in practice).
+### M9c progress log (contrast on the GPU: certified screen; exact p for every design; 2026-12-19)
+
+Synthetic data only; no real-data validation script was opened or run. Machine shared
+throughout: load average 9–31 on the CPU (another agent's threads) and the GPU busy with
+another process during most timing runs (nvidia-smi utilisation sampled between runs up to
+100 %). Timing numbers below are therefore noisy; ranges are given.
+
+**Shortfalls first.**
+
+- Gate A2 (≥ 10× over CPU at k = 3–4) is met only on stratified contrasts (two groups ×
+  4 strata: k = 3 6.9–18.4×, k = 4 9.5–17.3× at M = 4,096; 8.2–10.1× at M = 32,768) and on
+  four groups at k = 4 (9.7–16.7×). Unstratified two- and four-group contrasts at
+  M = 4,096 stay at 2–10× and at M = 32,768 5–8.5×. The non-contrast scans do not reach
+  10× on these designs either (plain g2 at M = 32,768: 3.9–4.9× at k = 3, 4.5–5.5× at k = 4;
+  strata common / sum 4.6–15×): what bounds both is the strata kernel itself and fixed
+  per-scan costs (setup, launches, host merge) on small scans, not the contrast. At k = 6
+  every mode is slower on the GPU than on the CPU (scans of 0.005–0.05 s).
+- Part C (contrast histogram on the GPU and for > 2 groups) not done; unchanged and
+  documented as before (`contrast_histogram` is CPU-only, two groups).
+- The exact p is capped (NaN + `exact_capped`) on large dense tables: at M = 50,000 and
+  k = 2–4 with strata or ≥ 3 groups (four groups k = 2: every table). The asymptotic p is
+  accurate there; a capped table costs 0.11–0.19 s.
+- Group dual lower bound only for groups with ≤ 64 cells (more strata × groups fall back
+  to the stage-1 bound: correct, looser).
+
+**Profile (before, M = 4,096, M9 bench designs).** Contrast GPU/CPU 2.0–7.5×. The screen
+was the plain g2 bound over all cells (no use of the within-group terms), so in two groups
+× 4 strata 350–480 k candidates survived (k = 3–4) and host rescoring took 0.25–2 s, more
+than the kernel (0.2–1.5 s); the first launch (mode All) always sent 16–20 k candidates to
+the host. Transfer and top-K merge were negligible.
+
+**Design (A).** CONTRAST kernels only. g2_contrast = g2_het(all) − Σ_g g2_het(g). Upper
+bound on g2_het(all): primal (any common θ* gives a feasible fit; tilt every cell table to
+θ*): stage 1 min over θ = 0 and θ = the first informative cell's observed log contrast
+(largest cell rotated first by the host), stage 2 (stage-1 survivors and every candidate in
+mode All) at the weighted mean θ with a Newton refinement. Lower bound on Σ_g g2_het(g):
+weak duality of the Poisson deviance with a dual shift u_h per cell (Σ u_h = 0 exactly,
+quantised to 2⁻¹² in double). Float errors certified as in the existing g2 tilt bounds, plus
+×(1 + 2·10⁻⁴) slack. The kernel writes each survivor's bound; the host sorts survivors by
+bound and rescores in chunks, stopping when the bound falls below the float lower edge of
+the current K-th score (`n_rescore_skipped`; off under `debug_verify`, which instead checks
+every certificate against the exact double values).
+
+**Design (B).** Exact test conditional on all (k − 1)-margins in every cell: statistic the
+group totals of the cell shifts, P(V) ∝ Π_g W_g(V_g) on Σ V = 0, two-sided p over points no
+more probable than V = 0 (STATISTICS.md, contrast section). Reference: full enumeration in
+`reference.exact_log10_p_contrast_cells`, Monte Carlo `reference.exact_contrast_null_sample`.
+Engine `_core.exact_log10_p_contrast`: truncated log-concave cell weights, group
+convolutions, denominator by convolution, numerator by shell walk with a log-concave slice
+for the last two groups; work cap 2·10⁷. Two groups without strata go through the existing
+`exact_log10_p_contrast2` (bit-identical).
+
+**Gates.**
+
+- A1 identity: hits of GPU = CPU (tuples, scores, order) on every existing contrast test
+  and `tests/test_contrast_gpu_screen.py` (45 tests: k = 2..6 × 2/3/4 groups × with/without
+  strata incl. a left-out stratum, unidentifiable tables, ordered and debug_verify modes,
+  small launches, capacity 1, min_score; adversarial ties: duplicated and near-duplicated
+  blocks, cuts through tie groups at the top-K boundary, margin 0, min_score at a tie).
+  Certification sweep (debug: every candidate's bound vs exact score): 40 random designs,
+  25,155 candidates up to M = 60,000, k ≤ 6, sparse and stratified: 0 violations; median
+  bound/score 1.001–1.155 (q90 up to 1.82 for sparse many-strata). In the A2/A3 benchmarks
+  CPU and GPU hits are identical in every row and identical between the base build
+  (705b1c7) and this one.
+- A2 speed (GPU/CPU, three runs per build, 3–5 repeats each, medians; base → new):
+  M = 4,096: k = 2: 2 groups 0.8–3.1 → 1.3–3.1, 2 × 4 strata 2.0–2.6 → 13.8–18.2, 4 groups
+  0.8–1.1 → 1.3–3.7; k = 3: 2 groups 1.4–8.3 → 2.1–6.2, 2 × 4 strata 2.8–2.9 → 6.9–18.4,
+  4 groups 2.1–2.7 → 3.8–10.1; k = 4: 2 groups 1.8–2.2 → 2.2–13.6, 2 × 4 strata 2.9–4.6 →
+  9.5–17.3, 4 groups 7.7–10.8 → 9.7–16.7; k = 5: 0.9–2.5 → 1.5–5.4; k = 6: 0.2–0.4 → 0.3–1.0.
+  M = 32,768: k = 3 2 groups 4.0–5.5 → 5.0–6.0, 2 × 4 strata 2.1–3.7 → 8.2–9.4; k = 4
+  2 groups 4.0–4.8 → 5.2–8.5, 2 × 4 strata 2.0–2.9 → 7.7–10.1. GPU wall time, stratified
+  M = 32,768 k = 4: 2.43 s → 0.74 s median; survivors 478 k → 20 k, host rescoring 2.0 s →
+  0.07 s; it is now kernel-bound (0.7 s).
+- A3 non-contrast: plain / common / sum hits bit-identical between base and new on all 57
+  rows (GPU and CPU). Timings within the run-to-run noise of this loaded machine (no
+  systematic change; survivor counts vary run to run in both builds because the threshold
+  is pipelined across launches). `kernels.cu` only gained a trailing `Params` field.
+- B1: engine = reference = brute force over every cell shift to 10⁻⁹ in log10 p on 48 small
+  tables (two groups × 2–3 strata, 3 and 4 groups, 3 groups × 2 strata, left-out and
+  unidentifiable cells); engine = reference on moderate and strongly contrasting tables;
+  Monte Carlo of the conditional null within 4.5 SE.
+- B2 (2,000 null replicates per row, 12 designs × mean count 2 / 6): exact rejection at 5 %
+  0.0–5.0 % (never above nominal), asymptotic 5.6–27.8 %. Table in STATISTICS.md.
+- B3 cost per hit (one core, loaded): < 1 ms at M = 500 and for k ≥ 4 at M = 5,000; up to
+  22 / 57 ms (null / hit) for four groups at M = 5,000 and k = 2; at M = 50,000 up to
+  0.19 s (capped). Table in STATISTICS.md.
+
+**API additions (backward compatible).** `Hits` column `exact_capped` (contrast scans);
+`ContrastStrata.exact_kind`, `annotate(..., max_points=None)`, `describe()["exact_max_points"]`;
+`hgsse.contrast.EXACT_MAX_POINTS`; `_core.exact_log10_p_contrast`; `_core.g2_contrast(...,
+max_points=)` returns `exact_capped` and `g2_het`; `cuda_stats["n_rescore_skipped"]`;
+`reference.exact_log10_p_contrast_cells`, `reference.exact_contrast_null_sample`.
+Behaviour changes: `log10_p_exact` (and its Bonferroni/BH columns) is now finite for
+stratified and > 2-group contrasts instead of NaN; `exact_available` is always True;
+`describe()["exact_p"]` names the kind of exact test.
+
+**Stored results that could change.** Hits and scores: none (A1). Exact p columns / meta of
+stratified or > 2-group contrasts: `validation/results/gb1_contrast*` and
+`validation/results/selex_contrast*` if they record `log10_p_exact` or `exact_p` for such
+designs. Re-run `validation/gb1_contrast.py` and `validation/selex_contrast.py` (quick and
+full) to confirm.
+
+**Tests.** `scripts/test.sh` (load average 24–28): `5 failed, 1446 passed, 1 skipped` — the
+failures are four wall-clock `test_allocator.py::test_time_estimates_*` cases and
+`test_examples.py::test_split_long_range_small_cpu` (its budget check depends on measured
+throughput). Re-run alone: the example passes; the `test_time_estimates_*` set fails a
+different single case on each re-run (strata-size0, then local_null-size0), each of which
+passed on another run, so they are the known load flakes, not this change.

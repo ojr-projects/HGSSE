@@ -1330,7 +1330,19 @@ def brute_force_scan_stratified(X, topology: Topology, labels, top_k: int = 10,
 #   on ``u_0 + u_1 = 0`` (u_g = shift of table g along s; the sum is sufficient for the
 #   shared theta), ``P(u) ∝ w_0(u) w_1(-u)`` with ``w_g(u) = prod_x 1/(c^g_x - u s_x)!``;
 #   two-sided p = sum of ``P(u)`` over ``P(u) <= P(0) (1 + 1e-7)`` (the §4.5 convention).
-#   Either table uninformative: 0.0 (p = 1).  Otherwise (more groups or cells): no exact p.
+#   Either table uninformative: 0.0 (p = 1).
+# * Exact p, general (M9c; any number of groups, with or without strata):
+#   :func:`exact_log10_p_contrast_cells`.  Conditional on every informative cell's (k-1)-way
+#   margins each cell table is ``c^i - u_i s`` with ``P(u_i) ∝ w_i(u_i) lambda_{g(i)}^{u_i}``
+#   (lambda_g a function of theta_g).  Under the null (one theta) the sum ``U = sum_i u_i``
+#   is sufficient for the common theta; given U = 0 the cells' u_i have the joint law
+#   ``prod_i w_i(u_i)`` on ``sum_i u_i = 0``, free of every parameter.  The test statistic is
+#   the vector of group totals ``V_g = sum_{i in g} u_i`` (the sufficient statistics of the
+#   alternative), with ``P(V) ∝ prod_g W_g(V_g)`` on ``sum_g V_g = 0``, ``W_g`` = the
+#   convolution of the group's cell weights; the observed point is V = 0 and the two-sided
+#   p is the sum of ``P(V)`` over ``P(V) <= P(0) (1 + 1e-7)``.  Groups without an
+#   informative cell drop out (as for df); fewer than two informative groups: 0.0 (p = 1).
+#   Two groups of one cell each: :func:`exact_log10_p_contrast` (same p).
 
 class ContrastResult(NamedTuple):
     g2_contrast: float
@@ -1416,6 +1428,89 @@ def exact_log10_p_contrast(table0, table1, min_size: int = DEFAULT_MIN_STRATUM_S
     sel = lp <= lp0 + math.log1p(1e-7)
     out = special.logsumexp(lp[sel]) - special.logsumexp(lp)
     return min(0.0, float(out) / math.log(10.0))
+
+
+def _group_log_weights(t: np.ndarray, rows, s: np.ndarray) -> tuple[int, np.ndarray]:
+    """(V_lo, log W(V) for V = V_lo..V_hi) of a group whose informative cells are ``t[rows]``:
+    the log-space convolution of the cells' conditional weights (each scaled to max 0)."""
+    lo, dist = 0, None
+    for i in rows:
+        ulo, lp = _log_pmf_stratum(t[i], s)
+        lp = lp - np.max(lp)
+        lo += ulo
+        dist = lp if dist is None else _log_convolve(dist, lp)
+    return lo, dist
+
+
+def exact_log10_p_contrast_cells(tables, groups, n_groups: int | None = None,
+                                 min_size: int = DEFAULT_MIN_STRATUM_SIZE) -> float:
+    """Exact conditional two-sided log10 p of homogeneity of the groups' k-way terms for cell
+    ``tables`` (S, 2**k) of ``groups`` (S,) (any number of groups, with or without strata;
+    see the definitions above, "Exact p, general").  Direct enumeration of the group totals
+    over the full supports, without truncation: for small tables (validation only; the
+    engine's ``hgsse._core.exact_log10_p_contrast`` truncates with a bound)."""
+    t = np.asarray(tables, dtype=np.int64)
+    g = np.asarray(groups, dtype=np.int64).reshape(-1)
+    if t.ndim != 2 or t.shape[0] != g.shape[0]:
+        raise ValueError("tables must be (S, 2**k) and groups (S,)")
+    G = int(n_groups) if n_groups is not None else int(g.max()) + 1
+    inf = stratum_informative(t, min_size) & (g >= 0)
+    k = _k_of(t[0])
+    s = sign_vector(k)
+    supports = []
+    for j in range(G):
+        rows = np.flatnonzero(inf & (g == j))
+        if rows.size:
+            supports.append(_group_log_weights(t, rows, s))
+    if len(supports) < 2:
+        return 0.0
+    # Grid over the first G' - 1 group totals; the last is minus their sum.
+    los = [lo for lo, _ in supports[:-1]]
+    grids = np.meshgrid(*[np.arange(w.size) for _, w in supports[:-1]], indexing="ij")
+    lp = np.zeros(grids[0].shape)
+    vsum = np.zeros(grids[0].shape, dtype=np.int64)
+    for (lo, w), ix in zip(supports[:-1], grids):
+        lp = lp + w[ix]
+        vsum = vsum + (ix + lo)
+    lo_l, w_l = supports[-1]
+    j = -vsum - lo_l
+    ok = (j >= 0) & (j < w_l.size)
+    lp = lp[ok] + w_l[j[ok]]
+    at0 = np.all([(ix + lo) == 0 for ix, lo in zip(grids, los)], axis=0)[ok]
+    lp0 = float(lp[at0][0])
+    sel = lp <= lp0 + math.log1p(1e-7)
+    out = special.logsumexp(lp[sel]) - special.logsumexp(lp)
+    return min(0.0, float(out) / math.log(10.0))
+
+
+def exact_contrast_null_sample(tables, groups, n_groups: int | None = None,
+                               min_size: int = DEFAULT_MIN_STRATUM_SIZE, n: int = 1000,
+                               rng=None) -> np.ndarray:
+    """Draws of the group totals V (n, G') from the conditional null of
+    :func:`exact_log10_p_contrast_cells` by rejection: independent u_i ~ w_i per informative
+    cell (its own §4.5 distribution), kept when sum_i u_i = 0 (validation only)."""
+    rng = np.random.default_rng(rng)
+    t = np.asarray(tables, dtype=np.int64)
+    g = np.asarray(groups, dtype=np.int64).reshape(-1)
+    G = int(n_groups) if n_groups is not None else int(g.max()) + 1
+    inf = stratum_informative(t, min_size) & (g >= 0)
+    s = sign_vector(_k_of(t[0]))
+    cells = []
+    for j in range(G):
+        for i in np.flatnonzero(inf & (g == j)):
+            ulo, lp = _log_pmf_stratum(t[i], s)
+            pr = np.exp(lp - np.max(lp))
+            cells.append((j, ulo, pr / pr.sum()))
+    gid = sorted({j for j, _, _ in cells})
+    out = []
+    while len(out) < n:
+        m = max(4 * (n - len(out)), 1000)
+        u = np.stack([ulo + rng.choice(pr.size, size=m, p=pr) for _, ulo, pr in cells], axis=1)
+        keep = u.sum(axis=1) == 0
+        for row in u[keep]:
+            out.append([sum(int(row[c]) for c, (j, _, _) in enumerate(cells) if j == jj)
+                        for jj in gid])
+    return np.asarray(out[:n], dtype=np.int64)
 
 
 def g2_contrast_loglinear(tables, groups, n_groups: int | None = None,

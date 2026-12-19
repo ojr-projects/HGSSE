@@ -337,6 +337,16 @@ class CudaScanner {
           ss_ranges_.push_back(r);
         }
       }
+      contrast_ = spec.strata_score == StrataScore::contrast;
+      if (contrast_ && !ss_ranges_.empty()) {
+        // M9c: the largest cell first (its observed log contrast anchors the kernel's stage-1
+        // contrast bound); the order of the cells changes no score.
+        std::size_t big = 0;
+        for (std::size_t i = 1; i < ss_ranges_.size(); ++i)
+          if (ss_ranges_[i].size > ss_ranges_[big].size) big = i;
+        std::rotate(ss_ranges_.begin(), ss_ranges_.begin() + static_cast<std::ptrdiff_t>(big),
+                    ss_ranges_.begin() + static_cast<std::ptrdiff_t>(big) + 1);
+      }
     }
     bs_ = std::clamp(opt.block_threads, 32, 256) / 32 * 32;
     // One work unit (one segment x one item) appends at most bs_ * R_ survivors.
@@ -481,6 +491,7 @@ class CudaScanner {
       strat_maf_dev_.upload(hm.data(), hm.size());
     }
     surv_.reserve(static_cast<std::size_t>(cap_));
+    if (contrast_) surv_bound_.reserve(static_cast<std::size_t>(cap_));
     if (opt_.debug_verify) {
       surv_cells_.reserve(static_cast<std::size_t>(cap_) * 64);
       surv_val_.reserve(static_cast<std::size_t>(cap_) * 4);
@@ -624,6 +635,7 @@ class CudaScanner {
     p.capacity = cap_;
     p.surv_cells = opt_.debug_verify ? surv_cells_.get() : nullptr;
     p.surv_value = opt_.debug_verify ? surv_val_.get() : nullptr;
+    p.surv_bound = contrast_ ? surv_bound_.get() : nullptr;
     p.hist = want_hist_ ? hist_dev_.get() : nullptr;
     if (strat_) {
       const auto [lo, hi] = locus0_range(s0, s1);
@@ -725,12 +737,20 @@ class CudaScanner {
                std::unordered_set<std::uint64_t>* seen = nullptr) {
     ranks_host_.resize(n);
     surv_.download(ranks_host_.data(), n);
+    if (contrast_) {
+      bound_host_.resize(n);
+      surv_bound_.download(bound_host_.data(), n);
+    }
     if (seen) {
       std::size_t m = 0;
       for (std::size_t i = 0; i < n; ++i)
-        if (seen->insert(ranks_host_[i]).second) ranks_host_[m++] = ranks_host_[i];
+        if (seen->insert(ranks_host_[i]).second) {
+          if (contrast_) bound_host_[m] = bound_host_[i];
+          ranks_host_[m++] = ranks_host_[i];
+        }
       n = m;
       ranks_host_.resize(n);
+      if (contrast_) bound_host_.resize(n);
     }
     if (verify) {
       cells_host_.resize(n * 64);
@@ -741,6 +761,55 @@ class CudaScanner {
     const auto t0 = Clock::now();
     std::uint64_t n_bad = 0;
     std::string first_bad;
+    // M9c contrast: survivors are rescored in descending order of their screen value (a
+    // certified upper bound on the exact score) in chunks; once `into` cannot be entered by a
+    // candidate whose bound is below lo(threshold) (the kernel's thr_lo rule against the
+    // current K-th best exact score, or min_score while not full), the rest is skipped: their
+    // exact scores are below the threshold, so `into` ends exactly as with every survivor.
+    // Debug verification rescores everything. Other scans: one chunk in survivor order.
+    order_.resize(n);
+    for (std::size_t i = 0; i < n; ++i) order_[i] = i;
+    const bool ordered = contrast_ && !verify;
+    if (ordered)
+      std::stable_sort(order_.begin(), order_.end(),
+                       [&](std::size_t a, std::size_t b) { return bound_host_[a] > bound_host_[b]; });
+    const std::size_t chunk = ordered ? std::max<std::size_t>(512, 64 * static_cast<std::size_t>(nt_)) : std::max<std::size_t>(n, 1);
+    std::size_t pos0 = 0;
+    while (pos0 < n) {
+      if (ordered) {
+        bool can = true;
+        if (into.full()) can = !(bound_host_[order_[pos0]] < float_lo(into.worst_score()));
+        else if (spec_.has_min_score) can = !(bound_host_[order_[pos0]] < float_lo(spec_.min_score));
+        if (!can) {
+          st_.n_rescore_skipped += n - pos0;
+          break;
+        }
+      }
+      const std::size_t pos1 = std::min(n, pos0 + chunk);
+      rescore_range(pos0, pos1, into, verify, n_bad, first_bad);
+      pos0 = pos1;
+    }
+    st_.rescore_seconds += seconds_since(t0);
+    if (verify) st_.n_verified += n;
+    if (n_bad)
+      throw std::runtime_error("scan_cuda: " + std::to_string(n_bad) + " survivor check(s) failed; first: " + first_bad);
+  }
+
+  // thr - margin |thr| rounded down to float (the kernel's thr_lo).
+  float float_lo(double thr) const {
+    const double tl = thr - std::max(opt_.margin, 0.0) * std::fabs(thr);
+    float f = static_cast<float>(tl);
+    if (!(tl >= -static_cast<double>(std::numeric_limits<float>::max())))
+      f = -std::numeric_limits<float>::infinity();
+    else if (static_cast<double>(f) > tl)
+      f = std::nextafter(f, -std::numeric_limits<float>::infinity());
+    return f;
+  }
+
+  // Rescore survivors order_[pos0..pos1) into `into` (OpenMP over the range).
+  void rescore_range(std::size_t pos0, std::size_t pos1, TopK& into, bool verify, std::uint64_t& n_bad,
+                     std::string& first_bad) {
+    const std::size_t n = pos1 - pos0;
     const int nt = static_cast<int>(std::min<std::size_t>(static_cast<std::size_t>(nt_), std::max<std::size_t>(1, n / 64)));
 #pragma omp parallel num_threads(nt)
     {
@@ -752,7 +821,8 @@ class CudaScanner {
       std::uint64_t bad = 0;
       std::string msg;
 #pragma omp for schedule(dynamic, 64)
-      for (std::size_t i = 0; i < n; ++i) {
+      for (std::size_t pos = pos0; pos < pos1; ++pos) {
+        const std::size_t i = order_[pos];
         Hit h;
         h.rank = ranks_host_[i];
         const bool inb = topo_.decode(lay_, h.rank, h.loci, h.cols);
@@ -769,16 +839,21 @@ class CudaScanner {
           const ContrastResult g = csolver.solve(scells.data(), *ss_, k_, nullptr, false);
           h.score = contrast_score(g).score;
           if (verify) {
-            // v0 = screen value >= g2_contrast, v1 = U >= g2_sum, v3 = informative cells.
-            const double v0 = val_host_[i * 4], v1 = val_host_[i * 4 + 1], v3 = val_host_[i * 4 + 3];
-            if (!(g.g2_contrast <= v0) || !(g.g2_sum <= v1) ||
-                v3 != static_cast<double>(g.n_cells_informative)) {
+            // v0 = screen value >= g2_contrast, v1 = U >= g2_sum, v2 = stage-1 primal bound
+            // >= g2_het over all cells (M9c), v3 = informative cells; the stored bound = v0.
+            const double v0 = val_host_[i * 4], v1 = val_host_[i * 4 + 1], v2 = val_host_[i * 4 + 2],
+                         v3 = val_host_[i * 4 + 3];
+            const bool testable = g.n_groups_informative >= 2;
+            if (!(g.g2_contrast <= v0) || !(g.g2_sum <= v1) || (testable && !(g.g2_het <= v2)) ||
+                v3 != static_cast<double>(g.n_cells_informative) ||
+                !(static_cast<double>(bound_host_[i]) == v0)) {
               if (++bad == 1)
                 msg = "contrast screen check failed at rank " + std::to_string(h.rank) +
                       ": g2_contrast=" + std::to_string(g.g2_contrast) + " g2_sum=" +
-                      std::to_string(g.g2_sum) + " n_inf=" + std::to_string(g.n_cells_informative) +
+                      std::to_string(g.g2_sum) + " g2_het=" + std::to_string(g.g2_het) +
+                      " n_inf=" + std::to_string(g.n_cells_informative) +
                       " gpu v0=" + std::to_string(v0) + " v1=" + std::to_string(v1) +
-                      " n_inf=" + std::to_string(v3);
+                      " v2=" + std::to_string(v2) + " n_inf=" + std::to_string(v3);
             }
             if (opt_.debug_rows) {
 #pragma omp critical(hgsse_debug_rows)
@@ -863,10 +938,6 @@ class CudaScanner {
         if (bad && first_bad.empty()) first_bad = msg;
       }
     }
-    st_.rescore_seconds += seconds_since(t0);
-    if (verify) st_.n_verified += n;
-    if (n_bad)
-      throw std::runtime_error("scan_cuda: " + std::to_string(n_bad) + " survivor check(s) failed; first: " + first_bad);
   }
 
   void process(std::int64_t s0, std::int64_t s1, std::int64_t i0, std::int64_t i1, bool strict_ok) {
@@ -876,12 +947,13 @@ class CudaScanner {
     std::array<unsigned long long, 4> cnt{};
     while (true) {
       const Threshold th = make_threshold(src, strict_ok, src_has_launch);
+      const double ks0 = st_.kernel_seconds;
       const std::uint64_t n = launch(s0, s1, i0, i1, th, cnt);
       if (std::getenv("HGSSE_CUDA_TRACE"))
-        std::fprintf(stderr, "launch segs[%lld,%lld) items[%lld,%lld) rank0=%lld mode=%d thr=%.6g strict=%d n=%llu eval=%llu\n",
+        std::fprintf(stderr, "launch segs[%lld,%lld) items[%lld,%lld) rank0=%lld mode=%d thr=%.6g strict=%d n=%llu eval=%llu kernel=%.4fs\n",
                      (long long)s0, (long long)s1, (long long)i0, (long long)i1,
                      (long long)segs_host_[static_cast<std::size_t>(s0)].rank0, th.mode, th.thr,
-                     (int)th.strict, (unsigned long long)n, cnt[1]);
+                     (int)th.strict, (unsigned long long)n, cnt[1], st_.kernel_seconds - ks0);
       if (static_cast<std::int64_t>(n) <= cap_) {
         rescore(static_cast<std::size_t>(n), top_, opt_.debug_verify);
         st_.n_survivors += n;
@@ -975,12 +1047,16 @@ class CudaScanner {
   DevArray<std::uint8_t> strat_maf_dev_;
   DevArray<cudak::StratumRange> ss_dev_;
   DevArray<float> ss_thr_dev_;
+  DevArray<float> surv_bound_;                // M9c contrast: screen value per survivor
 
   std::vector<GroupChunk> gcs_host_;
   std::vector<Segment> segs_host_;
   std::vector<unsigned long long> ranks_host_;
   std::vector<std::int32_t> cells_host_;
   std::vector<double> val_host_;
+  std::vector<float> bound_host_;
+  std::vector<std::size_t> order_;
+  bool contrast_ = false;
 
   std::uint64_t n_eval_ = 0, n_skip_ = 0, n_unid_ = 0;
   std::vector<std::int64_t> hist_;

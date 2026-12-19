@@ -33,10 +33,15 @@ from ._native import core
 from .strata import DEFAULT_MIN_STRATUM_SIZE, MAX_STRATA, SampleStrata, _jsonable, _labels_of, \
     encode_labels
 
-__all__ = ["ContrastStrata", "DEFAULT_MIN_GROUP_SIZE", "build_contrast"]
+__all__ = ["ContrastStrata", "DEFAULT_MIN_GROUP_SIZE", "EXACT_MAX_POINTS", "build_contrast"]
 
 #: Default ``min_group_size``: the stratum minimum (20 samples).
 DEFAULT_MIN_GROUP_SIZE = DEFAULT_MIN_STRATUM_SIZE
+
+#: Work cap of the exact conditional contrast p-value per hit (M9c): weights evaluated +
+#: convolution products + enumerated lattice points. Beyond it ``log10_p_exact`` is NaN and
+#: ``exact_capped`` True (use the asymptotic ``log10_p``). Read at annotation time.
+EXACT_MAX_POINTS = 20_000_000
 
 
 @dataclass
@@ -78,8 +83,20 @@ class ContrastStrata(SampleStrata):
 
     @property
     def exact_available(self) -> bool:
-        """The two-group exact conditional p-value applies (two groups, no strata)."""
-        return self.n_groups == 2 and not self.stratified
+        """An exact conditional p-value is defined for this design: always since M9c (any
+        number of groups, with or without strata). Per hit it may still be capped
+        (``exact_capped``, see :data:`EXACT_MAX_POINTS`)."""
+        return True
+
+    @property
+    def exact_kind(self) -> str:
+        """Which exact conditional test applies (docs/STATISTICS.md, "Group contrast")."""
+        if self.n_groups == 2 and not self.stratified:
+            return "two-group conditional (Zelen-type)"
+        if self.n_groups == 2:
+            return "two-group conditional within strata (group totals over strata)"
+        return (f"{self.n_groups}-group conditional (group totals"
+                + (" over strata)" if self.stratified else ")"))
 
     def build(self, bits, n_threads: int | None = None):
         super().build(bits, n_threads=n_threads)
@@ -88,14 +105,18 @@ class ContrastStrata(SampleStrata):
         return self.native
 
     def annotate(self, columns, *, exact: bool = True, n_threads: int | None = None,
-                 presence_strata=None, c: int = 1) -> dict:
-        """Per-candidate contrast statistics (``_core.annotate_contrast``)."""
+                 presence_strata=None, c: int = 1, max_points: int | None = None) -> dict:
+        """Per-candidate contrast statistics (``_core.annotate_contrast``). ``max_points``:
+        work cap of the exact p per candidate (default :data:`EXACT_MAX_POINTS`)."""
         if self.native is None:
             raise RuntimeError("ContrastStrata.build(bits) has not been called")
         cols = np.ascontiguousarray(np.asarray(columns, dtype=np.int64))
+        mp = EXACT_MAX_POINTS if max_points is None else int(max_points)
+        if mp < 1:
+            raise ValueError("max_points must be >= 1")
         return core().annotate_contrast(self.native, cols, bool(exact) and self.exact_available,
                                         0 if n_threads is None else int(n_threads),
-                                        presence_strata, int(c))
+                                        presence_strata, int(c), mp)
 
     def describe(self) -> dict:
         S = 1 if self.strata_names is None else int(self.strata_names.shape[0])
@@ -106,8 +127,8 @@ class ContrastStrata(SampleStrata):
                  min_group_size=int(self.min_group_size),
                  min_stratum_size=int(self.min_stratum_size),
                  n_cells_counted=self.n_counted,
-                 exact_p="two-group conditional (Zelen-type)" if self.exact_available
-                 else "none (asymptotic only: more than two groups or strata)")
+                 exact_p=self.exact_kind,
+                 exact_max_points=int(EXACT_MAX_POINTS))
         if self.stratified:
             used = np.asarray(self.stratum_used, dtype=bool)
             d.update(strata=[_jsonable(x) for x in self.strata_names.tolist()],

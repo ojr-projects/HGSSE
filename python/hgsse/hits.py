@@ -79,8 +79,13 @@ groups?); docs/STATISTICS.md "Group contrast" has the definitions:
 ``unidentifiable``             fewer than 2 informative groups (untestable; g2 = 0)
 ``log10_p``,                   χ²_df of ``g2_contrast``
 ``log10_p_contrast``
-``log10_p_exact``              exact conditional (Zelen-type) p: two groups without
-                               strata only, NaN otherwise
+``log10_p_exact``              exact conditional p (two groups without strata:
+                               Zelen-type; M9c: also within strata and for G > 2, on
+                               the group totals); 0 (p = 1) when untestable, NaN
+                               when capped or with ``exact_p=False``
+``exact_capped``               the exact p exceeded its work cap
+                               (``hgsse.contrast.EXACT_MAX_POINTS``): log10_p_exact is
+                               NaN, use the asymptotic log10_p
 ``n_informative_groups``,      groups / (group × stratum) cells that contributed
 ``n_informative_cells``
 ``g2_sum, g2_common,``         the per-cell statistics over all cells (§ sample strata)
@@ -647,6 +652,7 @@ def _contrast_columns(data: dict, ca: dict, pooled: dict, cs, strata_tables: boo
                 "n_informative_cells", "g2_sum", "g2_common", "theta_common"):
         data[key] = ca[key]
     data["log10_p_contrast"] = ca["log10_p_contrast"]
+    data["exact_capped"] = np.asarray(ca["exact_capped"]).astype(bool)
     if cs.n_groups != 2:   # signed quantities are two-group only
         data["z_contrast"] = np.full_like(np.asarray(ca["z_contrast"], dtype=np.float64), np.nan)
         data["theta_diff"] = np.full_like(np.asarray(ca["theta_diff"], dtype=np.float64), np.nan)

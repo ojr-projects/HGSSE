@@ -984,7 +984,8 @@ relatives whose identity overlaps the unrelated distribution (see
 a k-way term **differs between groups of samples**: selected against reference library,
 cases against controls, condition A against B. The scan space is unchanged (the same
 candidates); only the score changes. The executable definitions, including every edge
-case, are in `hgsse.reference.g2_contrast` and `hgsse.reference.exact_log10_p_contrast`;
+case, are in `hgsse.reference.g2_contrast`, `hgsse.reference.exact_log10_p_contrast` and
+`hgsse.reference.exact_log10_p_contrast_cells`;
 `hgsse.reference.g2_contrast_loglinear` re-derives the statistic by IRLS on the full
 log-linear model (agreement ≈ 10⁻⁹).
 
@@ -1052,8 +1053,46 @@ over the u for which both tables are non-negative (Zelen's test of a common odds
 generalised to k-way terms). This is free of every nuisance parameter under the null of
 equal θ. Two-sided p = Σ P(u) over P(u) ≤ P(0)·(1 + 10⁻⁷) (the same ordering and
 tolerance as §4.5 and the stratified exact p). If either group's table is not informative,
-`log10_p_exact` = 0. G > 2 and the stratified contrast have no exact p yet
-(`log10_p_exact` = NaN; the asymptotic χ²_df p is always reported).
+`log10_p_exact` = 0.
+
+**Exact p, every design (M9c: two groups within strata, more than two groups, with or
+without strata).** Index the informative cells by i (group g(i); a group's cells are its
+strata). Conditional on cell i's (k−1)-way margins its table is `c^i − u_i s` with
+
+    P(u_i | margins) ∝ w_i(u_i) · λ_{g(i)}^{u_i},    w_i(u) = Π_x 1 / (c^i_x − u s_x)!,
+
+where λ_g is a function of θ_g alone (the k-way term enters the table only through
+`Σ_x s_x · table_x = Σ_x s_x c^i_x − 2^k u_i`). Under the null (one θ for all groups) every
+λ is equal, so `U = Σ_i u_i` is sufficient for it, and given U = 0 (the observed value) the
+cells' shifts have the joint law `Π_i w_i(u_i)` on `Σ_i u_i = 0`, free of every parameter.
+Under the alternative the group totals `V_g = Σ_{i∈g} u_i` are the sufficient statistics of
+the θ_g, so the test uses V with
+
+    P(V) ∝ Π_g W_g(V_g)   on   Σ_g V_g = 0,    W_g = the convolution of the w_i of group g,
+
+observed point V = 0, and the two-sided p = Σ P(V) over P(V) ≤ P(0)·(1 + 10⁻⁷) (the same
+ordering and tolerance as above). Within a group, how V_g splits over the strata carries no
+information on the θ_g (its conditional law given V_g is free of them), so it is summed out.
+Two groups give a one-dimensional distribution (`P(v) ∝ W_0(v) W_1(−v)`; without strata
+exactly the two-group test above); G groups a (G − 1)-dimensional lattice. Groups without
+an informative cell drop out, as for df; fewer than two informative groups give
+`log10_p_exact` = 0 (p = 1).
+
+Computation (`hgsse._core.exact_log10_p_contrast`). Each cell's log-concave weight is kept
+where it is within T = D + Λ + ln S + 40 of its maximum (D = Σ_i [max ln w_i − ln w_i(0)],
+Λ = Σ_i ln(support size of cell i), S cells), groups are log-space convolutions of their
+cells. The denominator Σ P(V) is the full convolution of the group weights evaluated at
+Σ V = 0; the numerator walks V in shells of decreasing probability around the mode, with
+the last two groups handled as a log-concave slice (binary search for the interval above
+the threshold, then flank walks), and prunes partial sums whose bound is below
+ln P(0) − Λ_G − 40 (Λ_G = Σ_g ln(group support size)). Both truncations drop less than
+e⁻⁴⁰·P(0) in all, and the numerator is at least P(0), so the relative error of p is below
+10⁻¹⁵ plus rounding. The work (weights evaluated, convolution products, enumerated points)
+is capped per hit at `hgsse.contrast.EXACT_MAX_POINTS` (2·10⁷, at most about 0.2 s): beyond it
+`log10_p_exact` is NaN and `exact_capped` is True, and the asymptotic χ²_df p
+(`log10_p`) is the one to use. The cap is reached only with large dense tables, where the
+asymptotic p is accurate: at M = 50,000 and k = 2–4 with three or more groups or with strata
+(below).
 
 **Multiple testing.** `log10_p_bonf` / `log10_p_exact_bonf` use `n_evaluated`;
 `log10_p_exact_testable_bonf` uses `n_testable`, the candidates informative in at least
@@ -1087,8 +1126,9 @@ minimum size is `min_group_size`.
   (CPU only). Missingness that differs between groups changes each group's sample; this is
   valid for the contrast unless missingness within a group depends jointly on all k
   residues.
-- Sparse cells: as for the plain g2 (§ Sparse cells), the χ²₁ reference is mildly
-  anti-conservative when a group's tables are sparse at k ≥ 4; the exact p is not.
+- Sparse cells: as for the plain g2 (§ Sparse cells), the χ²_df reference is
+  anti-conservative when the cells are sparse (measured below: up to 27 % rejections at the
+  5 % level); the exact p is not.
 
 **Validation (synthetic; `tests/test_contrast.py`, `bench/bench_contrast.py`).**
 
@@ -1109,6 +1149,43 @@ minimum size is `min_group_size`.
 - Direction (`tests/test_contrast_direction.py`, k = 2 and 3): a term only in group A is a
   contrast hit carried by A, only in B carried by B, in both with equal strength no hit,
   in both with opposite signs a hit marked `"reversed"`.
+- Exact p, every design (M9c, `tests/test_contrast_exact.py`): the engine agrees with the
+  reference (full supports) and with a brute force over every cell's shift to 10⁻⁹ in
+  log10 p on 48 small tables (two groups × 2–3 strata, three and four groups, three
+  groups × 2 strata, left-out and unidentifiable cells), with the reference on moderate
+  tables, and with Monte Carlo draws of the conditional null (independent cell shifts kept
+  when they sum to 0) within 4.5 SE. Null calibration on sparse tables (independent
+  Poisson cells sharing one k-way term, main effects and at k ≥ 3 pairwise terms free per
+  cell, 2,000 replicates per row, mean count 2 or 6 per table cell; testable replicates
+  only): rejection at 5 % with the exact p is 0.0–5.0 % (never above nominal) where the
+  asymptotic χ²_df p rejects 5.6–27.8 %:
+
+  | design | k | mean count | exact 5 % | asymptotic 5 % | exact 1 % | asymptotic 1 % |
+  |---|---:|---:|---:|---:|---:|---:|
+  | 2 groups × 4 strata | 2 | 2 / 6 | 1.7 / 3.4 % | 9.0 / 5.6 % | 0.3 / 0.9 % | 2.5 / 1.4 % |
+  | 2 groups × 4 strata | 3 | 2 / 6 | 0.6 / 2.1 % | 16.5 / 6.9 % | 0.0 / 0.4 % | 4.8 / 1.7 % |
+  | 2 groups × 4 strata | 4 | 2 / 6 | 0.9 / 1.8 % | 27.4 / 13.3 % | 0.5 / 0.3 % | 11.4 / 3.8 % |
+  | 3 groups | 2 | 2 / 6 | 1.3 / 3.5 % | 10.5 / 7.9 % | 0.2 / 0.4 % | 1.9 / 1.4 % |
+  | 3 groups | 3 | 2 / 6 | 0.8 / 2.4 % | 16.9 / 9.5 % | 0.0 / 0.3 % | 4.4 / 2.2 % |
+  | 3 groups | 4 | 2 / 6 | 0.0 / 1.0 % | 23.6 / 14.8 % | 0.0 / 0.1 % | 16.4 / 3.6 % |
+  | 4 groups | 2 | 2 / 6 | 2.6 / 4.9 % | 10.6 / 8.1 % | 0.3 / 0.8 % | 2.0 / 1.8 % |
+  | 4 groups | 3 | 2 / 6 | 1.4 / 3.2 % | 16.2 / 9.5 % | 0.2 / 0.5 % | 4.4 / 2.0 % |
+  | 4 groups | 4 | 2 / 6 | 0.9 / 1.8 % | 27.8 / 14.8 % | 0.0 / 0.2 % | 8.7 / 4.2 % |
+  | 3 groups × 2 strata | 2 | 2 / 6 | 3.7 / 5.0 % | 11.6 / 6.8 % | 0.4 / 0.9 % | 3.1 / 1.4 % |
+  | 3 groups × 2 strata | 3 | 2 / 6 | 1.1 / 3.4 % | 20.6 / 8.2 % | 0.1 / 0.7 % | 5.9 / 1.9 % |
+  | 3 groups × 2 strata | 4 | 2 / 6 | 0.0 / 2.2 % | 25.7 / 15.3 % | 0.0 / 0.3 % | 12.0 / 4.1 % |
+
+  (At mean count 2 and k = 4 only 55–219 of 2,000 replicates are testable.) Cost per hit
+  (one core, loaded machine, median of 7 tables; null / a hit with θ differing by 1.5
+  between groups; a capped hit stops at the cap): below 1 ms for every design at M = 500
+  and for k ≥ 4 at M = 5,000; at M = 5,000 and k = 2 four groups 22 / 57 ms, the other
+  designs ≤ 12 ms. At M = 50,000: two groups × 4 strata 47 / 131 ms (k = 2, capped in 7 of
+  14), 12 / 109 ms (k = 3, 6 of 14), 3 / 35 ms (k = 4), ≤ 6 ms (k ≥ 5); three groups
+  14 / 1 ms (k = 2, 7 of 14 capped), 2 / 130 ms (k = 3), ≤ 19 ms (k ≥ 4); three groups × 2
+  strata 20 / 113 ms (k = 2, 7 of 14), 9 / 80 ms (k = 3, 6 of 14), ≤ 17 ms (k ≥ 4); four
+  groups 154 / 135 ms (k = 2, all capped), 49 / 121 ms (k = 3, 7 of 14), 5 / 60 ms (k = 4,
+  6 of 14), ≤ 7 ms (k ≥ 5). A capped table costs 110–190 ms. Two groups without strata
+  (unchanged): ≤ 0.7 ms.
 
 ## Two-stage correction (`hgsse.rescore`)
 

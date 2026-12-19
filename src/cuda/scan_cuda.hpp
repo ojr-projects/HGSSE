@@ -48,6 +48,8 @@ struct CudaScanStats {
   std::uint64_t n_overflows = 0;
   std::uint64_t n_splits = 0;
   std::uint64_t n_verified = 0;            // debug_verify: survivors checked
+  std::uint64_t n_rescore_skipped = 0;     // contrast (M9c): survivors not rescored because
+                                           // their screen bound cannot enter the top-K
   double kernel_seconds = 0.0;
   double rescore_seconds = 0.0;
   double setup_seconds = 0.0;
