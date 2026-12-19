@@ -300,7 +300,7 @@ The allocator planned and ran portfolios on the 1000 Genomes founders at 5 s/30 
 | script | device | git head recorded in the JSON | results commit | produced before |
 |---|---|---|---|---|
 | `human_ld` | cpu | 11a61fc53 | dc78436 | 1, 2 |
-| `human_strata` | cpu | e8a3ae9df | 22a2079 | 2 |
+| `human_strata` | cpu | 3fd8f61a8 | d462ab7 | — |
 | `coalescent` | cpu | 11a61fc53 | 852dcef | 1, 2 |
 | `yeast` | cpu | 11a61fc53 | dc78436 | 1, 2 |
 | `hgdp_missing` | cpu | not recorded | a3fed40 | 2 |
