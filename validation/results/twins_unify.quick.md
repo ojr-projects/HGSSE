@@ -1,6 +1,6 @@
 # Twins unification investigation (plan §21, owner request 2026-12-18)
 
-Script `validation/twins_unify.py` --quick; 6 workers; 12.0 s; hgsse 0.1.0. Every number below is read from the JSON. Hypotheses, definitions and gates: the script's docstring (fixed before the runs).
+Script `validation/twins_unify.py` --quick; 6 workers; 14.9 s; hgsse 0.1.0. Every number below is read from the JSON. Hypotheses, definitions and gates: the script's docstring (fixed before the runs).
 
 Pivot self-test: windowed mid-p against the full support, max |Δ log p| 0.0 over 316 random tables (k = 2-4, M 30-1,500).
 
@@ -13,7 +13,7 @@ Joint shifts span+1 .. max(200, 2 span); per target the share of in-sequence shi
 | syn_k4cross | 4 | 0.003 | 0.003 | 0.004 | 0.246 | 1.000 | 0.003 |
 | syn_rare_iid_L200 | 4 | 0.000 | 0.002 | 0.002 | 0.195 | 0.051 | 0.008 |
 | g1k_EUR_cross | 4 | 0.021 | 0.018 | 0.019 | 0.362 | 1.000 | 0.021 |
-| msa_null_3uyi | 2 | 0.170 | 0.170 | 0.173 | 0.414 | 0.937 | 0.172 |
+| msa_null_3uyi | 2 | 0.265 | 0.269 | 0.275 | 0.523 | 1.000 | 0.265 |
 
 ## H2a: null g2 against candidate sparseness scalars
 
@@ -89,8 +89,8 @@ Per target-twin pair (first sets of each design; twins of the loosened arm and o
 | syn_rare_iid_L200 | 4 | proto | 459 | -0.078 ± 0.019 (36.4) | -0.302 ± 0.072 (37.1) | -0.004 ± 0.013 (0.2) | -0.066 ± 0.051 (3.7) |
 | g1k_EUR_cross | 4 | ladder | 32000 | +0.047 ± 0.002 (28.8) | -0.109 ± 0.023 (0.7) | +0.002 ± 0.001 (0.1) | -0.007 ± 0.013 (0.0) |
 | g1k_EUR_cross | 4 | proto | 30943 | +0.072 ± 0.003 (18.4) | -0.027 ± 0.008 (0.4) | +0.001 ± 0.002 (0.0) | -0.002 ± 0.005 (0.0) |
-| msa_null_3uyi | 2 | ladder | 6378 | +0.104 ± 0.014 (8.4) | +0.287 ± 0.045 (6.3) | +0.104 ± 0.014 (8.4) | +0.288 ± 0.045 (6.3) |
-| msa_null_3uyi | 2 | proto | 6378 | +0.119 ± 0.028 (2.9) | +0.119 ± 0.067 (0.5) | +0.118 ± 0.028 (2.8) | +0.117 ± 0.067 (0.5) |
+| msa_null_3uyi | 2 | ladder | 6379 | +0.139 ± 0.022 (6.3) | +0.187 ± 0.056 (1.8) | +0.138 ± 0.022 (6.1) | +0.186 ± 0.056 (1.8) |
+| msa_null_3uyi | 2 | proto | 6379 | +0.195 ± 0.037 (4.2) | +0.133 ± 0.088 (0.4) | +0.192 ± 0.037 (4.1) | +0.133 ± 0.088 (0.4) |
 
 ## H3: the same twins ranked on g2 and on the exact-conditional pivots
 
@@ -101,7 +101,7 @@ z_rank mean, rejections / sets (bold = outside the gate). Pivots: mid = −log t
 | syn_k4cross | 4 | a | yes | -0.060, 1/20 | -0.022, 0/20 | -0.089, 0/20 | +0.119, 1/20 | -0.062, 1/20 | defaults → ladder | +0.145 ± 0.020 | +0.024 ± 0.014 | +0.072 ± 0.021 |
 | syn_rare_iid_L200 | 4 | a | yes | **-0.425, 0/10 low** | -0.074, 0/10 | -0.142, 0/10 | **+0.184, 0/10 high** | **-0.715, 0/10 low** | defaults → ladder | -0.124 ± 0.523 | +0.094 ± 0.240 | +0.308 ± 0.432 |
 | g1k_EUR_cross | 4 | a | yes | **+0.242, 2/20 high** | **-0.165, 0/20 low** | **-0.456, 1/20 low** | -0.017, 0/20 | **+0.789, 5/20 high** | defaults → ladder | +0.043 ± 0.047 | -0.003 ± 0.020 | -0.040 ± 0.036 |
-| msa_null_3uyi | 2 | b | yes | **-0.243, 0/20 low** | **-0.248, 0/20 low** | **-0.247, 0/20 low** | **-0.250, 0/20 low** | **-0.254, 0/20 low** | shift → ladder | -0.172 ± 0.091 | -0.171 ± 0.091 | -0.168 ± 0.091 |
+| msa_null_3uyi | 2 | b | yes | **-0.302, 1/20 low** | **-0.312, 1/20 low** | **-0.312, 1/20 low** | **-0.316, 1/20 low** | **-0.302, 1/20 low** | shift → ladder | -0.217 ± 0.088 | -0.212 ± 0.089 | -0.212 ± 0.089 |
 
 Tight and loosened arms:
 
@@ -110,7 +110,7 @@ Tight and loosened arms:
 | syn_k4cross | 4 | -0.060, 1/20 | +0.085, 1/20 | -0.022, 0/20 | +0.001, 0/20 | 7.93 / 8.00 | 2 % | 0.23 / 0.23 |
 | syn_rare_iid_L200 | 4 | **-0.425, 0/10 low** | **-0.174, 2/20 low** | -0.074, 0/10 | +0.058, 1/20 | 0.02 / 0.54 | 96 % | 0.76 / 0.83 |
 | g1k_EUR_cross | 4 | **+0.242, 2/20 high** | **+0.285, 2/20 high** | **-0.165, 0/20 low** | **-0.168, 0/20 low** | 7.84 / 8.00 | 6 % | 1.17 / 1.17 |
-| msa_null_3uyi | 2 | **-0.243, 0/20 low** | **-0.414, 1/20 low** | **-0.248, 0/20 low** | **-0.419, 1/20 low** | 6.36 / 7.97 | 43 % | 0.09 / 0.14 |
+| msa_null_3uyi | 2 | **-0.302, 1/20 low** | **-0.519, 1/20 low** | **-0.312, 1/20 low** | **-0.525, 1/20 low** | 6.96 / 7.97 | 27 % | 0.07 / 0.09 |
 
 ## H4: one rule (prototype) against the current defaults
 
@@ -121,7 +121,7 @@ Prototype = fuzzy rank on the exact p, every eligible shift 1 ≤ |s| ≤ max(20
 | syn_k4cross | 4 | yes | -0.060, 1/20 | -0.004, 0/20 | **+0.431, 1/20 high** | **-0.393, 0/20 low** | 7.93 / 8.00 | 0.0 / 0.0 % | 0.23 / 0.05 | 97 % | 140 |
 | syn_rare_iid_L200 | 4 | yes | **-0.425, 0/10 low** | +0.029, 1/20 | **+0.271, 2/20 high** | **-0.184, 2/20 low** | 0.02 / 0.57 | 97.7 / 59.1 % | 0.76 / 0.86 | 96 % | 25 |
 | g1k_EUR_cross | 4 | yes | **+0.242, 2/20 high** | -0.084, 0/20 | **+0.887, 6/20 high** | **-1.387, 0/20 low** | 7.84 / 7.74 | 0.0 / 0.1 % | 1.17 / 0.39 | 96 % | 137 |
-| msa_null_3uyi | 2 | yes | **-0.243, 0/20 low** | **-0.299, 1/20 low** | **-0.298, 1/20 low** | **-0.292, 1/20 low** | 6.36 / 7.97 | 1.9 / 0.0 % | 0.09 / 0.05 | 49 % | 14 |
+| msa_null_3uyi | 2 | yes | **-0.302, 1/20 low** | **-0.329, 0/20 low** | **-0.328, 0/20 low** | **-0.328, 0/20 low** | 6.96 / 7.97 | 1.8 / 0.0 % | 0.07 / 0.03 | 41 % | 15 |
 
 Two variants that keep the library's twin search and only change the rank statistic to the mid-p pivot: shift-only levels ×2..×16 at every k, and the tolerance ladder (shift-only, then MAF tolerance ×2, ×4) at every k.
 
@@ -130,7 +130,7 @@ Two variants that keep the library's twin search and only change the rank statis
 | syn_k4cross | 4 | yes | -0.060, 1/20 | 7.93, 0.0 % | -0.022, 0/20 | 7.93, 0.0 % | +0.001, 0/20 | 8.00, 0.0 % |
 | syn_rare_iid_L200 | 4 | yes | **-0.425, 0/10 low** | 0.02, 97.7 % | -0.074, 0/10 | 0.02, 97.7 % | +0.058, 1/20 | 0.54, 61.6 % |
 | g1k_EUR_cross | 4 | yes | **+0.242, 2/20 high** | 7.84, 0.0 % | **-0.165, 0/20 low** | 7.84, 0.0 % | **-0.168, 0/20 low** | 8.00, 0.0 % |
-| msa_null_3uyi | 2 | yes | **-0.243, 0/20 low** | 6.36, 1.9 % | **-0.248, 0/20 low** | 6.36, 1.9 % | **-0.419, 1/20 low** | 7.97, 0.0 % |
+| msa_null_3uyi | 2 | yes | **-0.302, 1/20 low** | 6.96, 1.8 % | **-0.312, 1/20 low** | 6.96, 1.8 % | **-0.525, 1/20 low** | 7.97, 0.0 % |
 
 k = 4 with `widen=True` (the M7.10 levels):
 
@@ -146,7 +146,7 @@ By data family (gated designs): A = defaults ranked on g2, P = prototype ranked 
 |---|---|---|---|---|---|
 | 1000G / coalescent / HGDP (a) | 4 | 1 | 0 / 1 / 1 / 1 | +0.24 / +0.01 / -0.02 | 7.8 / 7.7 / 7.8 |
 | synthetic (a) | 4 | 2 | 1 / 2 / 2 / 1 | -0.43 to -0.06 / -0.01 to +0.10 / +0.12 to +0.18 | 0.0 to 7.9 / 0.6 to 8.0 / 0.0 to 7.9 |
-| phylogeny nulls (b) | 2 | 1 | 0 / 0 / 0 / 0 | -0.24 / -0.30 / -0.25 | 6.4 / 8.0 / 6.4 |
+| phylogeny nulls (b) | 2 | 1 | 0 / 0 / 0 / 0 | -0.30 / -0.32 / -0.31 | 7.0 / 8.0 / 7.0 |
 | all gated |  | 4 | 1 / 3 / 3 / 2 |  |  |
 
 Power (repro_twins_nearest gate 4 designs; share of sets with p_rank < 0.05):
@@ -163,16 +163,16 @@ Power (repro_twins_nearest gate 4 designs; share of sets with p_rank < 0.05):
 {
  "h1": {
   "n": 4,
-  "measured_over_independence_median": 0.9886158517964143,
+  "measured_over_independence_median": 0.9827650209302798,
   "measured_over_independence_q10_q90": [
    0.36049914176947734,
-   1.1139597164114818
+   1.110449217891801
   ]
  },
  "h3": {
   "a_rows_with_g2_shift": 1,
   "a_rows_removed": 1,
-  "b_rows_with_g2_shift": 0,
+  "b_rows_with_g2_shift": 1,
   "b_rows_removed": 0,
   "eur_k4_defaults": {
    "g2": 0.24162069487707366,
@@ -229,14 +229,14 @@ Power (repro_twins_nearest gate 4 designs; share of sets with p_rank < 0.05):
     "design": "msa_null_3uyi",
     "k": 2,
     "source": "b",
-    "dz_g2": -0.17156186630019998,
-    "se_g2": 0.09120595384594694,
-    "dz_fuzzy": -0.17079335793404288,
-    "se_fuzzy": 0.0913902814161379,
-    "dz_mid": -0.16770350746934473,
-    "se_mid": 0.09135159107888212,
-    "g2_beyond_2se": false,
-    "piv_within_2se": true,
+    "dz_g2": -0.21675513858981335,
+    "se_g2": 0.08824294944901759,
+    "dz_fuzzy": -0.2124362496357161,
+    "se_fuzzy": 0.08864211892763493,
+    "dz_mid": -0.21242815615500885,
+    "se_mid": 0.08904791788639076,
+    "g2_beyond_2se": true,
+    "piv_within_2se": false,
     "piv_at_most_half": false
    }
   ]

@@ -12,15 +12,16 @@
     "parse_seconds": 4.3,
     "tree": "FastTree -lg -gamma (single-threaded, seed 314159) on the used rows",
     "alpha": 1.652,
-    "null_model": "LG+C20+G4{1.6520}",
+    "null_model": "LG+G4{1.6520}+C20",
+    "alisim_construction": "AliSim `LG+G4{alpha}+C20` (gamma written before the C20 mixture so that AliSim 3.1.4 uses the given alpha; `LG+C20+G4{alpha}` silently simulates alpha = 1). Same output as LG+C20+R4 with the discrete-gamma mean rates; validation/repro/repro_c20_gamma.py",
     "residual_gap_share": 0.020205555555555556,
     "phylo_files": {
      "tree_file": "tree.nwk",
      "tree_sha256": "10eda2dca9e697469d24dba9377a6cbd2a03421788e96b31841f12a87df9894c",
      "null_sha256": {
-      "alisim_c20_1.fa": "c2257bfb37f1516ff30c13c5a1052d063ae544e3dc453d52679aafdd44d7e24e",
-      "alisim_c20_2.fa": "1f0c42e49410cba0edbbeac3f8c5070aa7c0f2a0306e8d79cae3dbf39253abc0",
-      "alisim_c20_3.fa": "c68d44fa79de08aebf753ca42719c3b9508aabfe0f11404a480b0431bb6b4529"
+      "alisim_c20_1.fa": "2ceb1c9d88950e7ade1ebdea13d2e1fd3b95e69085e72a79a1226230a1756a74",
+      "alisim_c20_2.fa": "24c59fd643d60f29593d64de072612ca1d2e0003d5766a4c9aa4171f63864d32",
+      "alisim_c20_3.fa": "ddef0bd2cd6fd163ea305cd96a0be0eee04b8de83d7978871816386d94a774e9"
      },
      "alisim_seeds": {
       "alisim_c20": 20261942
@@ -46,14 +47,14 @@
      "share_maf_lt_001": 0.0,
      "share_maf_ge_005": 1.0,
      "maf_variable_q10_q50_q90": [
-      0.15032213408657616,
-      0.358,
-      0.4600203300825207
+      0.23665,
+      0.37697692507129893,
+      0.4669500000000001
      ],
      "missing_share": 0.020205555555555556
     }
    },
-   "load_seconds": 0.1
+   "load_seconds": 0.2
   },
   "pfam_sh3_1_seed": {
    "info": {
@@ -61,15 +62,16 @@
     "rows_used": 55,
     "alignment_columns": 56,
     "columns_used": 48,
-    "null_model": "LG+C20+G4{1.6520} (alpha from the family's full-alignment FastTree fit)",
+    "null_model": "LG+G4{1.6520}+C20 (alpha from the family's full-alignment FastTree fit)",
+    "alisim_construction": "AliSim `LG+G4{alpha}+C20` (gamma written before the C20 mixture so that AliSim 3.1.4 uses the given alpha; `LG+C20+G4{alpha}` silently simulates alpha = 1). Same output as LG+C20+R4 with the discrete-gamma mean rates; validation/repro/repro_c20_gamma.py",
     "residual_gap_share": 0.024242424242424242,
     "phylo_files": {
      "tree_file": "seed_tree_renamed.nwk",
      "tree_sha256": "66ee7a374afd441b7940939634954f94a671e2f84d01f935f551427e01f3ba5d",
      "null_sha256": {
-      "alisim_c20_1.fa": "dca563702091754da49ca5ca854c7906f8f1a6ed116d2f29a897f389bc57c272",
-      "alisim_c20_2.fa": "fedf6affba666c58adef9ec224333ad39b20d8453d59bfe86c646e1184fc7aa8",
-      "alisim_c20_3.fa": "990a1f4bc3c8682669ec1ee085babd86ebb9adb81b27fa90d7ebcda432cd3cda"
+      "alisim_c20_1.fa": "d5c05aff45af54f03bac0ffd6279b05d7df7443881939630f1f309822b2e1533",
+      "alisim_c20_2.fa": "02aed3e853cfe6c9501075d7284aee14a1058bf6e2f408eef6d907a453326778",
+      "alisim_c20_3.fa": "b27038859e0e070360fda4697a2d8d1332c256b20fa82b5fc7b7d69152f5d68c"
      },
      "alisim_seeds": {
       "alisim_c20": 20261949
@@ -95,9 +97,9 @@
      "share_maf_lt_001": 0.020833333333333332,
      "share_maf_ge_005": 0.9583333333333334,
      "maf_variable_q10_q50_q90": [
-      0.10909090909090913,
+      0.1636363636363637,
       0.34545454545454546,
-      0.46337662337662333
+      0.4618181818181818
      ],
      "missing_share": 0.024242424242424242
     }
@@ -116,15 +118,16 @@
     "parse_seconds": 8.1,
     "tree": "FastTree -lg -gamma (single-threaded, seed 314159) on the used rows",
     "alpha": 2.604,
-    "null_model": "LG+C20+G4{2.6040}",
+    "null_model": "LG+G4{2.6040}+C20",
+    "alisim_construction": "AliSim `LG+G4{alpha}+C20` (gamma written before the C20 mixture so that AliSim 3.1.4 uses the given alpha; `LG+C20+G4{alpha}` silently simulates alpha = 1). Same output as LG+C20+R4 with the discrete-gamma mean rates; validation/repro/repro_c20_gamma.py",
     "residual_gap_share": 0.022882142857142858,
     "phylo_files": {
      "tree_file": "tree.nwk",
      "tree_sha256": "b502c7f7cd45e3bebce423a019e2d416976b4aa32bedb98659975ce963274a2a",
      "null_sha256": {
-      "alisim_c20_1.fa": "c2afb3a6c3140b1975f3b51cfad17f0551d3eb6e24685eecb887b771af6a1c0b",
-      "alisim_c20_2.fa": "2a295af1afb6c4ff145c9ae8391e795b03bf8f91a3c2fe9913528a99fdcc865f",
-      "alisim_c20_3.fa": "bee6a2a60e32ccaa85979af43d477183955c78346034a2e129baf971d9e3aa0f"
+      "alisim_c20_1.fa": "1f34aa7f5f93a0e2b1f666015c0167fcda10c05a5868d3948e2d3645a85c6c7a",
+      "alisim_c20_2.fa": "7b7ce2b1d5b583cf212d425bec05644297f0931913e08f9a821f60fa441182cb",
+      "alisim_c20_3.fa": "7d7bfb561421d78404ca9a0264b21a61b26869b97c339f5006de0add186a780b"
      },
      "alisim_seeds": {
       "alisim_c20": 20261288
@@ -150,14 +153,14 @@
      "share_maf_lt_001": 0.0,
      "share_maf_ge_005": 1.0,
      "maf_variable_q10_q50_q90": [
-      0.16716259455370647,
-      0.33660834749220236,
-      0.462737755926187
+      0.23195427012814684,
+      0.3842318582102993,
+      0.46797217688614245
      ],
      "missing_share": 0.02288214285714286
     }
    },
-   "load_seconds": 0.2
+   "load_seconds": 0.3
   },
   "pfam_pdz_seed": {
    "info": {
@@ -165,15 +168,16 @@
     "rows_used": 44,
     "alignment_columns": 110,
     "columns_used": 77,
-    "null_model": "LG+C20+G4{2.6040} (alpha from the family's full-alignment FastTree fit)",
+    "null_model": "LG+G4{2.6040}+C20 (alpha from the family's full-alignment FastTree fit)",
+    "alisim_construction": "AliSim `LG+G4{alpha}+C20` (gamma written before the C20 mixture so that AliSim 3.1.4 uses the given alpha; `LG+C20+G4{alpha}` silently simulates alpha = 1). Same output as LG+C20+R4 with the discrete-gamma mean rates; validation/repro/repro_c20_gamma.py",
     "residual_gap_share": 0.012987012987012988,
     "phylo_files": {
      "tree_file": "seed_tree_renamed.nwk",
      "tree_sha256": "f79ee06ecd806fc42b65f63043c0150e5c2c5f1ff729a092be85b63072d9cba4",
      "null_sha256": {
-      "alisim_c20_1.fa": "47cf3b10c22336eeaa6a73ffda6cc09e543acf4013971fedd2f8cf6cd3ca61bd",
-      "alisim_c20_2.fa": "9df196a2c8661531fc306277857b9dd987f7f98ef0311248870fe247a342dea0",
-      "alisim_c20_3.fa": "aba76d0df59c85aaa2e4d44c563d54672b053ae7f1ece3f13cf9e76d036f73d1"
+      "alisim_c20_1.fa": "c254c0f4aa58d09cac4788d34e536d515377cf774aca90f200cb25bee676cecb",
+      "alisim_c20_2.fa": "a7b491b3bae741c89310424713bf95bb06db7c085849beb8f470f29c9748cf28",
+      "alisim_c20_3.fa": "730a58a7068b83d88b22c1c631429c15afa41cd8318a89b6c19483387dbf1e2f"
      },
      "alisim_seeds": {
       "alisim_c20": 20261295
@@ -195,13 +199,13 @@
     },
     "null_rep1": {
      "L": 77,
-     "share_constant": 0.025974025974025983,
-     "share_maf_lt_001": 0.025974025974025976,
-     "share_maf_ge_005": 0.974025974025974,
+     "share_constant": 0.0,
+     "share_maf_lt_001": 0.0,
+     "share_maf_ge_005": 0.987012987012987,
      "maf_variable_q10_q50_q90": [
-      0.1818181818181818,
-      0.3181818181818182,
-      0.45454545454545453
+      0.20454545454545456,
+      0.36363636363636365,
+      0.469545957918051
      ],
      "missing_share": 0.012987012987012988
     }
@@ -220,15 +224,16 @@
     "parse_seconds": 1.5,
     "tree": "FastTree -lg -gamma (single-threaded, seed 314159) on the used rows",
     "alpha": 1.298,
-    "null_model": "LG+C20+G4{1.2980}",
+    "null_model": "LG+G4{1.2980}+C20",
+    "alisim_construction": "AliSim `LG+G4{alpha}+C20` (gamma written before the C20 mixture so that AliSim 3.1.4 uses the given alpha; `LG+C20+G4{alpha}` silently simulates alpha = 1). Same output as LG+C20+R4 with the discrete-gamma mean rates; validation/repro/repro_c20_gamma.py",
     "residual_gap_share": 0.008964285714285715,
     "phylo_files": {
      "tree_file": "tree.nwk",
      "tree_sha256": "7841cc6445c8f698e645de1a74d5542cfbdf5925779b3711f4162b414b33a328",
      "null_sha256": {
-      "alisim_c20_1.fa": "dbaece3d6678c32b0075f43181694e72534117e83796e0a0ef649f5409e09f6f",
-      "alisim_c20_2.fa": "e8223f3041c24c9dc4e20d29f7cad1794ee7f6383a0ccc2a1d9188c247ad28df",
-      "alisim_c20_3.fa": "ac459884c05714422a95799f189fd2cb422fa7eedbe51a0758e0c4d18d8d136a"
+      "alisim_c20_1.fa": "1ba057fbb2eb21301d6897ce40b93be9246f101c61f15af8fd99316c7ab76286",
+      "alisim_c20_2.fa": "7eb6c5b0f64494c748db8d7c12bf431a964fa35e868350981003b39f7861a0c3",
+      "alisim_c20_3.fa": "ff22a560c78143c5c80c219124cc79c465a1d234dcfa200d1e67081b359ab23a"
      },
      "alisim_seeds": {
       "alisim_c20": 20261694
@@ -251,17 +256,17 @@
     "null_rep1": {
      "L": 28,
      "share_constant": 0.0,
-     "share_maf_lt_001": 0.03571428571428571,
+     "share_maf_lt_001": 0.0,
      "share_maf_ge_005": 0.9642857142857143,
      "maf_variable_q10_q50_q90": [
-      0.12313285821455365,
-      0.3546027054108216,
-      0.460775
+      0.13185638205449313,
+      0.360875,
+      0.469425
      ],
      "missing_share": 0.008964285714285715
     }
    },
-   "load_seconds": 0.1
+   "load_seconds": 0.2
   },
   "pfam_ww_seed": {
    "info": {
@@ -269,15 +274,16 @@
     "rows_used": 404,
     "alignment_columns": 39,
     "columns_used": 30,
-    "null_model": "LG+C20+G4{1.2980} (alpha from the family's full-alignment FastTree fit)",
+    "null_model": "LG+G4{1.2980}+C20 (alpha from the family's full-alignment FastTree fit)",
+    "alisim_construction": "AliSim `LG+G4{alpha}+C20` (gamma written before the C20 mixture so that AliSim 3.1.4 uses the given alpha; `LG+C20+G4{alpha}` silently simulates alpha = 1). Same output as LG+C20+R4 with the discrete-gamma mean rates; validation/repro/repro_c20_gamma.py",
     "residual_gap_share": 0.0019801980198019802,
     "phylo_files": {
      "tree_file": "seed_tree_renamed.nwk",
      "tree_sha256": "82a6451dba1cc14a33c9618ace86cec9a575a9308ddf3fd4f2caa94d6b08654a",
      "null_sha256": {
-      "alisim_c20_1.fa": "8fdf68cc306f35fe62320e44eb3164a825f4efc18ed827aa7c6e4e601711847d",
-      "alisim_c20_2.fa": "ee9a02a5a63680033935e944927c86d743f83702ead0815fd800add2f963f9c3",
-      "alisim_c20_3.fa": "9d1794d19bbd76777877b855e2f35cdf8c17ab6c9dacd90bd772248b84fb52e6"
+      "alisim_c20_1.fa": "dcec0d80a1b72f08230184ac6d7c4fa2ddbeb8ee592f56f2c85023a0c5594085",
+      "alisim_c20_2.fa": "ab7bcf0ab4cac5c8e1249cb674368206aae54f57ff853daaffc48c52ed338218",
+      "alisim_c20_3.fa": "bf30ed93e555dc4f7435f859f2e8ae3649d60b4b71eff31c520f6551aa9262d1"
      },
      "alisim_seeds": {
       "alisim_c20": 20261701
@@ -303,14 +309,14 @@
      "share_maf_lt_001": 0.0,
      "share_maf_ge_005": 0.9666666666666667,
      "maf_variable_q10_q50_q90": [
-      0.11732673267326733,
-      0.35767326732673266,
-      0.4680693069306931
+      0.12180797484214922,
+      0.3515623071035283,
+      0.47054455445544563
      ],
      "missing_share": 0.0019801980198019807
     }
    },
-   "load_seconds": 0.0
+   "load_seconds": 0.1
   },
   "pfam_zf_c2h2_full": {
    "info": {
@@ -324,15 +330,16 @@
     "parse_seconds": 12.7,
     "tree": "FastTree -lg -gamma (single-threaded, seed 314159) on the used rows",
     "alpha": 0.94,
-    "null_model": "LG+C20+G4{0.9400}",
+    "null_model": "LG+G4{0.9400}+C20",
+    "alisim_construction": "AliSim `LG+G4{alpha}+C20` (gamma written before the C20 mixture so that AliSim 3.1.4 uses the given alpha; `LG+C20+G4{alpha}` silently simulates alpha = 1). Same output as LG+C20+R4 with the discrete-gamma mean rates; validation/repro/repro_c20_gamma.py",
     "residual_gap_share": 0.008380434782608696,
     "phylo_files": {
      "tree_file": "tree.nwk",
      "tree_sha256": "6f18caafeb2c5f6b242d6fb3cf516aa18cde616677bd64721fdb304f03692718",
      "null_sha256": {
-      "alisim_c20_1.fa": "d1f19a2c058548dd0a9c87f14f4dcca0247714b8a5097056c55f23b5b5ec9477",
-      "alisim_c20_2.fa": "8fec3de39d142b1b4b0d3c41e58b3a81aa5f3f76020a7e948e9256f230379f21",
-      "alisim_c20_3.fa": "2b73dc31dc025881a75249c1a8729cf9dc645950be5427d4047ab9d5368888d7"
+      "alisim_c20_1.fa": "dbc594c86bc5c5280975dcbd8cb4938864dbdf2e8c443c120e4e25b68f440af1",
+      "alisim_c20_2.fa": "02463bd4030be8798c3c6c9d57e405d54d573c6d3ed5016764b142f424b1eaf7",
+      "alisim_c20_3.fa": "460ead69af7a2a13de806dfdddec96ac63a998fbfdbc68000d7326e4a96e731a"
      },
      "alisim_seeds": {
       "alisim_c20": 20261743
@@ -358,9 +365,9 @@
      "share_maf_lt_001": 0.0,
      "share_maf_ge_005": 1.0,
      "maf_variable_q10_q50_q90": [
-      0.1519276038338578,
-      0.3138284571142786,
-      0.4872
+      0.09954999999999996,
+      0.3538806388344074,
+      0.48410000000000003
      ],
      "missing_share": 0.008380434782608696
     }
@@ -373,15 +380,16 @@
     "rows_used": 151,
     "alignment_columns": 31,
     "columns_used": 23,
-    "null_model": "LG+C20+G4{0.9400} (alpha from the family's full-alignment FastTree fit)",
+    "null_model": "LG+G4{0.9400}+C20 (alpha from the family's full-alignment FastTree fit)",
+    "alisim_construction": "AliSim `LG+G4{alpha}+C20` (gamma written before the C20 mixture so that AliSim 3.1.4 uses the given alpha; `LG+C20+G4{alpha}` silently simulates alpha = 1). Same output as LG+C20+R4 with the discrete-gamma mean rates; validation/repro/repro_c20_gamma.py",
     "residual_gap_share": 0.0017276130146847107,
     "phylo_files": {
      "tree_file": "seed_tree_renamed.nwk",
      "tree_sha256": "b7547683e55b9c2c16507ccc09e3648f85d9e9ad5c335d928e1c0309227b1ff6",
      "null_sha256": {
-      "alisim_c20_1.fa": "e406840f53642e2c3f008ceac2fffceced83492787925aec76094968dd85fb1c",
-      "alisim_c20_2.fa": "05e45140e22423f2848c286d2fb4c59fdd7005cc15932aaed7825877dc01063a",
-      "alisim_c20_3.fa": "e58f305eb104e29421d9c708c8d5b5946cc1dd7d43926db13bbc5b3a7e035223"
+      "alisim_c20_1.fa": "084d84b8a5cd7906dcebab9dce206b4862ecfa047a843f26ae105977f9ae414c",
+      "alisim_c20_2.fa": "145a6cd285a63fa4b4d743b3d1abb6074f259122034a92ac3f58d6e120470b50",
+      "alisim_c20_3.fa": "d7e66a3a057caa85b1fa6457d1c33eb11530bee451b6532ade55bf1890e98e30"
      },
      "alisim_seeds": {
       "alisim_c20": 20261750
@@ -407,9 +415,9 @@
      "share_maf_lt_001": 0.0,
      "share_maf_ge_005": 1.0,
      "maf_variable_q10_q50_q90": [
-      0.13377483443708615,
+      0.13774834437086092,
       0.4039735099337748,
-      0.47549668874172185
+      0.47019867549668876
      ],
      "missing_share": 0.0017276130146847107
     }
@@ -442,7 +450,7 @@
      "missing_share": 0.0
     }
    },
-   "load_seconds": 1.8
+   "load_seconds": 2.5
   },
   "mlst_abcZ": {
    "info": {
@@ -499,7 +507,7 @@
      "missing_share": 0.0
     }
    },
-   "load_seconds": 0.5
+   "load_seconds": 1.1
   },
   "mlst_adk": {
    "info": {
@@ -556,7 +564,7 @@
      "missing_share": 0.0
     }
    },
-   "load_seconds": 0.5
+   "load_seconds": 1.1
   },
   "mlst_aroE": {
    "info": {
@@ -613,7 +621,7 @@
      "missing_share": 0.0
     }
    },
-   "load_seconds": 0.5
+   "load_seconds": 1.2
   },
   "mlst_fumC": {
    "info": {
@@ -670,7 +678,7 @@
      "missing_share": 0.0
     }
    },
-   "load_seconds": 0.4
+   "load_seconds": 1.1
   },
   "mlst_gdh": {
    "info": {
@@ -727,7 +735,7 @@
      "missing_share": 0.0
     }
    },
-   "load_seconds": 0.4
+   "load_seconds": 1.1
   },
   "mlst_pdhC": {
    "info": {
@@ -784,7 +792,7 @@
      "missing_share": 0.0
     }
    },
-   "load_seconds": 0.4
+   "load_seconds": 0.5
   },
   "mlst_pgm": {
    "info": {
@@ -841,7 +849,7 @@
      "missing_share": 0.0
     }
    },
-   "load_seconds": 0.1
+   "load_seconds": 0.4
   },
   "chrmt": {
    "info": {
@@ -914,7 +922,7 @@
      "missing_share": 0.0
     }
    },
-   "load_seconds": 3.4
+   "load_seconds": 3.7
   }
  },
  "survey": [
@@ -922,7 +930,7 @@
    "design": "pfam_sh3_1_full_null",
    "dataset": "pfam_sh3_1",
    "dtype": "protein (Pfam full, deep)",
-   "null": "AliSim LG+C20+G4 down the FastTree tree of the used rows, real gap pattern",
+   "null": "AliSim LG+C20+Gamma(alpha) (spelled LG+G4{alpha}+C20) down the FastTree tree of the used rows, real gap pattern",
    "gated": true,
    "k": 2,
    "n_targets": 40,
@@ -939,35 +947,35 @@
      "n_sets_with_z": 4,
      "found": 7.925,
      "zero": 0.0,
-     "at_tol": 0.6,
-     "eff": 0.6,
-     "eff_twins": 0.43815460793264355,
+     "at_tol": 0.39375000000000004,
+     "eff": 0.39375000000000004,
+     "eff_twins": 0.2757237142422398,
      "used": 40.0,
-     "z_mean": 0.17233477704860467,
-     "z_sd": 1.9195208960988703,
-     "z_se": 0.9597604480494352,
-     "rej": 0,
-     "rej_frac": 0.0,
+     "z_mean": 0.549697323245343,
+     "z_sd": 1.530004214130035,
+     "z_se": 0.7650021070650175,
+     "rej": 2,
+     "rej_frac": 0.5,
      "binom95": [
       0,
       1
      ],
      "gate_mean": false,
-     "gate_rej": true,
+     "gate_rej": false,
      "gate": false,
      "status": "high",
-     "tol_targets": 96,
-     "tol_twins": 756,
-     "tol_target_share": 0.6,
-     "signed_maf_diff_all": 0.022077215608465612,
-     "signed_maf_diff_out": 0.047009904371584706,
-     "out_cols_twin_higher": 0.6120218579234973,
-     "n_out_cols": 732,
-     "tol_target_mean_maf": 0.3067109375
+     "tol_targets": 63,
+     "tol_twins": 499,
+     "tol_target_share": 0.39375,
+     "signed_maf_diff_all": 0.03416332665330661,
+     "signed_maf_diff_out": 0.0709576923076923,
+     "out_cols_twin_higher": 0.7054945054945055,
+     "n_out_cols": 455,
+     "tol_target_mean_maf": 0.32349206349206355
     }
    },
    "first_set": 0,
-   "seconds": 0.1,
+   "seconds": 0.0,
    "survey_arm": "k2_tail",
    "testable": true
   },
@@ -975,7 +983,7 @@
    "design": "pfam_sh3_1_full_null",
    "dataset": "pfam_sh3_1",
    "dtype": "protein (Pfam full, deep)",
-   "null": "AliSim LG+C20+G4 down the FastTree tree of the used rows, real gap pattern",
+   "null": "AliSim LG+C20+Gamma(alpha) (spelled LG+G4{alpha}+C20) down the FastTree tree of the used rows, real gap pattern",
    "gated": true,
    "k": 3,
    "n_targets": 40,
@@ -990,37 +998,37 @@
     "defaults": {
      "n_sets": 4,
      "n_sets_with_z": 4,
-     "found": 7.5625,
+     "found": 7.575,
      "zero": 0.00625,
-     "at_tol": 0.9750000000000001,
-     "eff": 0.98125,
-     "eff_twins": 0.8333724056747687,
+     "at_tol": 0.9312499999999999,
+     "eff": 0.9373397435897436,
+     "eff_twins": 0.7495748506136323,
      "used": 39.75,
-     "z_mean": 0.24575124538302756,
-     "z_sd": 1.0440043024524583,
-     "z_se": 0.5220021512262292,
-     "rej": 1,
-     "rej_frac": 0.25,
+     "z_mean": -0.0641157789046286,
+     "z_sd": 1.0444580382230462,
+     "z_se": 0.5222290191115231,
+     "rej": 0,
+     "rej_frac": 0.0,
      "binom95": [
       0,
       1
      ],
-     "gate_mean": false,
+     "gate_mean": true,
      "gate_rej": true,
-     "gate": false,
-     "status": "high",
-     "tol_targets": 156,
-     "tol_twins": 1186,
-     "tol_target_share": 0.9811320754716981,
-     "signed_maf_diff_all": 0.004749297358066329,
-     "signed_maf_diff_out": 0.013798266586969513,
-     "out_cols_twin_higher": 0.525403466826061,
-     "n_out_cols": 1673,
-     "tol_target_mean_maf": 0.33529647435897436
+     "gate": true,
+     "status": "within",
+     "tol_targets": 149,
+     "tol_twins": 1132,
+     "tol_target_share": 0.9371069182389937,
+     "signed_maf_diff_all": -0.00030926089517078933,
+     "signed_maf_diff_out": 0.006456989247311827,
+     "out_cols_twin_higher": 0.4931899641577061,
+     "n_out_cols": 1395,
+     "tol_target_mean_maf": 0.36930480984340047
     }
    },
    "first_set": 0,
-   "seconds": 0.1,
+   "seconds": 0.0,
    "survey_arm": "defaults",
    "testable": true
   },
@@ -1073,7 +1081,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.1,
+   "seconds": 0.0,
    "survey_arm": "k2_tail",
    "testable": true
   },
@@ -1126,7 +1134,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.1,
+   "seconds": 0.0,
    "survey_arm": "defaults",
    "testable": true
   },
@@ -1134,14 +1142,14 @@
    "design": "pfam_sh3_1_seed_null",
    "dataset": "pfam_sh3_1",
    "dtype": "protein (Pfam seed, shallow)",
-   "null": "AliSim LG+C20+G4 down the published Pfam seed tree, real gap pattern",
+   "null": "AliSim LG+C20+Gamma(alpha) (spelled LG+G4{alpha}+C20) down the published Pfam seed tree, real gap pattern",
    "gated": true,
    "k": 2,
    "n_targets": 40,
    "L_data": 48,
    "M": 55,
-   "valid_share": 0.9583333333333334,
-   "n_valid": 46.0,
+   "valid_share": 0.9739583333333334,
+   "n_valid": 46.75,
    "targets_per_set": 40.0,
    "errors": [],
    "n_errors": 0,
@@ -1149,37 +1157,37 @@
     "k2_tail": {
      "n_sets": 4,
      "n_sets_with_z": 4,
-     "found": 7.93125,
+     "found": 7.94375,
      "zero": 0.0,
-     "at_tol": 0.75,
-     "eff": 0.75,
-     "eff_twins": 0.5439883795875038,
+     "at_tol": 0.6875,
+     "eff": 0.6875,
+     "eff_twins": 0.5067077554552031,
      "used": 40.0,
-     "z_mean": -0.1043252975562563,
-     "z_sd": 1.9764954333899907,
-     "z_se": 0.9882477166949953,
-     "rej": 1,
-     "rej_frac": 0.25,
+     "z_mean": -0.41180239026531607,
+     "z_sd": 1.2362937026758523,
+     "z_se": 0.6181468513379261,
+     "rej": 0,
+     "rej_frac": 0.0,
      "binom95": [
       0,
       1
      ],
-     "gate_mean": true,
+     "gate_mean": false,
      "gate_rej": true,
-     "gate": true,
-     "status": "within",
-     "tol_targets": 120,
-     "tol_twins": 949,
-     "tol_target_share": 0.75,
-     "signed_maf_diff_all": 0.006715202605613563,
-     "signed_maf_diff_out": 0.017465685299383332,
-     "out_cols_twin_higher": 0.5317286652078774,
-     "n_out_cols": 914,
-     "tol_target_mean_maf": 0.3103787878787879
+     "gate": false,
+     "status": "low",
+     "tol_targets": 110,
+     "tol_twins": 874,
+     "tol_target_share": 0.6875,
+     "signed_maf_diff_all": 0.005616808820470146,
+     "signed_maf_diff_out": 0.015433659448169724,
+     "out_cols_twin_higher": 0.532043530834341,
+     "n_out_cols": 827,
+     "tol_target_mean_maf": 0.3220661157024793
     }
    },
    "first_set": 0,
-   "seconds": 0.1,
+   "seconds": 0.0,
    "survey_arm": "k2_tail",
    "testable": true
   },
@@ -1187,14 +1195,14 @@
    "design": "pfam_sh3_1_seed_null",
    "dataset": "pfam_sh3_1",
    "dtype": "protein (Pfam seed, shallow)",
-   "null": "AliSim LG+C20+G4 down the published Pfam seed tree, real gap pattern",
+   "null": "AliSim LG+C20+Gamma(alpha) (spelled LG+G4{alpha}+C20) down the published Pfam seed tree, real gap pattern",
    "gated": true,
    "k": 3,
    "n_targets": 40,
    "L_data": 48,
    "M": 55,
-   "valid_share": 0.9583333333333334,
-   "n_valid": 46.0,
+   "valid_share": 0.9739583333333334,
+   "n_valid": 46.75,
    "targets_per_set": 40.0,
    "errors": [],
    "n_errors": 0,
@@ -1202,37 +1210,37 @@
     "defaults": {
      "n_sets": 4,
      "n_sets_with_z": 4,
-     "found": 7.24375,
+     "found": 7.3687499999999995,
      "zero": 0.0,
-     "at_tol": 1.0,
-     "eff": 1.0,
-     "eff_twins": 0.8555417176541796,
+     "at_tol": 0.99375,
+     "eff": 0.99375,
+     "eff_twins": 0.8295652767926276,
      "used": 40.0,
-     "z_mean": -0.08538302457565573,
-     "z_sd": 0.7560745219788263,
-     "z_se": 0.37803726098941315,
-     "rej": 0,
-     "rej_frac": 0.0,
+     "z_mean": 0.7721575119497237,
+     "z_sd": 0.8672931124789968,
+     "z_se": 0.4336465562394984,
+     "rej": 1,
+     "rej_frac": 0.25,
      "binom95": [
       0,
       1
      ],
-     "gate_mean": true,
+     "gate_mean": false,
      "gate_rej": true,
-     "gate": true,
-     "status": "within",
-     "tol_targets": 160,
-     "tol_twins": 1159,
-     "tol_target_share": 1.0,
-     "signed_maf_diff_all": 0.002734855021308861,
-     "signed_maf_diff_out": 0.00991436100131752,
-     "out_cols_twin_higher": 0.5211352657004831,
-     "n_out_cols": 1656,
-     "tol_target_mean_maf": 0.33196969696969697
+     "gate": false,
+     "status": "high",
+     "tol_targets": 159,
+     "tol_twins": 1171,
+     "tol_target_share": 0.99375,
+     "signed_maf_diff_all": 0.005222161840436819,
+     "signed_maf_diff_out": 0.00909090909090909,
+     "out_cols_twin_higher": 0.5221291866028708,
+     "n_out_cols": 1672,
+     "tol_target_mean_maf": 0.33356203544882795
     }
    },
    "first_set": 0,
-   "seconds": 0.1,
+   "seconds": 0.0,
    "survey_arm": "defaults",
    "testable": true
   },
@@ -1240,14 +1248,14 @@
    "design": "pfam_pdz_full_null",
    "dataset": "pfam_pdz",
    "dtype": "protein (Pfam full, deep)",
-   "null": "AliSim LG+C20+G4 down the FastTree tree of the used rows, real gap pattern",
+   "null": "AliSim LG+C20+Gamma(alpha) (spelled LG+G4{alpha}+C20) down the FastTree tree of the used rows, real gap pattern",
    "gated": true,
    "k": 2,
    "n_targets": 40,
    "L_data": 70,
    "M": 4000,
-   "valid_share": 0.9892857142857143,
-   "n_valid": 69.25,
+   "valid_share": 1.0,
+   "n_valid": 70.0,
    "targets_per_set": 40.0,
    "errors": [],
    "n_errors": 0,
@@ -1257,15 +1265,15 @@
      "n_sets_with_z": 4,
      "found": 7.98125,
      "zero": 0.0,
-     "at_tol": 0.44375000000000003,
-     "eff": 0.44375000000000003,
-     "eff_twins": 0.33514392744479493,
+     "at_tol": 0.28125,
+     "eff": 0.28125,
+     "eff_twins": 0.2276838525236593,
      "used": 40.0,
-     "z_mean": -0.5129163110781612,
-     "z_sd": 0.6130166672427468,
-     "z_se": 0.3065083336213734,
-     "rej": 0,
-     "rej_frac": 0.0,
+     "z_mean": -0.42149561518725787,
+     "z_sd": 2.2051180155666925,
+     "z_se": 1.1025590077833463,
+     "rej": 1,
+     "rej_frac": 0.25,
      "binom95": [
       0,
       1
@@ -1274,18 +1282,18 @@
      "gate_rej": true,
      "gate": false,
      "status": "low",
-     "tol_targets": 71,
-     "tol_twins": 565,
-     "tol_target_share": 0.44375,
-     "signed_maf_diff_all": 0.02387256637168142,
-     "signed_maf_diff_out": 0.04380097517730497,
-     "out_cols_twin_higher": 0.6170212765957447,
-     "n_out_cols": 564,
-     "tol_target_mean_maf": 0.28775528169014086
+     "tol_targets": 45,
+     "tol_twins": 357,
+     "tol_target_share": 0.28125,
+     "signed_maf_diff_all": 0.06308473389355741,
+     "signed_maf_diff_out": 0.10675721784776904,
+     "out_cols_twin_higher": 0.7926509186351706,
+     "n_out_cols": 381,
+     "tol_target_mean_maf": 0.2832277777777778
     }
    },
    "first_set": 0,
-   "seconds": 0.1,
+   "seconds": 0.0,
    "survey_arm": "k2_tail",
    "testable": true
   },
@@ -1293,14 +1301,14 @@
    "design": "pfam_pdz_full_null",
    "dataset": "pfam_pdz",
    "dtype": "protein (Pfam full, deep)",
-   "null": "AliSim LG+C20+G4 down the FastTree tree of the used rows, real gap pattern",
+   "null": "AliSim LG+C20+Gamma(alpha) (spelled LG+G4{alpha}+C20) down the FastTree tree of the used rows, real gap pattern",
    "gated": true,
    "k": 3,
    "n_targets": 40,
    "L_data": 70,
    "M": 4000,
-   "valid_share": 0.9892857142857143,
-   "n_valid": 69.25,
+   "valid_share": 1.0,
+   "n_valid": 70.0,
    "targets_per_set": 40.0,
    "errors": [],
    "n_errors": 0,
@@ -1308,33 +1316,33 @@
     "defaults": {
      "n_sets": 4,
      "n_sets_with_z": 4,
-     "found": 7.8375,
+     "found": 7.84375,
      "zero": 0.0,
-     "at_tol": 0.95625,
-     "eff": 0.95625,
-     "eff_twins": 0.8052988006617039,
+     "at_tol": 0.7625,
+     "eff": 0.7625,
+     "eff_twins": 0.6166041921841514,
      "used": 40.0,
-     "z_mean": -0.6052822201440959,
-     "z_sd": 1.2356201788809615,
-     "z_se": 0.6178100894404808,
+     "z_mean": 0.13078484373475213,
+     "z_sd": 0.48445890637338473,
+     "z_se": 0.24222945318669237,
      "rej": 0,
      "rej_frac": 0.0,
      "binom95": [
       0,
       1
      ],
-     "gate_mean": false,
+     "gate_mean": true,
      "gate_rej": true,
-     "gate": false,
-     "status": "low",
-     "tol_targets": 153,
-     "tol_twins": 1198,
-     "tol_target_share": 0.95625,
-     "signed_maf_diff_all": 0.0072250278241513645,
-     "signed_maf_diff_out": 0.015869828605200944,
-     "out_cols_twin_higher": 0.5384160756501182,
-     "n_out_cols": 1692,
-     "tol_target_mean_maf": 0.3224918300653595
+     "gate": true,
+     "status": "within",
+     "tol_targets": 122,
+     "tol_twins": 951,
+     "tol_target_share": 0.7625,
+     "signed_maf_diff_all": 0.016125481948825796,
+     "signed_maf_diff_out": 0.04243380462724936,
+     "out_cols_twin_higher": 0.6032562125107113,
+     "n_out_cols": 1167,
+     "tol_target_mean_maf": 0.35700956284153007
     }
    },
    "first_set": 0,
@@ -1391,7 +1399,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.1,
+   "seconds": 0.0,
    "survey_arm": "k2_tail",
    "testable": true
   },
@@ -1452,14 +1460,14 @@
    "design": "pfam_pdz_seed_null",
    "dataset": "pfam_pdz",
    "dtype": "protein (Pfam seed, shallow)",
-   "null": "AliSim LG+C20+G4 down the published Pfam seed tree, real gap pattern",
+   "null": "AliSim LG+C20+Gamma(alpha) (spelled LG+G4{alpha}+C20) down the published Pfam seed tree, real gap pattern",
    "gated": true,
    "k": 2,
    "n_targets": 40,
    "L_data": 77,
    "M": 44,
-   "valid_share": 0.9610389610389611,
-   "n_valid": 74.0,
+   "valid_share": 0.9902597402597402,
+   "n_valid": 76.25,
    "targets_per_set": 40.0,
    "errors": [],
    "n_errors": 0,
@@ -1469,13 +1477,13 @@
      "n_sets_with_z": 4,
      "found": 7.9375,
      "zero": 0.0,
-     "at_tol": 0.41250000000000003,
-     "eff": 0.41250000000000003,
-     "eff_twins": 0.3013748153026544,
+     "at_tol": 0.34375,
+     "eff": 0.34375,
+     "eff_twins": 0.26338188809651686,
      "used": 40.0,
-     "z_mean": -0.6832949156142843,
-     "z_sd": 0.7797894349210334,
-     "z_se": 0.3898947174605167,
+     "z_mean": 0.8839834083274674,
+     "z_sd": 0.6985802716983074,
+     "z_se": 0.3492901358491537,
      "rej": 0,
      "rej_frac": 0.0,
      "binom95": [
@@ -1485,15 +1493,15 @@
      "gate_mean": false,
      "gate_rej": true,
      "gate": false,
-     "status": "low",
-     "tol_targets": 66,
-     "tol_twins": 518,
-     "tol_target_share": 0.4125,
-     "signed_maf_diff_all": 0.02294664794664795,
-     "signed_maf_diff_out": 0.05024399060184349,
-     "out_cols_twin_higher": 0.6023856858846919,
-     "n_out_cols": 503,
-     "tol_target_mean_maf": 0.3035468319559228
+     "status": "high",
+     "tol_targets": 55,
+     "tol_twins": 436,
+     "tol_target_share": 0.34375,
+     "signed_maf_diff_all": 0.04608006672226855,
+     "signed_maf_diff_out": 0.0841537494763301,
+     "out_cols_twin_higher": 0.7373271889400922,
+     "n_out_cols": 434,
+     "tol_target_mean_maf": 0.2913223140495868
     }
    },
    "first_set": 0,
@@ -1505,14 +1513,14 @@
    "design": "pfam_pdz_seed_null",
    "dataset": "pfam_pdz",
    "dtype": "protein (Pfam seed, shallow)",
-   "null": "AliSim LG+C20+G4 down the published Pfam seed tree, real gap pattern",
+   "null": "AliSim LG+C20+Gamma(alpha) (spelled LG+G4{alpha}+C20) down the published Pfam seed tree, real gap pattern",
    "gated": true,
    "k": 3,
    "n_targets": 40,
    "L_data": 77,
    "M": 44,
-   "valid_share": 0.9610389610389611,
-   "n_valid": 74.0,
+   "valid_share": 0.9902597402597402,
+   "n_valid": 76.25,
    "targets_per_set": 40.0,
    "errors": [],
    "n_errors": 0,
@@ -1520,33 +1528,33 @@
     "defaults": {
      "n_sets": 4,
      "n_sets_with_z": 4,
-     "found": 7.76875,
-     "zero": 0.0,
-     "at_tol": 0.86875,
-     "eff": 0.86875,
-     "eff_twins": 0.7246833772528878,
-     "used": 40.0,
-     "z_mean": -0.03686643762874629,
-     "z_sd": 0.7563350609228644,
-     "z_se": 0.3781675304614322,
+     "found": 7.8062499999999995,
+     "zero": 0.00625,
+     "at_tol": 0.8374999999999999,
+     "eff": 0.8429487179487181,
+     "eff_twins": 0.6623710473008141,
+     "used": 39.75,
+     "z_mean": -0.3806307448674562,
+     "z_sd": 0.9767296717404991,
+     "z_se": 0.48836483587024954,
      "rej": 0,
      "rej_frac": 0.0,
      "binom95": [
       0,
       1
      ],
-     "gate_mean": true,
+     "gate_mean": false,
      "gate_rej": true,
-     "gate": true,
-     "status": "within",
-     "tol_targets": 139,
-     "tol_twins": 1081,
-     "tol_target_share": 0.86875,
-     "signed_maf_diff_all": 0.003083564600678384,
-     "signed_maf_diff_out": 0.009131079661331191,
-     "out_cols_twin_higher": 0.5200543847722637,
-     "n_out_cols": 1471,
-     "tol_target_mean_maf": 0.3374209723130586
+     "gate": false,
+     "status": "low",
+     "tol_targets": 134,
+     "tol_twins": 1049,
+     "tol_target_share": 0.8427672955974843,
+     "signed_maf_diff_all": 0.007900742409798654,
+     "signed_maf_diff_out": 0.02079381292864439,
+     "out_cols_twin_higher": 0.5393258426966292,
+     "n_out_cols": 1246,
+     "tol_target_mean_maf": 0.361883763003166
     }
    },
    "first_set": 0,
@@ -1558,14 +1566,14 @@
    "design": "pfam_ww_full_null",
    "dataset": "pfam_ww",
    "dtype": "protein (Pfam full, deep)",
-   "null": "AliSim LG+C20+G4 down the FastTree tree of the used rows, real gap pattern",
+   "null": "AliSim LG+C20+Gamma(alpha) (spelled LG+G4{alpha}+C20) down the FastTree tree of the used rows, real gap pattern",
    "gated": true,
    "k": 2,
    "n_targets": 40,
    "L_data": 28,
    "M": 4000,
-   "valid_share": 0.9642857142857144,
-   "n_valid": 27.0,
+   "valid_share": 0.9553571428571429,
+   "n_valid": 26.75,
    "targets_per_set": 40.0,
    "errors": [],
    "n_errors": 0,
@@ -1575,13 +1583,13 @@
      "n_sets_with_z": 4,
      "found": 7.7124999999999995,
      "zero": 0.00625,
-     "at_tol": 0.9375,
-     "eff": 0.9435897435897436,
-     "eff_twins": 0.7064725448275936,
+     "at_tol": 0.95,
+     "eff": 0.95625,
+     "eff_twins": 0.6554959363795952,
      "used": 39.75,
-     "z_mean": -0.3900619258388384,
-     "z_sd": 1.237884043009195,
-     "z_se": 0.6189420215045975,
+     "z_mean": 0.4730812997398762,
+     "z_sd": 0.8964073233733003,
+     "z_se": 0.44820366168665016,
      "rej": 0,
      "rej_frac": 0.0,
      "binom95": [
@@ -1591,15 +1599,15 @@
      "gate_mean": false,
      "gate_rej": true,
      "gate": false,
-     "status": "low",
-     "tol_targets": 150,
-     "tol_twins": 1162,
-     "tol_target_share": 0.9433962264150944,
-     "signed_maf_diff_all": 0.014504840791738385,
-     "signed_maf_diff_out": 0.03049180672268908,
-     "out_cols_twin_higher": 0.5478991596638656,
-     "n_out_cols": 1190,
-     "tol_target_mean_maf": 0.341475
+     "status": "high",
+     "tol_targets": 152,
+     "tol_twins": 1178,
+     "tol_target_share": 0.9559748427672956,
+     "signed_maf_diff_all": 0.008327992359932089,
+     "signed_maf_diff_out": 0.020937797902764538,
+     "out_cols_twin_higher": 0.5300285986653956,
+     "n_out_cols": 1049,
+     "tol_target_mean_maf": 0.3515057565789474
     }
    },
    "first_set": 0,
@@ -1611,14 +1619,14 @@
    "design": "pfam_ww_full_null",
    "dataset": "pfam_ww",
    "dtype": "protein (Pfam full, deep)",
-   "null": "AliSim LG+C20+G4 down the FastTree tree of the used rows, real gap pattern",
+   "null": "AliSim LG+C20+Gamma(alpha) (spelled LG+G4{alpha}+C20) down the FastTree tree of the used rows, real gap pattern",
    "gated": true,
    "k": 3,
    "n_targets": 40,
    "L_data": 28,
    "M": 4000,
-   "valid_share": 0.9642857142857144,
-   "n_valid": 27.0,
+   "valid_share": 0.9553571428571429,
+   "n_valid": 26.75,
    "targets_per_set": 40.0,
    "errors": [],
    "n_errors": 0,
@@ -1626,33 +1634,33 @@
     "defaults": {
      "n_sets": 4,
      "n_sets_with_z": 4,
-     "found": 6.74375,
-     "zero": 0.018750000000000003,
-     "at_tol": 0.98125,
+     "found": 6.7,
+     "zero": 0.025,
+     "at_tol": 0.9750000000000001,
      "eff": 1.0,
-     "eff_twins": 0.8960576977661763,
-     "used": 39.25,
-     "z_mean": 0.11443943803692355,
-     "z_sd": 1.0003744022167576,
-     "z_se": 0.5001872011083788,
-     "rej": 0,
-     "rej_frac": 0.0,
+     "eff_twins": 0.8695288951445447,
+     "used": 39.0,
+     "z_mean": 0.3741091406614856,
+     "z_sd": 0.932995889760768,
+     "z_se": 0.466497944880384,
+     "rej": 1,
+     "rej_frac": 0.25,
      "binom95": [
       0,
       1
      ],
-     "gate_mean": true,
+     "gate_mean": false,
      "gate_rej": true,
-     "gate": true,
-     "status": "within",
-     "tol_targets": 157,
-     "tol_twins": 1079,
+     "gate": false,
+     "status": "high",
+     "tol_targets": 156,
+     "tol_twins": 1072,
      "tol_target_share": 1.0,
-     "signed_maf_diff_all": 0.004926397899289466,
-     "signed_maf_diff_out": 0.010650892857142857,
-     "out_cols_twin_higher": 0.5220238095238096,
-     "n_out_cols": 1680,
-     "tol_target_mean_maf": 0.3437691082802548
+     "signed_maf_diff_all": 0.0004271610696517403,
+     "signed_maf_diff_out": 0.0006482315112540159,
+     "out_cols_twin_higher": 0.5054662379421222,
+     "n_out_cols": 1555,
+     "tol_target_mean_maf": 0.3516522435897437
     }
    },
    "first_set": 0,
@@ -1770,14 +1778,14 @@
    "design": "pfam_ww_seed_null",
    "dataset": "pfam_ww",
    "dtype": "protein (Pfam seed, shallow)",
-   "null": "AliSim LG+C20+G4 down the published Pfam seed tree, real gap pattern",
+   "null": "AliSim LG+C20+Gamma(alpha) (spelled LG+G4{alpha}+C20) down the published Pfam seed tree, real gap pattern",
    "gated": true,
    "k": 2,
    "n_targets": 40,
    "L_data": 30,
    "M": 404,
-   "valid_share": 0.9750000000000001,
-   "n_valid": 29.25,
+   "valid_share": 0.9833333333333334,
+   "n_valid": 29.5,
    "targets_per_set": 40.0,
    "errors": [],
    "n_errors": 0,
@@ -1787,31 +1795,31 @@
      "n_sets_with_z": 4,
      "found": 7.6375,
      "zero": 0.0,
-     "at_tol": 0.9625,
-     "eff": 0.9625,
-     "eff_twins": 0.7057326500413144,
+     "at_tol": 0.9625000000000001,
+     "eff": 0.9625000000000001,
+     "eff_twins": 0.6931529825777006,
      "used": 40.0,
-     "z_mean": -0.05533711363093152,
-     "z_sd": 1.1670190527898967,
-     "z_se": 0.5835095263949484,
-     "rej": 0,
-     "rej_frac": 0.0,
+     "z_mean": 0.29235151171380636,
+     "z_sd": 1.4166626489749108,
+     "z_se": 0.7083313244874554,
+     "rej": 1,
+     "rej_frac": 0.25,
      "binom95": [
       0,
       1
      ],
-     "gate_mean": true,
+     "gate_mean": false,
      "gate_rej": true,
-     "gate": true,
-     "status": "within",
+     "gate": false,
+     "status": "high",
      "tol_targets": 154,
      "tol_twins": 1174,
      "tol_target_share": 0.9625,
-     "signed_maf_diff_all": 0.01656771298935686,
-     "signed_maf_diff_out": 0.03490811156093813,
-     "out_cols_twin_higher": 0.5710549258936356,
-     "n_out_cols": 1147,
-     "tol_target_mean_maf": 0.32404847627619904
+     "signed_maf_diff_all": 0.021351645386003676,
+     "signed_maf_diff_out": 0.03850821590095518,
+     "out_cols_twin_higher": 0.572310405643739,
+     "n_out_cols": 1134,
+     "tol_target_mean_maf": 0.32596920406326346
     }
    },
    "first_set": 0,
@@ -1823,14 +1831,14 @@
    "design": "pfam_ww_seed_null",
    "dataset": "pfam_ww",
    "dtype": "protein (Pfam seed, shallow)",
-   "null": "AliSim LG+C20+G4 down the published Pfam seed tree, real gap pattern",
+   "null": "AliSim LG+C20+Gamma(alpha) (spelled LG+G4{alpha}+C20) down the published Pfam seed tree, real gap pattern",
    "gated": true,
    "k": 3,
    "n_targets": 40,
    "L_data": 30,
    "M": 404,
-   "valid_share": 0.9750000000000001,
-   "n_valid": 29.25,
+   "valid_share": 0.9833333333333334,
+   "n_valid": 29.5,
    "targets_per_set": 40.0,
    "errors": [],
    "n_errors": 0,
@@ -1838,33 +1846,33 @@
     "defaults": {
      "n_sets": 4,
      "n_sets_with_z": 4,
-     "found": 7.0625,
+     "found": 7.08125,
      "zero": 0.00625,
      "at_tol": 0.99375,
      "eff": 1.0,
-     "eff_twins": 0.897872603577171,
+     "eff_twins": 0.9028798569388728,
      "used": 39.75,
-     "z_mean": -0.13745725833803615,
-     "z_sd": 0.9587222135866608,
-     "z_se": 0.4793611067933304,
+     "z_mean": -0.20768310355582745,
+     "z_sd": 0.45346699405904994,
+     "z_se": 0.22673349702952497,
      "rej": 0,
      "rej_frac": 0.0,
      "binom95": [
       0,
       1
      ],
-     "gate_mean": true,
+     "gate_mean": false,
      "gate_rej": true,
-     "gate": true,
-     "status": "within",
+     "gate": false,
+     "status": "low",
      "tol_targets": 159,
-     "tol_twins": 1130,
+     "tol_twins": 1133,
      "tol_target_share": 1.0,
-     "signed_maf_diff_all": -0.003839919390169107,
-     "signed_maf_diff_out": -0.007010062419285409,
-     "out_cols_twin_higher": 0.48586956521739133,
-     "n_out_cols": 1840,
-     "tol_target_mean_maf": 0.33474479523424044
+     "signed_maf_diff_all": -0.00013836335089819634,
+     "signed_maf_diff_out": -0.0004378689689988767,
+     "out_cols_twin_higher": 0.5026014568158168,
+     "n_out_cols": 1922,
+     "tol_target_mean_maf": 0.3412209145442846
     }
    },
    "first_set": 0,
@@ -1876,7 +1884,7 @@
    "design": "pfam_zf_c2h2_full_null",
    "dataset": "pfam_zf_c2h2",
    "dtype": "protein (Pfam full, deep)",
-   "null": "AliSim LG+C20+G4 down the FastTree tree of the used rows, real gap pattern",
+   "null": "AliSim LG+C20+Gamma(alpha) (spelled LG+G4{alpha}+C20) down the FastTree tree of the used rows, real gap pattern",
    "gated": true,
    "k": 2,
    "n_targets": 40,
@@ -1891,33 +1899,33 @@
     "k2_tail": {
      "n_sets": 4,
      "n_sets_with_z": 4,
-     "found": 7.4624999999999995,
+     "found": 7.5,
      "zero": 0.0125,
      "at_tol": 0.975,
      "eff": 0.9871794871794872,
-     "eff_twins": 0.8006709758368564,
+     "eff_twins": 0.8039007895542652,
      "used": 39.5,
-     "z_mean": 0.004109569792383687,
-     "z_sd": 1.4022502704376882,
-     "z_se": 0.7011251352188441,
-     "rej": 1,
-     "rej_frac": 0.25,
+     "z_mean": -0.2718825464744264,
+     "z_sd": 0.46020700002576914,
+     "z_se": 0.23010350001288457,
+     "rej": 0,
+     "rej_frac": 0.0,
      "binom95": [
       0,
       1
      ],
-     "gate_mean": true,
+     "gate_mean": false,
      "gate_rej": true,
-     "gate": true,
-     "status": "within",
+     "gate": false,
+     "status": "low",
      "tol_targets": 156,
-     "tol_twins": 1178,
+     "tol_twins": 1184,
      "tol_target_share": 0.9873417721518988,
-     "signed_maf_diff_all": 0.009127546689303904,
-     "signed_maf_diff_out": 0.017409315589353613,
-     "out_cols_twin_higher": 0.5368821292775665,
-     "n_out_cols": 1315,
-     "tol_target_mean_maf": 0.3232003205128205
+     "signed_maf_diff_all": 0.013854201858108109,
+     "signed_maf_diff_out": 0.024953284671532846,
+     "out_cols_twin_higher": 0.5394160583941606,
+     "n_out_cols": 1370,
+     "tol_target_mean_maf": 0.3157451923076923
     }
    },
    "first_set": 0,
@@ -1929,7 +1937,7 @@
    "design": "pfam_zf_c2h2_full_null",
    "dataset": "pfam_zf_c2h2",
    "dtype": "protein (Pfam full, deep)",
-   "null": "AliSim LG+C20+G4 down the FastTree tree of the used rows, real gap pattern",
+   "null": "AliSim LG+C20+Gamma(alpha) (spelled LG+G4{alpha}+C20) down the FastTree tree of the used rows, real gap pattern",
    "gated": true,
    "k": 3,
    "n_targets": 40,
@@ -1944,37 +1952,37 @@
     "defaults": {
      "n_sets": 4,
      "n_sets_with_z": 4,
-     "found": 6.0875,
+     "found": 6.19375,
      "zero": 0.018750000000000003,
      "at_tol": 0.9812500000000001,
      "eff": 1.0,
-     "eff_twins": 0.9173346140385646,
+     "eff_twins": 0.9292732963575622,
      "used": 39.25,
-     "z_mean": -0.26625122841148563,
-     "z_sd": 0.7640283390056567,
-     "z_se": 0.38201416950282835,
+     "z_mean": -0.03421784698314005,
+     "z_sd": 0.632198564416295,
+     "z_se": 0.3160992822081475,
      "rej": 0,
      "rej_frac": 0.0,
      "binom95": [
       0,
       1
      ],
-     "gate_mean": false,
+     "gate_mean": true,
      "gate_rej": true,
-     "gate": false,
-     "status": "low",
+     "gate": true,
+     "status": "within",
      "tol_targets": 157,
-     "tol_twins": 974,
+     "tol_twins": 991,
      "tol_target_share": 1.0,
-     "signed_maf_diff_all": 0.007755732375085559,
-     "signed_maf_diff_out": 0.01314738251041047,
-     "out_cols_twin_higher": 0.5258774538964902,
-     "n_out_cols": 1681,
-     "tol_target_mean_maf": 0.3242526539278132
+     "signed_maf_diff_all": 0.007975950218634375,
+     "signed_maf_diff_out": 0.012494081986143189,
+     "out_cols_twin_higher": 0.5213625866050808,
+     "n_out_cols": 1732,
+     "tol_target_mean_maf": 0.3160859872611465
     }
    },
    "first_set": 0,
-   "seconds": 0.1,
+   "seconds": 0.0,
    "survey_arm": "defaults",
    "testable": true
   },
@@ -2088,7 +2096,7 @@
    "design": "pfam_zf_c2h2_seed_null",
    "dataset": "pfam_zf_c2h2",
    "dtype": "protein (Pfam seed, shallow)",
-   "null": "AliSim LG+C20+G4 down the published Pfam seed tree, real gap pattern",
+   "null": "AliSim LG+C20+Gamma(alpha) (spelled LG+G4{alpha}+C20) down the published Pfam seed tree, real gap pattern",
    "gated": true,
    "k": 2,
    "n_targets": 40,
@@ -2103,33 +2111,33 @@
     "k2_tail": {
      "n_sets": 4,
      "n_sets_with_z": 4,
-     "found": 7.3374999999999995,
+     "found": 7.3125,
      "zero": 0.0,
-     "at_tol": 0.94375,
-     "eff": 0.94375,
-     "eff_twins": 0.6767465698513411,
+     "at_tol": 0.91875,
+     "eff": 0.91875,
+     "eff_twins": 0.6321756460687847,
      "used": 40.0,
-     "z_mean": 0.19301022705558202,
-     "z_sd": 0.5434171160964385,
-     "z_se": 0.27170855804821925,
+     "z_mean": -0.01363232300113243,
+     "z_sd": 0.8633588469267621,
+     "z_se": 0.43167942346338106,
      "rej": 0,
      "rej_frac": 0.0,
      "binom95": [
       0,
       1
      ],
-     "gate_mean": false,
+     "gate_mean": true,
      "gate_rej": true,
-     "gate": false,
-     "status": "high",
-     "tol_targets": 151,
-     "tol_twins": 1116,
-     "tol_target_share": 0.94375,
-     "signed_maf_diff_all": 0.009135631038002325,
-     "signed_maf_diff_out": 0.021635262018522547,
-     "out_cols_twin_higher": 0.5193423597678917,
-     "n_out_cols": 1034,
-     "tol_target_mean_maf": 0.3534713389763607
+     "gate": true,
+     "status": "within",
+     "tol_targets": 147,
+     "tol_twins": 1080,
+     "tol_target_share": 0.91875,
+     "signed_maf_diff_all": 0.012202599950944321,
+     "signed_maf_diff_out": 0.029210519084388993,
+     "out_cols_twin_higher": 0.5414937759336099,
+     "n_out_cols": 964,
+     "tol_target_mean_maf": 0.3454295625534982
     }
    },
    "first_set": 0,
@@ -2141,7 +2149,7 @@
    "design": "pfam_zf_c2h2_seed_null",
    "dataset": "pfam_zf_c2h2",
    "dtype": "protein (Pfam seed, shallow)",
-   "null": "AliSim LG+C20+G4 down the published Pfam seed tree, real gap pattern",
+   "null": "AliSim LG+C20+Gamma(alpha) (spelled LG+G4{alpha}+C20) down the published Pfam seed tree, real gap pattern",
    "gated": true,
    "k": 3,
    "n_targets": 40,
@@ -2156,15 +2164,15 @@
     "defaults": {
      "n_sets": 4,
      "n_sets_with_z": 4,
-     "found": 6.481249999999999,
+     "found": 6.46875,
      "zero": 0.025,
      "at_tol": 0.9750000000000001,
      "eff": 1.0,
-     "eff_twins": 0.8871973839695879,
+     "eff_twins": 0.8625107128684588,
      "used": 39.0,
-     "z_mean": -0.8551446990614929,
-     "z_sd": 1.0804802886557434,
-     "z_se": 0.5402401443278717,
+     "z_mean": -1.0376578515381907,
+     "z_sd": 1.4587326442343966,
+     "z_se": 0.7293663221171983,
      "rej": 0,
      "rej_frac": 0.0,
      "binom95": [
@@ -2176,13 +2184,13 @@
      "gate": false,
      "status": "low",
      "tol_targets": 156,
-     "tol_twins": 1037,
+     "tol_twins": 1035,
      "tol_target_share": 1.0,
-     "signed_maf_diff_all": -0.0037508435140422495,
-     "signed_maf_diff_out": -0.007317880794701987,
-     "out_cols_twin_higher": 0.485,
-     "n_out_cols": 1600,
-     "tol_target_mean_maf": 0.35338484179543783
+     "signed_maf_diff_all": -0.003205681927248297,
+     "signed_maf_diff_out": -0.008246158190345512,
+     "out_cols_twin_higher": 0.47901399067288475,
+     "n_out_cols": 1501,
+     "tol_target_mean_maf": 0.34844625573102395
     }
    },
    "first_set": 0,
@@ -2239,7 +2247,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 2.0,
+   "seconds": 2.7,
    "survey_arm": "k2_tail",
    "testable": false
   },
@@ -2292,7 +2300,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.1,
+   "seconds": 1.7,
    "survey_arm": "defaults",
    "testable": false
   },
@@ -2345,7 +2353,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 9.6,
+   "seconds": 8.5,
    "survey_arm": "k2_tail",
    "testable": false
   },
@@ -2398,7 +2406,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 8.7,
+   "seconds": 8.1,
    "survey_arm": "defaults",
    "testable": false
   },
@@ -2451,7 +2459,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.1,
+   "seconds": 0.0,
    "survey_arm": "k2_tail",
    "testable": true
   },
@@ -2504,7 +2512,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.1,
+   "seconds": 0.0,
    "survey_arm": "defaults",
    "testable": true
   },
@@ -2557,7 +2565,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.1,
+   "seconds": 0.0,
    "survey_arm": "k2_tail",
    "testable": true
   },
@@ -2610,7 +2618,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.1,
+   "seconds": 0.0,
    "survey_arm": "defaults",
    "testable": true
   },
@@ -2663,7 +2671,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.1,
+   "seconds": 0.0,
    "survey_arm": "k2_tail",
    "testable": true
   },
@@ -2716,7 +2724,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.1,
+   "seconds": 0.0,
    "survey_arm": "defaults",
    "testable": true
   },
@@ -2769,7 +2777,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.1,
+   "seconds": 0.0,
    "survey_arm": "k2_tail",
    "testable": true
   },
@@ -2822,7 +2830,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.1,
+   "seconds": 0.0,
    "survey_arm": "defaults",
    "testable": true
   },
@@ -2875,7 +2883,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.1,
+   "seconds": 0.0,
    "survey_arm": "k2_tail",
    "testable": true
   },
@@ -2928,7 +2936,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.1,
+   "seconds": 0.0,
    "survey_arm": "defaults",
    "testable": true
   },
@@ -2981,7 +2989,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.1,
+   "seconds": 0.0,
    "survey_arm": "k2_tail",
    "testable": true
   },
@@ -3034,7 +3042,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.1,
+   "seconds": 0.0,
    "survey_arm": "defaults",
    "testable": true
   },
@@ -3087,7 +3095,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.1,
+   "seconds": 0.0,
    "survey_arm": "k2_tail",
    "testable": true
   },
@@ -3140,7 +3148,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.1,
+   "seconds": 0.0,
    "survey_arm": "defaults",
    "testable": true
   },
@@ -3193,7 +3201,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.1,
+   "seconds": 0.0,
    "survey_arm": "k2_tail",
    "testable": true
   },
@@ -3246,7 +3254,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.1,
+   "seconds": 0.0,
    "survey_arm": "defaults",
    "testable": true
   },
@@ -3299,7 +3307,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.1,
+   "seconds": 0.0,
    "survey_arm": "k2_tail",
    "testable": true
   },
@@ -3352,7 +3360,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.1,
+   "seconds": 0.0,
    "survey_arm": "defaults",
    "testable": true
   },
@@ -3405,7 +3413,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.1,
+   "seconds": 0.0,
    "survey_arm": "k2_tail",
    "testable": true
   },
@@ -3458,7 +3466,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.1,
+   "seconds": 0.0,
    "survey_arm": "defaults",
    "testable": true
   },
@@ -3511,7 +3519,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.1,
+   "seconds": 0.0,
    "survey_arm": "k2_tail",
    "testable": true
   },
@@ -3564,7 +3572,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.1,
+   "seconds": 0.0,
    "survey_arm": "defaults",
    "testable": true
   },
@@ -3617,7 +3625,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.1,
+   "seconds": 0.0,
    "survey_arm": "k2_tail",
    "testable": true
   },
@@ -3670,7 +3678,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.1,
+   "seconds": 0.0,
    "survey_arm": "defaults",
    "testable": true
   },
@@ -3723,7 +3731,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.1,
+   "seconds": 0.0,
    "survey_arm": "k2_tail",
    "testable": true
   },
@@ -3776,7 +3784,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.1,
+   "seconds": 0.0,
    "survey_arm": "defaults",
    "testable": true
   },
@@ -3829,7 +3837,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.1,
+   "seconds": 0.0,
    "survey_arm": "k2_tail",
    "testable": true
   },
@@ -3882,7 +3890,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.1,
+   "seconds": 0.0,
    "survey_arm": "defaults",
    "testable": true
   },
@@ -3935,7 +3943,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.6,
+   "seconds": 0.4,
    "survey_arm": "k2_tail",
    "testable": true
   },
@@ -3988,7 +3996,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.6,
+   "seconds": 0.5,
    "survey_arm": "defaults",
    "testable": true
   },
@@ -4041,7 +4049,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.3,
+   "seconds": 0.2,
    "survey_arm": "k2_tail",
    "testable": true
   },
@@ -4094,7 +4102,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.3,
+   "seconds": 0.2,
    "survey_arm": "defaults",
    "testable": true
   },
@@ -4147,7 +4155,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.3,
+   "seconds": 0.2,
    "survey_arm": "k2_tail",
    "testable": true
   },
@@ -4188,7 +4196,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.1,
+   "seconds": 0.2,
    "survey_arm": "defaults",
    "testable": false
   },
@@ -4241,7 +4249,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.5,
+   "seconds": 0.4,
    "survey_arm": "k2_tail",
    "testable": true
   },
@@ -4294,7 +4302,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.6,
+   "seconds": 0.4,
    "survey_arm": "defaults",
    "testable": true
   },
@@ -4347,7 +4355,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.3,
+   "seconds": 0.2,
    "survey_arm": "k2_tail",
    "testable": true
   },
@@ -4400,7 +4408,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.3,
+   "seconds": 0.2,
    "survey_arm": "defaults",
    "testable": true
   },
@@ -4559,7 +4567,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.4,
+   "seconds": 0.3,
    "survey_arm": "k2_tail",
    "testable": true
   },
@@ -4612,7 +4620,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.4,
+   "seconds": 0.3,
    "survey_arm": "defaults",
    "testable": true
   },
@@ -4835,9 +4843,9 @@
   "argv": [
    "--quick",
    "--workers",
-   "4",
+   "6",
    "--phylo-jobs",
-   "4"
+   "6"
   ],
   "quick": true,
   "seed": 20261219,
@@ -4927,17 +4935,17 @@
    "iqtree_threads": 1,
    "note": "single-threaded FastTree, IQ-TREE fits and AliSim with explicit seeds: byte-identical trees and null alignments run to run on one machine; other CPUs / tool builds may differ in floating point, which the checksums show"
   },
-  "phylo_jobs": 4,
+  "phylo_jobs": 6,
   "section_seconds": {
-   "data": 4.4,
-   "survey": 29.1,
-   "null": 47.4,
-   "confirm": 23.0
+   "data": 5.1,
+   "survey": 26.1,
+   "null": 18.6,
+   "confirm": 9.7
   },
-  "total_seconds_this_invocation": 103.9,
+  "total_seconds_this_invocation": 59.4,
   "provenance": {
-   "git_head": "d543b811d0e4d8abc37b6423dcda2e1ab26222be",
-   "engine_tree_dirty": false,
+   "git_head": "8254b4e0cf486e0e41a4f7f6f21cfa3f9f5b6d54",
+   "engine_tree_dirty": true,
    "hgsse_version": "0.1.0",
    "numpy": "2.5.5",
    "fasttree": "FastTree Version 2.2.0 Double precision",
@@ -4949,9 +4957,9 @@
    "design": "pfam_sh3_1_full_null",
    "dataset": "pfam_sh3_1",
    "dtype": "protein (Pfam full, deep)",
-   "null": "AliSim LG+C20+G4 down the FastTree tree of the used rows, real gap pattern",
-   "dz_paired": 0.08795599500508837,
-   "dz_paired_se": 0.14120061061619096,
+   "null": "AliSim LG+C20+Gamma(alpha) (spelled LG+G4{alpha}+C20) down the FastTree tree of the used rows, real gap pattern",
+   "dz_paired": 0.0416522685441376,
+   "dz_paired_se": 0.1029355453286006,
    "dz_paired_n": 20,
    "gated": true,
    "k": 2,
@@ -4967,17 +4975,17 @@
     "defaults": {
      "n_sets": 20,
      "n_sets_with_z": 20,
-     "found": 5.0825,
-     "zero": 0.04125,
+     "found": 6.0337499999999995,
+     "zero": 0.03125,
      "at_tol": 0.0,
      "eff": 0.0,
      "eff_twins": 0.0,
-     "used": 38.35,
-     "z_mean": 0.2007302565733787,
-     "z_sd": 0.9503507829444457,
-     "z_se": 0.21250489531339284,
-     "rej": 2,
-     "rej_frac": 0.1,
+     "used": 38.75,
+     "z_mean": 0.1791555258205419,
+     "z_sd": 1.066816763700225,
+     "z_se": 0.23854748031700332,
+     "rej": 1,
+     "rej_frac": 0.05,
      "binom95": [
       0,
       3
@@ -4998,17 +5006,17 @@
     "k2_tail": {
      "n_sets": 20,
      "n_sets_with_z": 20,
-     "found": 7.878750000000001,
+     "found": 7.8825,
      "zero": 0.00125,
-     "at_tol": 0.66,
-     "eff": 0.660801282051282,
-     "eff_twins": 0.4876715644581668,
+     "at_tol": 0.45625,
+     "eff": 0.456826923076923,
+     "eff_twins": 0.3251728158224388,
      "used": 39.95,
-     "z_mean": 0.28868625157846706,
-     "z_sd": 1.2556318794271453,
-     "z_se": 0.2807678237114916,
-     "rej": 1,
-     "rej_frac": 0.05,
+     "z_mean": 0.2208077943646795,
+     "z_sd": 1.0866140291143893,
+     "z_se": 0.242974283440471,
+     "rej": 3,
+     "rej_frac": 0.15,
      "binom95": [
       0,
       3
@@ -5017,26 +5025,26 @@
      "gate_rej": true,
      "gate": false,
      "status": "high",
-     "tol_targets": 528,
-     "tol_twins": 4135,
-     "tol_target_share": 0.6608260325406758,
-     "signed_maf_diff_all": 0.019536517533252723,
-     "signed_maf_diff_out": 0.04076181531749879,
-     "out_cols_twin_higher": 0.5884634028114396,
-     "n_out_cols": 4126,
-     "tol_target_mean_maf": 0.3135492424242424
+     "tol_targets": 365,
+     "tol_twins": 2855,
+     "tol_target_share": 0.4568210262828536,
+     "signed_maf_diff_all": 0.030964623467600698,
+     "signed_maf_diff_out": 0.06389115516584064,
+     "out_cols_twin_higher": 0.6728936332443767,
+     "n_out_cols": 2623,
+     "tol_target_mean_maf": 0.3251708904109589
     }
    },
    "first_set": 0,
-   "seconds": 0.2
+   "seconds": 0.0
   },
   {
    "design": "pfam_sh3_1_full_null",
    "dataset": "pfam_sh3_1",
    "dtype": "protein (Pfam full, deep)",
-   "null": "AliSim LG+C20+G4 down the FastTree tree of the used rows, real gap pattern",
-   "dz_paired": -0.033106035988004115,
-   "dz_paired_se": 0.23707562340197313,
+   "null": "AliSim LG+C20+Gamma(alpha) (spelled LG+G4{alpha}+C20) down the FastTree tree of the used rows, real gap pattern",
+   "dz_paired": 0.04088385207625276,
+   "dz_paired_se": 0.19930101915778883,
    "dz_paired_n": 20,
    "gated": true,
    "k": 3,
@@ -5052,15 +5060,15 @@
     "shift_only": {
      "n_sets": 20,
      "n_sets_with_z": 20,
-     "found": 1.69,
-     "zero": 0.30124999999999996,
+     "found": 2.7525,
+     "zero": 0.18125,
      "at_tol": 0.0,
      "eff": 0.0,
      "eff_twins": 0.0,
-     "used": 27.95,
-     "z_mean": 0.30588989969654173,
-     "z_sd": 1.086254965579016,
-     "z_se": 0.24289399439313736,
+     "used": 32.75,
+     "z_mean": 0.21170523347562842,
+     "z_sd": 1.0330806706893685,
+     "z_se": 0.23100386059025024,
      "rej": 2,
      "rej_frac": 0.1,
      "binom95": [
@@ -5083,37 +5091,37 @@
     "defaults": {
      "n_sets": 20,
      "n_sets_with_z": 20,
-     "found": 7.505000000000001,
+     "found": 7.51375,
      "zero": 0.00625,
-     "at_tol": 0.9824999999999999,
-     "eff": 0.9886184210526316,
-     "eff_twins": 0.8546830135225164,
+     "at_tol": 0.9362499999999999,
+     "eff": 0.94194669365722,
+     "eff_twins": 0.7487544238715957,
      "used": 39.75,
-     "z_mean": 0.2727838637085377,
-     "z_sd": 1.1284025313311803,
-     "z_se": 0.2523184766039355,
-     "rej": 4,
-     "rej_frac": 0.2,
+     "z_mean": 0.2525890855518812,
+     "z_sd": 0.8470714203579388,
+     "z_se": 0.18941092777176502,
+     "rej": 0,
+     "rej_frac": 0.0,
      "binom95": [
       0,
       3
      ],
      "gate_mean": false,
-     "gate_rej": false,
+     "gate_rej": true,
      "gate": false,
      "status": "high",
-     "tol_targets": 786,
-     "tol_twins": 5932,
-     "tol_target_share": 0.9886792452830189,
-     "signed_maf_diff_all": 0.006488916048550236,
-     "signed_maf_diff_out": 0.014459844855122061,
-     "out_cols_twin_higher": 0.5197353410905773,
-     "n_out_cols": 8766,
-     "tol_target_mean_maf": 0.33171713316369805
+     "tol_targets": 749,
+     "tol_twins": 5696,
+     "tol_target_share": 0.9421383647798742,
+     "signed_maf_diff_all": 0.005420616807116105,
+     "signed_maf_diff_out": 0.01585772299800513,
+     "out_cols_twin_higher": 0.5276432031917926,
+     "n_out_cols": 7018,
+     "tol_target_mean_maf": 0.3599900979083222
     }
    },
    "first_set": 0,
-   "seconds": 0.3
+   "seconds": 0.1
   },
   {
    "design": "pfam_sh3_1_full_real",
@@ -5198,7 +5206,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.2
+   "seconds": 0.0
   },
   {
    "design": "pfam_sh3_1_full_real",
@@ -5283,23 +5291,23 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.2
+   "seconds": 0.1
   },
   {
    "design": "pfam_sh3_1_seed_null",
    "dataset": "pfam_sh3_1",
    "dtype": "protein (Pfam seed, shallow)",
-   "null": "AliSim LG+C20+G4 down the published Pfam seed tree, real gap pattern",
-   "dz_paired": 0.048159372222270964,
-   "dz_paired_se": 0.16079451396556624,
+   "null": "AliSim LG+C20+Gamma(alpha) (spelled LG+G4{alpha}+C20) down the published Pfam seed tree, real gap pattern",
+   "dz_paired": -0.08021126844857471,
+   "dz_paired_se": 0.12650463598169065,
    "dz_paired_n": 20,
    "gated": true,
    "k": 2,
    "n_targets": 40,
    "L_data": 48,
    "M": 55,
-   "valid_share": 0.9583333333333333,
-   "n_valid": 46.0,
+   "valid_share": 0.978125,
+   "n_valid": 46.95,
    "targets_per_set": 40.0,
    "errors": [],
    "n_errors": 0,
@@ -5307,17 +5315,17 @@
     "defaults": {
      "n_sets": 20,
      "n_sets_with_z": 20,
-     "found": 4.6025,
-     "zero": 0.0475,
+     "found": 5.20125,
+     "zero": 0.0375,
      "at_tol": 0.0,
      "eff": 0.0,
      "eff_twins": 0.0,
-     "used": 38.1,
-     "z_mean": -0.1394785526377938,
-     "z_sd": 1.0834370609986703,
-     "z_se": 0.24226389177356128,
-     "rej": 0,
-     "rej_frac": 0.0,
+     "used": 38.5,
+     "z_mean": -0.0697104437755111,
+     "z_sd": 0.9991108863124555,
+     "z_se": 0.22340798588547145,
+     "rej": 1,
+     "rej_frac": 0.05,
      "binom95": [
       0,
       3
@@ -5338,17 +5346,17 @@
     "k2_tail": {
      "n_sets": 20,
      "n_sets_with_z": 20,
-     "found": 7.8824999999999985,
+     "found": 7.88125,
      "zero": 0.00125,
-     "at_tol": 0.75,
-     "eff": 0.7508653846153847,
-     "eff_twins": 0.5508598028373496,
+     "at_tol": 0.665,
+     "eff": 0.6659294871794872,
+     "eff_twins": 0.4978546711679005,
      "used": 39.95,
-     "z_mean": -0.09131918041552281,
-     "z_sd": 1.265837250324016,
-     "z_se": 0.28304981401759177,
-     "rej": 2,
-     "rej_frac": 0.1,
+     "z_mean": -0.14992171222408576,
+     "z_sd": 0.9659892786423663,
+     "z_se": 0.21600176925803166,
+     "rej": 1,
+     "rej_frac": 0.05,
      "binom95": [
       0,
       3
@@ -5357,34 +5365,34 @@
      "gate_rej": true,
      "gate": true,
      "status": "within",
-     "tol_targets": 600,
-     "tol_twins": 4714,
-     "tol_target_share": 0.7509386733416771,
-     "signed_maf_diff_all": 0.011216106761291318,
-     "signed_maf_diff_out": 0.02430817175881181,
-     "out_cols_twin_higher": 0.5437188110219137,
-     "n_out_cols": 4609,
-     "tol_target_mean_maf": 0.30333333333333334
+     "tol_targets": 532,
+     "tol_twins": 4179,
+     "tol_target_share": 0.6658322903629537,
+     "signed_maf_diff_all": 0.010050251256281405,
+     "signed_maf_diff_out": 0.02294646415445246,
+     "out_cols_twin_higher": 0.5523623964929372,
+     "n_out_cols": 4106,
+     "tol_target_mean_maf": 0.31570403280929593
     }
    },
    "first_set": 0,
-   "seconds": 0.2
+   "seconds": 0.0
   },
   {
    "design": "pfam_sh3_1_seed_null",
    "dataset": "pfam_sh3_1",
    "dtype": "protein (Pfam seed, shallow)",
-   "null": "AliSim LG+C20+G4 down the published Pfam seed tree, real gap pattern",
-   "dz_paired": 0.43608615694361574,
-   "dz_paired_se": 0.24949292802196446,
+   "null": "AliSim LG+C20+Gamma(alpha) (spelled LG+G4{alpha}+C20) down the published Pfam seed tree, real gap pattern",
+   "dz_paired": -0.014650535275038934,
+   "dz_paired_se": 0.20455655797207187,
    "dz_paired_n": 20,
    "gated": true,
    "k": 3,
    "n_targets": 40,
    "L_data": 48,
    "M": 55,
-   "valid_share": 0.9583333333333333,
-   "n_valid": 46.0,
+   "valid_share": 0.978125,
+   "n_valid": 46.95,
    "targets_per_set": 40.0,
    "errors": [],
    "n_errors": 0,
@@ -5392,17 +5400,17 @@
     "shift_only": {
      "n_sets": 20,
      "n_sets_with_z": 20,
-     "found": 1.40875,
-     "zero": 0.34750000000000003,
+     "found": 1.81125,
+     "zero": 0.26125000000000004,
      "at_tol": 0.0,
      "eff": 0.0,
      "eff_twins": 0.0,
-     "used": 26.1,
-     "z_mean": -0.24019713371318102,
-     "z_sd": 0.9998522393870228,
-     "z_se": 0.22357375747247757,
-     "rej": 0,
-     "rej_frac": 0.0,
+     "used": 29.55,
+     "z_mean": 0.35685883809896846,
+     "z_sd": 1.1332545428114296,
+     "z_se": 0.2534034193536802,
+     "rej": 3,
+     "rej_frac": 0.15,
      "binom95": [
       0,
       3
@@ -5410,7 +5418,7 @@
      "gate_mean": false,
      "gate_rej": true,
      "gate": false,
-     "status": "low",
+     "status": "high",
      "tol_targets": 0,
      "tol_twins": 0,
      "tol_target_share": 0.0,
@@ -5423,15 +5431,69 @@
     "defaults": {
      "n_sets": 20,
      "n_sets_with_z": 20,
-     "found": 7.380000000000001,
+     "found": 7.503749999999999,
      "zero": 0.0025,
-     "at_tol": 0.9950000000000001,
-     "eff": 0.9975000000000002,
-     "eff_twins": 0.8648899460652644,
+     "at_tol": 0.9875000000000002,
+     "eff": 0.99,
+     "eff_twins": 0.8394218991867548,
      "used": 39.9,
-     "z_mean": 0.19588902323043475,
-     "z_sd": 1.133910729388949,
-     "z_se": 0.25355014713300583,
+     "z_mean": 0.3422083028239295,
+     "z_sd": 1.3026999346345416,
+     "z_se": 0.29129256081273674,
+     "rej": 3,
+     "rej_frac": 0.15,
+     "binom95": [
+      0,
+      3
+     ],
+     "gate_mean": false,
+     "gate_rej": true,
+     "gate": false,
+     "status": "high",
+     "tol_targets": 790,
+     "tol_twins": 5939,
+     "tol_target_share": 0.9899749373433584,
+     "signed_maf_diff_all": 0.0048023593401603165,
+     "signed_maf_diff_out": 0.01135009399993627,
+     "out_cols_twin_higher": 0.5174669938076878,
+     "n_out_cols": 8559,
+     "tol_target_mean_maf": 0.333885692366705
+    }
+   },
+   "first_set": 0,
+   "seconds": 0.1
+  },
+  {
+   "design": "pfam_pdz_full_null",
+   "dataset": "pfam_pdz",
+   "dtype": "protein (Pfam full, deep)",
+   "null": "AliSim LG+C20+Gamma(alpha) (spelled LG+G4{alpha}+C20) down the FastTree tree of the used rows, real gap pattern",
+   "dz_paired": 0.13993964527352368,
+   "dz_paired_se": 0.05085499285358308,
+   "dz_paired_n": 20,
+   "gated": true,
+   "k": 2,
+   "n_targets": 40,
+   "L_data": 70,
+   "M": 4000,
+   "valid_share": 1.0,
+   "n_valid": 70.0,
+   "targets_per_set": 40.0,
+   "errors": [],
+   "n_errors": 0,
+   "arms": {
+    "defaults": {
+     "n_sets": 20,
+     "n_sets_with_z": 20,
+     "found": 6.85125,
+     "zero": 0.022500000000000003,
+     "at_tol": 0.0,
+     "eff": 0.0,
+     "eff_twins": 0.0,
+     "used": 39.1,
+     "z_mean": -0.25540321743133765,
+     "z_sd": 1.2212497584311246,
+     "z_se": 0.27307974773571914,
      "rej": 2,
      "rej_frac": 0.1,
      "binom95": [
@@ -5441,61 +5503,7 @@
      "gate_mean": false,
      "gate_rej": true,
      "gate": false,
-     "status": "high",
-     "tol_targets": 796,
-     "tol_twins": 5888,
-     "tol_target_share": 0.9974937343358395,
-     "signed_maf_diff_all": 0.002143033596837945,
-     "signed_maf_diff_out": 0.006842574620993547,
-     "out_cols_twin_higher": 0.5106751298326602,
-     "n_out_cols": 8665,
-     "tol_target_mean_maf": 0.33194000304553073
-    }
-   },
-   "first_set": 0,
-   "seconds": 0.3
-  },
-  {
-   "design": "pfam_pdz_full_null",
-   "dataset": "pfam_pdz",
-   "dtype": "protein (Pfam full, deep)",
-   "null": "AliSim LG+C20+G4 down the FastTree tree of the used rows, real gap pattern",
-   "dz_paired": 0.06496705808984216,
-   "dz_paired_se": 0.09737271939139505,
-   "dz_paired_n": 20,
-   "gated": true,
-   "k": 2,
-   "n_targets": 40,
-   "L_data": 70,
-   "M": 4000,
-   "valid_share": 0.9864285714285714,
-   "n_valid": 69.05,
-   "targets_per_set": 40.0,
-   "errors": [],
-   "n_errors": 0,
-   "arms": {
-    "defaults": {
-     "n_sets": 20,
-     "n_sets_with_z": 20,
-     "found": 6.217499999999999,
-     "zero": 0.025,
-     "at_tol": 0.0,
-     "eff": 0.0,
-     "eff_twins": 0.0,
-     "used": 39.0,
-     "z_mean": 0.032838094024248095,
-     "z_sd": 1.1758259066344399,
-     "z_se": 0.26292266569399286,
-     "rej": 2,
-     "rej_frac": 0.1,
-     "binom95": [
-      0,
-      3
-     ],
-     "gate_mean": true,
-     "gate_rej": true,
-     "gate": true,
-     "status": "within",
+     "status": "low",
      "tol_targets": 0,
      "tol_twins": 0,
      "tol_target_share": 0.0,
@@ -5510,15 +5518,15 @@
      "n_sets_with_z": 20,
      "found": 7.95875,
      "zero": 0.0,
-     "at_tol": 0.45375000000000004,
-     "eff": 0.45375000000000004,
-     "eff_twins": 0.33177521634184187,
+     "at_tol": 0.28250000000000003,
+     "eff": 0.28250000000000003,
+     "eff_twins": 0.20855123231452058,
      "used": 40.0,
-     "z_mean": 0.09780515211409022,
-     "z_sd": 1.1137667808816312,
-     "z_se": 0.24904582331324404,
-     "rej": 1,
-     "rej_frac": 0.05,
+     "z_mean": -0.11546357215781397,
+     "z_sd": 1.321492588606245,
+     "z_se": 0.2954947259885728,
+     "rej": 2,
+     "rej_frac": 0.1,
      "binom95": [
       0,
       3
@@ -5527,34 +5535,34 @@
      "gate_rej": true,
      "gate": true,
      "status": "within",
-     "tol_targets": 363,
-     "tol_twins": 2871,
-     "tol_target_share": 0.45375,
-     "signed_maf_diff_all": 0.024306861720654823,
-     "signed_maf_diff_out": 0.04748490600144613,
-     "out_cols_twin_higher": 0.6236442516268981,
-     "n_out_cols": 2766,
-     "tol_target_mean_maf": 0.28803202479338846
+     "tol_targets": 226,
+     "tol_twins": 1775,
+     "tol_target_share": 0.2825,
+     "signed_maf_diff_all": 0.04784,
+     "signed_maf_diff_out": 0.09136001164144354,
+     "out_cols_twin_higher": 0.7526193247962747,
+     "n_out_cols": 1718,
+     "tol_target_mean_maf": 0.3073722345132743
     }
    },
    "first_set": 0,
-   "seconds": 0.3
+   "seconds": 0.0
   },
   {
    "design": "pfam_pdz_full_null",
    "dataset": "pfam_pdz",
    "dtype": "protein (Pfam full, deep)",
-   "null": "AliSim LG+C20+G4 down the FastTree tree of the used rows, real gap pattern",
-   "dz_paired": -0.1468759142086999,
-   "dz_paired_se": 0.20400980355037576,
+   "null": "AliSim LG+C20+Gamma(alpha) (spelled LG+G4{alpha}+C20) down the FastTree tree of the used rows, real gap pattern",
+   "dz_paired": -0.038206897921958624,
+   "dz_paired_se": 0.1605196364916878,
    "dz_paired_n": 20,
    "gated": true,
    "k": 3,
    "n_targets": 40,
    "L_data": 70,
    "M": 4000,
-   "valid_share": 0.9864285714285714,
-   "n_valid": 69.05,
+   "valid_share": 1.0,
+   "n_valid": 70.0,
    "targets_per_set": 40.0,
    "errors": [],
    "n_errors": 0,
@@ -5562,15 +5570,15 @@
     "shift_only": {
      "n_sets": 20,
      "n_sets_with_z": 20,
-     "found": 2.5774999999999997,
-     "zero": 0.18375,
+     "found": 4.31375,
+     "zero": 0.10875000000000001,
      "at_tol": 0.0,
      "eff": 0.0,
      "eff_twins": 0.0,
-     "used": 32.65,
-     "z_mean": -0.0433414128693996,
-     "z_sd": 0.8093099149891924,
-     "z_se": 0.180967198478041,
+     "used": 35.65,
+     "z_mean": 0.06986696393721606,
+     "z_sd": 0.9180409687793696,
+     "z_se": 0.20528020123204324,
      "rej": 1,
      "rej_frac": 0.05,
      "binom95": [
@@ -5593,37 +5601,37 @@
     "defaults": {
      "n_sets": 20,
      "n_sets_with_z": 20,
-     "found": 7.860000000000001,
+     "found": 7.870000000000002,
      "zero": 0.00125,
-     "at_tol": 0.9650000000000001,
-     "eff": 0.9660576923076925,
-     "eff_twins": 0.8046275044688207,
+     "at_tol": 0.75375,
+     "eff": 0.7546474358974359,
+     "eff_twins": 0.6031210007253383,
      "used": 39.95,
-     "z_mean": -0.19021732707809946,
-     "z_sd": 0.804991610504829,
-     "z_se": 0.18000159624058315,
-     "rej": 0,
-     "rej_frac": 0.0,
+     "z_mean": 0.031660066015257386,
+     "z_sd": 0.738218218430293,
+     "z_se": 0.16507061186389232,
+     "rej": 1,
+     "rej_frac": 0.05,
      "binom95": [
       0,
       3
      ],
-     "gate_mean": false,
+     "gate_mean": true,
      "gate_rej": true,
-     "gate": false,
-     "status": "low",
-     "tol_targets": 772,
-     "tol_twins": 6072,
-     "tol_target_share": 0.9662077596996246,
-     "signed_maf_diff_all": 0.005278079710144928,
-     "signed_maf_diff_out": 0.012535613870665416,
-     "out_cols_twin_higher": 0.5231958762886598,
-     "n_out_cols": 8536,
-     "tol_target_mean_maf": 0.3270495466321244
+     "gate": true,
+     "status": "within",
+     "tol_targets": 603,
+     "tol_twins": 4735,
+     "tol_target_share": 0.7546933667083855,
+     "signed_maf_diff_all": 0.011699824005631822,
+     "signed_maf_diff_out": 0.030533960292580986,
+     "out_cols_twin_higher": 0.5731452455590387,
+     "n_out_cols": 5742,
+     "tol_target_mean_maf": 0.3614626865671642
     }
    },
    "first_set": 0,
-   "seconds": 0.3
+   "seconds": 0.1
   },
   {
    "design": "pfam_pdz_full_real",
@@ -5708,7 +5716,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.2
+   "seconds": 0.0
   },
   {
    "design": "pfam_pdz_full_real",
@@ -5793,23 +5801,23 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.3
+   "seconds": 0.1
   },
   {
    "design": "pfam_pdz_seed_null",
    "dataset": "pfam_pdz",
    "dtype": "protein (Pfam seed, shallow)",
-   "null": "AliSim LG+C20+G4 down the published Pfam seed tree, real gap pattern",
-   "dz_paired": 0.05737632817620473,
-   "dz_paired_se": 0.09420613179225662,
+   "null": "AliSim LG+C20+Gamma(alpha) (spelled LG+G4{alpha}+C20) down the published Pfam seed tree, real gap pattern",
+   "dz_paired": -0.031259893547804944,
+   "dz_paired_se": 0.08755588179084219,
    "dz_paired_n": 20,
    "gated": true,
    "k": 2,
    "n_targets": 40,
    "L_data": 77,
    "M": 44,
-   "valid_share": 0.9564935064935067,
-   "n_valid": 73.65,
+   "valid_share": 0.9915584415584415,
+   "n_valid": 76.35,
    "targets_per_set": 40.0,
    "errors": [],
    "n_errors": 0,
@@ -5817,133 +5825,17 @@
     "defaults": {
      "n_sets": 20,
      "n_sets_with_z": 20,
-     "found": 6.323750000000001,
-     "zero": 0.02125,
+     "found": 6.85625,
+     "zero": 0.016250000000000004,
      "at_tol": 0.0,
      "eff": 0.0,
      "eff_twins": 0.0,
-     "used": 39.15,
-     "z_mean": -0.28449165466560444,
-     "z_sd": 1.303588710475789,
-     "z_se": 0.29149129713251565,
-     "rej": 1,
-     "rej_frac": 0.05,
-     "binom95": [
-      0,
-      3
-     ],
-     "gate_mean": false,
-     "gate_rej": true,
-     "gate": false,
-     "status": "low",
-     "tol_targets": 0,
-     "tol_twins": 0,
-     "tol_target_share": 0.0,
-     "signed_maf_diff_all": null,
-     "signed_maf_diff_out": null,
-     "out_cols_twin_higher": null,
-     "n_out_cols": 0,
-     "tol_target_mean_maf": null
-    },
-    "k2_tail": {
-     "n_sets": 20,
-     "n_sets_with_z": 20,
-     "found": 7.952500000000001,
-     "zero": 0.0,
-     "at_tol": 0.4124999999999999,
-     "eff": 0.4124999999999999,
-     "eff_twins": 0.3036693891329339,
-     "used": 40.0,
-     "z_mean": -0.22711532648939964,
-     "z_sd": 1.1399667020138176,
-     "z_se": 0.2549043037789142,
+     "used": 39.35,
+     "z_mean": 0.12344609891257755,
+     "z_sd": 0.8722801293685374,
+     "z_se": 0.19504776646903602,
      "rej": 0,
      "rej_frac": 0.0,
-     "binom95": [
-      0,
-      3
-     ],
-     "gate_mean": false,
-     "gate_rej": true,
-     "gate": false,
-     "status": "low",
-     "tol_targets": 330,
-     "tol_twins": 2602,
-     "tol_target_share": 0.4125,
-     "signed_maf_diff_all": 0.028741003423939628,
-     "signed_maf_diff_out": 0.05917378301444888,
-     "out_cols_twin_higher": 0.655965120887832,
-     "n_out_cols": 2523,
-     "tol_target_mean_maf": 0.29207988980716254
-    }
-   },
-   "first_set": 0,
-   "seconds": 0.2
-  },
-  {
-   "design": "pfam_pdz_seed_null",
-   "dataset": "pfam_pdz",
-   "dtype": "protein (Pfam seed, shallow)",
-   "null": "AliSim LG+C20+G4 down the published Pfam seed tree, real gap pattern",
-   "dz_paired": 0.47199999404458043,
-   "dz_paired_se": 0.20540357479093518,
-   "dz_paired_n": 20,
-   "gated": true,
-   "k": 3,
-   "n_targets": 40,
-   "L_data": 77,
-   "M": 44,
-   "valid_share": 0.9564935064935067,
-   "n_valid": 73.65,
-   "targets_per_set": 40.0,
-   "errors": [],
-   "n_errors": 0,
-   "arms": {
-    "shift_only": {
-     "n_sets": 20,
-     "n_sets_with_z": 20,
-     "found": 3.0637499999999998,
-     "zero": 0.15750000000000003,
-     "at_tol": 0.0,
-     "eff": 0.0,
-     "eff_twins": 0.0,
-     "used": 33.7,
-     "z_mean": -0.35370893841185563,
-     "z_sd": 0.9057251849251797,
-     "z_se": 0.20252630824262696,
-     "rej": 0,
-     "rej_frac": 0.0,
-     "binom95": [
-      0,
-      3
-     ],
-     "gate_mean": false,
-     "gate_rej": true,
-     "gate": false,
-     "status": "low",
-     "tol_targets": 0,
-     "tol_twins": 0,
-     "tol_target_share": 0.0,
-     "signed_maf_diff_all": null,
-     "signed_maf_diff_out": null,
-     "out_cols_twin_higher": null,
-     "n_out_cols": 0,
-     "tol_target_mean_maf": null
-    },
-    "defaults": {
-     "n_sets": 20,
-     "n_sets_with_z": 20,
-     "found": 7.813750000000001,
-     "zero": 0.0,
-     "at_tol": 0.9012500000000001,
-     "eff": 0.9012500000000001,
-     "eff_twins": 0.7406076670618922,
-     "used": 40.0,
-     "z_mean": 0.1182910556327248,
-     "z_sd": 0.9498623696940186,
-     "z_se": 0.21239568279048615,
-     "rej": 2,
-     "rej_frac": 0.1,
      "binom95": [
       0,
       3
@@ -5952,50 +5844,81 @@
      "gate_rej": true,
      "gate": true,
      "status": "within",
-     "tol_targets": 721,
-     "tol_twins": 5625,
-     "tol_target_share": 0.90125,
-     "signed_maf_diff_all": 0.007006060606060607,
-     "signed_maf_diff_out": 0.016308936722182112,
-     "out_cols_twin_higher": 0.5331807780320366,
-     "n_out_cols": 7429,
-     "tol_target_mean_maf": 0.3397217669062329
+     "tol_targets": 0,
+     "tol_twins": 0,
+     "tol_target_share": 0.0,
+     "signed_maf_diff_all": null,
+     "signed_maf_diff_out": null,
+     "out_cols_twin_higher": null,
+     "n_out_cols": 0,
+     "tol_target_mean_maf": null
+    },
+    "k2_tail": {
+     "n_sets": 20,
+     "n_sets_with_z": 20,
+     "found": 7.96375,
+     "zero": 0.0,
+     "at_tol": 0.28250000000000003,
+     "eff": 0.28250000000000003,
+     "eff_twins": 0.21145667923480044,
+     "used": 40.0,
+     "z_mean": 0.0921862053647726,
+     "z_sd": 0.9894475756004149,
+     "z_se": 0.22124720392148897,
+     "rej": 0,
+     "rej_frac": 0.0,
+     "binom95": [
+      0,
+      3
+     ],
+     "gate_mean": true,
+     "gate_rej": true,
+     "gate": true,
+     "status": "within",
+     "tol_targets": 226,
+     "tol_twins": 1785,
+     "tol_target_share": 0.2825,
+     "signed_maf_diff_all": 0.04223962312197606,
+     "signed_maf_diff_out": 0.07910305847551634,
+     "out_cols_twin_higher": 0.7228355607205114,
+     "n_out_cols": 1721,
+     "tol_target_mean_maf": 0.30551086082059536
     }
    },
    "first_set": 0,
-   "seconds": 0.3
+   "seconds": 0.0
   },
   {
-   "design": "pfam_ww_full_null",
-   "dataset": "pfam_ww",
-   "dtype": "protein (Pfam full, deep)",
-   "null": "AliSim LG+C20+G4 down the FastTree tree of the used rows, real gap pattern",
-   "dz_paired": 0.19851115974414069,
-   "dz_paired_se": 0.12217857526247998,
+   "design": "pfam_pdz_seed_null",
+   "dataset": "pfam_pdz",
+   "dtype": "protein (Pfam seed, shallow)",
+   "null": "AliSim LG+C20+Gamma(alpha) (spelled LG+G4{alpha}+C20) down the published Pfam seed tree, real gap pattern",
+   "dz_paired": 0.045558534906801576,
+   "dz_paired_se": 0.15486615391994232,
    "dz_paired_n": 20,
    "gated": true,
-   "k": 2,
+   "k": 3,
    "n_targets": 40,
-   "L_data": 28,
-   "M": 4000,
-   "valid_share": 0.9660714285714287,
-   "n_valid": 27.05,
+   "L_data": 77,
+   "M": 44,
+   "valid_share": 0.9915584415584415,
+   "n_valid": 76.35,
    "targets_per_set": 40.0,
    "errors": [],
    "n_errors": 0,
    "arms": {
-    "defaults": {
+    "shift_only": {
      "n_sets": 20,
      "n_sets_with_z": 20,
-     "found": 3.01125,
-     "zero": 0.14375000000000002,
+     "found": 4.1875,
+     "zero": 0.09,
      "at_tol": 0.0,
      "eff": 0.0,
      "eff_twins": 0.0,
-     "used": 34.25,
-     "z_mean": -0.39017580846975836,
-     "z_sd": 1.034119036790933,
-     "z_se": 0.2312360463091132,
+     "used": 36.4,
+     "z_mean": -0.2731206756735808,
+     "z_sd": 1.0239546201728005,
+     "z_se": 0.22896321365813593,
      "rej": 0,
      "rej_frac": 0.0,
      "binom95": [
@@ -6015,56 +5938,141 @@
      "n_out_cols": 0,
      "tol_target_mean_maf": null
     },
+    "defaults": {
+     "n_sets": 20,
+     "n_sets_with_z": 20,
+     "found": 7.878749999999999,
+     "zero": 0.00125,
+     "at_tol": 0.7862499999999999,
+     "eff": 0.7873397435897436,
+     "eff_twins": 0.6294128621473902,
+     "used": 39.95,
+     "z_mean": -0.22756214076677922,
+     "z_sd": 0.8964405628616289,
+     "z_se": 0.20045020363467755,
+     "rej": 0,
+     "rej_frac": 0.0,
+     "binom95": [
+      0,
+      3
+     ],
+     "gate_mean": false,
+     "gate_rej": true,
+     "gate": false,
+     "status": "low",
+     "tol_targets": 629,
+     "tol_twins": 4943,
+     "tol_target_share": 0.7872340425531915,
+     "signed_maf_diff_all": 0.010311490384320648,
+     "signed_maf_diff_out": 0.02388800428577806,
+     "out_cols_twin_higher": 0.5580291373383532,
+     "n_out_cols": 6109,
+     "tol_target_mean_maf": 0.3596618008382714
+    }
+   },
+   "first_set": 0,
+   "seconds": 0.1
+  },
+  {
+   "design": "pfam_ww_full_null",
+   "dataset": "pfam_ww",
+   "dtype": "protein (Pfam full, deep)",
+   "null": "AliSim LG+C20+Gamma(alpha) (spelled LG+G4{alpha}+C20) down the FastTree tree of the used rows, real gap pattern",
+   "dz_paired": -0.03551800148429137,
+   "dz_paired_se": 0.1321956678616684,
+   "dz_paired_n": 20,
+   "gated": true,
+   "k": 2,
+   "n_targets": 40,
+   "L_data": 28,
+   "M": 4000,
+   "valid_share": 0.9535714285714286,
+   "n_valid": 26.7,
+   "targets_per_set": 40.0,
+   "errors": [],
+   "n_errors": 0,
+   "arms": {
+    "defaults": {
+     "n_sets": 20,
+     "n_sets_with_z": 20,
+     "found": 3.4787499999999993,
+     "zero": 0.0875,
+     "at_tol": 0.0,
+     "eff": 0.0,
+     "eff_twins": 0.0,
+     "used": 36.5,
+     "z_mean": -0.03980044066363262,
+     "z_sd": 1.0485472876298478,
+     "z_se": 0.2344623012763364,
+     "rej": 0,
+     "rej_frac": 0.0,
+     "binom95": [
+      0,
+      3
+     ],
+     "gate_mean": true,
+     "gate_rej": true,
+     "gate": true,
+     "status": "within",
+     "tol_targets": 0,
+     "tol_twins": 0,
+     "tol_target_share": 0.0,
+     "signed_maf_diff_all": null,
+     "signed_maf_diff_out": null,
+     "out_cols_twin_higher": null,
+     "n_out_cols": 0,
+     "tol_target_mean_maf": null
+    },
     "k2_tail": {
      "n_sets": 20,
      "n_sets_with_z": 20,
-     "found": 7.602500000000001,
+     "found": 7.606249999999998,
      "zero": 0.0037500000000000007,
-     "at_tol": 0.9424999999999999,
-     "eff": 0.9461217948717948,
-     "eff_twins": 0.7107210818608571,
+     "at_tol": 0.9587499999999999,
+     "eff": 0.9624679487179486,
+     "eff_twins": 0.6669416565511892,
      "used": 39.85,
-     "z_mean": -0.19166464872561764,
-     "z_sd": 0.8289427435749593,
-     "z_se": 0.1853572324088786,
-     "rej": 0,
-     "rej_frac": 0.0,
+     "z_mean": -0.07531844214792399,
+     "z_sd": 1.2347627693586174,
+     "z_se": 0.2761013488371763,
+     "rej": 1,
+     "rej_frac": 0.05,
      "binom95": [
       0,
       3
      ],
-     "gate_mean": false,
+     "gate_mean": true,
      "gate_rej": true,
-     "gate": false,
-     "status": "low",
-     "tol_targets": 754,
-     "tol_twins": 5752,
-     "tol_target_share": 0.946047678795483,
-     "signed_maf_diff_all": 0.017308197148817803,
-     "signed_maf_diff_out": 0.03416878260869566,
-     "out_cols_twin_higher": 0.5615652173913044,
-     "n_out_cols": 5750,
-     "tol_target_mean_maf": 0.34005835543766577
+     "gate": true,
+     "status": "within",
+     "tol_targets": 767,
+     "tol_twins": 5852,
+     "tol_target_share": 0.9623588456712673,
+     "signed_maf_diff_all": 0.006916118421052631,
+     "signed_maf_diff_out": 0.017536971830985917,
+     "out_cols_twin_higher": 0.529881994670727,
+     "n_out_cols": 5254,
+     "tol_target_mean_maf": 0.35367764015645375
     }
    },
    "first_set": 0,
-   "seconds": 0.2
+   "seconds": 0.0
   },
   {
    "design": "pfam_ww_full_null",
    "dataset": "pfam_ww",
    "dtype": "protein (Pfam full, deep)",
-   "null": "AliSim LG+C20+G4 down the FastTree tree of the used rows, real gap pattern",
-   "dz_paired": 0.2759694346724869,
-   "dz_paired_se": 0.28560387868988346,
+   "null": "AliSim LG+C20+Gamma(alpha) (spelled LG+G4{alpha}+C20) down the FastTree tree of the used rows, real gap pattern",
+   "dz_paired": -0.09350128207160409,
+   "dz_paired_se": 0.24444826690277938,
    "dz_paired_n": 20,
    "gated": true,
    "k": 3,
    "n_targets": 40,
    "L_data": 28,
    "M": 4000,
-   "valid_share": 0.9660714285714287,
-   "n_valid": 27.05,
+   "valid_share": 0.9535714285714286,
+   "n_valid": 26.7,
    "targets_per_set": 40.0,
    "errors": [],
    "n_errors": 0,
@@ -6072,17 +6080,17 @@
     "shift_only": {
      "n_sets": 20,
      "n_sets_with_z": 20,
-     "found": 0.8912499999999998,
-     "zero": 0.46499999999999997,
+     "found": 1.0825,
+     "zero": 0.37124999999999997,
      "at_tol": 0.0,
      "eff": 0.0,
      "eff_twins": 0.0,
-     "used": 21.4,
-     "z_mean": -0.3480722059694751,
-     "z_sd": 1.0560371041301797,
-     "z_se": 0.23613707515971055,
-     "rej": 1,
-     "rej_frac": 0.05,
+     "used": 25.15,
+     "z_mean": 0.3883367761943364,
+     "z_sd": 0.9592079606271865,
+     "z_se": 0.21448542045213306,
+     "rej": 3,
+     "rej_frac": 0.15,
      "binom95": [
       0,
       3
@@ -6090,7 +6098,7 @@
      "gate_mean": false,
      "gate_rej": true,
      "gate": false,
-     "status": "low",
+     "status": "high",
      "tol_targets": 0,
      "tol_twins": 0,
      "tol_target_share": 0.0,
@@ -6103,37 +6111,37 @@
     "defaults": {
      "n_sets": 20,
      "n_sets_with_z": 20,
-     "found": 6.842499999999999,
-     "zero": 0.013750000000000002,
-     "at_tol": 0.9825000000000002,
-     "eff": 0.9961842105263157,
-     "eff_twins": 0.8946479864500072,
-     "used": 39.45,
-     "z_mean": -0.07210277129698807,
-     "z_sd": 1.0404738467297263,
-     "z_se": 0.2326570250098365,
-     "rej": 0,
-     "rej_frac": 0.0,
+     "found": 6.852500000000001,
+     "zero": 0.0125,
+     "at_tol": 0.9812500000000002,
+     "eff": 0.9936217948717949,
+     "eff_twins": 0.8696341011531781,
+     "used": 39.5,
+     "z_mean": 0.29483549412273224,
+     "z_sd": 1.0849956433223495,
+     "z_se": 0.2426124013759889,
+     "rej": 3,
+     "rej_frac": 0.15,
      "binom95": [
       0,
       3
      ],
-     "gate_mean": true,
+     "gate_mean": false,
      "gate_rej": true,
-     "gate": true,
-     "status": "within",
-     "tol_targets": 786,
-     "tol_twins": 5471,
-     "tol_target_share": 0.9961977186311787,
-     "signed_maf_diff_all": 0.0038550082251873506,
-     "signed_maf_diff_out": 0.007292946927374301,
-     "out_cols_twin_higher": 0.5135009310986964,
-     "n_out_cols": 8592,
-     "tol_target_mean_maf": 0.34312924088210345
+     "gate": false,
+     "status": "high",
+     "tol_targets": 785,
+     "tol_twins": 5476,
+     "tol_target_share": 0.9936708860759493,
+     "signed_maf_diff_all": 0.002685278183588994,
+     "signed_maf_diff_out": 0.004795479773063639,
+     "out_cols_twin_higher": 0.5086334484459792,
+     "n_out_cols": 8108,
+     "tol_target_mean_maf": 0.3523974522292994
     }
    },
    "first_set": 0,
-   "seconds": 0.3
+   "seconds": 0.1
   },
   {
    "design": "pfam_ww_full_real",
@@ -6218,7 +6226,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.2
+   "seconds": 0.0
   },
   {
    "design": "pfam_ww_full_real",
@@ -6303,23 +6311,23 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.2
+   "seconds": 0.1
   },
   {
    "design": "pfam_ww_seed_null",
    "dataset": "pfam_ww",
    "dtype": "protein (Pfam seed, shallow)",
-   "null": "AliSim LG+C20+G4 down the published Pfam seed tree, real gap pattern",
-   "dz_paired": -0.372904476120379,
-   "dz_paired_se": 0.19217885984553548,
+   "null": "AliSim LG+C20+Gamma(alpha) (spelled LG+G4{alpha}+C20) down the published Pfam seed tree, real gap pattern",
+   "dz_paired": -0.1282572163525399,
+   "dz_paired_se": 0.17559423663875204,
    "dz_paired_n": 20,
    "gated": true,
    "k": 2,
    "n_targets": 40,
    "L_data": 30,
    "M": 404,
-   "valid_share": 0.9766666666666666,
-   "n_valid": 29.3,
+   "valid_share": 0.9883333333333333,
+   "n_valid": 29.65,
    "targets_per_set": 40.0,
    "errors": [],
    "n_errors": 0,
@@ -6327,25 +6335,25 @@
     "defaults": {
      "n_sets": 20,
      "n_sets_with_z": 20,
-     "found": 3.2887500000000003,
-     "zero": 0.0875,
+     "found": 3.1362500000000004,
+     "zero": 0.11875,
      "at_tol": 0.0,
      "eff": 0.0,
      "eff_twins": 0.0,
-     "used": 36.5,
-     "z_mean": 0.2768392346621269,
-     "z_sd": 1.0264274812561904,
-     "z_se": 0.2295161622062733,
-     "rej": 2,
-     "rej_frac": 0.1,
+     "used": 35.25,
+     "z_mean": -0.12620770874167422,
+     "z_sd": 1.077501566904662,
+     "z_se": 0.24093667494613616,
+     "rej": 0,
+     "rej_frac": 0.0,
      "binom95": [
       0,
       3
      ],
-     "gate_mean": false,
+     "gate_mean": true,
      "gate_rej": true,
-     "gate": false,
-     "status": "high",
+     "gate": true,
+     "status": "within",
      "tol_targets": 0,
      "tol_twins": 0,
      "tol_target_share": 0.0,
@@ -6358,17 +6366,102 @@
     "k2_tail": {
      "n_sets": 20,
      "n_sets_with_z": 20,
-     "found": 7.73625,
+     "found": 7.720000000000001,
      "zero": 0.00125,
-     "at_tol": 0.95,
-     "eff": 0.9512499999999999,
-     "eff_twins": 0.6975403173649448,
+     "at_tol": 0.9575000000000001,
+     "eff": 0.9587179487179489,
+     "eff_twins": 0.704292437760127,
      "used": 39.95,
-     "z_mean": -0.09606524145825206,
-     "z_sd": 0.8821510481152255,
-     "z_se": 0.1972549710008332,
+     "z_mean": -0.2544649250942141,
+     "z_sd": 1.0716926036587822,
+     "z_se": 0.23963775127647766,
+     "rej": 1,
+     "rej_frac": 0.05,
+     "binom95": [
+      0,
+      3
+     ],
+     "gate_mean": false,
+     "gate_rej": true,
+     "gate": false,
+     "status": "low",
+     "tol_targets": 766,
+     "tol_twins": 5912,
+     "tol_target_share": 0.9586983729662077,
+     "signed_maf_diff_all": 0.01517659166119589,
+     "signed_maf_diff_out": 0.029702548115974822,
+     "out_cols_twin_higher": 0.5580760702711922,
+     "n_out_cols": 5863,
+     "tol_target_mean_maf": 0.32968293565648993
+    }
+   },
+   "first_set": 0,
+   "seconds": 0.0
+  },
+  {
+   "design": "pfam_ww_seed_null",
+   "dataset": "pfam_ww",
+   "dtype": "protein (Pfam seed, shallow)",
+   "null": "AliSim LG+C20+Gamma(alpha) (spelled LG+G4{alpha}+C20) down the published Pfam seed tree, real gap pattern",
+   "dz_paired": 0.19561999563657845,
+   "dz_paired_se": 0.23904257109833116,
+   "dz_paired_n": 20,
+   "gated": true,
+   "k": 3,
+   "n_targets": 40,
+   "L_data": 30,
+   "M": 404,
+   "valid_share": 0.9883333333333333,
+   "n_valid": 29.65,
+   "targets_per_set": 40.0,
+   "errors": [],
+   "n_errors": 0,
+   "arms": {
+    "shift_only": {
+     "n_sets": 20,
+     "n_sets_with_z": 20,
+     "found": 0.8687499999999998,
+     "zero": 0.45499999999999996,
+     "at_tol": 0.0,
+     "eff": 0.0,
+     "eff_twins": 0.0,
+     "used": 21.8,
+     "z_mean": -0.3417127300511185,
+     "z_sd": 0.8949474306327944,
+     "z_se": 0.20011632911837057,
      "rej": 0,
      "rej_frac": 0.0,
+     "binom95": [
+      0,
+      3
+     ],
+     "gate_mean": false,
+     "gate_rej": true,
+     "gate": false,
+     "status": "low",
+     "tol_targets": 0,
+     "tol_twins": 0,
+     "tol_target_share": 0.0,
+     "signed_maf_diff_all": null,
+     "signed_maf_diff_out": null,
+     "out_cols_twin_higher": null,
+     "n_out_cols": 0,
+     "tol_target_mean_maf": null
+    },
+    "defaults": {
+     "n_sets": 20,
+     "n_sets_with_z": 20,
+     "found": 6.98125,
+     "zero": 0.015000000000000003,
+     "at_tol": 0.9850000000000001,
+     "eff": 1.0,
+     "eff_twins": 0.9067580638029188,
+     "used": 39.4,
+     "z_mean": -0.14609273441454013,
+     "z_sd": 0.7956581303757382,
+     "z_se": 0.17791456663705407,
+     "rej": 1,
+     "rej_frac": 0.05,
      "binom95": [
       0,
       3
@@ -6377,50 +6470,50 @@
      "gate_rej": true,
      "gate": true,
      "status": "within",
-     "tol_targets": 760,
-     "tol_twins": 5884,
-     "tol_target_share": 0.951188986232791,
-     "signed_maf_diff_all": 0.012372451555148717,
-     "signed_maf_diff_out": 0.027134194087247036,
-     "out_cols_twin_higher": 0.5532513181019332,
-     "n_out_cols": 5690,
-     "tol_target_mean_maf": 0.32634835852006255
+     "tol_targets": 788,
+     "tol_twins": 5585,
+     "tol_target_share": 1.0,
+     "signed_maf_diff_all": -0.005153183178658063,
+     "signed_maf_diff_out": -0.008888223032829597,
+     "out_cols_twin_higher": 0.48126315789473684,
+     "n_out_cols": 9500,
+     "tol_target_mean_maf": 0.34313485282538403
     }
    },
    "first_set": 0,
-   "seconds": 0.2
+   "seconds": 0.1
   },
   {
-   "design": "pfam_ww_seed_null",
-   "dataset": "pfam_ww",
-   "dtype": "protein (Pfam seed, shallow)",
-   "null": "AliSim LG+C20+G4 down the published Pfam seed tree, real gap pattern",
-   "dz_paired": -0.2684635112140791,
-   "dz_paired_se": 0.2587494172640377,
+   "design": "pfam_zf_c2h2_full_null",
+   "dataset": "pfam_zf_c2h2",
+   "dtype": "protein (Pfam full, deep)",
+   "null": "AliSim LG+C20+Gamma(alpha) (spelled LG+G4{alpha}+C20) down the FastTree tree of the used rows, real gap pattern",
+   "dz_paired": 0.08088112653562184,
+   "dz_paired_se": 0.1328561554187774,
    "dz_paired_n": 20,
    "gated": true,
-   "k": 3,
+   "k": 2,
    "n_targets": 40,
-   "L_data": 30,
-   "M": 404,
-   "valid_share": 0.9766666666666666,
-   "n_valid": 29.3,
+   "L_data": 23,
+   "M": 4000,
+   "valid_share": 1.0,
+   "n_valid": 23.0,
    "targets_per_set": 40.0,
    "errors": [],
    "n_errors": 0,
    "arms": {
-    "shift_only": {
+    "defaults": {
      "n_sets": 20,
      "n_sets_with_z": 20,
-     "found": 0.9387500000000001,
-     "zero": 0.45,
+     "found": 2.2337499999999997,
+     "zero": 0.16999999999999998,
      "at_tol": 0.0,
      "eff": 0.0,
      "eff_twins": 0.0,
-     "used": 22.0,
-     "z_mean": 0.09015916216433374,
-     "z_sd": 0.9800104419531999,
-     "z_se": 0.21913699668669664,
+     "used": 33.2,
+     "z_mean": -0.06063536680566779,
+     "z_sd": 0.9391660387777727,
+     "z_se": 0.2100039104866303,
      "rej": 1,
      "rej_frac": 0.05,
      "binom95": [
@@ -6440,133 +6533,48 @@
      "n_out_cols": 0,
      "tol_target_mean_maf": null
     },
-    "defaults": {
-     "n_sets": 20,
-     "n_sets_with_z": 20,
-     "found": 7.0175,
-     "zero": 0.013749999999999998,
-     "at_tol": 0.98125,
-     "eff": 0.9948717948717949,
-     "eff_twins": 0.8960276078559479,
-     "used": 39.45,
-     "z_mean": -0.1783043490497454,
-     "z_sd": 1.0200775041074444,
-     "z_se": 0.22809626415025663,
-     "rej": 0,
-     "rej_frac": 0.0,
-     "binom95": [
-      0,
-      3
-     ],
-     "gate_mean": false,
-     "gate_rej": true,
-     "gate": false,
-     "status": "low",
-     "tol_targets": 785,
-     "tol_twins": 5610,
-     "tol_target_share": 0.9949302915082383,
-     "signed_maf_diff_all": -0.0020943270797668,
-     "signed_maf_diff_out": -0.0038471011280232495,
-     "out_cols_twin_higher": 0.4874516307352128,
-     "n_out_cols": 9045,
-     "tol_target_mean_maf": 0.3319574951125686
-    }
-   },
-   "first_set": 0,
-   "seconds": 0.3
-  },
-  {
-   "design": "pfam_zf_c2h2_full_null",
-   "dataset": "pfam_zf_c2h2",
-   "dtype": "protein (Pfam full, deep)",
-   "null": "AliSim LG+C20+G4 down the FastTree tree of the used rows, real gap pattern",
-   "dz_paired": -0.20418742608607326,
-   "dz_paired_se": 0.19458700941067172,
-   "dz_paired_n": 20,
-   "gated": true,
-   "k": 2,
-   "n_targets": 40,
-   "L_data": 23,
-   "M": 4000,
-   "valid_share": 1.0,
-   "n_valid": 23.0,
-   "targets_per_set": 40.0,
-   "errors": [],
-   "n_errors": 0,
-   "arms": {
-    "defaults": {
-     "n_sets": 20,
-     "n_sets_with_z": 20,
-     "found": 2.385,
-     "zero": 0.20374999999999996,
-     "at_tol": 0.0,
-     "eff": 0.0,
-     "eff_twins": 0.0,
-     "used": 31.85,
-     "z_mean": 0.3853124604654444,
-     "z_sd": 0.6256515205140298,
-     "z_se": 0.13989993300954748,
-     "rej": 0,
-     "rej_frac": 0.0,
-     "binom95": [
-      0,
-      3
-     ],
-     "gate_mean": false,
-     "gate_rej": true,
-     "gate": false,
-     "status": "high",
-     "tol_targets": 0,
-     "tol_twins": 0,
-     "tol_target_share": 0.0,
-     "signed_maf_diff_all": null,
-     "signed_maf_diff_out": null,
-     "out_cols_twin_higher": null,
-     "n_out_cols": 0,
-     "tol_target_mean_maf": null
-    },
     "k2_tail": {
      "n_sets": 20,
      "n_sets_with_z": 20,
-     "found": 7.532500000000001,
+     "found": 7.5625,
      "zero": 0.00625,
-     "at_tol": 0.9674999999999999,
-     "eff": 0.9734935897435898,
-     "eff_twins": 0.7631745608122634,
+     "at_tol": 0.9775,
+     "eff": 0.9836538461538462,
+     "eff_twins": 0.7840091544348786,
      "used": 39.75,
-     "z_mean": 0.18112503437937114,
-     "z_sd": 1.073355534595759,
-     "z_se": 0.24000959393817445,
-     "rej": 2,
-     "rej_frac": 0.1,
+     "z_mean": 0.02024575972995405,
+     "z_sd": 0.9462783078954652,
+     "z_se": 0.21159426220877361,
+     "rej": 1,
+     "rej_frac": 0.05,
      "binom95": [
       0,
       3
      ],
-     "gate_mean": false,
+     "gate_mean": true,
      "gate_rej": true,
-     "gate": false,
-     "status": "high",
-     "tol_targets": 774,
-     "tol_twins": 5858,
-     "tol_target_share": 0.9735849056603774,
-     "signed_maf_diff_all": 0.009717331000341414,
-     "signed_maf_diff_out": 0.0189255994918215,
-     "out_cols_twin_higher": 0.5364459266317294,
-     "n_out_cols": 6297,
-     "tol_target_mean_maf": 0.3296182170542636
+     "gate": true,
+     "status": "within",
+     "tol_targets": 782,
+     "tol_twins": 5946,
+     "tol_target_share": 0.9836477987421384,
+     "signed_maf_diff_all": 0.00955196770938446,
+     "signed_maf_diff_out": 0.01883965700409774,
+     "out_cols_twin_higher": 0.529518895128244,
+     "n_out_cols": 6589,
+     "tol_target_mean_maf": 0.32456953324808185
     }
    },
    "first_set": 0,
-   "seconds": 0.2
+   "seconds": 0.0
   },
   {
    "design": "pfam_zf_c2h2_full_null",
    "dataset": "pfam_zf_c2h2",
    "dtype": "protein (Pfam full, deep)",
-   "null": "AliSim LG+C20+G4 down the FastTree tree of the used rows, real gap pattern",
-   "dz_paired": -0.3313181010202385,
-   "dz_paired_se": 0.21233249983824082,
+   "null": "AliSim LG+C20+Gamma(alpha) (spelled LG+G4{alpha}+C20) down the FastTree tree of the used rows, real gap pattern",
+   "dz_paired": 0.7330582813305283,
+   "dz_paired_se": 0.21793651792338342,
    "dz_paired_n": 20,
    "gated": true,
    "k": 3,
@@ -6582,15 +6590,15 @@
     "shift_only": {
      "n_sets": 20,
      "n_sets_with_z": 20,
-     "found": 0.6475000000000001,
-     "zero": 0.5700000000000001,
+     "found": 0.55625,
+     "zero": 0.6112500000000001,
      "at_tol": 0.0,
      "eff": 0.0,
      "eff_twins": 0.0,
-     "used": 17.2,
-     "z_mean": -0.20221321416379068,
-     "z_sd": 0.9124545778692372,
-     "z_se": 0.20403104624964896,
+     "used": 15.55,
+     "z_mean": -0.4390817748846657,
+     "z_sd": 0.9110005977536885,
+     "z_se": 0.20370592641201896,
      "rej": 0,
      "rej_frac": 0.0,
      "binom95": [
@@ -6613,15 +6621,15 @@
     "defaults": {
      "n_sets": 20,
      "n_sets_with_z": 20,
-     "found": 6.409999999999999,
+     "found": 6.46125,
      "zero": 0.01125,
      "at_tol": 0.9887499999999999,
      "eff": 1.0,
-     "eff_twins": 0.9102060330898748,
+     "eff_twins": 0.9239944660078088,
      "used": 39.55,
-     "z_mean": -0.5335313151840293,
-     "z_sd": 0.943304562894557,
-     "z_se": 0.2109293126117955,
+     "z_mean": 0.2939765064458628,
+     "z_sd": 0.6347675980747308,
+     "z_se": 0.14193834992093626,
      "rej": 0,
      "rej_frac": 0.0,
      "binom95": [
@@ -6631,19 +6639,19 @@
      "gate_mean": false,
      "gate_rej": true,
      "gate": false,
-     "status": "low",
+     "status": "high",
      "tol_targets": 791,
-     "tol_twins": 5128,
+     "tol_twins": 5169,
      "tol_target_share": 1.0,
-     "signed_maf_diff_all": 0.001957212038481539,
-     "signed_maf_diff_out": 0.0034221292148078277,
-     "out_cols_twin_higher": 0.5042442820089601,
-     "n_out_cols": 8482,
-     "tol_target_mean_maf": 0.33286704593341765
+     "signed_maf_diff_all": 0.002204214225833494,
+     "signed_maf_diff_out": 0.003320126384073371,
+     "out_cols_twin_higher": 0.5041941617268761,
+     "n_out_cols": 8941,
+     "tol_target_mean_maf": 0.3246334808259587
     }
    },
    "first_set": 0,
-   "seconds": 0.2
+   "seconds": 0.0
   },
   {
    "design": "pfam_zf_c2h2_full_real",
@@ -6728,7 +6736,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.2
+   "seconds": 0.1
   },
   {
    "design": "pfam_zf_c2h2_full_real",
@@ -6813,15 +6821,15 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.4
+   "seconds": 0.1
   },
   {
    "design": "pfam_zf_c2h2_seed_null",
    "dataset": "pfam_zf_c2h2",
    "dtype": "protein (Pfam seed, shallow)",
-   "null": "AliSim LG+C20+G4 down the published Pfam seed tree, real gap pattern",
-   "dz_paired": 0.06304635372911636,
-   "dz_paired_se": 0.17494499919658138,
+   "null": "AliSim LG+C20+Gamma(alpha) (spelled LG+G4{alpha}+C20) down the published Pfam seed tree, real gap pattern",
+   "dz_paired": -0.10892679520554951,
+   "dz_paired_se": 0.15295355524746795,
    "dz_paired_n": 20,
    "gated": true,
    "k": 2,
@@ -6837,25 +6845,25 @@
     "defaults": {
      "n_sets": 20,
      "n_sets_with_z": 20,
-     "found": 2.7725,
-     "zero": 0.1275,
+     "found": 2.95375,
+     "zero": 0.11000000000000001,
      "at_tol": 0.0,
      "eff": 0.0,
      "eff_twins": 0.0,
-     "used": 34.9,
-     "z_mean": -0.1907560396516977,
-     "z_sd": 0.814960622465535,
-     "z_se": 0.18223073508184784,
-     "rej": 0,
-     "rej_frac": 0.0,
+     "used": 35.6,
+     "z_mean": -0.014639796180962606,
+     "z_sd": 1.1058568773202937,
+     "z_se": 0.2472771151073822,
+     "rej": 2,
+     "rej_frac": 0.1,
      "binom95": [
       0,
       3
      ],
-     "gate_mean": false,
+     "gate_mean": true,
      "gate_rej": true,
-     "gate": false,
-     "status": "low",
+     "gate": true,
+     "status": "within",
      "tol_targets": 0,
      "tol_twins": 0,
      "tol_target_share": 0.0,
@@ -6868,17 +6876,17 @@
     "k2_tail": {
      "n_sets": 20,
      "n_sets_with_z": 20,
-     "found": 7.436250000000001,
+     "found": 7.4300000000000015,
      "zero": 0.00625,
-     "at_tol": 0.9737500000000001,
-     "eff": 0.9799038461538462,
-     "eff_twins": 0.7047221260782444,
+     "at_tol": 0.95625,
+     "eff": 0.9622756410256409,
+     "eff_twins": 0.6881844392474393,
      "used": 39.75,
-     "z_mean": -0.12770968592258133,
-     "z_sd": 0.9190965945115983,
-     "z_se": 0.2055162463216494,
-     "rej": 1,
-     "rej_frac": 0.05,
+     "z_mean": -0.12356659138651209,
+     "z_sd": 0.9211480370174178,
+     "z_se": 0.20597496281114386,
+     "rej": 0,
+     "rej_frac": 0.0,
      "binom95": [
       0,
       3
@@ -6887,26 +6895,26 @@
      "gate_rej": true,
      "gate": true,
      "status": "within",
-     "tol_targets": 779,
-     "tol_twins": 5842,
-     "tol_target_share": 0.979874213836478,
-     "signed_maf_diff_all": 0.012296773081884774,
-     "signed_maf_diff_out": 0.027076183110165804,
-     "out_cols_twin_higher": 0.5434306569343066,
-     "n_out_cols": 5480,
-     "tol_target_mean_maf": 0.3463261610657236
+     "tol_targets": 765,
+     "tol_twins": 5725,
+     "tol_target_share": 0.9622641509433962,
+     "signed_maf_diff_all": 0.010843575580554673,
+     "signed_maf_diff_out": 0.024291658705917093,
+     "out_cols_twin_higher": 0.5397152491569877,
+     "n_out_cols": 5338,
+     "tol_target_mean_maf": 0.3402804830541488
     }
    },
    "first_set": 0,
-   "seconds": 0.3
+   "seconds": 0.1
   },
   {
    "design": "pfam_zf_c2h2_seed_null",
    "dataset": "pfam_zf_c2h2",
    "dtype": "protein (Pfam seed, shallow)",
-   "null": "AliSim LG+C20+G4 down the published Pfam seed tree, real gap pattern",
-   "dz_paired": -0.301961614543397,
-   "dz_paired_se": 0.2707528064438796,
+   "null": "AliSim LG+C20+Gamma(alpha) (spelled LG+G4{alpha}+C20) down the published Pfam seed tree, real gap pattern",
+   "dz_paired": -0.31474149226371856,
+   "dz_paired_se": 0.18422796599334904,
    "dz_paired_n": 20,
    "gated": true,
    "k": 3,
@@ -6922,17 +6930,17 @@
     "shift_only": {
      "n_sets": 20,
      "n_sets_with_z": 20,
-     "found": 0.7375,
-     "zero": 0.5075000000000001,
+     "found": 0.8362499999999999,
+     "zero": 0.4699999999999999,
      "at_tol": 0.0,
      "eff": 0.0,
      "eff_twins": 0.0,
-     "used": 19.7,
-     "z_mean": 0.02287605297997237,
-     "z_sd": 0.9143548414518871,
-     "z_se": 0.2044559581042462,
-     "rej": 1,
-     "rej_frac": 0.05,
+     "used": 21.2,
+     "z_mean": 0.05970496510682048,
+     "z_sd": 0.8657909788906919,
+     "z_se": 0.19359674831056725,
+     "rej": 0,
+     "rej_frac": 0.0,
      "binom95": [
       0,
       3
@@ -6953,15 +6961,15 @@
     "defaults": {
      "n_sets": 20,
      "n_sets_with_z": 20,
-     "found": 6.458749999999999,
+     "found": 6.451249999999999,
      "zero": 0.021250000000000005,
      "at_tol": 0.9762500000000001,
      "eff": 0.9974679487179487,
-     "eff_twins": 0.897780416189209,
+     "eff_twins": 0.8824032807185229,
      "used": 39.15,
-     "z_mean": -0.2790855615634246,
-     "z_sd": 1.0376338992499134,
-     "z_se": 0.23202199344809743,
+     "z_mean": -0.25503652715689806,
+     "z_sd": 1.0538557998953633,
+     "z_se": 0.2356493207048448,
      "rej": 1,
      "rej_frac": 0.05,
      "binom95": [
@@ -6973,17 +6981,17 @@
      "gate": false,
      "status": "low",
      "tol_targets": 781,
-     "tol_twins": 5165,
+     "tol_twins": 5159,
      "tol_target_share": 0.9974457215836526,
-     "signed_maf_diff_all": -0.00043679973672344774,
-     "signed_maf_diff_out": -0.0014438412069333849,
-     "out_cols_twin_higher": 0.496353973550859,
-     "n_out_cols": 8091,
-     "tol_target_mean_maf": 0.3472539027058195
+     "signed_maf_diff_all": 0.00048779924237075603,
+     "signed_maf_diff_out": 0.0002165168239539209,
+     "out_cols_twin_higher": 0.4994207748745012,
+     "n_out_cols": 7769,
+     "tol_target_mean_maf": 0.3412108210168093
     }
    },
    "first_set": 0,
-   "seconds": 0.3
+   "seconds": 0.1
   },
   {
    "design": "mlst_abcZ_null",
@@ -7068,7 +7076,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.5
+   "seconds": 0.1
   },
   {
    "design": "mlst_abcZ_null",
@@ -7153,7 +7161,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.7
+   "seconds": 0.1
   },
   {
    "design": "mlst_abcZ_real",
@@ -7238,7 +7246,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.5
+   "seconds": 0.1
   },
   {
    "design": "mlst_abcZ_real",
@@ -7323,7 +7331,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.7
+   "seconds": 0.1
   },
   {
    "design": "mlst_adk_null",
@@ -7408,7 +7416,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.6
+   "seconds": 0.1
   },
   {
    "design": "mlst_adk_null",
@@ -7493,7 +7501,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.7
+   "seconds": 0.1
   },
   {
    "design": "mlst_adk_real",
@@ -7578,7 +7586,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.6
+   "seconds": 0.1
   },
   {
    "design": "mlst_adk_real",
@@ -7663,7 +7671,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.8
+   "seconds": 0.1
   },
   {
    "design": "mlst_aroE_null",
@@ -7748,7 +7756,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.5
+   "seconds": 0.1
   },
   {
    "design": "mlst_aroE_null",
@@ -7833,7 +7841,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.7
+   "seconds": 0.1
   },
   {
    "design": "mlst_aroE_real",
@@ -7918,7 +7926,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.5
+   "seconds": 0.1
   },
   {
    "design": "mlst_aroE_real",
@@ -8003,7 +8011,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.7
+   "seconds": 0.1
   },
   {
    "design": "mlst_fumC_null",
@@ -8088,7 +8096,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.5
+   "seconds": 0.1
   },
   {
    "design": "mlst_fumC_null",
@@ -8173,7 +8181,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.5
+   "seconds": 0.1
   },
   {
    "design": "mlst_fumC_real",
@@ -8258,7 +8266,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.3
+   "seconds": 0.1
   },
   {
    "design": "mlst_fumC_real",
@@ -8343,7 +8351,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.4
+   "seconds": 0.1
   },
   {
    "design": "mlst_gdh_null",
@@ -8428,7 +8436,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.3
+   "seconds": 0.1
   },
   {
    "design": "mlst_gdh_null",
@@ -8513,7 +8521,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.4
+   "seconds": 0.1
   },
   {
    "design": "mlst_gdh_real",
@@ -8598,7 +8606,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.3
+   "seconds": 0.1
   },
   {
    "design": "mlst_gdh_real",
@@ -8683,7 +8691,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.5
+   "seconds": 0.1
   },
   {
    "design": "mlst_pdhC_null",
@@ -8768,7 +8776,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.3
+   "seconds": 0.1
   },
   {
    "design": "mlst_pdhC_null",
@@ -8853,7 +8861,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.4
+   "seconds": 0.1
   },
   {
    "design": "mlst_pdhC_real",
@@ -8938,7 +8946,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.3
+   "seconds": 0.1
   },
   {
    "design": "mlst_pdhC_real",
@@ -9023,7 +9031,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.4
+   "seconds": 0.1
   },
   {
    "design": "mlst_pgm_null",
@@ -9108,7 +9116,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.3
+   "seconds": 0.1
   },
   {
    "design": "mlst_pgm_null",
@@ -9193,7 +9201,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.4
+   "seconds": 0.1
   },
   {
    "design": "mlst_pgm_real",
@@ -9278,7 +9286,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.3
+   "seconds": 0.1
   },
   {
    "design": "mlst_pgm_real",
@@ -9363,7 +9371,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.4
+   "seconds": 0.1
   },
   {
    "design": "chrmt_perm_superpop",
@@ -9448,7 +9456,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 3.1
+   "seconds": 1.8
   },
   {
    "design": "chrmt_perm_superpop",
@@ -9533,7 +9541,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 3.6
+   "seconds": 2.1
   },
   {
    "design": "chrmt_phylo_null",
@@ -9618,7 +9626,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 1.2
+   "seconds": 0.7
   },
   {
    "design": "chrmt_phylo_null",
@@ -9703,7 +9711,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 1.1
+   "seconds": 0.6
   },
   {
    "design": "chrmt_real",
@@ -9788,7 +9796,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.9
+   "seconds": 0.5
   },
   {
    "design": "chrmt_perm_superpop_maf01",
@@ -9873,7 +9881,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 2.9
+   "seconds": 1.5
   },
   {
    "design": "chrmt_perm_superpop_maf01",
@@ -9958,7 +9966,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 3.5
+   "seconds": 2.0
   },
   {
    "design": "chrmt_phylo_null_maf01",
@@ -10043,7 +10051,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 1.1
+   "seconds": 0.6
   },
   {
    "design": "chrmt_phylo_null_maf01",
@@ -10128,7 +10136,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 1.8
+   "seconds": 0.7
   },
   {
    "design": "chrmt_real_maf01",
@@ -10213,7 +10221,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.6
+   "seconds": 0.3
   },
   {
    "design": "chrmt_real_maf01",
@@ -10298,7 +10306,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 1.7
+   "seconds": 0.5
   },
   {
    "design": "chrmt_perm_superpop_compact",
@@ -10383,7 +10391,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 2.2
+   "seconds": 1.3
   },
   {
    "design": "chrmt_perm_superpop_compact",
@@ -10468,7 +10476,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 2.2
+   "seconds": 1.3
   },
   {
    "design": "chrmt_phylo_null_compact",
@@ -10553,7 +10561,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.5
+   "seconds": 0.3
   },
   {
    "design": "chrmt_phylo_null_compact",
@@ -10638,7 +10646,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.4
+   "seconds": 0.1
   },
   {
    "design": "chrmt_real_compact",
@@ -10723,7 +10731,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.3
+   "seconds": 0.2
   },
   {
    "design": "chrmt_real_compact",
@@ -10808,7 +10816,7 @@
     }
    },
    "first_set": 0,
-   "seconds": 0.4
+   "seconds": 0.1
   }
  ],
  "confirm": [
@@ -10816,9 +10824,9 @@
    "design": "pfam_sh3_1_full_null",
    "dataset": "pfam_sh3_1",
    "dtype": "protein (Pfam full, deep)",
-   "null": "AliSim LG+C20+G4 down the FastTree tree of the used rows, real gap pattern",
-   "dz_paired": 0.06697032697916787,
-   "dz_paired_se": 0.11813532405313279,
+   "null": "AliSim LG+C20+Gamma(alpha) (spelled LG+G4{alpha}+C20) down the FastTree tree of the used rows, real gap pattern",
+   "dz_paired": -0.14617733988918322,
+   "dz_paired_se": 0.10888663551701946,
    "dz_paired_n": 20,
    "gated": true,
    "k": 2,
@@ -10834,25 +10842,25 @@
     "defaults": {
      "n_sets": 20,
      "n_sets_with_z": 20,
-     "found": 5.007499999999999,
-     "zero": 0.0475,
+     "found": 5.92625,
+     "zero": 0.027500000000000004,
      "at_tol": 0.0,
      "eff": 0.0,
      "eff_twins": 0.0,
-     "used": 38.1,
-     "z_mean": 0.12634691680538718,
-     "z_sd": 0.8955426916416482,
-     "z_se": 0.2002494335263858,
-     "rej": 2,
-     "rej_frac": 0.1,
+     "used": 38.9,
+     "z_mean": -0.20029947641282705,
+     "z_sd": 1.2711924099917236,
+     "z_se": 0.28424726412232765,
+     "rej": 1,
+     "rej_frac": 0.05,
      "binom95": [
       0,
       3
      ],
-     "gate_mean": true,
+     "gate_mean": false,
      "gate_rej": true,
-     "gate": true,
-     "status": "within",
+     "gate": false,
+     "status": "low",
      "tol_targets": 0,
      "tol_twins": 0,
      "tol_target_share": 0.0,
@@ -10865,15 +10873,15 @@
     "k2_tail": {
      "n_sets": 20,
      "n_sets_with_z": 20,
-     "found": 7.877500000000002,
+     "found": 7.880000000000001,
      "zero": 0.00125,
-     "at_tol": 0.6950000000000001,
-     "eff": 0.6959294871794872,
-     "eff_twins": 0.5138521337170175,
+     "at_tol": 0.5137499999999999,
+     "eff": 0.5145192307692307,
+     "eff_twins": 0.37087155296004587,
      "used": 39.95,
-     "z_mean": 0.19331724378455506,
-     "z_sd": 1.02771321161536,
-     "z_se": 0.22980366025465712,
+     "z_mean": -0.3464768163020103,
+     "z_sd": 1.2673868616333073,
+     "z_se": 0.2833963176402195,
      "rej": 1,
      "rej_frac": 0.05,
      "binom95": [
@@ -10883,27 +10891,27 @@
      "gate_mean": false,
      "gate_rej": true,
      "gate": false,
-     "status": "high",
-     "tol_targets": 556,
-     "tol_twins": 4358,
-     "tol_target_share": 0.6958698372966208,
-     "signed_maf_diff_all": 0.020941458237723726,
-     "signed_maf_diff_out": 0.04371312339030672,
-     "out_cols_twin_higher": 0.5949426363849216,
-     "n_out_cols": 4271,
-     "tol_target_mean_maf": 0.3124357014388489
+     "status": "low",
+     "tol_targets": 411,
+     "tol_twins": 3200,
+     "tol_target_share": 0.5143929912390488,
+     "signed_maf_diff_all": 0.0222764453125,
+     "signed_maf_diff_out": 0.047280890318212594,
+     "out_cols_twin_higher": 0.6242383209207854,
+     "n_out_cols": 2954,
+     "tol_target_mean_maf": 0.3341934306569343
     }
    },
    "first_set": 100000,
-   "seconds": 0.3
+   "seconds": 0.0
   },
   {
    "design": "pfam_sh3_1_full_null",
    "dataset": "pfam_sh3_1",
    "dtype": "protein (Pfam full, deep)",
-   "null": "AliSim LG+C20+G4 down the FastTree tree of the used rows, real gap pattern",
-   "dz_paired": 0.0721198646228641,
-   "dz_paired_se": 0.1854432206572209,
+   "null": "AliSim LG+C20+Gamma(alpha) (spelled LG+G4{alpha}+C20) down the FastTree tree of the used rows, real gap pattern",
+   "dz_paired": -0.00948600133373673,
+   "dz_paired_se": 0.2024132513655383,
    "dz_paired_n": 20,
    "gated": true,
    "k": 3,
@@ -10919,17 +10927,17 @@
     "shift_only": {
      "n_sets": 20,
      "n_sets_with_z": 20,
-     "found": 1.76375,
-     "zero": 0.26125000000000004,
+     "found": 2.7475,
+     "zero": 0.17375,
      "at_tol": 0.0,
      "eff": 0.0,
      "eff_twins": 0.0,
-     "used": 29.55,
-     "z_mean": -0.08569908471241307,
-     "z_sd": 1.0104494170123999,
-     "z_se": 0.22594335842647584,
-     "rej": 1,
-     "rej_frac": 0.05,
+     "used": 33.05,
+     "z_mean": -0.14413763257068352,
+     "z_sd": 0.8484664886512608,
+     "z_se": 0.18972287452547731,
+     "rej": 0,
+     "rej_frac": 0.0,
      "binom95": [
       0,
       3
@@ -10950,53 +10958,53 @@
     "defaults": {
      "n_sets": 20,
      "n_sets_with_z": 20,
-     "found": 7.6075,
+     "found": 7.6137500000000005,
      "zero": 0.00125,
-     "at_tol": 0.9887500000000001,
-     "eff": 0.9899679487179489,
-     "eff_twins": 0.8496020948795288,
+     "at_tol": 0.9450000000000001,
+     "eff": 0.9461858974358975,
+     "eff_twins": 0.7589144005059509,
      "used": 39.95,
-     "z_mean": -0.013579220089548937,
-     "z_sd": 0.9351482784921116,
-     "z_se": 0.20910551197502658,
+     "z_mean": -0.15362363390442027,
+     "z_sd": 0.8627695719103959,
+     "z_se": 0.19292114117100384,
      "rej": 1,
      "rej_frac": 0.05,
      "binom95": [
       0,
       3
      ],
-     "gate_mean": true,
+     "gate_mean": false,
      "gate_rej": true,
-     "gate": true,
-     "status": "within",
-     "tol_targets": 791,
-     "tol_twins": 6029,
-     "tol_target_share": 0.9899874843554443,
-     "signed_maf_diff_all": 0.007449438823464367,
-     "signed_maf_diff_out": 0.01630440326419585,
-     "out_cols_twin_higher": 0.5296384449733651,
-     "n_out_cols": 8823,
-     "tol_target_mean_maf": 0.3296990096923725
+     "gate": false,
+     "status": "low",
+     "tol_targets": 756,
+     "tol_twins": 5775,
+     "tol_target_share": 0.9461827284105131,
+     "signed_maf_diff_all": 0.006860101010101012,
+     "signed_maf_diff_out": 0.018575664335664335,
+     "out_cols_twin_higher": 0.5348251748251748,
+     "n_out_cols": 7150,
+     "tol_target_mean_maf": 0.35742162698412705
     }
    },
    "first_set": 100000,
-   "seconds": 0.3
+   "seconds": 0.1
   },
   {
    "design": "pfam_sh3_1_seed_null",
    "dataset": "pfam_sh3_1",
    "dtype": "protein (Pfam seed, shallow)",
-   "null": "AliSim LG+C20+G4 down the published Pfam seed tree, real gap pattern",
-   "dz_paired": 0.5989609311688519,
-   "dz_paired_se": 0.14995757197335927,
+   "null": "AliSim LG+C20+Gamma(alpha) (spelled LG+G4{alpha}+C20) down the published Pfam seed tree, real gap pattern",
+   "dz_paired": -0.01931144377564792,
+   "dz_paired_se": 0.2116485668194016,
    "dz_paired_n": 20,
    "gated": true,
    "k": 3,
    "n_targets": 40,
    "L_data": 48,
    "M": 55,
-   "valid_share": 0.9583333333333333,
-   "n_valid": 46.0,
+   "valid_share": 0.9802083333333332,
+   "n_valid": 47.05,
    "targets_per_set": 40.0,
    "errors": [],
    "n_errors": 0,
@@ -11004,17 +11012,17 @@
     "shift_only": {
      "n_sets": 20,
      "n_sets_with_z": 20,
-     "found": 1.4300000000000002,
-     "zero": 0.37875000000000003,
+     "found": 1.6962499999999998,
+     "zero": 0.27249999999999996,
      "at_tol": 0.0,
      "eff": 0.0,
      "eff_twins": 0.0,
-     "used": 24.85,
-     "z_mean": -0.3011483207303955,
-     "z_sd": 0.805938329178362,
-     "z_se": 0.18021328897154196,
-     "rej": 0,
-     "rej_frac": 0.0,
+     "used": 29.1,
+     "z_mean": 0.1648951653259942,
+     "z_sd": 1.3595026316533723,
+     "z_se": 0.30399402999667974,
+     "rej": 3,
+     "rej_frac": 0.15,
      "binom95": [
       0,
       3
@@ -11022,7 +11030,7 @@
      "gate_mean": false,
      "gate_rej": true,
      "gate": false,
-     "status": "low",
+     "status": "high",
      "tol_targets": 0,
      "tol_twins": 0,
      "tol_target_share": 0.0,
@@ -11035,648 +11043,53 @@
     "defaults": {
      "n_sets": 20,
      "n_sets_with_z": 20,
-     "found": 7.3575,
-     "zero": 0.00625,
-     "at_tol": 0.9850000000000001,
-     "eff": 0.9912500000000002,
-     "eff_twins": 0.8651077316164228,
-     "used": 39.75,
-     "z_mean": 0.2978126104384563,
-     "z_sd": 0.7516394275326032,
-     "z_se": 0.16807168545319276,
-     "rej": 1,
-     "rej_frac": 0.05,
+     "found": 7.639999999999999,
+     "zero": 0.0025,
+     "at_tol": 0.99,
+     "eff": 0.9924679487179487,
+     "eff_twins": 0.8471791605302734,
+     "used": 39.9,
+     "z_mean": 0.14558372155034624,
+     "z_sd": 0.8544447899932166,
+     "z_se": 0.19105966334453642,
+     "rej": 0,
+     "rej_frac": 0.0,
      "binom95": [
       0,
       3
      ],
-     "gate_mean": false,
+     "gate_mean": true,
      "gate_rej": true,
-     "gate": false,
-     "status": "high",
-     "tol_targets": 788,
-     "tol_twins": 5837,
-     "tol_target_share": 0.9911949685534591,
-     "signed_maf_diff_all": 0.0069151338639089205,
-     "signed_maf_diff_out": 0.015093593598801336,
-     "out_cols_twin_higher": 0.5236351150280416,
-     "n_out_cols": 8737,
-     "tol_target_mean_maf": 0.326172896477465
+     "gate": true,
+     "status": "within",
+     "tol_targets": 792,
+     "tol_twins": 6064,
+     "tol_target_share": 0.9924812030075187,
+     "signed_maf_diff_all": 0.004871272087630927,
+     "signed_maf_diff_out": 0.010590176366300814,
+     "out_cols_twin_higher": 0.512005410889415,
+     "n_out_cols": 8871,
+     "tol_target_mean_maf": 0.3303872053872054
     }
    },
    "first_set": 100000,
-   "seconds": 0.3
+   "seconds": 0.1
   },
   {
    "design": "pfam_pdz_full_null",
    "dataset": "pfam_pdz",
    "dtype": "protein (Pfam full, deep)",
-   "null": "AliSim LG+C20+G4 down the FastTree tree of the used rows, real gap pattern",
-   "dz_paired": 0.28379151888665827,
-   "dz_paired_se": 0.17314715319433685,
+   "null": "AliSim LG+C20+Gamma(alpha) (spelled LG+G4{alpha}+C20) down the FastTree tree of the used rows, real gap pattern",
+   "dz_paired": -0.0030492564762417407,
+   "dz_paired_se": 0.10609002476697454,
    "dz_paired_n": 20,
    "gated": true,
-   "k": 3,
+   "k": 2,
    "n_targets": 40,
    "L_data": 70,
    "M": 4000,
-   "valid_share": 0.985,
-   "n_valid": 68.95,
-   "targets_per_set": 40.0,
-   "errors": [],
-   "n_errors": 0,
-   "arms": {
-    "shift_only": {
-     "n_sets": 20,
-     "n_sets_with_z": 20,
-     "found": 2.48125,
-     "zero": 0.185,
-     "at_tol": 0.0,
-     "eff": 0.0,
-     "eff_twins": 0.0,
-     "used": 32.6,
-     "z_mean": 0.007697985174792911,
-     "z_sd": 0.8681717011674444,
-     "z_se": 0.1941290939952039,
-     "rej": 0,
-     "rej_frac": 0.0,
-     "binom95": [
-      0,
-      3
-     ],
-     "gate_mean": true,
-     "gate_rej": true,
-     "gate": true,
-     "status": "within",
-     "tol_targets": 0,
-     "tol_twins": 0,
-     "tol_target_share": 0.0,
-     "signed_maf_diff_all": null,
-     "signed_maf_diff_out": null,
-     "out_cols_twin_higher": null,
-     "n_out_cols": 0,
-     "tol_target_mean_maf": null
-    },
-    "defaults": {
-     "n_sets": 20,
-     "n_sets_with_z": 20,
-     "found": 7.85125,
-     "zero": 0.0025,
-     "at_tol": 0.9700000000000001,
-     "eff": 0.9724358974358974,
-     "eff_twins": 0.8139016720329557,
-     "used": 39.9,
-     "z_mean": 0.2914895040614512,
-     "z_sd": 0.7792925376566987,
-     "z_se": 0.17425510885586928,
-     "rej": 1,
-     "rej_frac": 0.05,
-     "binom95": [
-      0,
-      3
-     ],
-     "gate_mean": false,
-     "gate_rej": true,
-     "gate": false,
-     "status": "high",
-     "tol_targets": 776,
-     "tol_twins": 6105,
-     "tol_target_share": 0.9724310776942355,
-     "signed_maf_diff_all": 0.008425389025389026,
-     "signed_maf_diff_out": 0.01873927574982562,
-     "out_cols_twin_higher": 0.5332480818414322,
-     "n_out_cols": 8602,
-     "tol_target_mean_maf": 0.323112220790378
-    }
-   },
-   "first_set": 100000,
-   "seconds": 0.3
-  },
-  {
-   "design": "pfam_pdz_seed_null",
-   "dataset": "pfam_pdz",
-   "dtype": "protein (Pfam seed, shallow)",
-   "null": "AliSim LG+C20+G4 down the published Pfam seed tree, real gap pattern",
-   "dz_paired": -0.04985816514683953,
-   "dz_paired_se": 0.12563421747191963,
-   "dz_paired_n": 20,
-   "gated": true,
-   "k": 2,
-   "n_targets": 40,
-   "L_data": 77,
-   "M": 44,
-   "valid_share": 0.9558441558441559,
-   "n_valid": 73.6,
-   "targets_per_set": 40.0,
-   "errors": [],
-   "n_errors": 0,
-   "arms": {
-    "defaults": {
-     "n_sets": 20,
-     "n_sets_with_z": 20,
-     "found": 6.31125,
-     "zero": 0.028750000000000008,
-     "at_tol": 0.0,
-     "eff": 0.0,
-     "eff_twins": 0.0,
-     "used": 38.85,
-     "z_mean": 0.14335918706456288,
-     "z_sd": 0.8823171158190372,
-     "z_se": 0.1972921048682922,
-     "rej": 1,
-     "rej_frac": 0.05,
-     "binom95": [
-      0,
-      3
-     ],
-     "gate_mean": true,
-     "gate_rej": true,
-     "gate": true,
-     "status": "within",
-     "tol_targets": 0,
-     "tol_twins": 0,
-     "tol_target_share": 0.0,
-     "signed_maf_diff_all": null,
-     "signed_maf_diff_out": null,
-     "out_cols_twin_higher": null,
-     "n_out_cols": 0,
-     "tol_target_mean_maf": null
-    },
-    "k2_tail": {
-     "n_sets": 20,
-     "n_sets_with_z": 20,
-     "found": 7.928749999999999,
-     "zero": 0.0025,
-     "at_tol": 0.41875,
-     "eff": 0.4199038461538461,
-     "eff_twins": 0.3088118184600083,
-     "used": 39.9,
-     "z_mean": 0.09350102191772335,
-     "z_sd": 0.7379652249234075,
-     "z_se": 0.16501404079596613,
-     "rej": 1,
-     "rej_frac": 0.05,
-     "binom95": [
-      0,
-      3
-     ],
-     "gate_mean": true,
-     "gate_rej": true,
-     "gate": true,
-     "status": "within",
-     "tol_targets": 335,
-     "tol_twins": 2639,
-     "tol_target_share": 0.4197994987468672,
-     "signed_maf_diff_all": 0.02600847428433635,
-     "signed_maf_diff_out": 0.050883290930590894,
-     "out_cols_twin_higher": 0.6342136381553015,
-     "n_out_cols": 2537,
-     "tol_target_mean_maf": 0.29240162822252375
-    }
-   },
-   "first_set": 100000,
-   "seconds": 0.3
-  },
-  {
-   "design": "pfam_pdz_seed_null",
-   "dataset": "pfam_pdz",
-   "dtype": "protein (Pfam seed, shallow)",
-   "null": "AliSim LG+C20+G4 down the published Pfam seed tree, real gap pattern",
-   "dz_paired": -0.11072951335503414,
-   "dz_paired_se": 0.15950375757649682,
-   "dz_paired_n": 20,
-   "gated": true,
-   "k": 3,
-   "n_targets": 40,
-   "L_data": 77,
-   "M": 44,
-   "valid_share": 0.9558441558441559,
-   "n_valid": 73.6,
-   "targets_per_set": 40.0,
-   "errors": [],
-   "n_errors": 0,
-   "arms": {
-    "shift_only": {
-     "n_sets": 20,
-     "n_sets_with_z": 20,
-     "found": 3.15875,
-     "zero": 0.15625000000000003,
-     "at_tol": 0.0,
-     "eff": 0.0,
-     "eff_twins": 0.0,
-     "used": 33.75,
-     "z_mean": 0.10537947643927115,
-     "z_sd": 1.1720190068170706,
-     "z_se": 0.2620714170164759,
-     "rej": 1,
-     "rej_frac": 0.05,
-     "binom95": [
-      0,
-      3
-     ],
-     "gate_mean": true,
-     "gate_rej": true,
-     "gate": true,
-     "status": "within",
-     "tol_targets": 0,
-     "tol_twins": 0,
-     "tol_target_share": 0.0,
-     "signed_maf_diff_all": null,
-     "signed_maf_diff_out": null,
-     "out_cols_twin_higher": null,
-     "n_out_cols": 0,
-     "tol_target_mean_maf": null
-    },
-    "defaults": {
-     "n_sets": 20,
-     "n_sets_with_z": 20,
-     "found": 7.753750000000002,
-     "zero": 0.0037500000000000007,
-     "at_tol": 0.9024999999999999,
-     "eff": 0.9058653846153846,
-     "eff_twins": 0.7328512974998203,
-     "used": 39.85,
-     "z_mean": -0.0053500369157629905,
-     "z_sd": 1.1200115094587482,
-     "z_se": 0.25044218707319094,
-     "rej": 1,
-     "rej_frac": 0.05,
-     "binom95": [
-      0,
-      3
-     ],
-     "gate_mean": true,
-     "gate_rej": true,
-     "gate": true,
-     "status": "within",
-     "tol_targets": 722,
-     "tol_twins": 5610,
-     "tol_target_share": 0.9058971141781681,
-     "signed_maf_diff_all": 0.006685842381029547,
-     "signed_maf_diff_out": 0.016612002703988382,
-     "out_cols_twin_higher": 0.5253373726246213,
-     "n_out_cols": 7262,
-     "tol_target_mean_maf": 0.3429446822798623
-    }
-   },
-   "first_set": 100000,
-   "seconds": 0.3
-  },
-  {
-   "design": "pfam_ww_full_null",
-   "dataset": "pfam_ww",
-   "dtype": "protein (Pfam full, deep)",
-   "null": "AliSim LG+C20+G4 down the FastTree tree of the used rows, real gap pattern",
-   "dz_paired": 0.05618352434733217,
-   "dz_paired_se": 0.16973267108600879,
-   "dz_paired_n": 20,
-   "gated": true,
-   "k": 2,
-   "n_targets": 40,
-   "L_data": 28,
-   "M": 4000,
-   "valid_share": 0.9642857142857142,
-   "n_valid": 27.0,
-   "targets_per_set": 40.0,
-   "errors": [],
-   "n_errors": 0,
-   "arms": {
-    "defaults": {
-     "n_sets": 20,
-     "n_sets_with_z": 20,
-     "found": 3.3237499999999995,
-     "zero": 0.11625,
-     "at_tol": 0.0,
-     "eff": 0.0,
-     "eff_twins": 0.0,
-     "used": 35.35,
-     "z_mean": 0.011440994896367152,
-     "z_sd": 0.9237516470683637,
-     "z_se": 0.20655714771722553,
-     "rej": 1,
-     "rej_frac": 0.05,
-     "binom95": [
-      0,
-      3
-     ],
-     "gate_mean": true,
-     "gate_rej": true,
-     "gate": true,
-     "status": "within",
-     "tol_targets": 0,
-     "tol_twins": 0,
-     "tol_target_share": 0.0,
-     "signed_maf_diff_all": null,
-     "signed_maf_diff_out": null,
-     "out_cols_twin_higher": null,
-     "n_out_cols": 0,
-     "tol_target_mean_maf": null
-    },
-    "k2_tail": {
-     "n_sets": 20,
-     "n_sets_with_z": 20,
-     "found": 7.702500000000001,
-     "zero": 0.00625,
-     "at_tol": 0.93,
-     "eff": 0.9358316464237518,
-     "eff_twins": 0.6767206326415838,
-     "used": 39.75,
-     "z_mean": 0.06762451924369933,
-     "z_sd": 0.9389145789366093,
-     "z_se": 0.20994768235678507,
-     "rej": 1,
-     "rej_frac": 0.05,
-     "binom95": [
-      0,
-      3
-     ],
-     "gate_mean": true,
-     "gate_rej": true,
-     "gate": true,
-     "status": "within",
-     "tol_targets": 744,
-     "tol_twins": 5754,
-     "tol_target_share": 0.9358490566037736,
-     "signed_maf_diff_all": 0.013063129996524156,
-     "signed_maf_diff_out": 0.027914937759336098,
-     "out_cols_twin_higher": 0.546815803716399,
-     "n_out_cols": 5543,
-     "tol_target_mean_maf": 0.3439561491935484
-    }
-   },
-   "first_set": 100000,
-   "seconds": 0.3
-  },
-  {
-   "design": "pfam_ww_full_null",
-   "dataset": "pfam_ww",
-   "dtype": "protein (Pfam full, deep)",
-   "null": "AliSim LG+C20+G4 down the FastTree tree of the used rows, real gap pattern",
-   "dz_paired": 0.20894935178298576,
-   "dz_paired_se": 0.19621972107144345,
-   "dz_paired_n": 20,
-   "gated": true,
-   "k": 3,
-   "n_targets": 40,
-   "L_data": 28,
-   "M": 4000,
-   "valid_share": 0.9642857142857142,
-   "n_valid": 27.0,
-   "targets_per_set": 40.0,
-   "errors": [],
-   "n_errors": 0,
-   "arms": {
-    "shift_only": {
-     "n_sets": 20,
-     "n_sets_with_z": 20,
-     "found": 0.8375,
-     "zero": 0.49125000000000013,
-     "at_tol": 0.0,
-     "eff": 0.0,
-     "eff_twins": 0.0,
-     "used": 20.35,
-     "z_mean": -0.054460610594720446,
-     "z_sd": 0.9580585764479914,
-     "z_se": 0.21422841033643877,
-     "rej": 1,
-     "rej_frac": 0.05,
-     "binom95": [
-      0,
-      3
-     ],
-     "gate_mean": true,
-     "gate_rej": true,
-     "gate": true,
-     "status": "within",
-     "tol_targets": 0,
-     "tol_twins": 0,
-     "tol_target_share": 0.0,
-     "signed_maf_diff_all": null,
-     "signed_maf_diff_out": null,
-     "out_cols_twin_higher": null,
-     "n_out_cols": 0,
-     "tol_target_mean_maf": null
-    },
-    "defaults": {
-     "n_sets": 20,
-     "n_sets_with_z": 20,
-     "found": 6.6925,
-     "zero": 0.01625,
-     "at_tol": 0.9837500000000002,
-     "eff": 1.0,
-     "eff_twins": 0.8989318271648573,
-     "used": 39.35,
-     "z_mean": 0.15448874118826533,
-     "z_sd": 0.8786298698669684,
-     "z_se": 0.19646761160843354,
-     "rej": 1,
-     "rej_frac": 0.05,
-     "binom95": [
-      0,
-      3
-     ],
-     "gate_mean": false,
-     "gate_rej": true,
-     "gate": false,
-     "status": "high",
-     "tol_targets": 787,
-     "tol_twins": 5354,
-     "tol_target_share": 1.0,
-     "signed_maf_diff_all": 0.008518101730793176,
-     "signed_maf_diff_out": 0.015598930795441193,
-     "out_cols_twin_higher": 0.5327223592997298,
-     "n_out_cols": 8511,
-     "tol_target_mean_maf": 0.34043975010588734
-    }
-   },
-   "first_set": 100000,
-   "seconds": 0.3
-  },
-  {
-   "design": "pfam_ww_seed_null",
-   "dataset": "pfam_ww",
-   "dtype": "protein (Pfam seed, shallow)",
-   "null": "AliSim LG+C20+G4 down the published Pfam seed tree, real gap pattern",
-   "dz_paired": -0.5606340790048787,
-   "dz_paired_se": 0.15621600844328595,
-   "dz_paired_n": 20,
-   "gated": true,
-   "k": 2,
-   "n_targets": 40,
-   "L_data": 30,
-   "M": 404,
-   "valid_share": 0.9783333333333332,
-   "n_valid": 29.35,
-   "targets_per_set": 40.0,
-   "errors": [],
-   "n_errors": 0,
-   "arms": {
-    "defaults": {
-     "n_sets": 20,
-     "n_sets_with_z": 20,
-     "found": 3.30625,
-     "zero": 0.11125000000000003,
-     "at_tol": 0.0,
-     "eff": 0.0,
-     "eff_twins": 0.0,
-     "used": 35.55,
-     "z_mean": -0.08938424783581836,
-     "z_sd": 0.7524257608652346,
-     "z_se": 0.16824751493166654,
-     "rej": 0,
-     "rej_frac": 0.0,
-     "binom95": [
-      0,
-      3
-     ],
-     "gate_mean": true,
-     "gate_rej": true,
-     "gate": true,
-     "status": "within",
-     "tol_targets": 0,
-     "tol_twins": 0,
-     "tol_target_share": 0.0,
-     "signed_maf_diff_all": null,
-     "signed_maf_diff_out": null,
-     "out_cols_twin_higher": null,
-     "n_out_cols": 0,
-     "tol_target_mean_maf": null
-    },
-    "k2_tail": {
-     "n_sets": 20,
-     "n_sets_with_z": 20,
-     "found": 7.6325,
-     "zero": 0.00125,
-     "at_tol": 0.91875,
-     "eff": 0.9199358974358974,
-     "eff_twins": 0.681595831477931,
-     "used": 39.95,
-     "z_mean": -0.650018326840697,
-     "z_sd": 0.8947097861997342,
-     "z_se": 0.20006319020769087,
-     "rej": 0,
-     "rej_frac": 0.0,
-     "binom95": [
-      0,
-      3
-     ],
-     "gate_mean": false,
-     "gate_rej": true,
-     "gate": false,
-     "status": "low",
-     "tol_targets": 735,
-     "tol_twins": 5608,
-     "tol_target_share": 0.9198998748435544,
-     "signed_maf_diff_all": 0.012969890961992064,
-     "signed_maf_diff_out": 0.027994776516161834,
-     "out_cols_twin_higher": 0.5489061652504068,
-     "n_out_cols": 5531,
-     "tol_target_mean_maf": 0.32583518555937224
-    }
-   },
-   "first_set": 100000,
-   "seconds": 0.3
-  },
-  {
-   "design": "pfam_ww_seed_null",
-   "dataset": "pfam_ww",
-   "dtype": "protein (Pfam seed, shallow)",
-   "null": "AliSim LG+C20+G4 down the published Pfam seed tree, real gap pattern",
-   "dz_paired": -0.23572706011160416,
-   "dz_paired_se": 0.18674505503714178,
-   "dz_paired_n": 20,
-   "gated": true,
-   "k": 3,
-   "n_targets": 40,
-   "L_data": 30,
-   "M": 404,
-   "valid_share": 0.9783333333333332,
-   "n_valid": 29.35,
-   "targets_per_set": 40.0,
-   "errors": [],
-   "n_errors": 0,
-   "arms": {
-    "shift_only": {
-     "n_sets": 20,
-     "n_sets_with_z": 20,
-     "found": 0.9275,
-     "zero": 0.45625,
-     "at_tol": 0.0,
-     "eff": 0.0,
-     "eff_twins": 0.0,
-     "used": 21.75,
-     "z_mean": -0.1766829331826935,
-     "z_sd": 1.1911667551062943,
-     "z_se": 0.2663529836955519,
-     "rej": 0,
-     "rej_frac": 0.0,
-     "binom95": [
-      0,
-      3
-     ],
-     "gate_mean": false,
-     "gate_rej": true,
-     "gate": false,
-     "status": "low",
-     "tol_targets": 0,
-     "tol_twins": 0,
-     "tol_target_share": 0.0,
-     "signed_maf_diff_all": null,
-     "signed_maf_diff_out": null,
-     "out_cols_twin_higher": null,
-     "n_out_cols": 0,
-     "tol_target_mean_maf": null
-    },
-    "defaults": {
-     "n_sets": 20,
-     "n_sets_with_z": 20,
-     "found": 6.938749999999999,
-     "zero": 0.01,
-     "at_tol": 0.9862500000000001,
-     "eff": 0.9962179487179487,
-     "eff_twins": 0.8959251919604467,
-     "used": 39.6,
-     "z_mean": -0.4124099932942977,
-     "z_sd": 0.892618214938033,
-     "z_se": 0.19959550065559598,
-     "rej": 0,
-     "rej_frac": 0.0,
-     "binom95": [
-      0,
-      3
-     ],
-     "gate_mean": false,
-     "gate_rej": true,
-     "gate": false,
-     "status": "low",
-     "tol_targets": 789,
-     "tol_twins": 5541,
-     "tol_target_share": 0.9962121212121212,
-     "signed_maf_diff_all": 0.0002632640091296629,
-     "signed_maf_diff_out": 0.0010647558912819492,
-     "out_cols_twin_higher": 0.4974958263772955,
-     "n_out_cols": 8985,
-     "tol_target_mean_maf": 0.3294819025628799
-    }
-   },
-   "first_set": 100000,
-   "seconds": 0.3
-  },
-  {
-   "design": "pfam_zf_c2h2_full_null",
-   "dataset": "pfam_zf_c2h2",
-   "dtype": "protein (Pfam full, deep)",
-   "null": "AliSim LG+C20+G4 down the FastTree tree of the used rows, real gap pattern",
-   "dz_paired": -0.17545392003404175,
-   "dz_paired_se": 0.1865968275796816,
-   "dz_paired_n": 20,
-   "gated": true,
-   "k": 2,
-   "n_targets": 40,
-   "L_data": 23,
-   "M": 4000,
    "valid_share": 1.0,
-   "n_valid": 23.0,
+   "n_valid": 70.0,
    "targets_per_set": 40.0,
    "errors": [],
    "n_errors": 0,
@@ -11684,17 +11097,17 @@
     "defaults": {
      "n_sets": 20,
      "n_sets_with_z": 20,
-     "found": 2.66125,
-     "zero": 0.16125,
+     "found": 6.71625,
+     "zero": 0.025,
      "at_tol": 0.0,
      "eff": 0.0,
      "eff_twins": 0.0,
-     "used": 33.55,
-     "z_mean": -0.31576634058969416,
-     "z_sd": 0.9882706124769018,
-     "z_se": 0.22098402696637043,
-     "rej": 0,
-     "rej_frac": 0.0,
+     "used": 39.0,
+     "z_mean": 0.2608259593617589,
+     "z_sd": 1.1740168343018813,
+     "z_se": 0.26251814482281133,
+     "rej": 2,
+     "rej_frac": 0.1,
      "binom95": [
       0,
       3
@@ -11702,7 +11115,7 @@
      "gate_mean": false,
      "gate_rej": true,
      "gate": false,
-     "status": "low",
+     "status": "high",
      "tol_targets": 0,
      "tol_twins": 0,
      "tol_target_share": 0.0,
@@ -11715,17 +11128,241 @@
     "k2_tail": {
      "n_sets": 20,
      "n_sets_with_z": 20,
-     "found": 7.53875,
+     "found": 7.925,
+     "zero": 0.0,
+     "at_tol": 0.305,
+     "eff": 0.305,
+     "eff_twins": 0.22601208423879232,
+     "used": 40.0,
+     "z_mean": 0.2577767028855172,
+     "z_sd": 1.0036278678902408,
+     "z_se": 0.22441801367157568,
+     "rej": 2,
+     "rej_frac": 0.1,
+     "binom95": [
+      0,
+      3
+     ],
+     "gate_mean": false,
+     "gate_rej": true,
+     "gate": false,
+     "status": "high",
+     "tol_targets": 244,
+     "tol_twins": 1899,
+     "tol_target_share": 0.305,
+     "signed_maf_diff_all": 0.04376836492890996,
+     "signed_maf_diff_out": 0.08421970920840065,
+     "out_cols_twin_higher": 0.7361335487345181,
+     "n_out_cols": 1857,
+     "tol_target_mean_maf": 0.3124569672131147
+    }
+   },
+   "first_set": 100000,
+   "seconds": 0.0
+  },
+  {
+   "design": "pfam_pdz_seed_null",
+   "dataset": "pfam_pdz",
+   "dtype": "protein (Pfam seed, shallow)",
+   "null": "AliSim LG+C20+Gamma(alpha) (spelled LG+G4{alpha}+C20) down the published Pfam seed tree, real gap pattern",
+   "dz_paired": -0.1878244564026576,
+   "dz_paired_se": 0.11813611332004914,
+   "dz_paired_n": 20,
+   "gated": true,
+   "k": 3,
+   "n_targets": 40,
+   "L_data": 77,
+   "M": 44,
+   "valid_share": 0.9915584415584417,
+   "n_valid": 76.35,
+   "targets_per_set": 40.0,
+   "errors": [],
+   "n_errors": 0,
+   "arms": {
+    "shift_only": {
+     "n_sets": 20,
+     "n_sets_with_z": 20,
+     "found": 4.29,
+     "zero": 0.0975,
+     "at_tol": 0.0,
+     "eff": 0.0,
+     "eff_twins": 0.0,
+     "used": 36.1,
+     "z_mean": 0.16539818194128308,
+     "z_sd": 0.9689488904728291,
+     "z_se": 0.2166635585820244,
+     "rej": 1,
+     "rej_frac": 0.05,
+     "binom95": [
+      0,
+      3
+     ],
+     "gate_mean": false,
+     "gate_rej": true,
+     "gate": false,
+     "status": "high",
+     "tol_targets": 0,
+     "tol_twins": 0,
+     "tol_target_share": 0.0,
+     "signed_maf_diff_all": null,
+     "signed_maf_diff_out": null,
+     "out_cols_twin_higher": null,
+     "n_out_cols": 0,
+     "tol_target_mean_maf": null
+    },
+    "defaults": {
+     "n_sets": 20,
+     "n_sets_with_z": 20,
+     "found": 7.797500000000001,
      "zero": 0.00125,
+     "at_tol": 0.7812500000000001,
+     "eff": 0.7822435897435899,
+     "eff_twins": 0.6206076378876426,
+     "used": 39.95,
+     "z_mean": -0.022426274461374487,
+     "z_sd": 0.9627040320497463,
+     "z_se": 0.21526716578763688,
+     "rej": 2,
+     "rej_frac": 0.1,
+     "binom95": [
+      0,
+      3
+     ],
+     "gate_mean": true,
+     "gate_rej": true,
+     "gate": true,
+     "status": "within",
+     "tol_targets": 625,
+     "tol_twins": 4853,
+     "tol_target_share": 0.7822277847309136,
+     "signed_maf_diff_all": 0.005952269449075548,
+     "signed_maf_diff_out": 0.016279301975483117,
+     "out_cols_twin_higher": 0.5358229131463332,
+     "n_out_cols": 5918,
+     "tol_target_mean_maf": 0.36370909090909087
+    }
+   },
+   "first_set": 100000,
+   "seconds": 0.1
+  },
+  {
+   "design": "pfam_ww_full_null",
+   "dataset": "pfam_ww",
+   "dtype": "protein (Pfam full, deep)",
+   "null": "AliSim LG+C20+Gamma(alpha) (spelled LG+G4{alpha}+C20) down the FastTree tree of the used rows, real gap pattern",
+   "dz_paired": 0.04507422469765177,
+   "dz_paired_se": 0.22878353782444413,
+   "dz_paired_n": 20,
+   "gated": true,
+   "k": 3,
+   "n_targets": 40,
+   "L_data": 28,
+   "M": 4000,
+   "valid_share": 0.9517857142857142,
+   "n_valid": 26.65,
+   "targets_per_set": 40.0,
+   "errors": [],
+   "n_errors": 0,
+   "arms": {
+    "shift_only": {
+     "n_sets": 20,
+     "n_sets_with_z": 20,
+     "found": 1.0350000000000004,
+     "zero": 0.37875000000000003,
+     "at_tol": 0.0,
+     "eff": 0.0,
+     "eff_twins": 0.0,
+     "used": 24.85,
+     "z_mean": -0.07169242246134569,
+     "z_sd": 0.969195969197452,
+     "z_se": 0.21671880706442948,
+     "rej": 2,
+     "rej_frac": 0.1,
+     "binom95": [
+      0,
+      3
+     ],
+     "gate_mean": true,
+     "gate_rej": true,
+     "gate": true,
+     "status": "within",
+     "tol_targets": 0,
+     "tol_twins": 0,
+     "tol_target_share": 0.0,
+     "signed_maf_diff_all": null,
+     "signed_maf_diff_out": null,
+     "out_cols_twin_higher": null,
+     "n_out_cols": 0,
+     "tol_target_mean_maf": null
+    },
+    "defaults": {
+     "n_sets": 20,
+     "n_sets_with_z": 20,
+     "found": 6.6587499999999995,
+     "zero": 0.0175,
      "at_tol": 0.9724999999999999,
-     "eff": 0.9737499999999999,
-     "eff_twins": 0.7341712961221238,
-     "used": 39.95,
-     "z_mean": -0.49122026062373597,
-     "z_sd": 0.8243006801967524,
-     "z_se": 0.1843192354819253,
-     "rej": 0,
-     "rej_frac": 0.0,
+     "eff": 0.9898024948024947,
+     "eff_twins": 0.8702557882311102,
+     "used": 39.3,
+     "z_mean": -0.02661819776369394,
+     "z_sd": 1.0201995861191853,
+     "z_se": 0.2281235625179649,
+     "rej": 1,
+     "rej_frac": 0.05,
+     "binom95": [
+      0,
+      3
+     ],
+     "gate_mean": true,
+     "gate_rej": true,
+     "gate": true,
+     "status": "within",
+     "tol_targets": 778,
+     "tol_twins": 5317,
+     "tol_target_share": 0.989821882951654,
+     "signed_maf_diff_all": 0.0060109240799949845,
+     "signed_maf_diff_out": 0.01137680925303696,
+     "out_cols_twin_higher": 0.5217110364435255,
+     "n_out_cols": 7738,
+     "tol_target_mean_maf": 0.3534244858611825
+    }
+   },
+   "first_set": 100000,
+   "seconds": 0.1
+  },
+  {
+   "design": "pfam_ww_seed_null",
+   "dataset": "pfam_ww",
+   "dtype": "protein (Pfam seed, shallow)",
+   "null": "AliSim LG+C20+Gamma(alpha) (spelled LG+G4{alpha}+C20) down the published Pfam seed tree, real gap pattern",
+   "dz_paired": -0.232863548973015,
+   "dz_paired_se": 0.13865795581690243,
+   "dz_paired_n": 20,
+   "gated": true,
+   "k": 2,
+   "n_targets": 40,
+   "L_data": 30,
+   "M": 404,
+   "valid_share": 0.99,
+   "n_valid": 29.7,
+   "targets_per_set": 40.0,
+   "errors": [],
+   "n_errors": 0,
+   "arms": {
+    "defaults": {
+     "n_sets": 20,
+     "n_sets_with_z": 20,
+     "found": 3.1499999999999995,
+     "zero": 0.11374999999999999,
+     "at_tol": 0.0,
+     "eff": 0.0,
+     "eff_twins": 0.0,
+     "used": 35.45,
+     "z_mean": 0.1709794580224968,
+     "z_sd": 1.0445088139566707,
+     "z_se": 0.23355927111047967,
+     "rej": 2,
+     "rej_frac": 0.1,
      "binom95": [
       0,
       3
@@ -11733,35 +11370,66 @@
      "gate_mean": false,
      "gate_rej": true,
      "gate": false,
-     "status": "low",
-     "tol_targets": 778,
-     "tol_twins": 5863,
-     "tol_target_share": 0.9737171464330413,
-     "signed_maf_diff_all": 0.004060421286031042,
-     "signed_maf_diff_out": 0.007315471190996139,
-     "out_cols_twin_higher": 0.5121787334117252,
-     "n_out_cols": 5953,
-     "tol_target_mean_maf": 0.33738142673521854
+     "status": "high",
+     "tol_targets": 0,
+     "tol_twins": 0,
+     "tol_target_share": 0.0,
+     "signed_maf_diff_all": null,
+     "signed_maf_diff_out": null,
+     "out_cols_twin_higher": null,
+     "n_out_cols": 0,
+     "tol_target_mean_maf": null
+    },
+    "k2_tail": {
+     "n_sets": 20,
+     "n_sets_with_z": 20,
+     "found": 7.623749999999999,
+     "zero": 0.00125,
+     "at_tol": 0.95,
+     "eff": 0.9510576923076922,
+     "eff_twins": 0.7002692889250038,
+     "used": 39.95,
+     "z_mean": -0.06188409095051819,
+     "z_sd": 1.0574518407018323,
+     "z_se": 0.23645341987415758,
+     "rej": 1,
+     "rej_frac": 0.05,
+     "binom95": [
+      0,
+      3
+     ],
+     "gate_mean": true,
+     "gate_rej": true,
+     "gate": true,
+     "status": "within",
+     "tol_targets": 760,
+     "tol_twins": 5787,
+     "tol_target_share": 0.951188986232791,
+     "signed_maf_diff_all": 0.006618838400169721,
+     "signed_maf_diff_out": 0.015200580402867873,
+     "out_cols_twin_higher": 0.5220689655172414,
+     "n_out_cols": 5800,
+     "tol_target_mean_maf": 0.33808949973944763
     }
    },
    "first_set": 100000,
-   "seconds": 0.2
+   "seconds": 0.0
   },
   {
-   "design": "pfam_zf_c2h2_full_null",
-   "dataset": "pfam_zf_c2h2",
-   "dtype": "protein (Pfam full, deep)",
-   "null": "AliSim LG+C20+G4 down the FastTree tree of the used rows, real gap pattern",
-   "dz_paired": 0.007639954002881455,
-   "dz_paired_se": 0.22383786610651446,
+   "design": "pfam_ww_seed_null",
+   "dataset": "pfam_ww",
+   "dtype": "protein (Pfam seed, shallow)",
+   "null": "AliSim LG+C20+Gamma(alpha) (spelled LG+G4{alpha}+C20) down the published Pfam seed tree, real gap pattern",
+   "dz_paired": -0.21924332704478644,
+   "dz_paired_se": 0.22069628239540884,
    "dz_paired_n": 20,
    "gated": true,
    "k": 3,
    "n_targets": 40,
-   "L_data": 23,
-   "M": 4000,
-   "valid_share": 1.0,
-   "n_valid": 23.0,
+   "L_data": 30,
+   "M": 404,
+   "valid_share": 0.99,
+   "n_valid": 29.7,
    "targets_per_set": 40.0,
    "errors": [],
    "n_errors": 0,
@@ -11769,17 +11437,17 @@
     "shift_only": {
      "n_sets": 20,
      "n_sets_with_z": 20,
-     "found": 0.6024999999999999,
-     "zero": 0.6100000000000001,
+     "found": 0.835,
+     "zero": 0.4574999999999999,
      "at_tol": 0.0,
      "eff": 0.0,
      "eff_twins": 0.0,
-     "used": 15.6,
-     "z_mean": 0.02322706456414071,
-     "z_sd": 1.0068478143790411,
-     "z_se": 0.2251380155948626,
-     "rej": 0,
-     "rej_frac": 0.0,
+     "used": 21.7,
+     "z_mean": 0.003819818926035429,
+     "z_sd": 0.9186500824660373,
+     "z_se": 0.20541640319298468,
+     "rej": 1,
+     "rej_frac": 0.05,
      "binom95": [
       0,
       3
@@ -11800,17 +11468,102 @@
     "defaults": {
      "n_sets": 20,
      "n_sets_with_z": 20,
-     "found": 6.185,
+     "found": 6.938750000000001,
+     "zero": 0.008749999999999999,
+     "at_tol": 0.99125,
+     "eff": 1.0,
+     "eff_twins": 0.9107790623145006,
+     "used": 39.65,
+     "z_mean": -0.215423508118751,
+     "z_sd": 1.002487794823638,
+     "z_se": 0.22416308558395162,
+     "rej": 1,
+     "rej_frac": 0.05,
+     "binom95": [
+      0,
+      3
+     ],
+     "gate_mean": false,
+     "gate_rej": true,
+     "gate": false,
+     "status": "low",
+     "tol_targets": 793,
+     "tol_twins": 5551,
+     "tol_target_share": 1.0,
+     "signed_maf_diff_all": -0.003469775909314946,
+     "signed_maf_diff_out": -0.004920838904699718,
+     "out_cols_twin_higher": 0.4908039936941671,
+     "n_out_cols": 9515,
+     "tol_target_mean_maf": 0.3408319079070581
+    }
+   },
+   "first_set": 100000,
+   "seconds": 0.0
+  },
+  {
+   "design": "pfam_zf_c2h2_full_null",
+   "dataset": "pfam_zf_c2h2",
+   "dtype": "protein (Pfam full, deep)",
+   "null": "AliSim LG+C20+Gamma(alpha) (spelled LG+G4{alpha}+C20) down the FastTree tree of the used rows, real gap pattern",
+   "dz_paired": -0.23532270967128746,
+   "dz_paired_se": 0.20662016775714784,
+   "dz_paired_n": 20,
+   "gated": true,
+   "k": 3,
+   "n_targets": 40,
+   "L_data": 23,
+   "M": 4000,
+   "valid_share": 1.0,
+   "n_valid": 23.0,
+   "targets_per_set": 40.0,
+   "errors": [],
+   "n_errors": 0,
+   "arms": {
+    "shift_only": {
+     "n_sets": 20,
+     "n_sets_with_z": 20,
+     "found": 0.5175000000000001,
+     "zero": 0.62875,
+     "at_tol": 0.0,
+     "eff": 0.0,
+     "eff_twins": 0.0,
+     "used": 14.85,
+     "z_mean": 0.3487459915708764,
+     "z_sd": 0.8756813295810509,
+     "z_se": 0.19580829795706273,
+     "rej": 1,
+     "rej_frac": 0.05,
+     "binom95": [
+      0,
+      3
+     ],
+     "gate_mean": false,
+     "gate_rej": true,
+     "gate": false,
+     "status": "high",
+     "tol_targets": 0,
+     "tol_twins": 0,
+     "tol_target_share": 0.0,
+     "signed_maf_diff_all": null,
+     "signed_maf_diff_out": null,
+     "out_cols_twin_higher": null,
+     "n_out_cols": 0,
+     "tol_target_mean_maf": null
+    },
+    "defaults": {
+     "n_sets": 20,
+     "n_sets_with_z": 20,
+     "found": 6.25625,
      "zero": 0.020000000000000004,
      "at_tol": 0.9800000000000001,
      "eff": 1.0,
-     "eff_twins": 0.9156711214160508,
+     "eff_twins": 0.9306042042192241,
      "used": 39.2,
-     "z_mean": 0.03086701856702213,
-     "z_sd": 1.177157320515771,
-     "z_se": 0.26322037888847716,
-     "rej": 2,
-     "rej_frac": 0.1,
+     "z_mean": 0.11342328189958888,
+     "z_sd": 0.6426854060047297,
+     "z_se": 0.1437088255973627,
+     "rej": 0,
+     "rej_frac": 0.0,
      "binom95": [
       0,
       3
@@ -11820,110 +11573,25 @@
      "gate": true,
      "status": "within",
      "tol_targets": 784,
-     "tol_twins": 4948,
+     "tol_twins": 5005,
      "tol_target_share": 1.0,
-     "signed_maf_diff_all": 0.005789746699002964,
-     "signed_maf_diff_out": 0.010802127003699136,
-     "out_cols_twin_higher": 0.5178791615289766,
-     "n_out_cols": 8110,
-     "tol_target_mean_maf": 0.3306784651360544
+     "signed_maf_diff_all": 0.005189294039294039,
+     "signed_maf_diff_out": 0.00878416560950294,
+     "out_cols_twin_higher": 0.5120516664744551,
+     "n_out_cols": 8671,
+     "tol_target_mean_maf": 0.32292570153061223
     }
    },
    "first_set": 100000,
-   "seconds": 0.3
+   "seconds": 0.0
   },
   {
    "design": "pfam_zf_c2h2_seed_null",
    "dataset": "pfam_zf_c2h2",
    "dtype": "protein (Pfam seed, shallow)",
-   "null": "AliSim LG+C20+G4 down the published Pfam seed tree, real gap pattern",
-   "dz_paired": -0.03378635297023911,
-   "dz_paired_se": 0.15695861929805108,
-   "dz_paired_n": 20,
-   "gated": true,
-   "k": 2,
-   "n_targets": 40,
-   "L_data": 23,
-   "M": 151,
-   "valid_share": 1.0,
-   "n_valid": 23.0,
-   "targets_per_set": 40.0,
-   "errors": [],
-   "n_errors": 0,
-   "arms": {
-    "defaults": {
-     "n_sets": 20,
-     "n_sets_with_z": 20,
-     "found": 2.8625000000000003,
-     "zero": 0.13875,
-     "at_tol": 0.0,
-     "eff": 0.0,
-     "eff_twins": 0.0,
-     "used": 34.45,
-     "z_mean": 0.2294037968192332,
-     "z_sd": 0.756868512687859,
-     "z_se": 0.1692409444399215,
-     "rej": 0,
-     "rej_frac": 0.0,
-     "binom95": [
-      0,
-      3
-     ],
-     "gate_mean": false,
-     "gate_rej": true,
-     "gate": false,
-     "status": "high",
-     "tol_targets": 0,
-     "tol_twins": 0,
-     "tol_target_share": 0.0,
-     "signed_maf_diff_all": null,
-     "signed_maf_diff_out": null,
-     "out_cols_twin_higher": null,
-     "n_out_cols": 0,
-     "tol_target_mean_maf": null
-    },
-    "k2_tail": {
-     "n_sets": 20,
-     "n_sets_with_z": 20,
-     "found": 7.3950000000000005,
-     "zero": 0.008749999999999999,
-     "at_tol": 0.9737500000000001,
-     "eff": 0.9824679487179487,
-     "eff_twins": 0.7003322133794958,
-     "used": 39.65,
-     "z_mean": 0.1956174438489941,
-     "z_sd": 0.8364419006298707,
-     "z_se": 0.1870340949037515,
-     "rej": 0,
-     "rej_frac": 0.0,
-     "binom95": [
-      0,
-      3
-     ],
-     "gate_mean": false,
-     "gate_rej": true,
-     "gate": false,
-     "status": "high",
-     "tol_targets": 779,
-     "tol_twins": 5818,
-     "tol_target_share": 0.9823455233291298,
-     "signed_maf_diff_all": 0.010121591134160028,
-     "signed_maf_diff_out": 0.02319408409703899,
-     "out_cols_twin_higher": 0.5325705849787784,
-     "n_out_cols": 5419,
-     "tol_target_mean_maf": 0.3463559156330497
-    }
-   },
-   "first_set": 100000,
-   "seconds": 0.3
-  },
-  {
-   "design": "pfam_zf_c2h2_seed_null",
-   "dataset": "pfam_zf_c2h2",
-   "dtype": "protein (Pfam seed, shallow)",
-   "null": "AliSim LG+C20+G4 down the published Pfam seed tree, real gap pattern",
-   "dz_paired": 0.20201476217631625,
-   "dz_paired_se": 0.2122189525913361,
+   "null": "AliSim LG+C20+Gamma(alpha) (spelled LG+G4{alpha}+C20) down the published Pfam seed tree, real gap pattern",
+   "dz_paired": 0.12783380763357516,
+   "dz_paired_se": 0.2524926464113085,
    "dz_paired_n": 20,
    "gated": true,
    "k": 3,
@@ -11939,17 +11607,17 @@
     "shift_only": {
      "n_sets": 20,
      "n_sets_with_z": 20,
-     "found": 0.7062500000000002,
-     "zero": 0.50125,
+     "found": 0.8099999999999999,
+     "zero": 0.465,
      "at_tol": 0.0,
      "eff": 0.0,
      "eff_twins": 0.0,
-     "used": 19.95,
-     "z_mean": -0.5073036161600577,
-     "z_sd": 1.1235321620795522,
-     "z_se": 0.251229428931719,
-     "rej": 0,
-     "rej_frac": 0.0,
+     "used": 21.4,
+     "z_mean": -0.2054750869046972,
+     "z_sd": 0.8904078414893603,
+     "z_se": 0.1991012461269067,
+     "rej": 1,
+     "rej_frac": 0.05,
      "binom95": [
       0,
       3
@@ -11970,37 +11638,37 @@
     "defaults": {
      "n_sets": 20,
      "n_sets_with_z": 20,
-     "found": 6.3675000000000015,
+     "found": 6.357500000000001,
      "zero": 0.025,
-     "at_tol": 0.9737500000000001,
-     "eff": 0.99875,
-     "eff_twins": 0.9027152080020239,
+     "at_tol": 0.9725000000000001,
+     "eff": 0.9974342105263159,
+     "eff_twins": 0.8873615798126266,
      "used": 39.0,
-     "z_mean": -0.3052888539837416,
-     "z_sd": 1.0218096724099135,
-     "z_se": 0.22848358875753577,
+     "z_mean": -0.07764127927112202,
+     "z_sd": 0.9076390645021387,
+     "z_se": 0.20295426472610983,
      "rej": 0,
      "rej_frac": 0.0,
      "binom95": [
       0,
       3
      ],
-     "gate_mean": false,
+     "gate_mean": true,
      "gate_rej": true,
-     "gate": false,
-     "status": "low",
-     "tol_targets": 779,
-     "tol_twins": 5093,
-     "tol_target_share": 0.9987179487179487,
-     "signed_maf_diff_all": -0.0031528362740011508,
-     "signed_maf_diff_out": -0.005101452640920269,
-     "out_cols_twin_higher": 0.48603631809643083,
-     "n_out_cols": 7985,
-     "tol_target_mean_maf": 0.3479329077013322
+     "gate": true,
+     "status": "within",
+     "tol_targets": 778,
+     "tol_twins": 5083,
+     "tol_target_share": 0.9974358974358974,
+     "signed_maf_diff_all": -0.0030278828402166423,
+     "signed_maf_diff_out": -0.00456143595750766,
+     "out_cols_twin_higher": 0.4866821825704681,
+     "n_out_cols": 7734,
+     "tol_target_mean_maf": 0.3420583712127661
     }
    },
    "first_set": 100000,
-   "seconds": 0.3
+   "seconds": 0.0
   },
   {
    "design": "mlst_abcZ_null",
@@ -12085,7 +11753,7 @@
     }
    },
    "first_set": 100000,
-   "seconds": 0.3
+   "seconds": 0.1
   },
   {
    "design": "mlst_abcZ_null",
@@ -12170,7 +11838,7 @@
     }
    },
    "first_set": 100000,
-   "seconds": 0.4
+   "seconds": 0.1
   },
   {
    "design": "mlst_adk_null",
@@ -12255,7 +11923,7 @@
     }
    },
    "first_set": 100000,
-   "seconds": 0.3
+   "seconds": 0.1
   },
   {
    "design": "mlst_adk_null",
@@ -12340,7 +12008,7 @@
     }
    },
    "first_set": 100000,
-   "seconds": 0.4
+   "seconds": 0.1
   },
   {
    "design": "mlst_aroE_null",
@@ -12425,7 +12093,7 @@
     }
    },
    "first_set": 100000,
-   "seconds": 0.3
+   "seconds": 0.1
   },
   {
    "design": "mlst_fumC_null",
@@ -12510,7 +12178,7 @@
     }
    },
    "first_set": 100000,
-   "seconds": 0.3
+   "seconds": 0.1
   },
   {
    "design": "mlst_fumC_null",
@@ -12595,7 +12263,7 @@
     }
    },
    "first_set": 100000,
-   "seconds": 0.4
+   "seconds": 0.1
   },
   {
    "design": "mlst_gdh_null",
@@ -12680,7 +12348,7 @@
     }
    },
    "first_set": 100000,
-   "seconds": 0.3
+   "seconds": 0.1
   },
   {
    "design": "mlst_gdh_null",
@@ -12765,7 +12433,7 @@
     }
    },
    "first_set": 100000,
-   "seconds": 0.4
+   "seconds": 0.1
   },
   {
    "design": "mlst_pdhC_null",
@@ -12850,7 +12518,7 @@
     }
    },
    "first_set": 100000,
-   "seconds": 0.5
+   "seconds": 0.1
   },
   {
    "design": "mlst_pgm_null",
@@ -12935,7 +12603,7 @@
     }
    },
    "first_set": 100000,
-   "seconds": 0.3
+   "seconds": 0.1
   },
   {
    "design": "mlst_pgm_null",
@@ -13020,7 +12688,7 @@
     }
    },
    "first_set": 100000,
-   "seconds": 0.4
+   "seconds": 0.1
   },
   {
    "design": "chrmt_perm_superpop",
@@ -13105,7 +12773,7 @@
     }
    },
    "first_set": 100000,
-   "seconds": 3.7
+   "seconds": 2.2
   },
   {
    "design": "chrmt_phylo_null",
@@ -13190,7 +12858,7 @@
     }
    },
    "first_set": 100000,
-   "seconds": 1.2
+   "seconds": 0.7
   },
   {
    "design": "chrmt_phylo_null",
@@ -13275,7 +12943,7 @@
     }
    },
    "first_set": 100000,
-   "seconds": 1.3
+   "seconds": 0.6
   },
   {
    "design": "chrmt_perm_superpop_maf01",
@@ -13360,7 +13028,7 @@
     }
    },
    "first_set": 100000,
-   "seconds": 2.8
+   "seconds": 1.6
   },
   {
    "design": "chrmt_phylo_null_maf01",
@@ -13445,7 +13113,7 @@
     }
    },
    "first_set": 100000,
-   "seconds": 1.0
+   "seconds": 0.6
   },
   {
    "design": "chrmt_phylo_null_maf01",
@@ -13530,7 +13198,7 @@
     }
    },
    "first_set": 100000,
-   "seconds": 2.0
+   "seconds": 0.7
   },
   {
    "design": "chrmt_perm_superpop_compact",
@@ -13615,7 +13283,7 @@
     }
    },
    "first_set": 100000,
-   "seconds": 2.1
+   "seconds": 1.3
   },
   {
    "design": "chrmt_phylo_null_compact",
@@ -13700,7 +13368,7 @@
     }
    },
    "first_set": 100000,
-   "seconds": 0.5
+   "seconds": 0.3
   }
  ]
 }
