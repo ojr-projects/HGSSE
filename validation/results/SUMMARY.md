@@ -301,8 +301,8 @@ The allocator planned and ran portfolios on the 1000 Genomes founders at 30 s/2 
 | `hgdp_missing` | cpu | not recorded | a3fed40 | 2 |
 | `hgdp_batch` | cpu | not recorded | 90ed26b | 2 |
 | `msa` | cpu | not recorded | 22e5d99 | — |
-| `msa_phylo` | cpu | 4a81a57f9 | re-run here | — |
-| `hivdb` | cpu | not recorded | 6be8702 | — |
+| `msa_phylo` | cpu | 4a81a57f9 | d5aafc6 | — |
+| `hivdb` | cpu | not recorded | re-run here | — |
 | `hivdb_twins` | cpu | cef68d9 | e6f421d | — |
 | `selex` | cpu | not recorded | 6be8702 | — |
 | `selex_replicates` | cpu | not recorded | 6be8702 | — |
@@ -313,7 +313,7 @@ The allocator planned and ran portfolios on the 1000 Genomes founders at 30 s/2 
 | `twins` | cpu | a92d1416c | 482d0b6 | — |
 | `twins_k3_exception` | None | d543b811d | d42fbf1 | — |
 | `twins_external` | None | d543b811d | d42fbf1 | — |
-| `twins_external_pathogen` | None | 6be8702 | cad2e80 | — |
+| `twins_external_pathogen` | None | d5aafc6 | re-run here | — |
 | `allocator` | all | 3a2014f0f | cf7a5d6 | — |
 
 ## Reproducibility: quick re-runs against the committed quick JSON

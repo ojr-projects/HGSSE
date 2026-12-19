@@ -576,31 +576,93 @@ def scan_arm(ds, k, subset_name, dataset_name, reduction, strata_name, ss, args,
     sr = sample_rates(ds, ss, topo, n_sample, n_exact_samp, MIN_COMPLETE, nt, args.seed + 17 * k)
     rec.update(sr)
 
-    # Optional twins rescaling on unstratified scan hits
+    # Optional twins rescaling on unstratified scan hits (pure defaults; legacy overrides secondary)
     twin_lam_q95 = None
     if run_twins and ss is None and len(hits):
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            tw = res.twins(n_twins=8, min_shift=1, max_shift=ds.L, exclude_targets=False,
-                           widen=True, seed=args.seed, n_threads=nt)
+            tw = res.twins(n_twins=8, seed=args.seed, n_threads=nt)
         twin_lam_q95 = _fl(tw.pooled.get("lambda_q95"))
+        rec["twin_mode"] = "defaults"
+        rec["twin_mean_n_found"] = float(np.mean(tw.n_found))
+        rec["twin_shortfall_hits"] = int(tw.shortfall.sum())
+        rec["twin_shortfall_frac"] = float(np.mean(tw.shortfall))
+        rec["twin_z_rank"] = _fl(tw.aggregate.get("z_rank"))
+        rec["twin_widen_tol_frac"] = float(int(tw.params.get("n_widen_tol", 0) or 0) / max(len(tw), 1))
         rec["twin_pooled_n"] = int(tw.pooled.get("n", 0))
         rec["twin_pooled_lambda_median"] = _fl(tw.pooled.get("lambda_median"))
         rec["twin_pooled_lambda_q95"] = twin_lam_q95
-        rec["twin_shortfall_hits"] = int(tw.shortfall.sum())
         if "log10_p_twin_bonf" in hits.column_names:
-            sb_tw = np.asarray(hits["log10_p_twin_bonf"]) <= LOG05
-            rec["n_bonferroni_twin"] = int(np.sum(sb_tw & np.isfinite(hits["log10_p_twin_bonf"])))
+            lpb_tw = np.asarray(hits["log10_p_twin_bonf"], dtype=float)
+            n_bonf_tw = int(np.sum(np.isfinite(lpb_tw) & (lpb_tw <= LOG05)))
+            rec["n_bonferroni_twin"] = n_bonf_tw
+            rec["twin_bonf_frac"] = float(n_bonf_tw / len(hits))
+            if "log10_p_twin" in hits.column_names:
+                lp_tw_col = np.asarray(hits["log10_p_twin"], dtype=float)
+                rec["twin_rej_5pct_hits"] = float(np.mean(np.isfinite(lp_tw_col) & (lp_tw_col <= LOG05)))
+            elif twin_lam_q95 is not None:
+                lam_use = max(twin_lam_q95, 1.0)
+                g2_adj = np.asarray(hits.g2) / lam_use
+                lp_tw = np.array([(math.log(2.0) + stats.norm.logsf(math.sqrt(max(g, 0.0)))) / math.log(10.0)
+                                  for g in g2_adj])
+                rec["twin_rej_5pct_hits"] = float(np.mean(np.isfinite(lp_tw) & (lp_tw <= LOG05)))
+            else:
+                rec["twin_rej_5pct_hits"] = None
         elif twin_lam_q95 is not None:
             lam_use = max(twin_lam_q95, 1.0)
             g2_adj = np.asarray(hits.g2) / lam_use
             lp_tw = np.array([(math.log(2.0) + stats.norm.logsf(math.sqrt(max(g, 0.0)))) / math.log(10.0)
                               for g in g2_adj])
-            rec["n_bonferroni_twin"] = int(np.sum(lp_tw + math.log10(max(n_eval, 1)) <= LOG05))
+            n_bonf_tw = int(np.sum(np.isfinite(lp_tw) & (lp_tw + math.log10(max(n_eval, 1)) <= LOG05)))
+            rec["n_bonferroni_twin"] = n_bonf_tw
+            rec["twin_bonf_frac"] = float(n_bonf_tw / len(hits))
+            rec["twin_rej_5pct_hits"] = float(np.mean(np.isfinite(lp_tw) & (lp_tw <= LOG05)))
+
+        # Secondary legacy comparison arm (do not mutate res.hits)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            tw_ov = cal.twin_background(
+                ds, np.ascontiguousarray(hits.columns, dtype=np.int64), n_twins=8,
+                blocks=topo.block_sizes, min_complete=MIN_COMPLETE,
+                min_shift=1, max_shift=ds.L, exclude_targets=False, widen=True,
+                selected=True, seed=args.seed, n_threads=nt,
+            )
+        hc_ov = tw_ov.hit_columns(n_evaluated=n_eval)
+        lp_ov = np.asarray(hc_ov["log10_p_twin"], dtype=float)
+        lpb_ov = np.asarray(hc_ov["log10_p_twin_bonf"], dtype=float)
+        ov_n_bonf = int(np.sum(np.isfinite(lpb_ov) & (lpb_ov <= LOG05)))
+        ov_rej_5pct = float(np.mean(np.isfinite(lp_ov) & (lp_ov <= LOG05)))
+        rec["twins_overrides_secondary"] = dict(
+            note=(
+                "secondary legacy comparison (min_shift=1, max_shift=L, exclude_targets=False, widen=True); "
+                "anti-conservative at k=2 on HIVdb nulls (validation/results/hivdb_twins.md), not recommended"
+            ),
+            mean_n_found=float(np.mean(tw_ov.n_found)),
+            shortfall_hits=int(tw_ov.shortfall.sum()),
+            shortfall_frac=float(np.mean(tw_ov.shortfall)),
+            z_rank=_fl(tw_ov.aggregate.get("z_rank")),
+            widen_tol_frac=float(int(tw_ov.params.get("n_widen_tol", 0) or 0) / max(len(tw_ov), 1)),
+            pooled_n=int(tw_ov.pooled.get("n", 0)),
+            pooled_lambda_median=_fl(tw_ov.pooled.get("lambda_median")),
+            pooled_lambda_q95=_fl(tw_ov.pooled.get("lambda_q95")),
+            n_bonferroni_twin=ov_n_bonf,
+            bonf_frac=float(ov_n_bonf / len(hits)),
+            rej_5pct_hits=ov_rej_5pct,
+        )
     elif run_twins and ss is None:
+        rec["twin_mode"] = "defaults"
+        rec["twin_mean_n_found"] = 0.0
+        rec["twin_shortfall_hits"] = 0
+        rec["twin_shortfall_frac"] = 0.0
+        rec["twin_z_rank"] = None
+        rec["twin_widen_tol_frac"] = 0.0
         rec["twin_pooled_n"] = 0
+        rec["twin_pooled_lambda_median"] = None
         rec["twin_pooled_lambda_q95"] = None
         rec["n_bonferroni_twin"] = 0
+        rec["twin_bonf_frac"] = 0.0
+        rec["twin_rej_5pct_hits"] = 0.0
+        rec["twins_overrides_secondary"] = None
 
     rec["top_hits"] = describe_top_hits(hits, n_top=10, is_stratified=(ss is not None))
     if textbook_targets:
@@ -939,7 +1001,9 @@ def render_md(out):
              "`g2` measures k-way association in the sampled therapy-selected isolates—which includes both "
              "shared subtype/clonal phylogeny and therapy-driven co-selection. Under `onehot`, biallelic "
              "positions emit two complementary channels (doubling candidate counts per biallelic site). "
-             "Clade strata are derived via `strata_from_clades` on the consensus-mapped AA alignment.\n")
+             "Clade strata are derived via `strata_from_clades` on the consensus-mapped AA alignment. "
+             "The `twin λq95 (Bonf)` column uses pure `res.twins(n_twins=8)` defaults "
+             "(`search=\"staged\"`, M7.6e shift-only widening at k = 2).\n")
 
     hdr2 = ["dataset", "red.", "subset", "strata (counted)", "k", "M", "n_eval", "testable", "λgc", "λq95", "rej 5% asym/exact", "Bonf asym/exact (idx)", "twin λq95 (Bonf)"]
     s.append("| " + " | ".join(hdr2) + " |")
@@ -961,9 +1025,42 @@ def render_md(out):
         ]) + " |")
     s.append("")
 
+    tw_recs = [r for r in out["records"] if r.get("twin_mode") or r.get("twin_pooled_n") is not None]
+    if tw_recs:
+        s.append("### 2b. Twins calibration: pure defaults (primary) vs legacy overrides (secondary comparison)\n")
+        s.append("Pure `res.twins(n_twins=8)` defaults (`search=\"staged\"`, shift-only widening at k = 2) are the "
+                 "recommended setting and drive `twin λq95 (Bonf)` and Section 3 below. The legacy overrides "
+                 "(`min_shift=1, max_shift=L, exclude_targets=False, widen=True`) loosen k = 2 MAF matching and "
+                 "were shown to be anti-conservative on HIVdb pre-specified nulls (`validation/results/hivdb_twins.md`: "
+                 "4/9 calibrated at k = 2 vs 9/9 under pure defaults); they are kept here strictly as a secondary "
+                 "comparison. Because scan hits are selected (`selected=True`), aggregate `p_rank` is withheld by design.\n")
+        hdr2b = ["dataset", "k", "n_hits", "arm", "twins/hit (shortfall)", "tol %", "z_rank", "pooled λq95", "twin Bonf (rate)", "twin 5% hits"]
+        s.append("| " + " | ".join(hdr2b) + " |")
+        s.append("|" + "---|" * len(hdr2b))
+        for r in tw_recs:
+            tol_pct = f"{100.0 * r['twin_widen_tol_frac']:.1f}%" if r.get("twin_widen_tol_frac") is not None else "–"
+            sf_str = f"{_f(r.get('twin_mean_n_found'))} ({_f(r.get('twin_shortfall_hits'))}/{_f(r.get('n_retained'))})"
+            bf_str = f"{_f(r.get('n_bonferroni_twin'))} ({_f(r.get('twin_bonf_frac'))})" if r.get("twin_bonf_frac") is not None else _f(r.get("n_bonferroni_twin"))
+            s.append("| " + " | ".join([
+                r["dataset"], str(r["k"]), _f(r.get("n_retained")), "`defaults` (primary)",
+                sf_str, tol_pct, _f(r.get("twin_z_rank")), _f(r.get("twin_pooled_lambda_q95")),
+                bf_str, _f(r.get("twin_rej_5pct_hits"))
+            ]) + " |")
+            ov = r.get("twins_overrides_secondary")
+            if isinstance(ov, dict):
+                ov_tol = f"{100.0 * ov['widen_tol_frac']:.1f}%" if ov.get("widen_tol_frac") is not None else "–"
+                ov_sf = f"{_f(ov.get('mean_n_found'))} ({_f(ov.get('shortfall_hits'))}/{_f(r.get('n_retained'))})"
+                ov_bf = f"{_f(ov.get('n_bonferroni_twin'))} ({_f(ov.get('bonf_frac'))})" if ov.get("bonf_frac") is not None else _f(ov.get("n_bonferroni_twin"))
+                s.append("| " + " | ".join([
+                    r["dataset"], str(r["k"]), _f(r.get("n_retained")), "`overrides` (secondary, not recommended)",
+                    ov_sf, ov_tol, _f(ov.get("z_rank")), _f(ov.get("pooled_lambda_q95")),
+                    ov_bf, _f(ov.get("rej_5pct_hits"))
+                ]) + " |")
+        s.append("")
+
     s.append("## 3. Recovery of textbook resistance pairs and triples\n")
     s.append("Comparison of curated textbook resistance combinations across plain, clade-stratified (`clade_8`), "
-             "twins-rescaled (`min_shift=1, max_shift=L, exclude_targets=False, widen=True`), `mix_as_missing`, "
+             "twins-rescaled (pure `res.twins(n_twins=8)` defaults: `search=\"staged\"`, shift-only widening at k = 2), `mix_as_missing`, "
              "and residue-specific `onehot`. Ranks are within the retained hit list (`–` if not retained above the "
              "Bonferroni threshold, though G² and p-values are still computed directly via `annotate_columns`/`annotate_strata`).\n")
 
@@ -1056,12 +1153,16 @@ def render_md(out):
     s.append("- **No subtype or treatment covariates:** The HIVdb flat files do not report viral subtype or exact "
              "patient treatment history, so `strata_from_clades` (identity clusters on the protein alignment) is the "
              "only phylogeny/subtype proxy available; shared ancestry within each clade remains.\n"
-             "- **Twins + strata + complete_case:** `twin_background` with `strata` on a `complete_case` dataset is not "
-             "yet implemented in `hgsse` (`NotImplementedError`, plan §16.14), so twins rescaling is reported on the "
-             "unstratified `complete_case` scans only.\n"
-             "- **Twins geometry on short proteins:** Because `Window(k, L-1)` spans up to the full protein length, "
-             "default `min_shift = span + 1` and `exclude_targets = True` leaves almost no valid shifts; twins here use "
-             "`min_shift=1, max_shift=L, exclude_targets=False, widen=True` (preserving tuple span).\n")
+             "- **Twins scope:** `hivdb.py` runs twins only on unstratified `complete_case` scan hits (`selected=True`, "
+             "where aggregate `p_rank` is withheld by design). Stratified complete-case twins (`clade_8` / `clade_16`) "
+             "and 18-design pre-specified null calibration are covered in `validation/hivdb_twins.py` "
+             "(`validation/results/hivdb_twins.md`).\n"
+             "- **Twins geometry on short proteins:** Pure `res.twins(n_twins=8)` defaults (`search=\"staged\"`) "
+             "handle short-protein `Window(k, L-1)` geometry automatically via `min_shift` fallback while keeping "
+             "`widen=\"auto\"` shift-only at k = 2. The legacy overrides (`min_shift=1, max_shift=L, "
+             "exclude_targets=False, widen=True`) loosen k = 2 MAF matching and were shown to be anti-conservative "
+             "on HIVdb nulls (`validation/results/hivdb_twins.md`), so they are no longer recommended and are "
+             "retained in §2b solely as a secondary comparison.\n")
     return "\n".join(s) + "\n"
 
 

@@ -1,9 +1,9 @@
 # External pathogen & DMS validation of twin MAF-tolerance widening (full)
 
-- Commit: `6be8702`
+- Commit: `d5aafc6`
 - Seed: `20261219`, `maf_tol = 0.1`, testable threshold `eff >= 0.05`
 - Survey sets: `20`, initial calibration sets: `250`, confirmation sets: `1000` (from set index `100000`)
-- Total wall time: `507.97 s`
+- Total wall time: `418.64 s`
 
 ## 1. Datasets, encodings, MAF spectrum, and duplicates
 

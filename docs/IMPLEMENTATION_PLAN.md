@@ -363,9 +363,6 @@ by the data (§21.8).
 - *Twins at k = 4 under dense LD:* 10 % of k = 4 targets are short of 8 twins (Q5), dense
   k = 4 window hits find 0.06–4.3 twins, z_perm fails the k = 4 rows; residual k = 4 bias
   about +0.1 on EUR (M7.10, M7.12).
-- *`validation/hivdb.py` twins section* still passes the hand-set overrides
-  (`min_shift=1, max_shift=L, exclude_targets=False, widen=True`), which loosen the match;
-  `hivdb_twins.py` holds the defaults result.
 - *Allocator planning (M8b, M8c):* the CPU cost model prices long windows from thinned runs
   (the fall in cost per candidate is top-K pruning, not prefix reuse) and the split
   `gap_min` under strata comes from the within-stratum LD decay; M8c brought CPU planning
@@ -4105,3 +4102,22 @@ partial runs) was not re-run and its phylogeny rows (3uyi, 4cmq) stay provisiona
   rests on the power loss of S and the seed dependence of R, both unchanged. §21.9 quotes
   0.61 → 0.45 over the 24 informative rows of the first run; the same comparison holds on
   the rebased run.
+
+### `validation/hivdb.py` on default twins; pathogen script through the runner (2026-12-19)
+
+Done by the other model class in the main checkout, reviewed here (script diff read; quick
+mode re-run, exit 0, 0 differences from its stored quick JSON; both summaries rebuild).
+
+- `validation/hivdb.py`: the twins rescaling of scan hits now uses pure
+  `res.twins(n_twins=8)` defaults; the former hand-set overrides (`min_shift=1, max_shift=L,
+  exclude_targets=False, widen=True`) are kept as a labelled secondary arm (new §2b of
+  `hivdb.md`). Scan hits are selected targets, so no aggregate p is reported for either arm.
+  k = 2: defaults find 3.0–3.1 twins per hit (82–88 % of hits short of 8, no tolerance
+  level used); the overrides find 7.7–7.8 with a tolerance level on 82–88 % of hits. Pooled
+  twin λ_q95 at k = 2: PI 25.3 (overrides 27.0), NRTI 20.4 (16.0), NNRTI 17.9 (16.4).
+  k = 3: the two arms are identical (2.9–6.6 twins per hit; the default k = 3 tolerance
+  levels are used on 90–99 % of hits, i.e. the k = 3 exception is what supplies twins here).
+  No summary row changed.
+- `twins_external_pathogen` run through `run_all.py`: exit 0, no difference from the stored
+  results other than the worker count. Its nulls use seeded one-thread AliSim without tree
+  inference, so it does not share the FastTree reproducibility problem.

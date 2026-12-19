@@ -101,7 +101,7 @@ On raw alignments the shared gap pattern alone fabricates higher-order terms: wi
 
 ### Phylogeny (alignments) (`msa_phylo`)
 
-Independent-site alignments simulated down each family's own tree reproduce a large share of the real excess (λ_q95 on the null 2.72 vs real 4.98 at k = 3, W = 30). Clade strata remove only part of it: with a 0.8 identity filter plus 8 clade strata the null still reads 1.56 with 47 Bonferroni hits (real 1.79). No treatment tested is a full control for phylogeny. Pairwise contact enrichment survives and improves with strata (top-L/2 precision about 18 % → 35 % against a 5 % base rate); k ≥ 3 co-evolution is not confirmed. Write-up: `msa_phylo.md`, Findings and Conclusions.
+Independent-site alignments simulated down each family's own tree reproduce a large share of the real excess (λ_q95 on the null 2.72 vs real 4.98 at k = 3, W = 30). Clade strata remove only part of it: with a 0.8 identity filter plus 8 clade strata the null still reads 1.56 with 47 Bonferroni hits (real 1.79). No treatment tested is a full control for phylogeny. Pairwise contact enrichment survives and improves with strata (top-L/2 precision about 18 % → 31 % against a 5 % base rate); k ≥ 3 co-evolution is not confirmed. Write-up: `msa_phylo.md`, Findings and Conclusions.
 
 *Sources:*
 - phylogeny null (LG+C20, 1 replicate) and real, k=3 W=30: `msa_phylo.quick.json` records[config='k3_W30', data in phylo_null_1..1 / real, treatment in plain / clade_strata_S8 / filter0.8+clade_strata_S8] → `lambda_q95, n_bonferroni_asym`
@@ -306,7 +306,7 @@ The allocator planned and ran portfolios on the 1000 Genomes founders at 5 s/30 
 | `hgdp_batch` | cpu | not recorded | 90ed26b | 2 |
 | `msa` | cpu | not recorded | 22e5d99 | — |
 | `msa_phylo` | cpu | d42fbf1b0 | 1c4b193 | — |
-| `hivdb` | cpu | not recorded | 90ed26b | 2 |
+| `hivdb` | cpu | not recorded | re-run here | — |
 | `hivdb_twins` | cpu | cef68d9 | e6f421d | — |
 | `selex` | cpu | not recorded | dc78436 | 1, 2 |
 | `selex_replicates` | cpu | not recorded | 90ed26b | 2 |
