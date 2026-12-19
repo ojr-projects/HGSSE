@@ -422,7 +422,7 @@ for _tf in SELEX_TFS:
 for _fam in MSA_FAMS:
     _f = _fam.replace("fs_fam_", "")
     _add(f"msa_null_{_f}", kind="msa_null", fam=_fam, registry="3.1 + 3.3",
-         null="AliSim phylogeny null (LG+C20+G4 down the FastTree tree, real gap pattern)",
+         null="AliSim phylogeny null (LG+C20+Gamma(alpha), spelled LG+G4{alpha}+C20, down the FastTree tree, real gap pattern)",
          label=f"{_f} cleaned MSA, phylogeny null replicates 1-3", load="msa")
     _add(f"msa_real_{_f}", kind="msa_real", fam=_fam, registry="3.1", null=None,
          label=f"{_f} cleaned MSA (real; not a null)", load="msa")

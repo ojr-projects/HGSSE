@@ -125,6 +125,15 @@ Path prefixes used below:
   reproducible at a fixed thread count, but its output depends on that count), and a fit
   without `--seed` changes the fitted branch lengths. The result JSONs record the SHA-256 of
   every tree and simulated alignment.
+- **AliSim ignores the gamma shape after a C-series mixture** (IQ-TREE 3.1.4): C20 is defined
+  as `POISSON+G+FMIX{...}` with its own +G (α = 1), which wins over a `+G4{α}` written after
+  it, so `LG+C20+G4{α}` simulates α = 1 for every α (byte-identical output). The C20 nulls
+  are therefore spelled `LG+G4{α}+C20` (`msa_phylo.c20_model`), which uses the given α and is
+  byte-identical to `LG+C20+R4{…}` with the discrete-gamma rates; `run_alisim` refuses a +G
+  after a C-series mixture. Evidence: `validation/repro/repro_c20_gamma.py`,
+  `validation/results/repro_c20_gamma.md`; plan, "Corrected C20 rate variation in phylogeny
+  nulls" (2026-12-19). `+I` is honoured with C20; the non-mixture models (`LG+F{…}+G4`,
+  `GTR+F+I+G4`, `GTR+F+G4`) were never affected.
 - **Role:** infer a tree on a cleaned alignment (or subsample), then simulate uncoupled
   sequences down that tree (`-m LG+G4`, or empirical frequencies; reimpose the real gap pattern
   where needed). This is the phylogeny-aware null the MSA report lacked: it says how much of

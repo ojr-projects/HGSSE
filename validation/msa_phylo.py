@@ -23,7 +23,9 @@ validation/cache/msa_phylo/):
      trees are built in parallel instead (--phylo-jobs). AliSim runs on one thread with fixed
      seeds; the JSON records the SHA-256 of every tree and simulated alignment. The Gamma(20)
      shape FastTree reports is reused below.
-  3. Phylogeny null: iqtree3 --alisim down that tree, model LG+F{empirical}+G4{alpha}
+  3. Phylogeny null: iqtree3 --alisim down that tree, primary model LG + C20 + Gamma(alpha)
+     spelled LG+G4{alpha}+C20 (AliSim 3.1.4 ignores alpha in LG+C20+G4{alpha}: c20_model),
+     sensitivity model LG+F{empirical}+G4{alpha}
      (amino-acid frequencies of the clean alignment), root length = number of clean columns,
      --replicates alignments with a fixed seed. The real residual gap pattern is re-imposed
      and imputed the same way, so real and simulated alignments go through identical
@@ -295,16 +297,60 @@ def phylo_settings():
                      "CPUs / tool builds may differ in floating point, which the checksums show")
 
 
+def c20_model(alpha):
+    """AliSim model string of the C20 phylogeny nulls: LG with the C20 profile mixture and a
+    discrete Gamma(alpha), 4 categories.
+
+    The spelling matters. IQ-TREE defines C20 as POISSON+G+FMIX{...} (its own +G, alpha 1), and
+    in IQ-TREE / AliSim 3.1.4 that inner +G wins over a +G4{alpha} written after the mixture:
+    `LG+C20+G4{a}` simulates with alpha = 1 for every a (byte-identical output for a = 0.1-5 and
+    for plain `LG+C20`). Written before the mixture, `LG+G4{a}+C20`, the given alpha is used:
+    the output is byte-identical to `LG+C20+R4{0.25,r1,...,0.25,r4}` with r the discrete-gamma
+    mean rates of a, and agrees in distribution with an explicit per-category construction
+    (validation/repro/repro_c20_gamma.py)."""
+    return f"LG+G4{{{alpha:.4f}}}+C20"
+
+
+C20_CONSTRUCTION = ("AliSim `LG+G4{alpha}+C20` (gamma written before the C20 mixture so that "
+                    "AliSim 3.1.4 uses the given alpha; `LG+C20+G4{alpha}` silently simulates "
+                    "alpha = 1). Same output as LG+C20+R4 with the discrete-gamma mean rates; "
+                    "validation/repro/repro_c20_gamma.py")
+
+
+def check_alisim_model(model):
+    """Refuse model strings where AliSim ignores the gamma shape: a C-series profile mixture
+    (C10-C60, its definition carries its own +G with alpha 1) followed by +G."""
+    import re
+    m = re.search(r"\+C(10|20|30|40|50|60)\b", model)
+    if m and re.search(r"[+*]G\d*\{", model[m.end():]):
+        raise ValueError(f"AliSim ignores the gamma shape in {model!r} (+G after a C-series "
+                         "mixture simulates alpha = 1); write the +G before the mixture, as "
+                         "c20_model() does")
+
+
+def _model_stamp(prefix):
+    return prefix + ".model"
+
+
 def run_alisim(tree, workdir, L, model, n_rep, seed, log, name="alisim"):
+    check_alisim_model(model)
     prefix = os.path.join(workdir, name)
     outs = [f"{prefix}_{i + 1}.fa" for i in range(n_rep)] if n_rep > 1 else [prefix + ".fa"]
-    if not all(os.path.exists(o) for o in outs):
+    # outputs are reused only if they were simulated with this exact command (model, length,
+    # number, seed, tree); files from before the stamp existed (e.g. C20 nulls simulated with
+    # the gamma shape ignored) are rebuilt
+    stamp = f"{model}\t{L}\t{n_rep}\t{seed}\t{file_sha256(tree)}\n"
+    sp = _model_stamp(prefix)
+    old = open(sp).read() if os.path.exists(sp) else None
+    if old != stamp or not all(os.path.exists(o) for o in outs):
         t0 = time.time()
         cmd = [IQTREE, "--alisim", prefix, "-t", tree, "-m", model, "--length", str(L),
                "--num-alignments", str(n_rep), "--seed", str(seed), "-af", "fasta",
                "-nt", str(IQ_THREADS), "--redo", "-quiet"]
         subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                        cwd=workdir)
+        with open(sp, "w") as f:
+            f.write(stamp)
         log(f"    AliSim: {n_rep} alignment(s), {time.time() - t0:.1f} s")
     missing = [o for o in outs if not os.path.exists(o)]
     if missing:
@@ -791,18 +837,21 @@ def phylo_null(fname, man, quick, seed, n_rep, log):
     cnt = np.bincount(ccodes[ccodes >= 0].astype(int), minlength=20).astype(float)
     freqs = {a: cnt[i] / cnt.sum() for i, a in enumerate(AA)}
     # primary null: LG with the C20 profile mixture (site-specific amino-acid preferences,
-    # no coupling between sites) + Gamma(alpha); sensitivity null: LG+F{empirical}+G4
-    model_c20 = f"LG+C20+G4{{{alpha:.4f}}}"
+    # no coupling between sites) + Gamma(alpha); sensitivity null: LG+F{empirical}+G4.
+    # c20_model writes the gamma before the mixture: AliSim ignores alpha in LG+C20+G4{alpha}
+    model_c20 = c20_model(alpha)
     fz = "/".join(f"{freqs[a]:.6f}" for a in IQ_AA)
     model_f = f"LG+F{{{fz}}}+G4{{{alpha:.4f}}}"
     seeds = dict(alisim_c20=seed + fi, alisim_lgf=seed + 100 + fi)
     sims, _ = run_alisim(tree, work, C.shape[1], model_c20, n_rep, seeds["alisim_c20"], log, "alisim_c20")
     sims_f, _ = run_alisim(tree, work, C.shape[1], model_f, 1, seeds["alisim_lgf"], log, "alisim_lgf")
     info["alisim_model"] = model_c20
+    info["alisim_construction"] = C20_CONSTRUCTION
     info["alisim_model_sensitivity"] = model_f
     info["alisim_files"] = [os.path.relpath(s, CACHE_DIR) for s in sims + sims_f]
     info["tree_file"] = os.path.relpath(tree, CACHE_DIR)
     info["phylo_files"] = phylo_files(tree, sims + sims_f, seeds)
+    info["phylo_files"]["alisim_models"] = dict(alisim_c20=model_c20, alisim_lgf=model_f)
     return dict(tree=tree, alpha=alpha, sims=sims, sims_f=sims_f, info=info)
 
 
@@ -1099,8 +1148,11 @@ def render_md(out):
       "itself. **Phylogeny null**: "
       "`iqtree3 --alisim` down that tree, same number of sequences and columns, independent "
       "sites (no co-evolution by construction), the real residual gap pattern re-imposed and "
-      f"imputed the same way. Primary model `LG+C20+G4{{α}}` (the C20 profile mixture gives each "
-      f"site its own amino-acid preferences), {out['replicates']} replicate(s); sensitivity model "
+      f"imputed the same way. Primary model LG + C20 + Gamma(α), 4 categories (the C20 profile "
+      f"mixture gives each site its own amino-acid preferences), spelled `LG+G4{{α}}+C20`: AliSim "
+      f"3.1.4 ignores α in `LG+C20+G4{{α}}` and simulates α = 1 (results before 2026-12-19 had "
+      f"that defect; `validation/repro/repro_c20_gamma.py`), {out['replicates']} replicate(s); "
+      "sensitivity model "
       "`LG+F{empirical}+G4{α}`, one replicate, one thread, fixed seeds. α is FastTree's Gamma(20) "
       "estimate. The SHA-256 of every tree and simulated alignment is in the JSON "
       "(`families.<family>.phylo_files`): a rebuild from an empty cache gives the same files.")

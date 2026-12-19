@@ -1,6 +1,6 @@
 # Twins variant S: confirmatory run
 
-Script `validation/twins_unify_confirm.py` --quick; 6 workers; 7.1 s; hgsse 0.1.0; set indices from 300000. Gates and engines: the script's docstring (committed before the runs). Every number is read from the JSON. A = defaults ranked on g2; R = default twins ranked on the randomised exact conditional p; S = shift-only levels at every k ranked on the randomised p; Sg = S's twins on g2; R16 / S16 = rank averaged over 16 draws. Cells: z_rank mean, sets with p < 0.05 / sets (bold = fails the gate; italic = degenerate).
+Script `validation/twins_unify_confirm.py` --quick; 6 workers; 7.6 s; hgsse 0.1.0; set indices from 300000. Gates and engines: the script's docstring (committed before the runs). Every number is read from the JSON. A = defaults ranked on g2; R = default twins ranked on the randomised exact conditional p; S = shift-only levels at every k ranked on the randomised p; Sg = S's twins on g2; R16 / S16 = rank averaged over 16 draws. Cells: z_rank mean, sets with p < 0.05 / sets (bold = fails the gate; italic = degenerate).
 
 ## Verdicts
 
@@ -13,7 +13,7 @@ Script `validation/twins_unify_confirm.py` --quick; 6 workers; 7.1 s; hgsse 0.1.
 | design | k | design new? | targets | A | R | S | Sg | R16 | S16 | Δz S − A | twins A / S | % none A / S |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | syn_rare_iid_L200 | 3 | old | 40 | **+0.294, 2/20 high** | **+0.235, 3/20 high** | +0.016, 2/20 | +0.126, 0/20 | +0.085, 2/20 | **+0.170, 0/20 high** | -0.278 ± 0.185 | 5.42 / 0.70 | 3.9 / 57.1 |
-| msa_null_3uyi | 2 | old | 40 | **-0.308, 0/20 low** | **-0.305, 0/20 low** | **-0.320, 0/20 low** | **-0.308, 0/20 low** | **-0.306, 0/20 low** | **-0.306, 0/20 low** | -0.011 ± 0.009 | 6.56 / 6.56 | 1.0 / 1.0 |
+| msa_null_3uyi | 2 | old | 40 | **-0.408, 0/20 low** | **-0.408, 0/20 low** | **-0.412, 0/20 low** | **-0.408, 0/20 low** | **-0.406, 0/20 low** | **-0.408, 0/20 low** | -0.004 ± 0.006 | 6.97 / 6.97 | 2.8 / 2.8 |
 | syn_k4cross | 4 | old | 200 | -0.129, 1/20 | **+0.218, 1/20 high** | **+0.218, 1/20 high** | -0.129, 1/20 | +0.054, 0/20 | +0.070, 0/20 | +0.347 ± 0.172 | 7.93 / 7.93 | 0.1 / 0.1 |
 
 Passes per data family and k (gated rows):
@@ -52,12 +52,12 @@ Per set, 20 independent draws of V; sd of z_rank across draws (mean over sets), 
 
 | engine | set | sd z | P(disagree) | not unanimous | sd z (16) | P(disagree) (16) | not unanimous (16) | time 1 / 16 draws |
 |---|---|---|---|---|---|---|---|---|
-| S | power k=2 | 0.068 | 0.0050 | 0.050 | 0.018 | 0.0000 | 0.000 | 0.03 / 0.42 ms |
-| S | power k=3 | 0.183 | 0.0776 | 0.300 | 0.043 | 0.0199 | 0.075 | 0.07 / 0.91 ms |
-| S | power k=4 | 0.219 | 0.1279 | 0.375 | 0.059 | 0.0433 | 0.150 | 0.03 / 0.33 ms |
-| R | power k=2 | 0.068 | 0.0025 | 0.025 | 0.017 | 0.0000 | 0.000 | 0.03 / 0.42 ms |
-| R | power k=3 | 0.171 | 0.0708 | 0.275 | 0.045 | 0.0151 | 0.050 | 0.07 / 0.91 ms |
-| R | power k=4 | 0.227 | 0.1146 | 0.350 | 0.057 | 0.0392 | 0.125 | 0.03 / 0.34 ms |
+| S | power k=2 | 0.068 | 0.0050 | 0.050 | 0.018 | 0.0000 | 0.000 | 0.04 / 0.44 ms |
+| S | power k=3 | 0.183 | 0.0776 | 0.300 | 0.043 | 0.0199 | 0.075 | 0.07 / 0.99 ms |
+| S | power k=4 | 0.219 | 0.1279 | 0.375 | 0.059 | 0.0433 | 0.150 | 0.03 / 0.32 ms |
+| R | power k=2 | 0.068 | 0.0025 | 0.025 | 0.017 | 0.0000 | 0.000 | 0.04 / 0.43 ms |
+| R | power k=3 | 0.171 | 0.0708 | 0.275 | 0.045 | 0.0151 | 0.050 | 0.07 / 1.01 ms |
+| R | power k=4 | 0.227 | 0.1146 | 0.350 | 0.057 | 0.0392 | 0.125 | 0.03 / 0.32 ms |
 
 - S: instability material = True; averaging 16 below 0.005 on every headline set = False; gated rows passing: single draw 1, 16-draw average 1; averaging removes it (both) = False.
 - R: instability material = True; averaging 16 below 0.005 on every headline set = False; gated rows passing: single draw 0, 16-draw average 2; averaging removes it (both) = False.
@@ -67,17 +67,17 @@ All rows:
 | design | k | S sd z | S P(disagree) | S16 P(disagree) | R sd z | R P(disagree) |
 |---|---|---|---|---|---|---|
 | syn_rare_iid_L200 | 3 | 0.673 | 0.0895 | 0.0168 | 0.609 | 0.0982 |
-| msa_null_3uyi | 2 | 0.016 | 0.0000 | 0.0000 | 0.016 | 0.0000 |
+| msa_null_3uyi | 2 | 0.015 | 0.0000 | 0.0000 | 0.014 | 0.0000 |
 | syn_k4cross | 4 | 0.616 | 0.0463 | 0.0000 | 0.561 | 0.0616 |
 
 ## G6 cost (single thread; machine shared with another agent's benchmarks)
 
 | MAF | M | k | g2 score µs/tuple | pivot µs/tuple | ratio | exact support median / max | sd u median | twins call s | pivot for its tuples s | pivot / call | fallback needed |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| typical | 1000 | 2 | 0.4 | 26.1 | 61.5 | 180 / 493 | 5.7 | 0.006 | 0.011 | 193 % | yes |
-| typical | 1000 | 4 | 1.4 | 30.0 | 21.3 | 8 / 67 | 0.9 | 0.011 | 0.008 | 70 % | no |
-| worst | 1000 | 2 | 0.5 | 31.5 | 68.8 | 482 / 500 | 7.9 | 0.003 | 0.009 | 337 % | yes |
-| worst | 1000 | 4 | 0.8 | 25.2 | 29.9 | 105 / 118 | 2.0 | 0.003 | 0.007 | 241 % | yes |
+| typical | 1000 | 2 | 0.5 | 22.6 | 49.3 | 180 / 493 | 5.7 | 0.005 | 0.009 | 180 % | yes |
+| typical | 1000 | 4 | 1.0 | 13.2 | 13.7 | 8 / 67 | 0.9 | 0.008 | 0.004 | 47 % | no |
+| worst | 1000 | 2 | 0.4 | 21.2 | 55.5 | 482 / 500 | 7.9 | 0.003 | 0.007 | 292 % | yes |
+| worst | 1000 | 4 | 0.9 | 14.6 | 16.7 | 105 / 118 | 2.0 | 0.003 | 0.005 | 161 % | yes |
 
 ## Verdict numbers
 
@@ -244,8 +244,8 @@ All rows:
      "sd_z16": 0.01761348898435287,
      "p_disagree16": 0.0,
      "not_unanimous16": 0.0,
-     "sec_single": 3.3994128580161485e-05,
-     "sec_avg16": 0.0004243901251538773
+     "sec_single": 3.515538390274742e-05,
+     "sec_avg16": 0.0004380189822768443
     },
     {
      "row": "power k=3",
@@ -255,8 +255,8 @@ All rows:
      "sd_z16": 0.042994395049916076,
      "p_disagree16": 0.019868421052631573,
      "not_unanimous16": 0.075,
-     "sec_single": 6.57272761600325e-05,
-     "sec_avg16": 0.0009141983176959911
+     "sec_single": 7.281670508746174e-05,
+     "sec_avg16": 0.000991863139970519
     },
     {
      "row": "power k=4",
@@ -266,8 +266,8 @@ All rows:
      "sd_z16": 0.059132416193190984,
      "p_disagree16": 0.04328947368421053,
      "not_unanimous16": 0.15,
-     "sec_single": 2.8765473662133445e-05,
-     "sec_avg16": 0.00033368851502018514
+     "sec_single": 2.7962302119703964e-05,
+     "sec_avg16": 0.000321092395188316
     }
    ],
    "material": true,
@@ -286,8 +286,8 @@ All rows:
      "sd_z16": 0.016804512418533014,
      "p_disagree16": 0.0,
      "not_unanimous16": 0.0,
-     "sec_single": 3.3962297329708236e-05,
-     "sec_avg16": 0.00041615772503973854
+     "sec_single": 3.514557263770257e-05,
+     "sec_avg16": 0.00042927615873850306
     },
     {
      "row": "power k=3",
@@ -297,8 +297,8 @@ All rows:
      "sd_z16": 0.044625869091597034,
      "p_disagree16": 0.015131578947368418,
      "not_unanimous16": 0.05,
-     "sec_single": 6.633785375925073e-05,
-     "sec_avg16": 0.0009098999426350928
+     "sec_single": 7.326960379941739e-05,
+     "sec_avg16": 0.0010091112410191272
     },
     {
      "row": "power k=4",
@@ -308,8 +308,8 @@ All rows:
      "sd_z16": 0.057072055183665885,
      "p_disagree16": 0.03921052631578948,
      "not_unanimous16": 0.125,
-     "sec_single": 2.9296788734427534e-05,
-     "sec_avg16": 0.00033752368008208575
+     "sec_single": 2.862005212591612e-05,
+     "sec_avg16": 0.00032133284108567747
     }
    ],
    "material": true,
@@ -321,8 +321,8 @@ All rows:
  },
  "G6": {
   "fallback_needed": true,
-  "worst_pivot_over_call": 3.369344626125782,
-  "worst_pivot_us_per_tuple": 31.526369984931083
+  "worst_pivot_over_call": 2.916474733925896,
+  "worst_pivot_us_per_tuple": 22.59384000353748
  },
  "overall_S_confirmed": false,
  "overall_R_confirmed": false

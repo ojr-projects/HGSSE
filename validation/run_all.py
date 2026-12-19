@@ -742,6 +742,15 @@ def ex_msa_phylo(d):
                  + rng([r["n_bonferroni_asym"] for r in tn]),
                  testable=rng([1 - r["frac_unidentifiable"] for r in tn], 2),
                  gate="treated phylogeny null: λ_q95 ≤ 1.15 and ≤ 1 Bonferroni hit", ok=ok)]
+    def topl2(treat, key="topL2_precision"):
+        v = [r["contacts"].get(key) for r in sel(R, config="k2_all", treatment=treat, data="real")
+             if r.get("contacts") and r["contacts"].get(key) is not None]
+        return sum(v) / len(v) if v else None
+    p_plain, p_str = topl2("plain"), topl2(f"clade_strata_S{S}")
+    base = topl2("plain", "topL2_base")
+    s.add("contact precision (real, k = 2 all pairs)", f"records[config='k2_all', data='real', "
+          f"treatment in plain / clade_strata_S{S}].contacts", "topL2_precision, topL2_base "
+          "(mean over families)")
     para = (f"Independent-site alignments simulated down each family's own tree reproduce a large "
             f"share of the real excess (λ_q95 on the null {rng([r['lambda_q95'] for r in pn])} vs "
             f"real {rng([r['lambda_q95'] for r in pr])} at k = 3, W = 30). Clade strata remove only "
@@ -749,7 +758,8 @@ def ex_msa_phylo(d):
             f"{rng([r['lambda_q95'] for r in tn])} with {rng([r['n_bonferroni_asym'] for r in tn])} "
             f"Bonferroni hits (real {rng([r['lambda_q95'] for r in tr])}). No treatment tested is a "
             "full control for phylogeny. Pairwise contact enrichment survives and improves with "
-            "strata (top-L/2 precision about 18 % → 31 % against a 5 % base rate); k ≥ 3 "
+            f"strata (top-L/2 precision, mean over families, {pct(p_plain, 0)} plain → "
+            f"{pct(p_str, 0)} with {S} clade strata, against a {pct(base, 0)} base rate); k ≥ 3 "
             "co-evolution is not confirmed. Write-up: `msa_phylo.md`, Findings and Conclusions.")
     return dict(rows=rows, paragraph=para, sources=s.lines)
 
