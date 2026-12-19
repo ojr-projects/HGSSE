@@ -749,7 +749,7 @@ def ex_msa_phylo(d):
             f"{rng([r['lambda_q95'] for r in tn])} with {rng([r['n_bonferroni_asym'] for r in tn])} "
             f"Bonferroni hits (real {rng([r['lambda_q95'] for r in tr])}). No treatment tested is a "
             "full control for phylogeny. Pairwise contact enrichment survives and improves with "
-            "strata (top-L/2 precision about 18 % → 35 % against a 5 % base rate); k ≥ 3 "
+            "strata (top-L/2 precision about 18 % → 31 % against a 5 % base rate); k ≥ 3 "
             "co-evolution is not confirmed. Write-up: `msa_phylo.md`, Findings and Conclusions.")
     return dict(rows=rows, paragraph=para, sources=s.lines)
 

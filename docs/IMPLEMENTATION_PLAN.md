@@ -815,7 +815,7 @@ New inputs and what they change:
   inflation; strata with true labels return unlinked tuples to λ_q95 ≈ 1 at every order but do
   not remove within-window terms; phylogeny alone reproduces 37–87 % of alignment excess
   depending on the substitution model; pairwise contact enrichment survives strata
-  (precision 18 % → 35 %, base rate 5 %); k ≥ 3 co-evolution not confirmed.
+  (precision 18 % → 35 %, base rate 5 %; 18 % → 31 % on the reproducible nulls, 2026-12-19); k ≥ 3 co-evolution not confirmed.
   *(Note 2026-12-19: these `msa_phylo` figures came from non-reproducible FastTreeMP trees
   and are provisional; a reproducible rebuild moves the 3uyi null λ_q95 substantially and the
   full run is outstanding, see "Reproducible phylogeny nulls" at the end.)*
@@ -4077,3 +4077,31 @@ Full suite (`scripts/test.sh -q`, extension built in this worktree, shared machi
   (0.4–0.6 s), the GPU ladder rule (above).
 - `bench_seconds="auto"` measured on three arms with one repeat per budget; not the default.
 - AFR G1 limit (above).
+
+### Phylogeny re-runs on the reproducible nulls (2026-12-19)
+
+Full re-runs in the main checkout with the deterministic caches of the entry "Reproducible
+phylogeny nulls" (`validation/cache/msa_phylo`, `validation/cache/twins_external`; the old
+FastTreeMP cache is kept locally as `validation/cache/msa_phylo.fasttreemp_old`). All exit 0.
+This closes items 1 and 2 of that entry's "Outstanding"; `twins_maf_match` (assembled from
+partial runs) was not re-run and its phylogeny rows (3uyi, 4cmq) stay provisional.
+
+- `msa_phylo` (1,477 s, 6 threads). Verdict unchanged (FAIL: no treatment tested is a full
+  control for phylogeny). Phylogeny null at k = 3, W = 30: λ_q95 2.71–17.8 → 3.18–25.4; with
+  the 0.8 identity filter and 32 clade strata 1.26–1.76 → 1.30–1.95, Bonferroni hits
+  1–54 → 0–98 (real 1.44–2.23 → 1.46–2.65). Top-L/2 pairwise contact precision, mean over
+  families: plain 18 % unchanged; with 32 clade strata 35 % → 31 %; with 8 clade strata
+  18 % → 21 %; contacts on the null 2–5 % → 4–7 % (base rate 4 %). The M7.8 statement
+  "precision 18 % → 35 %" becomes 18 % → 31 %; the direction and the conclusion (pairwise
+  contact enrichment survives and improves with strata; k ≥ 3 not confirmed) hold.
+- `twins_unify` (458 s). Verdicts unchanged; the count of dependent-sample rows with a g2
+  shift goes 10 → 9.
+- `twins_unify_confirm` (1,749 s). Gated rows passing, of 100: A 88 → 89, R 90 → 90,
+  S 93 → 91. G1 still passes for both (S fails where A passes: 4 → 5, threshold 10; R: 5 → 5);
+  S now also fails pfam_pdz_full k = 3 and no longer fixes msa_null_1miq / mlst_pgm k = 3,
+  but fixes msa_null_3uyi k = 3. 16-draw averages: S16 81, R16 81 → 84. Planted power at
+  eps 0.03 over all 26 rows: A 0.572 → 0.570, R 0.562 → 0.565, S 0.418 → 0.414; rows where S
+  is more than 0.03 below A: 21 → 19 (R: 5 → 3). The §21.9 decision (current engine stays)
+  rests on the power loss of S and the seed dependence of R, both unchanged. §21.9 quotes
+  0.61 → 0.45 over the 24 informative rows of the first run; the same comparison holds on
+  the rebased run.
