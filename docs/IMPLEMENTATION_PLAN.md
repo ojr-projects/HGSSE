@@ -407,6 +407,15 @@ by the data (§21.8).
   continuous phenotype on a complete library is not HGSSE's ground; regression on the
   phenotype uses information that counting rows discards. No positive control at order ≥ 3
   exists yet for the setting HGSSE is built for (counts of sequences).
+- *Head-to-head with epistasis-search tools (M14):* only PLINK 1.9 and BitEpi built
+  offline (MPI3SNP and Fiuncho need MPI, SNPInt-GPU needs Boost/TBB/gcc-10, GAMETES source
+  does not compile), so no power curves. HGSSE on the GPU is the fastest option at every
+  order (k = 3, 5,000 markers: 8.1 s vs 397 s on its own CPU path and 2,529 s for BitEpi).
+  On the CPU it is level with or behind PLINK for pairs (28,220 markers: 10.6 s vs 8.9 s)
+  and 4.5× slower than BitEpi at k = 3 on 0/1/2 genotypes, where each SNP triple becomes 27
+  binary tests. GAMETES does not separate the tools (every planted set ranked 1st or 2nd by
+  all). On yeast, published pairs in each trait's top 10: BitEpi 23, PLINK 19, HGSSE 17,
+  BOOST 16; one published pair is Bonferroni-significant, the same one for every tool.
 - *Contrast exact p (M15):* two-group contrasts are no longer capped: 138 of 480 dense test
   tables were `exact_capped` before, 0 now, at ≤ 40 ms per hit at M = 10⁶ per group; tables
   the M9c enumeration already computed are bit-identical. Left open: three or more groups
@@ -5565,3 +5574,90 @@ available), each with residual Gaussian noise. Exact conditional p is the report
 **Determinism:** `higher_order_controls.py --quick` run at `--threads 6` (`17.25 s`) vs
 `--threads 2` (`39.59 s`, `OMP/OPENBLAS/MKL_NUM_THREADS` matched) gave **0 differences** under
 `run_all.json_diff` (`IGNORE_KEY` applied).
+## M14 progress log (head-to-head with exhaustive epistasis-search tools)
+
+**Script and results.** `validation/head_to_head.py` (quick: about 1.5 min; full: 10,237 s
+on a machine shared with other agents, load average 1–6, RTX 4070 shared), results in
+`validation/results/head_to_head{,.quick}.{json,md}`. `--build-tools` rebuilds the
+comparators from the read-only archives into `validation/cache/tools/<tool>/src` (gitignored)
+and writes `build_record.json` (commands, exit codes, error tails, archive commit and SHA-256);
+a normal run skips a tool whose binary is absent, with a message. Non-timing output is
+deterministic (quick run repeated: 0 differences outside wall-clock fields).
+
+**Comparators.**
+- Built: PLINK 1.9 (`plink-ng` commit e8334dd, `v1.9.3-devNL`): `make NO_LAPACK=1 ZLIB=-lz
+  CFLAGS='-Wall -O2 -I../2.0/simde'` plus the documented `#define NOLAPACK` switch (no LAPACK
+  on the machine; the bundled zlib-1.3.2 is not in the archive). Generic x86-64 `-O2`.
+  BitEpi (commit 8205375): the `g++ -O3 … -pthread` line of its `compile.sh`.
+- Could not build offline (no workaround, no download): MPI3SNP (f03aecf) and Fiuncho
+  (af02d56) need MPI (`Could NOT find MPI`; Fiuncho's app and tests also FetchContent tclap /
+  googletest from GitHub); SNPInt-GPU (3462a2c) needs Boost (`Could NOT find Boost …
+  filesystem program_options`, after NVML was pointed at the CUDA stubs), TBB and a pinned
+  `/usr/bin/gcc-10`. GAMETES (b64c2a5): no javac / ant launcher; with the JDK 21 compiler
+  module the source fails with 2 syntax errors (`PenetranceTable.java:117` and `:707`,
+  unbalanced braces). So no GAMETES replicates: **power cannot be estimated from six sets.**
+- BitEpi refuses more than one thread for its alpha-2 search below about 54,000 SNPs
+  (`MIN_COMB_IN_JOB` = 9,000 per job on the 1-SNP pass): the 6-thread request is retried at
+  the largest accepted count (1 thread; 2 at 28,220 markers) and recorded.
+
+**Like-for-like mapping.** HGSSE is binary, so (i) GAMETES 0/1/2 genotypes are one-hot
+genotype classes (G=0 = complement of dominant carrier, G=1, G=2 recessive; `min_maf` 0.01
+per channel), i.e. 3^k one-df tests per SNP k-tuple, all in the Bonferroni count; yeast is
+haploid and native binary. (ii) The phenotype enters as `contrast=` case/control: for a
+SNP k-tuple that is the (k+1)-way SNP×phenotype log-linear term with every lower-order term
+free per group, so a k-SNP disease association is HGSSE order k under the contrast and order
+k+1 with the phenotype as a column. Both were run; the statistics of the same tuple agree to
+≤ 3.4·10⁻¹³ and only the family differs (k = 2 on 1,000 SNPs: 3.87·10⁶ contrast tests vs
+3.59·10⁹ column tests, Bonferroni log10 p −170.7 vs −167.8). (iii) Significance: HGSSE exact
+p × all channel tests ≤ 0.05; PLINK has no multiple-testing rule (Bonferroni over its valid
+tests applied by us); BitEpi has none (its `Pvalue.py`, time-seeded per-tuple permutations,
+was not run; we add a phenotype-permutation max-alpha rule on GAMETES, 20 permutations, fixed
+seed). Yeast traits are binarised at the median (missing dropped); PLINK sees the haploid
+genotypes as homozygous diploids (it refuses haploid chromosomes for epistasis).
+
+**GAMETES (6 sets).** Every tool ranks every planted pair or triple first or second at its
+own order and every planted set passes every rule (HGSSE exact-Bonferroni, PLINK Bonferroni,
+BitEpi permutation rule) — these benchmarks do not separate the tools. Strength of the
+planted pair after Bonferroni: HGSSE contrast ≈ PLINK BOOST (4 df) ≫ PLINK logistic and
+PLINK fast-epistasis (allelic 1 df), e.g. 1,000-SNP set −170.7 / −170.7 / −28.5 / −16.2;
+the heterogeneity set with the weak second model (h² 0.2, 75 %) −7.2 / −6.5 / −4.7 / −4.8.
+One channel combination carries most of the 3×3 pure-epistasis signal. The pure 3-way set is
+invisible at k = 2 to every tool (no significant pair; best sub-pair rank 75–108) and found
+only by HGSSE and BitEpi at k = 3. No false positives at orders above the planted one, except
+that in the 50 % heterogeneity mixture both HGSSE (significant) and BitEpi rank first the
+4-tuple of the two planted pairs (a mixture produces a 5-way SNP×phenotype term).
+
+**Yeast (19 traits, 266 published pairs, every 4th marker = 7,055).** Weak for every tool:
+the published list comes from 4,390 segregants with a continuous model. Exactly one published
+pair is significant, the same one for HGSSE and the three PLINK tests (Ethanol chrXII 19025 ×
+chrXIV 23472, LOD 27; clumped rank 1 for every tool, BitEpi included); no tool has a
+significant pair away from the published list. In the top 10
+clumps (50 kb) per trait: BitEpi 23, PLINK fast-epistasis 19, PLINK logistic 19, **HGSSE 17**,
+BOOST 16. HGSSE loses to BitEpi and PLINK here (Zeocin and YPD account for most of BitEpi's
+lead).
+
+**Shared null (5 permutations of a binarised trait, 1,000 markers, every pair).** All four
+p-valued tests are calibrated and nearly indistinguishable: λ 1.02 across chromosomes and
+1.05–1.06 within (residual LD), frac(p < 10⁻³) 0.91–0.94·10⁻³ across, 0 Bonferroni hits
+(HGSSE exact p: 0). PLINK logistic leaves 9 pairs untestable (NaN).
+
+**Speed (6 threads unless stated; medians of 3; one run where a run exceeds 600 s).**
+- k = 2, yeast 28,220 markers (3.98·10⁸ pairs): HGSSE GPU 0.69 s; **PLINK fast-epistasis
+  8.9 s and BOOST 11.0 s vs HGSSE CPU 10.6 s** (1 thread: 36 / 46 vs 54 s); BitEpi 171 s
+  (2 threads); PLINK logistic 117 s at 10,000 markers. On GAMETES (1,000 SNPs, one-hot) PLINK
+  0.03 s vs HGSSE CPU 0.11 s, GPU 0.06 s. **On the CPU at k = 2 HGSSE is slower than PLINK.**
+- k = 3, yeast 1,000 / 2,000 / 5,000 markers: HGSSE GPU 0.12 / 0.66 / 8.1 s; CPU 3.2 / 25 /
+  397 s; BitEpi 20 / 160 / 2,529 s (≈ 8.3·10⁶ triples/s at every size, HGSSE CPU
+  5.2·10⁷/s, GPU up to 2.6·10⁹/s). 1 thread at 1,000: HGSSE 16.6 s, BitEpi 104 s.
+- k = 4, yeast 200 / 300 / 400 markers: HGSSE GPU 0.26 / 1.1 / 2.7 s; CPU 2.0 / 10.4 /
+  32 s; BitEpi 7.6 / 38 / 121 s.
+- k = 3 on GAMETES genotypes (1,000 SNPs, 27 channel tests per triple): HGSSE CPU 86 s vs
+  **BitEpi 19 s** (HGSSE loses 4.5× on the CPU once the one-hot encoding multiplies the
+  tests); GPU 1.8 s.
+- Throughput is flat in marker count for every tool on the CPU; nothing is extrapolated.
+
+**Not done.** MPI3SNP, Fiuncho, SNPInt-GPU, GAMETES replicates (above); power curves;
+PLINK logistic above 10,000 markers and single-thread runs above the stated limits (time);
+yeast k ≥ 3 detection (no published truth; speed only); the full 4,390-segregant panel
+(`.RData` only, no R on the machine); BitEpi `Pvalue.py`. No engine change and no engine bug
+found.

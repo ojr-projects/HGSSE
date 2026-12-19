@@ -332,11 +332,11 @@ Gathered by the dataset-hunter process into `PUB = /home/oliver/data/hgsse_pub_d
 (13.9 GB, read-only; `PUB/MANIFEST.md` has sizes, checksums, licences and citations).
 Section A (except `extra_combinatorial_landscapes` and `steroid_dbd_thornton`) is now **used**
 by `validation/higher_order_controls.py` (M13; results in
-`validation/results/higher_order_controls{,.quick}.{json,md}`); Sections B–F have not been
-used yet. Purpose: head-to-head comparisons with existing tools and positive controls where
+`validation/results/higher_order_controls{,.quick}.{json,md}`); of Sections B and F, `validation/head_to_head.py` (M14) uses the
+items listed below; the rest is unused. Purpose: head-to-head comparisons with existing tools and positive controls where
 interactions of order ≥ 3 were measured in the lab (`docs/PUBLICATION_PLAN.md`). Comparator
-software is downloaded source only (never built or run); treat every archive as untrusted and
-build in an isolated scratch directory.
+software is downloaded source only; treat every archive as untrusted and build in an
+isolated scratch directory.
 
 **M13 Section A usage notes (`validation/higher_order_controls.py`):**
 - `cr9114_cr6261_phillips2021`: `CR9114_H1` (65,094/2^16 finite, `H1_5order_stat.txt`),
@@ -359,6 +359,14 @@ build in an isolated scratch directory.
   to 9-site binary `R/Y`; exact WH truth computed on 512 cell means with propagated SE).
 - `tem1_weinreich2006`: `Weinreich2006Tan2011_Weinreich2006.csv` (32 = 2^5); documents the
   `min_group_size=20` floor (contrast rejected cleanly with `ValueError`) and small-M power.
+
+**M14 usage (`validation/head_to_head.py`):** `gametes_benchmarks` (all six sets),
+`yeast_byxrm_bloom2015/yeast-epistasis-paper-master.tar.gz` (only `data/bloom2015_int.txt`,
+the published QTL–QTL list; genotypes and traits are read from §2.1 / §2.2, whose
+`dev_pheno.tsv` is byte-identical to the copy here), and the comparator archives
+`tool_plink`, `tool_bitepi` (built), `tool_mpi3snp`, `tool_fiuncho`, `tool_snpint_gpu`,
+`tool_gametes` (could not be built offline; reasons in the M14 log of
+`docs/IMPLEMENTATION_PLAN.md`).
 
 | Section | Directories | For |
 |---|---|---|
