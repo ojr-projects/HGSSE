@@ -433,6 +433,32 @@ by the data (§21.8).
   re-run); (d) still not re-read against the artefact: `hgdp_batch` k = 3,
   GAMETES k >= 3 head-to-head, GB1/HIVdb arms; (e) `simulate.py` and `real_checks.py` under
   the investigation read the old `omni_*` columns and reproduce only at c645c6b.
+- *Random 5' UTR library and yeast spore run: first k >= 3 positive control on count
+  data recovered; no new term; spore arm confounded and underpowered.*
+  `validation/utr_spores.py`, report `validation/results/utr_spores.md`. Sample 2019
+  library 1, 292,043 constructs with >= 200 reads, top versus bottom third of mean
+  ribosome load, random halves as discovery and replicate (library 2 is the same
+  constructs measured again, so only a technical check). (a) k = 3: adjacent A-T-G is
+  called at 42 of 48 position triples and passes the full hit rule at 36: all 32
+  out-of-frame triples (z -24 to -38, median effect about -4.3) and 4 of 16 in-frame
+  ones (median -0.69; none within about 18 nt of the reporter start). After removing
+  every hit that overlaps an ATG or a stop codon, 8 calls remain and none passes the
+  rule. (b) k = 4: all 8 calls are an ATG plus the -3 site; T at -3 weakens the ATG
+  penalty and passes the full rule at 5 positions (z 5.5 to 7.4, replicated). Not
+  shown to be a true 4-way term: no null containing the 3-way ATG term was run.
+  (c) Stem pairs at k = 4 and k = 6 purine/pyrimidine: no calls. (d) Gates: G1 and G2
+  PASS at both orders; G3 FAIL at k = 3 (labels simulated from an all-pairs logistic
+  model give about 30 calls per scan, so the pairwise null does not separate cleanly
+  and the 99th-percentile z cut of 9.74 decides the hits; cause untested); G5 FAIL on one
+  field (logistic-fit iteration count 190 versus 186 at 3 and 6 threads; every scan
+  output identical). (e) Spore arm, 4,390 segregants, 302 thinned markers,
+  cross-chromosome tuples only: k = 2 inflation 1.35, 1.00 with one spore per tetrad
+  (post hoc), so calls are sibling structure; one chr VI - chr X positive association
+  survives (z up to 18.7, unexplained, looks like marker placement); k = 3: 0 calls,
+  planted recovery 4/8 at the predicted effect (FAIL). Disclosed by the agent: a timing
+  test showed the top ATG and -3T hits before the protocol header was written. Open: a
+  null with the ATG term for the -3T result; uORF and stop-codon terms at k > 4; the
+  chr VI - chr X link.
 - *Binding-site follow-up with the mixture removed (script by the other model class):
   four candidates at one threshold, none at the stricter one; not a finding.*
   `validation/binding_k34_followup.py`, report `validation/results/binding_k34_followup.md`.
