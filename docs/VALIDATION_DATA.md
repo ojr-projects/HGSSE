@@ -96,6 +96,37 @@ Path prefixes used below:
   and family strata. Replaces the identity-threshold sibling groups (1,073 inferred groups) in
   the current report.
 
+### 2.3 Full 4,390-segregant panel — used (`validation/yeast_k3.py`, M16)
+- Source (read-only): `PUB/yeast_byxrm_bloom2015/{genotypes,cross,phenotypes,pheno_raw}.RData`
+  and `tetrad.chart` (a gzipped RData file despite its name). `yeast_k3.py` copies them to
+  `validation/cache/yeast_full/rdata/` (gitignored, SHA-256 recorded), writes its own R
+  script to `validation/cache/yeast_full/rscript/export.R` and runs
+  `Rscript --vanilla export.R <rdata> <export>` from that directory (R 4.6.2,
+  `~/.local/opt/micromamba/root/envs/hgsse-r`); the script only `load()`s the objects and
+  writes plain files to `validation/cache/yeast_full/export/`. Nothing from the archives is
+  sourced. Conversion takes ~10 s.
+- `genotypes.RData`: `gdata`, numeric matrix 4,390 × 28,220 in {−1, +1}, **no missing
+  values** (61,942,996 × +1, 61,942,804 × −1); exported as `geno.bin` (uint8, row-major,
+  1 = +1 = RM). Marker names and order are identical to `dev_markers.tsv`, so marker indices
+  (and the published `bloom2015_int.txt` indices) carry over unchanged. No missing-genotype
+  handling is needed (`missing="complete_case"` not used; it would also force the CPU).
+- `cross.RData`: R/qtl `riself` cross, same 28,220 markers in 16 chromosome blocks, no
+  missing genotypes; `cross$pheno` (4,390 × 20; R made the names syntactic,
+  `X1_E6.Berbamine_1` = `1_E6-Berbamine_1`) is the per-segregant trait value, equal to the
+  mean of the non-missing replicate measurements of `pheno_raw` for all 20 traits.
+- `phenotypes.RData` and `pheno_raw.RData` both hold the list `pheno_raw` (identical content,
+  different bytes): per trait and segregant the replicate measurements (two slots, four for
+  YPD); e.g. Ethanol 3,121 segregants with two measurements, 1,140 with one, 129 missing;
+  Lactate and Lactose are mostly single measurements.
+- `tetrad.chart`: 4,390 × 1,171 indicator matrix (rows in genotype order, one 1 per row):
+  1,171 tetrads (945 of size 4, 180 of size 3, 24 of size 2, 22 of size 1).
+- **Correspondence with §2.1 / §2.2 (checked on every run):** the 2,110 development
+  segregants are present by name with identical genotypes and identical trait values
+  (max |Δ| 5·10⁻¹⁰, same missing pattern); their 561 `family_id`s coincide with tetrads of the
+  chart, and **no tetrad is split** between the development half and the remaining 2,280
+  segregants (610 tetrads). The remainder is therefore a clean, pre-specified replication
+  half (the published pair list, however, was fitted on all 4,390).
+
 ## 3. Protein alignments: gaps, phylogeny, contacts
 
 ### 3.1 Fold-switch MSAs — used (`validation/msa.py`)

@@ -416,6 +416,17 @@ by the data (§21.8).
   binary tests. GAMETES does not separate the tools (every planted set ranked 1st or 2nd by
   all). On yeast, published pairs in each trait's top 10: BitEpi 23, PLINK 19, HGSSE 17,
   BOOST 16; one published pair is Bonferroni-significant, the same one for every tool.
+- *Yeast exhaustive three-way pilot (M16): clean null.* Three traits, all 28,220 markers
+  (3.75·10¹² triples per scan, about 16 min on the GPU). No triple passes exact Bonferroni in
+  real or permuted scans, and 0 of 15 pre-specified candidates replicate in the 2,280
+  held-out segregants. 80% power is at about 3–4% of trait variance on 2,110 segregants and
+  about 1.7% on all 4,390; published pairs have a median of 0.24%. The pre-specified
+  calibration gate fails on its tail-count part (0.20 observed/expected at p ≤ 1e-10, which
+  the agent attributes to clustering of near-duplicate triples; a post hoc check on thinned
+  markers gives 0.6–1.2). `Topology.window(3, L−1)` runs out of host memory at this size
+  (6.4 GB of offset pairs); `split((1,2))` covers the same triples in 1.5 GB. Not yet in
+  `run_all.py`. Open: window-topology memory; the other 17 traits (not planned on this
+  evidence).
 - *Contrast exact p (M15):* two-group contrasts are no longer capped: 138 of 480 dense test
   tables were `exact_capped` before, 0 now, at ≤ 40 ms per hit at M = 10⁶ per group; tables
   the M9c enumeration already computed are bit-identical. Left open: three or more groups
@@ -5729,3 +5740,104 @@ for contrast_m15 are all from the missing pre-M15 build (`--base` not given: no
 no change); tarone's T4 base-build timings are null for the same reason (ignored keys).
 Committed result files untouched. Docs: regime counts in README, STATISTICS (two places),
 PUBLICATION_PLAN, and a `--summary-quick` note in VALIDATION_DATA.
+## M16 progress log (pilot: exhaustive three-way SNP×SNP×SNP×trait search on the yeast cross)
+
+**Script and results.** `validation/yeast_k3.py` (protocol and gates in its header, written
+before any real-trait scan; two amendments are marked there), results in
+`validation/results/yeast_k3{,.quick}.{json,md}`. Full: 19 k = 3 scans of all 28,220 markers
+plus k = 2 scans, power and replication, 19,806 s on the RTX 4070 (not shared during the run;
+load average 1.0–2.2); later invocations reuse the cached scans (`validation/cache/yeast_k3/`)
+and recompute everything else (~6.5 min); power, replication and the plant check were
+identical between invocations. Quick (2,000 evenly spaced markers, Ethanol only, ~25 s) run
+twice from scratch: identical JSON apart from timing, load and RSS fields.
+
+**Design (fixed in advance).** Discovery on the 2,110 development segregants; traits Ethanol
+(the one significant published pair in M14) + the two traits with most published pairs
+(ManganeseSulfate 29, CopperSulfate 25). Primary grouping: top vs bottom third (middle third
+dropped; ~1,370 segregants; non-centrality 0.79 n vs 0.64 n for the median split on a small
+effect), secondary: the M14 median split. Statistic: `contrast=` = the SNP×SNP×SNP×trait term
+with all lower-order terms free per group (a refitted grouped logistic model with main and
+pairwise terms reproduces g2_contrast to ≤ 2·10⁻⁹ for every lead triple). Exact-Bonferroni
+over n_testable (3.74·10¹², threshold log10 p ≤ −13.87). Null: within-tetrad phenotype
+permutations (3 per trait primary, 1 secondary).
+
+**Full panel (4,390 segregants) reconstructed** with R from the downloaded `.RData` (only
+`load()` and plain writes, run from a scratch directory): 4,390 × 28,220, no missing
+genotypes, same markers in the same order, trait = mean of the replicates, 1,171 tetrads; the
+development segregants match exactly (genotypes, traits to 5·10⁻¹⁰, families = tetrads) and no
+tetrad is split, so the other 2,280 segregants (610 tetrads) are a clean replication half.
+docs/VALIDATION_DATA.md §2.3.
+
+**Engine limit (no engine change).** `Topology.window(3, L − 1)` stores C(L − 1, 2) offset
+pairs (3.98·10⁸ × 2 int64 = 6.4 GB at L = 28,220): the first full run was OOM-killed (anon
+RSS 14.7 GB of 15 GB) in its first, permuted, scan. Reproduction: building
+`hgsse.Topology.window(3, 9999, max_rows=10**9)` raises max RSS to 2.0 GB, and a contrast GPU
+scan with it to 7.0 GB at L = 10,000 (0.57 GB at 2,000, 1.97 GB at 5,000), independent of
+`top_k`. Workaround with an existing topology: `Topology.split(blocks=(1, 2),
+inner_w=L-1, gap_min=1, gap_max=None)` enumerates the same C(L, 3) triples (count asserted)
+with an (L − 1)-row table; identical hits, scores and counters at 2,000 markers; max RSS
+1.5 GB at 28,220; faster (3.74·10⁹ vs 3.4·10⁹ triples/s at 10,000 markers; blocks (1, 1, 1)
+1.65·10⁹/s). M14 used window(3, …) only up to 5,000 markers. Suggestion for the engine owner:
+special-case `window(k, L − 1)` or document split (1, k − 1) for all-k-subset scans. GPU =
+CPU (identical ranks and scores) checked on a real trait at 700 markers. top_k was lowered
+to 100,000 at the same time.
+
+**Rate and cost.** `device="auto"` picked the GPU for every scan ("large scan"). 3.75·10¹²
+triples in 965 s at ~1,370 segregants (3.87–3.90·10⁹ triples/s) and 1,130–1,148 s at ~2,050
+(median split; 3.3·10⁹/s); annotation of 100,000 hits with exact p ≤ 1.4 s; max process RSS
+1.5 GB. The 25-min estimate was pessimistic: **16 min per trait** (primary). All 20 traits:
+5.4 h for the real scans, 21.5 h with 3 permutations each; G1 passes.
+
+**Result: a clean null.** No exact-Bonferroni significant triple in any real scan (best
+exact log10 p: Ethanol −9.12 tertile / −10.88 median, ManganeseSulfate −9.31 / −9.21,
+CopperSulfate −9.26 / −9.04, i.e. 3–5 decades short of −13.87) and none in the 12
+permutation scans (best −8.3 to −10.3). The real best p lies inside the permutation range for
+every trait and design except Ethanol-median (−10.88 vs one permutation at −9.78). The k = 2
+scans of the same groupings at full density have no significant pair either (the M14 Ethanol
+pair was significant at 7,055 markers; at 28,220 the pair family is 16× larger; best
+Bonferroni log10 p −0.59 tertile, −0.65 median). Lead triples: almost all three-chromosome or
+two-chromosome configurations with weak or no marker main effects, no published pair among
+their sub-pairs, no sub-pair significant at k = 2, `carried_by` "reversed" (a pure
+three-way effect on a thresholded trait gives opposite-sign within-group terms); their
+continuous-trait three-way t-tests on the same data are 10⁻⁴–10⁻¹⁰ (selected on that data,
+so not evidence), partial R² 0.8–2 %. **Replication in the held-out half:** 0 of 15
+pre-specified candidates (top 10 clumps per trait, primary; none significant) replicate,
+none even nominally (best held-out log10 p −0.83; 6 of 15 same sign, as expected by chance);
+post hoc, the top median-split clumps: 0 of 15 (best −1.07). Positive control: the published
+Ethanol pair (LOD 27) at k = 2 in the held-out half, log10 p −4.0 (tertile) / −4.4 (median),
+same sign as published.
+
+**Null and G2.** 0 of 9 primary permutation scans with any significant hit (exact-p part of
+G2 passes), but the pre-specified tail criterion **fails**: pooled observed / expected
+triples at asymptotic p ≤ 10⁻¹⁰ = 680 / 3,364 = 0.20 (per scan 1.82 and eight 0s). This is not
+miscalibration but overdispersion: at full density neighbouring markers are near-identical,
+so deep-tail counts come in clusters of thousands of echo triples (mean n·p, typical value
+far below); the criterion was badly chosen. Post hoc complete tails on 2,000 evenly spaced
+markers (down to G² = 18), pooled over the 9 permutations: p ≤ 10⁻⁶ 1.22, 10⁻⁷ 0.86, 10⁻⁸ 0.61
+(three-chromosome triples 1.26 / 0.82 / 0.40), with per-scan scatter 0–20 at 10⁻⁸ vs 13
+expected. Ethanol-median was the one striking real scan (full-density tail 24,554 vs 3,740
+expected at 10⁻⁹, all top-1,000 triples on three chromosomes; thinned 63 vs 10.5 at 10⁻⁸);
+it did **not** replicate: the same thinned tail in the held-out half is 3 / 13 (perm 17 / 13),
+and none of its top clumps replicates. Chromosome classes: the family is 79.0 % three-, 20.4 %
+two- and 0.6 % one-chromosome triples; the top-1,000 lists of real and permuted scans range
+over 6–100 % three-chromosome triples (one strong configuration fills the list with echoes),
+so the class split does not distinguish real from permuted scans here.
+
+**Power (what the null rules out).** A pure three-way effect t' = t_perm + δ·s (product of
+three ±1 markers on three chromosomes; PVE δ²/(1+δ²)) planted in a within-tetrad permuted,
+standardised trait, 40 replicates per point: 80 % power at δ = 0.17–0.21 SD (PVE 2.7–4.0 %)
+with the tertile design on the 2,110 segregants, δ = 0.17–0.24 (2.9–5.4 %) with the median
+split; on all 4,390 segregants δ = 0.13–0.14 (1.6–1.9 %) tertile. The tertile design is the
+more powerful one on every trait on the development panel (as predicted; on the full panel
+CopperSulfate ties). Full-pipeline check: a plant at δ = 0.22
+(PVE 4.6 %) in Ethanol was found by the full scan as the rank-1 clump (log10 p × n −5.06),
+no other significant clump. So: **no pure, balanced three-chromosome three-way term
+explaining ≥ ~4 % of the variance exists in these three traits**; published pairs explain
+0.004–3.2 % (median 0.24 %), so effects of the size of typical published pairs are far
+below what 2,110 segregants can detect at this family size.
+
+**Not done.** The other 17 traits; a discovery scan on all 4,390 segregants (no held-out
+half then; ~16–19 min per scan, PVE floor ~1.7 %); a thinned or two-stage design that trades
+the 3.7·10¹² family for power; replication of median-split candidates was not pre-specified
+(reported as post hoc). G3 had no significant clump to test. No engine change; the
+window-topology memory limit above is the only engine issue found.
