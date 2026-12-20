@@ -5841,3 +5841,69 @@ half then; ~16–19 min per scan, PVE floor ~1.7 %); a thinned or two-stage desi
 the 3.7·10¹² family for power; replication of median-split candidates was not pre-specified
 (reported as post hoc). G3 had no significant clump to test. No engine change; the
 window-topology memory limit above is the only engine issue found.
+
+## M19 progress log (Westfall–Young permutation threshold for contrast scans, Phase 1; 2026-12-20)
+
+Implements Phase 1 of `docs/investigations/westfall_young.md`: a Python driver, no C++
+change. `scan(..., contrast=labels, fwer="permutation", n_perm=1000, perm_seed=0,
+wy_depth=50)`; new module `python/hgsse/permutation.py`, a two-point hook in `scan()` (an
+argument check before scanning, the driver after annotation), `ScanResult.wy` and
+`ScanResult.wy_threshold(alpha)`. Default path untouched (`fwer=None`: nothing imported, no
+output changes).
+
+**Design.** Each permutation is one `build_contrast` of the permuted labels (within the scan's
+strata, `hgsse.strata.permute_within`) plus one `scan_bits` with `top_k = wy_depth` on the
+device resolved once for all permutations, plus the contrast annotation (exact p) of those
+hits. Permutation b uses `SeedSequence(perm_seed).spawn(n_perm)[b]` (PCG64), so results do not
+depend on threads or device. Adjusted p `(1 + #{m_b <= p}) / (B + 1)` (single-step min-P;
+step-down not offered: it needs every hypothesis's p in every permutation);
+`wy_threshold(alpha)` is the exact cutoff for `p_wy <= alpha`. Statistic: exact p (asymptotic
+where capped), or the asymptotic p with `exact_p=False`. The up-front estimate (observed scan
+wall time × n_perm), the first-permutation estimate and progress go to the
+`hgsse.permutation` logger (INFO) and `WYResult`.
+
+**Retention depth: made valid by construction, plus a diagnostic.** The family statistic is
+defined as the minimum over the `wy_depth` best candidates by `g2_contrast`, the same rule in
+the observed scan and every permutation, so its permutation law is exact at any depth (hits
+ranked >= depth get `log10_p_wy` = NaN). The depth controls power, not validity; two groups
+with the asymptotic p need no screen. A diagnostic flags (`WYDepthWarning`,
+`WYResult.boundary`) when, among permutations with minima at or below the 10 % quantile, the
+minimiser sits in the last 20 % of the buffer. No contrast p_min was built (Phase 3).
+
+**Errors.** Without `contrast=` (ValueError naming full Tarone); `n_perm` / `perm_seed` /
+`wy_depth` without `fwer`; invalid values; `tarone="full"` with contrast is already a
+ValueError. More than two groups are supported (the investigation found them valid; capped
+exact p falls back to the asymptotic p by the same rule everywhere).
+
+**Gates** (`validation/wy_contrast.py`, `validation/results/wy_contrast.{json,md}`; not
+registered in `run_all.py`, whose SUMMARY integration is not trivial):
+
+- G1 FWER (alpha 0.05, 1,000 null datasets per cell, B = 499): 12 gated cells (k = 2, 3;
+  independent / linked; no strata / strata with random labels / labels confounded with
+  strata) 0.039–0.059, limit 0.062: PASS. Not gated: 3 groups 0.046, partial nulls 0.034 and
+  0.027. No depth flag in any dataset (deepest minimiser rank 27 of 30).
+- G2 power (500 datasets per cell, B = 499): WY / exact Bonferroni 0.466 / 0.444 (k2 indep),
+  0.540 / 0.454 (k2 linked), 0.260 / 0.204 (k3 indep), 0.296 / 0.184 (k3 linked); median
+  threshold ratio 1.43 / 2.21 / 2.18 / 4.16: PASS.
+- G3 yeast (B = 1000, GPU): k = 2, 5,000 markers: 17.5 [11.2, 19.4], 21.5 [20.1, 32.5],
+  19.6 [12.5, 21.1] × Bonferroni (CopperSulfate, Lactate, Diamide; report 17.6 / 21.1 / 20.0):
+  PASS (tolerance [10, 40]). Not gated: 10,000 markers 45.1×, 28,220 markers 219×, k = 3 at
+  1,000 markers 5.7× (report 43.6 / 221 / 5.34). 0.011 s / permutation (GPU, 5,000 markers),
+  0.126 s (28,220), 0.38 s on 6 CPU threads (5,000; loaded machine).
+- G4 determinism: identical minima, minimiser ranks and adjusted p at OMP_NUM_THREADS 3 vs 6,
+  and CPU vs GPU (synthetic, M = 2,000, 7,140 pairs, strata): PASS.
+- G5 default path: full suite 1,555 passed, 1 skipped (an allocator GPU timing test failed
+  once under load and passed on the re-run); six representative scans (contrast k = 2, 3,
+  strata, 3 groups; plain g2; strata only) bit-identical to main's Python package on the
+  same `_core`, and unchanged by `fwer="permutation"` apart from the added column: PASS.
+
+**Finding outside M19.** The contrast-within-strata test assumes θ_g shared across a group's
+strata (documented). With linked sites whose pairwise term differs between two populations
+and labels confounded 75 : 25 with them, exact-Bonferroni FWER at k = 2 is 0.41 (276 pairs);
+the WY threshold (within strata) holds 0.051. Documented under "Group contrast" limits.
+
+**Not done.** Phase 2 (in-kernel batched permutations) and Phase 3 (contrast p_min);
+permutation within units other than the scan's strata (e.g. yeast tetrads: the yeast
+exchangeability assumption was not checked); re-running the M14 19-trait detection with WY;
+SELEX contrast was not re-run (the investigation's ratios ~1). Timings were taken while
+other agents were building and timing (load-affected).

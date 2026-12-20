@@ -164,6 +164,9 @@ monotone in G², so ranking by G² and filtering by exact p are different operat
   [Full Tarone](#full-tarone-tarone-full)): counts only candidates whose smallest
   attainable exact p can reach the threshold, and reports `n_testable_tarone` and the
   column `log10_p_exact_tarone_bonf`.
+- **Permutation threshold** (`scan(contrast=labels, fwer="permutation")`, M19, contrast
+  only; see [Permutation threshold](#permutation-threshold-fwerpermutation-contrast-only)):
+  a Westfall–Young family-wise threshold from label permutations, column `log10_p_wy`.
 - **Top-K buffer** (`top_k`): see [Ranking by G² and the top-K buffer](#ranking-by-g-and-the-top-k-buffer).
 - **Retention by significance** (`scan(max_log10_p_bonf=t)`): converted to the score
   threshold at which the χ²₁ (g2, strata `"common"`) or χ²_{n_inf} (strata `"sum"`, whose
@@ -291,6 +294,112 @@ rare), 0.00 → 0.88 (k = 4 rare, M = 1000), 0.27 → 0.47 (20 strata) and 0.36 
 Genomes EUR, k = 4), matching the statistical audit. Cost: `tarone="full"` makes a top-K
 CPU scan 1.6–3.7× slower (k = 2–6, M = 1024 / 4096, with and without strata); the default
 mode is unchanged (identical hits, same speed within timing noise).
+
+### Permutation threshold (`fwer="permutation"`, contrast only)
+
+`scan(ds, topo, contrast=labels, fwer="permutation", n_perm=B, perm_seed=s)` (M19) adds a
+Westfall–Young (WY) family-wise threshold to a group-contrast scan. Bonferroni treats the
+tests as if they were independent; overlapping tuples, linked markers and the one-hot
+channels of a site make them strongly dependent, and the permutation measures the joint
+null law of the family minimum instead. Design and measurements:
+`docs/investigations/westfall_young.md`.
+
+**Procedure.** The group labels are permuted B times (within strata with `strata=`), the
+contrast scan is repeated on each permuted labelling, and each permutation's family minimum
+p, `m_b`, is recorded. A hit with statistic p gets the single-step min-P adjusted p
+
+    p_wy = (1 + #{b : m_b ≤ p}) / (B + 1),
+
+the (b+1)/(B+1) convention: never 0, at least 1/(B + 1), and a valid permutation p-value at
+any B (B ≥ 19 is needed for anything to reach 0.05). `ScanResult.wy_threshold(α)` is the
+cutoff on the statistic that rejects exactly the hits with `p_wy ≤ α`: the
+(⌊α(B+1) − 1⌋ + 1)-th smallest `m_b`, exclusive. Step-down (Holm-type) min-P is not offered:
+it needs every hypothesis's p in every permutation, and the scan keeps only the top of each
+permutation; single-step is valid and differs from step-down only when many hits are
+already significant.
+
+**Statistic.** With `exact_p=True` (default) the exact conditional contrast p, the
+asymptotic p for a candidate whose exact p is capped (three or more groups beyond the work
+cap); with `exact_p=False` the asymptotic p, which for two groups makes the procedure maxT
+on `g2_contrast`. Whatever the statistic, the permutation calibrates it: sparse tables
+whose asymptotic tail is anti-conservative, coarse exact tests that can never reach a small
+p, and untestable candidates all weigh only as much as they contribute to the permutation
+minimum. For two groups without strata the exact contrast p is itself a permutation p
+conditional on the margins (investigation §B), so its WY threshold cannot be stricter than
+Bonferroni beyond Monte Carlo error.
+
+**What null, and the exchangeability assumption.** The permutation reproduces the null
+"the labels are independent of every genotype" (given the stratum, with strata). Weak
+control (under that global null) is exact. Strong control needs subset pivotality: under a
+partial null (the groups differ in margins or in pairwise LD, but not in the tested k-way
+term) label permutation produces groups that do not differ at all, so the guarantee is not
+automatic; the investigation's partial-null designs (groups with different allele
+frequencies; groups as different Markov chains) held the FWER, and so did the M19 gates
+below. The procedure assumes the labels are **exchangeable** (within strata): no family,
+batch, plate or tetrad structure that makes some relabellings impossible under the null.
+For the yeast BY×RM segregants this assumes the binarised trait has no tetrad or batch
+structure; that was not checked. With `strata=` the permutation is within strata (the
+CMH-style restricted permutation), so labels confounded with strata are handled. It keeps
+every stratum's group counts, so the same strata are used or left out in every permutation.
+
+**Why not for plain g2 or strata-only scans.** There is no tested label. Permuting rows per
+site makes every site independent, which also destroys the (k−1)-way margins the k-way test
+conditions on: the permuted family is a different family (on 1000 Genomes, k = 3, 10× more
+Tarone-testable triples than the data) and its threshold came out 0.24× the full-Tarone
+threshold, stricter than what HGSSE already has. A parametric bootstrap is valid only for
+chain-structured data, which real haplotypes are not. Permuting the stratum label of a
+strata-only scan tests nothing (the stratum is a nuisance label). `fwer="permutation"`
+without `contrast=` therefore raises `ValueError`; full Tarone (`tarone="full"`) remains the
+correction for plain g2.
+
+**Retention depth (`wy_depth`, default 50) and how it is certified.** The scan ranks by
+`g2_contrast`, and the exact p is not monotone in it, so the full-family minimum of the
+exact p could in principle be held by a candidate anywhere in the ranking; a p_min bound
+that would certify a top-K′ buffer (the FastWY argument) does not exist for the contrast
+test. HGSSE therefore defines the family statistic as the minimum over the `wy_depth` best
+candidates by `g2_contrast` (the engine's exact top-K order) and applies **the same rule**
+to the observed scan and to every permutation. Under exchangeable labels the permutation law
+of that statistic is exact, so the threshold controls the FWER for the rejection rule "the
+hit is among the `wy_depth` best by `g2_contrast` and its `p_wy ≤ α`", at every depth —
+valid by construction rather than by an empirical depth argument. Hits ranked at or beyond
+`wy_depth` are outside the screened family and get `log10_p_wy` = NaN. What the depth
+controls is how close the screened statistic is to the unscreened exact min-P, i.e. power.
+Two groups with the asymptotic p need no screen (p is monotone in the score;
+`certified_depth`). A run diagnostic records each permutation's minimiser rank; when, among
+the permutations that set the threshold (minimum at or below the 10 % quantile), a
+minimiser sits in the last 20 % of the buffer, the scan warns (`WYDepthWarning`) that a
+larger `wy_depth` would probably find smaller minima. The investigation never saw the
+minimiser deeper than rank 8 of 30 (synthetic), 6 (yeast) or 3 (SELEX).
+
+**Conventions.** Permutation b uses its own random stream (`SeedSequence(perm_seed)`
+spawned B times, PCG64), so the permutations depend only on the seed, the sample count and
+the strata: results are identical at any thread count and on CPU or GPU (whose hits and
+counters agree). The Monte Carlo uncertainty of the threshold is reported as a
+distribution-free order-statistic interval (`WYResult.threshold_ci`); with B = 1000 the 5 %
+quantile is known to within roughly a factor 1.5–2 in p on dense data. Every other column
+(Bonferroni, testable count, BH) is unchanged.
+
+**Validation** (`validation/wy_contrast.py`, `validation/results/wy_contrast.md`).
+FWER at α = 0.05 on synthetic nulls (1,000 datasets per cell, B = 499 permutations each,
+M = 600, every tuple of 24 sites at k = 2 / 14 at k = 3; `wy_depth` = 30): k = 2 and 3 ×
+independent / linked sites (lag-1 r = 0.8) × no strata / two populations as strata with
+random labels / labels confounded 75 : 25 with the strata (12 gated cells): 0.039–0.059, all
+within the one-sided binomial 95 % limit 0.062. Also a three-group contrast (0.046) and the
+two partial nulls of the investigation (groups with different allele frequencies, 0.034;
+groups as different Markov chains, k = 3, 0.027). No permutation that set a threshold had
+its minimiser in the last 20 % of the buffer (deepest minimiser rank 27 of 30, k = 3). In
+the linked, confounded k = 2 cell the exact-Bonferroni FWER was 0.41 (the within-strata
+pairwise term differs between the populations, see the contrast limitation below) while the
+WY threshold, 0.02× Bonferroni there, held 0.051. Power (500 datasets per cell, a contrast
+term planted in one group, 1,547–2,024 tests): WY 0.466 / 0.540 / 0.260 / 0.296 against
+exact Bonferroni 0.444 / 0.454 / 0.204 / 0.184 (k = 2 independent / linked, k = 3
+independent / linked), median threshold ratios 1.4 / 2.2 / 2.2 / 4.2. Yeast BY×RM (binarised
+trait, B = 1000, GPU): k = 2 at 5,000 markers 17.5× / 21.5× / 19.6× Bonferroni
+(CopperSulfate / Lactate / Diamide; investigation 17.6 / 21.1 / 20.0), at 10,000 markers
+45×, at all 28,220 markers 219× (z threshold 6.43 → 5.56), k = 3 at 1,000 markers 5.7×;
+0.011–0.13 s per permutation on the GPU, 0.38 s on 6 CPU threads at 5,000 markers (shared,
+loaded machine). Identical results at 3 and 6 threads and on CPU and GPU; every existing
+column bit-identical to the pre-M19 build without `fwer=`.
 
 ### Ranking by G² and the top-K buffer
 
@@ -1364,6 +1473,14 @@ minimum size is `min_group_size`.
   groups *is* a k = 2 contrast.
 - With strata the model assumes θ_g is shared across the strata of a group (the common
   effect within the group); differences in θ between strata of one group are not modelled.
+  When θ differs between strata and the groups are spread unevenly over them, the null of
+  the test is false although labels and genotypes are independent given the stratum. M19
+  measured this at k = 2 (two populations with different allele frequencies, linked sites
+  with lag-1 r = 0.8, so the pairwise term differs between the populations; labels 75 : 25
+  confounded with them): exact-Bonferroni FWER 0.41 over 276 pairs. At k = 3 (Markov
+  chains: no 3-way term in either population) it was 0.005. `fwer="permutation"` (within
+  strata) holds the FWER there (0.051) because it tests independence given the stratum
+  directly; see [Permutation threshold](#permutation-threshold-fwerpermutation-contrast-only).
 - `complete_case`: each cell's table is over its own samples present at all k loci
   (CPU only). Missingness that differs between groups changes each group's sample; this is
   valid for the contrast unless missingness within a group depends jointly on all k

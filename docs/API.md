@@ -217,7 +217,8 @@ hgsse.scan(ds, topology=None, *, metric=None, top_k=100, min_score=None, histogr
            segment_length=None, annotate=True, exact_p=True, strata=None,
            min_stratum_size=None, strata_score="common", strata_tables=False,
            max_log10_p_bonf=None, min_complete=None, contrast=None, min_group_size=None,
-           reference=None, tarone="minimal", tarone_alpha=0.05) -> ScanResult
+           reference=None, tarone="minimal", tarone_alpha=0.05, fwer=None, n_perm=None,
+           perm_seed=None, wy_depth=None) -> ScanResult
 ```
 
 Exhaustively scores every candidate of `topology` on dataset `ds`.
@@ -246,6 +247,10 @@ Exhaustively scores every candidate of `topology` on dataset `ds`.
 | `min_complete` | `complete_case` datasets, unstratified: a candidate with fewer complete samples is not a test (scores 0, counted in `n_unidentifiable`). Default 1. With `strata` use `min_stratum_size` instead |
 | `tarone` | `"minimal"` (default; only `n_testable`) or `"full"` (M12, opt-in): the scan also bins a lower bound on every testable candidate's smallest attainable exact p (`p_min`) and solves the full-Tarone denominator `n_testable_tarone = min{j ≥ 1 : #{p_min ≤ α/j} ≤ j}`; hits get `log10_p_min` and `log10_p_exact_tarone_bonf`. g2 only, with or without `strata` and `complete_case`; CPU only; not with `contrast`. Every other output is unchanged. See [STATISTICS.md, Full Tarone](STATISTICS.md#full-tarone-tarone-full) |
 | `tarone_alpha` | the α at which `n_testable_tarone` is solved (default 0.05; the denominator depends on α, so compare `log10_p_exact_tarone_bonf` with `log10(tarone_alpha)`; `ScanResult.tarone_count(alpha)` re-solves for another α) |
+| `fwer` | `None` (default) or `"permutation"` (M19, opt-in, `contrast` only): a Westfall–Young family-wise threshold from `n_perm` re-scans with the group labels permuted (within `strata` when given). Hits get `log10_p_wy`; `ScanResult.wy` holds the run and `ScanResult.wy_threshold(alpha)` the threshold. Every other output is unchanged. See [Permutation threshold](#permutation-threshold-fwerpermutation) |
+| `n_perm` | `fwer="permutation"`: number of permutations (default 1000). Costs about one scan (plus the exact p of `wy_depth` hits) per permutation |
+| `perm_seed` | `fwer="permutation"`: non-negative integer seed (default 0); permutation b uses its own stream `SeedSequence(perm_seed).spawn(n_perm)[b]`, so results do not depend on threads or device |
+| `wy_depth` | `fwer="permutation"`: candidates per permutation (best `g2_contrast` first) whose statistic enters the family minimum (default 50); the observed scan uses the same screen, so hits ranked at or beyond it get `log10_p_wy` = NaN |
 
 **Errors:**
 
@@ -265,6 +270,11 @@ Exhaustively scores every candidate of `topology` on dataset `ds`.
   `reference` without `contrast`; `NotImplementedError` for `local_null`,
   `null="block_permute"`, a histogram with an explicit `device="cuda"`,
   `ScanResult.twins()` / `Hits.twins()`.
+- With `fwer="permutation"`: `ValueError` without `contrast` (nothing is exchangeable under
+  the plain g2 null; use `tarone="full"`), for a non-positive `n_perm` / `wy_depth`, a
+  negative or non-integer `perm_seed`, an unknown `fwer` value, or `n_perm` / `perm_seed` /
+  `wy_depth` without `fwer="permutation"`; every `contrast` error applies (e.g.
+  `tarone="full"`).
 - With `tarone="full"`: `ValueError` for a metric other than g2, `contrast`, or
   `tarone_alpha` outside (0, 1) (also checked for the default mode); `NotImplementedError`
   with an explicit `device="cuda"` (`"auto"` runs on the CPU). An unknown `tarone` value
@@ -366,6 +376,7 @@ Results under `"auto"` are those of the device it reports.
 | `local_null` | `calibrate.LocalNull` or `None` |
 | `permutation_null` | `calibrate.PermutationNull` or `None` |
 | `dataset` | the scanned `Dataset` (set by `scan`; used by `twins()`) |
+| `wy` | `hgsse.permutation.WYResult` with `fwer="permutation"`, else `None` (see [Permutation threshold](#permutation-threshold-fwerpermutation)) |
 | `extra` | dict, see below |
 
 `extra` keys:
@@ -390,7 +401,9 @@ Results under `"auto"` are those of the device it reports.
   rescore because their certified bound could not enter the top-K, M9c),
   `histogram_exact` and `histogram_fraction`.
 
-**Methods:** `tarone_count(alpha)` (`tarone="full"` scans) re-solves the full-Tarone
+**Methods:** `wy_threshold(alpha=0.05)` (`fwer="permutation"` scans; `ValueError`
+otherwise): the log10 threshold t with `statistic ≤ t` ⇔ `log10_p_wy ≤ log10 alpha`, from the
+stored permutation minima (no re-scan). `tarone_count(alpha)` (`tarone="full"` scans) re-solves the full-Tarone
 denominator from the histogram for another α and returns `{"alpha", "n_testable_tarone",
 "n_tarone_family"}` (valid for any α; below the scan's `tarone_alpha` possibly conservative,
 since the certainly-testable shortcut used that α). `hgsse.scan.tarone_solve(histogram,
@@ -670,6 +683,9 @@ haplotype blocks rather than ancestry.
 
 ## Group contrast (`hgsse.contrast`)
 
+See also [Permutation threshold](#permutation-threshold-fwerpermutation) for a
+Westfall–Young family-wise threshold of contrast scans (`fwer="permutation"`).
+
 `scan(ds, topology, contrast=labels, strata=None, min_group_size=None, reference=None)`
 tests whether the k-way term differs between groups of samples (definitions, exact test
 and limits: docs/STATISTICS.md "Group contrast"; executable definitions:
@@ -750,6 +766,50 @@ hits carried by `group` (a label as passed to `contrast=`, compared as a string,
 `log10_p_exact_testable_bonf` uses `n_testable` (candidates informative in at least two
 groups). There is no `delta` column. With more than two groups `log10_q_bh` holds upper
 bounds and `max_log10_p_bonf` converts with χ²₁ (conservative).
+
+## Permutation threshold (`fwer="permutation"`)
+
+`scan(ds, topology, contrast=labels, strata=None, fwer="permutation", n_perm=1000,
+perm_seed=0, wy_depth=50)` (M19, `hgsse.permutation`) adds a Westfall–Young (single-step
+min-P) family-wise threshold to a contrast scan: the scan is repeated `n_perm` times with
+the group labels permuted (within strata with `strata=`), and each permutation's family
+minimum p is recorded. What it tests, the exchangeability assumption and the depth caveat:
+[STATISTICS.md, Permutation threshold](STATISTICS.md#permutation-threshold-fwerpermutation-contrast-only).
+
+- **Statistic.** With `exact_p=True` (default) each candidate's exact contrast p
+  (`log10_p_exact`; its asymptotic p where the exact p is capped, i.e. NaN), else the
+  asymptotic p (`log10_p`). The family minimum is taken over the `wy_depth` best candidates
+  by `g2_contrast` (the engine's top-K order), in the observed scan and in every permutation
+  alike.
+- **Column** `log10_p_wy` (n,): `log10((1 + #{b : m_b ≤ p}) / (n_perm + 1))`, never below
+  `log10(1 / (n_perm + 1))`; NaN for hits ranked at or beyond `wy_depth`. Compare with
+  `log10(alpha)`. Bonferroni, BH and every other column are unchanged.
+- **`ScanResult.wy`** (`WYResult`): `n_perm`, `seed`, `depth`, `statistic`
+  (`"exact_minP"` / `"asymptotic_minP"`), `within_strata`, `min_log10_p` (n_perm,) the
+  permutation minima, `minimiser_rank` (n_perm,) the 0-based score rank of each minimiser,
+  `exhausted` (n_perm,) the buffer held every candidate, `log10_p_stat` (n,) the observed
+  statistic (NaN at rank ≥ depth), `log10_p_wy`, `n_tests_bonf` (`n_testable` for the
+  exact p, `n_evaluated` for the asymptotic), `certified_depth` (two groups with the
+  asymptotic p: the screen is exact at any depth), `boundary` (minimiser-depth diagnostic,
+  below), `device` / `device_reason` of the permutation scans, `seconds`,
+  `seconds_per_perm_median`, `est_seconds_upfront` (observed scan wall time × n_perm).
+  Methods: `threshold(alpha)` (log10 t with `log10_p_stat ≤ t` ⇔ `log10_p_wy ≤ log10
+  alpha`; `-inf` when `alpha · (n_perm + 1) < 1`), `threshold_ci(alpha, level=0.95)`
+  (binomial order-statistic Monte Carlo interval), `adjust(log10_p)`,
+  `fold_vs_bonferroni(alpha)` (`t / (alpha / n_tests_bonf)`), `describe(alpha)` (the dict
+  stored as `Hits.meta["wy"]`, including the minima).
+- **Depth diagnostic.** `boundary`: `zone_start` (the last 20 % of the buffer), `max_rank`,
+  `n_near` (permutations whose minimiser sits in that zone, buffer not exhausted), `n_low` /
+  `n_near_low` (the same among permutations whose minimum is at or below the 10 % quantile
+  of the minima, i.e. those that set thresholds for alpha ≤ 0.1) and `flagged`. When flagged
+  the scan emits one `hgsse.permutation.WYDepthWarning`: the threshold stays valid for the
+  screened statistic, but a larger `wy_depth` may be more powerful.
+- **Device and cost.** The permutation scans use `device=` as given; under `"auto"` the
+  device is resolved once for them (no histogram), independently of the observed scan.
+  Cost ≈ `n_perm` × (scan + `build_contrast` + the exact p of `wy_depth` hits). Progress and
+  the up-front estimate are logged at INFO level on the `hgsse.permutation` logger.
+- `hgsse.permutation.permutation_indices(M, n_perm, seed, strata_codes=None)` yields the
+  permutations (index arrays) the scan uses.
 
 ## Sample hygiene (`hgsse.samples`)
 

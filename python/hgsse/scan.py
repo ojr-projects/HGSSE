@@ -124,6 +124,18 @@ class ScanResult:
     truncated: bool | None = None
     device_requested: str | None = None
     device_reason: str | None = None
+    wy: object = field(default=None, repr=False, compare=False)
+
+    def wy_threshold(self, alpha: float = 0.05) -> float:
+        """Westfall-Young log10 threshold at ``alpha`` (M19; ``scan(..., contrast=...,
+        fwer="permutation")`` only): hits whose statistic (``log10_p_exact``, or ``log10_p``
+        with ``exact_p=False``) is at most this value are exactly those with
+        ``log10_p_wy <= log10(alpha)``. Re-solved from the stored permutation minima, no
+        re-scan; see :class:`hgsse.permutation.WYResult`."""
+        if self.wy is None:
+            raise ValueError("wy_threshold needs a scan with contrast=... and "
+                             "fwer='permutation'")
+        return self.wy.threshold(alpha)
 
     @property
     def n_candidates(self) -> int:
@@ -789,7 +801,9 @@ def scan(ds, topology=None, *, metric: str | None = None, top_k: int = 100,
          min_stratum_size: int | None = None, strata_score: str = "common",
          strata_tables: bool = False, max_log10_p_bonf: float | None = None,
          min_complete: int | None = None, contrast=None, min_group_size: int | None = None,
-         reference=None, tarone: str = "minimal", tarone_alpha: float = 0.05) -> ScanResult:
+         reference=None, tarone: str = "minimal", tarone_alpha: float = 0.05,
+         fwer: str | None = None, n_perm: int | None = None, perm_seed: int | None = None,
+         wy_depth: int | None = None) -> ScanResult:
     """Exhaustive scan of every candidate of ``topology`` on dataset ``ds``.
 
     Parameters
@@ -892,6 +906,20 @@ def scan(ds, topology=None, *, metric: str | None = None, top_k: int = 100,
         (``device="auto"`` runs on the CPU, an explicit ``"cuda"`` raises). Existing
         columns and ``n_testable`` are unchanged. Validity, cost and caveats:
         docs/STATISTICS.md "Multiple testing".
+    fwer : None (default) or ``"permutation"`` (M19, opt-in, ``contrast=`` only): also
+        compute a Westfall-Young family-wise threshold by re-scanning with the group labels
+        permuted ``n_perm`` times (default 1000; within strata with ``strata=``; seeded by
+        ``perm_seed``, default 0, independent of threads and device). Hits get
+        ``log10_p_wy`` (single-step min-P, ``(1 + #{perm minima <= p}) / (n_perm + 1)``;
+        NaN for hits ranked at or beyond ``wy_depth``), ``result.wy`` holds the
+        permutation minima (:class:`hgsse.permutation.WYResult`) and
+        :meth:`ScanResult.wy_threshold` re-solves at any alpha. ``wy_depth`` (default 50):
+        candidates per permutation, best ``g2_contrast`` first, whose exact p enters the
+        family minimum (the same screen is applied to the observed scan, so the threshold
+        is valid at any depth). Without ``contrast=`` raises ValueError (nothing is
+        exchangeable under the plain g2 null; use ``tarone="full"``). Costs about one
+        scan per permutation; every other output is unchanged. See docs/STATISTICS.md
+        "Permutation threshold".
 
     ``metric`` also accepts the blueprint aliases ``"interaction_info"`` (= ``"coinfo"``)
     and ``"walsh_parity"`` (= ``"parity"``). ``histogram`` defaults to False, or to the
@@ -899,6 +927,11 @@ def scan(ds, topology=None, *, metric: str | None = None, top_k: int = 100,
     """
     # The local name ``strata`` is used below for the site-side stratified histogram.
     sample_labels, strata = strata, None
+    wy_args = None
+    if fwer is not None or n_perm is not None or perm_seed is not None or wy_depth is not None:
+        from .permutation import check_fwer  # M19 (opt-in; the default path never gets here)
+        wy_args = check_fwer(fwer, contrast=contrast, n_perm=n_perm, perm_seed=perm_seed,
+                             wy_depth=wy_depth)
     if device not in DEVICES:
         raise ValueError(f"unknown device {device!r}; expected one of {DEVICES}")
     device_requested = device
@@ -1055,6 +1088,13 @@ def scan(ds, topology=None, *, metric: str | None = None, top_k: int = 100,
                              permutation_null=res.permutation_null, n_threads=n_threads,
                              scan_args=args,
                              **({"strata_tables": True} if strata_tables else {}))
+    if wy_args is not None:  # M19 Westfall-Young permutation threshold
+        from . import permutation as _wy
+        _wy.attach(res, _wy.run(
+            res, ds, topo, labels=contrast, strata=sample_labels, sample_ss=sample_ss,
+            exact=bool(exact_p), n_perm=wy_args[0], seed=wy_args[1], depth=wy_args[2],
+            device_requested=device_requested, n_threads=n_threads, path=path,
+            presence=presence, min_complete=min_complete, preferred=preferred))
     return res
 
 
