@@ -1,0 +1,23 @@
+=== Sun Dec 20 06:02:46 2026 {'what': 'selex', 'perms': 10000, 'seed': 99, 'top_k': 30, 'device': 'cpu', 'tag': '_big', 'traits': 'CopperSulfate,Lactate', 'yeast_k2_markers': 5000, 'yeast_k3_markers': 300, 'selex_libs': 'ALX3_TGCAAG20NGA_AE,ELK1_TCGGAA20NAGT_AG', 'selex_max_bg': 0, 'human_snps': 1000, 'ks': '2'}
+  selex ALX3_TGCAAG20NGA_AE k=2: 1000/10000 perms, 6s
+  selex ALX3_TGCAAG20NGA_AE k=2: 2000/10000 perms, 13s
+  selex ALX3_TGCAAG20NGA_AE k=2: 3000/10000 perms, 20s
+  selex ALX3_TGCAAG20NGA_AE k=2: 4000/10000 perms, 27s
+  selex ALX3_TGCAAG20NGA_AE k=2: 5000/10000 perms, 33s
+  selex ALX3_TGCAAG20NGA_AE k=2: 6000/10000 perms, 39s
+  selex ALX3_TGCAAG20NGA_AE k=2: 7000/10000 perms, 45s
+  selex ALX3_TGCAAG20NGA_AE k=2: 8000/10000 perms, 51s
+  selex ALX3_TGCAAG20NGA_AE k=2: 9000/10000 perms, 58s
+  selex ALX3_TGCAAG20NGA_AE k=2: 10000/10000 perms, 64s
+selex ALX3_TGCAAG20NGA_AE k=2: n_eval=3,040 n_testable=3,040 fold(asym)=1.03 [0.93,1.12] fold(exact)=1.12 [1.02,1.22] t/perm=0.006s
+  selex ELK1_TCGGAA20NAGT_AG k=2: 1000/10000 perms, 44s
+  selex ELK1_TCGGAA20NAGT_AG k=2: 2000/10000 perms, 92s
+  selex ELK1_TCGGAA20NAGT_AG k=2: 3000/10000 perms, 136s
+  selex ELK1_TCGGAA20NAGT_AG k=2: 4000/10000 perms, 189s
+  selex ELK1_TCGGAA20NAGT_AG k=2: 5000/10000 perms, 239s
+  selex ELK1_TCGGAA20NAGT_AG k=2: 6000/10000 perms, 281s
+  selex ELK1_TCGGAA20NAGT_AG k=2: 7000/10000 perms, 323s
+  selex ELK1_TCGGAA20NAGT_AG k=2: 8000/10000 perms, 354s
+  selex ELK1_TCGGAA20NAGT_AG k=2: 9000/10000 perms, 389s
+  selex ELK1_TCGGAA20NAGT_AG k=2: 10000/10000 perms, 429s
+selex ELK1_TCGGAA20NAGT_AG k=2: n_eval=3,040 n_testable=3,040 fold(asym)=1.05 [0.93,1.15] fold(exact)=1.09 [0.96,1.21] t/perm=0.039s

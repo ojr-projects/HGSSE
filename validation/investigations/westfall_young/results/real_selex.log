@@ -1,0 +1,133 @@
+=== Sun Dec 20 05:31:46 2026 {'what': 'selex', 'perms': 1000, 'seed': 20261220, 'top_k': 30, 'device': 'cpu', 'tag': '', 'traits': 'CopperSulfate,Lactate', 'yeast_k2_markers': 5000, 'yeast_k3_markers': 300, 'selex_libs': 'ELK1_TCGGAA20NAGT_AG,GBX2_TCCCGA20NGCC_Y,HNF4A_TGACAG20NGA_AF,ALX3_TGCAAG20NGA_AE,ATF7_TGGGCG30NCGT_AI,BARHL2_TCCAGT40NGAC_AI', 'selex_max_bg': 0, 'human_snps': 1000}
+  selex ELK1_TCGGAA20NAGT_AG k=2: 100/1000 perms, 3s
+  selex ELK1_TCGGAA20NAGT_AG k=2: 200/1000 perms, 6s
+  selex ELK1_TCGGAA20NAGT_AG k=2: 300/1000 perms, 10s
+  selex ELK1_TCGGAA20NAGT_AG k=2: 400/1000 perms, 13s
+  selex ELK1_TCGGAA20NAGT_AG k=2: 500/1000 perms, 16s
+  selex ELK1_TCGGAA20NAGT_AG k=2: 600/1000 perms, 20s
+  selex ELK1_TCGGAA20NAGT_AG k=2: 700/1000 perms, 23s
+  selex ELK1_TCGGAA20NAGT_AG k=2: 800/1000 perms, 26s
+  selex ELK1_TCGGAA20NAGT_AG k=2: 900/1000 perms, 30s
+  selex ELK1_TCGGAA20NAGT_AG k=2: 1000/1000 perms, 33s
+selex ELK1_TCGGAA20NAGT_AG k=2: n_eval=3,040 n_testable=3,040 fold(asym)=1.06 [0.74,1.35] fold(exact)=1.10 [0.77,1.42] t/perm=0.031s
+  selex ELK1_TCGGAA20NAGT_AG k=3: 100/1000 perms, 4s
+  selex ELK1_TCGGAA20NAGT_AG k=3: 200/1000 perms, 8s
+  selex ELK1_TCGGAA20NAGT_AG k=3: 300/1000 perms, 12s
+  selex ELK1_TCGGAA20NAGT_AG k=3: 400/1000 perms, 16s
+  selex ELK1_TCGGAA20NAGT_AG k=3: 500/1000 perms, 20s
+  selex ELK1_TCGGAA20NAGT_AG k=3: 600/1000 perms, 24s
+  selex ELK1_TCGGAA20NAGT_AG k=3: 700/1000 perms, 29s
+  selex ELK1_TCGGAA20NAGT_AG k=3: 800/1000 perms, 33s
+  selex ELK1_TCGGAA20NAGT_AG k=3: 900/1000 perms, 38s
+  selex ELK1_TCGGAA20NAGT_AG k=3: 1000/1000 perms, 42s
+selex ELK1_TCGGAA20NAGT_AG k=3: n_eval=72,960 n_testable=72,960 fold(asym)=1.17 [0.87,1.37] fold(exact)=1.34 [1.01,1.64] t/perm=0.040s
+  selex GBX2_TCCCGA20NGCC_Y k=2: 100/1000 perms, 4s
+  selex GBX2_TCCCGA20NGCC_Y k=2: 200/1000 perms, 7s
+  selex GBX2_TCCCGA20NGCC_Y k=2: 300/1000 perms, 11s
+  selex GBX2_TCCCGA20NGCC_Y k=2: 400/1000 perms, 15s
+  selex GBX2_TCCCGA20NGCC_Y k=2: 500/1000 perms, 18s
+  selex GBX2_TCCCGA20NGCC_Y k=2: 600/1000 perms, 22s
+  selex GBX2_TCCCGA20NGCC_Y k=2: 700/1000 perms, 26s
+  selex GBX2_TCCCGA20NGCC_Y k=2: 800/1000 perms, 29s
+  selex GBX2_TCCCGA20NGCC_Y k=2: 900/1000 perms, 33s
+  selex GBX2_TCCCGA20NGCC_Y k=2: 1000/1000 perms, 36s
+selex GBX2_TCCCGA20NGCC_Y k=2: n_eval=3,040 n_testable=3,040 fold(asym)=0.97 [0.74,1.32] fold(exact)=1.02 [0.76,1.38] t/perm=0.034s
+  selex GBX2_TCCCGA20NGCC_Y k=3: 100/1000 perms, 4s
+  selex GBX2_TCCCGA20NGCC_Y k=3: 200/1000 perms, 9s
+  selex GBX2_TCCCGA20NGCC_Y k=3: 300/1000 perms, 13s
+  selex GBX2_TCCCGA20NGCC_Y k=3: 400/1000 perms, 18s
+  selex GBX2_TCCCGA20NGCC_Y k=3: 500/1000 perms, 22s
+  selex GBX2_TCCCGA20NGCC_Y k=3: 600/1000 perms, 26s
+  selex GBX2_TCCCGA20NGCC_Y k=3: 700/1000 perms, 30s
+  selex GBX2_TCCCGA20NGCC_Y k=3: 800/1000 perms, 34s
+  selex GBX2_TCCCGA20NGCC_Y k=3: 900/1000 perms, 38s
+  selex GBX2_TCCCGA20NGCC_Y k=3: 1000/1000 perms, 42s
+selex GBX2_TCCCGA20NGCC_Y k=3: n_eval=72,960 n_testable=72,960 fold(asym)=1.34 [0.95,1.52] fold(exact)=1.54 [1.14,1.77] t/perm=0.040s
+  selex HNF4A_TGACAG20NGA_AF k=2: 100/1000 perms, 1s
+  selex HNF4A_TGACAG20NGA_AF k=2: 200/1000 perms, 2s
+  selex HNF4A_TGACAG20NGA_AF k=2: 300/1000 perms, 2s
+  selex HNF4A_TGACAG20NGA_AF k=2: 400/1000 perms, 3s
+  selex HNF4A_TGACAG20NGA_AF k=2: 500/1000 perms, 4s
+  selex HNF4A_TGACAG20NGA_AF k=2: 600/1000 perms, 5s
+  selex HNF4A_TGACAG20NGA_AF k=2: 700/1000 perms, 5s
+  selex HNF4A_TGACAG20NGA_AF k=2: 800/1000 perms, 6s
+  selex HNF4A_TGACAG20NGA_AF k=2: 900/1000 perms, 7s
+  selex HNF4A_TGACAG20NGA_AF k=2: 1000/1000 perms, 8s
+selex HNF4A_TGACAG20NGA_AF k=2: n_eval=3,040 n_testable=3,040 fold(asym)=0.78 [0.52,1.19] fold(exact)=0.88 [0.58,1.29] t/perm=0.007s
+  selex HNF4A_TGACAG20NGA_AF k=3: 100/1000 perms, 1s
+  selex HNF4A_TGACAG20NGA_AF k=3: 200/1000 perms, 2s
+  selex HNF4A_TGACAG20NGA_AF k=3: 300/1000 perms, 3s
+  selex HNF4A_TGACAG20NGA_AF k=3: 400/1000 perms, 5s
+  selex HNF4A_TGACAG20NGA_AF k=3: 500/1000 perms, 6s
+  selex HNF4A_TGACAG20NGA_AF k=3: 600/1000 perms, 7s
+  selex HNF4A_TGACAG20NGA_AF k=3: 700/1000 perms, 8s
+  selex HNF4A_TGACAG20NGA_AF k=3: 800/1000 perms, 9s
+  selex HNF4A_TGACAG20NGA_AF k=3: 900/1000 perms, 10s
+  selex HNF4A_TGACAG20NGA_AF k=3: 1000/1000 perms, 11s
+selex HNF4A_TGACAG20NGA_AF k=3: n_eval=72,960 n_testable=72,960 fold(asym)=1.06 [0.72,1.29] fold(exact)=1.29 [0.93,1.74] t/perm=0.011s
+  selex ALX3_TGCAAG20NGA_AE k=2: 100/1000 perms, 1s
+  selex ALX3_TGCAAG20NGA_AE k=2: 200/1000 perms, 1s
+  selex ALX3_TGCAAG20NGA_AE k=2: 300/1000 perms, 2s
+  selex ALX3_TGCAAG20NGA_AE k=2: 400/1000 perms, 2s
+  selex ALX3_TGCAAG20NGA_AE k=2: 500/1000 perms, 3s
+  selex ALX3_TGCAAG20NGA_AE k=2: 600/1000 perms, 4s
+  selex ALX3_TGCAAG20NGA_AE k=2: 700/1000 perms, 4s
+  selex ALX3_TGCAAG20NGA_AE k=2: 800/1000 perms, 5s
+  selex ALX3_TGCAAG20NGA_AE k=2: 900/1000 perms, 6s
+  selex ALX3_TGCAAG20NGA_AE k=2: 1000/1000 perms, 6s
+selex ALX3_TGCAAG20NGA_AE k=2: n_eval=3,040 n_testable=3,040 fold(asym)=0.71 [0.45,0.91] fold(exact)=0.74 [0.50,0.99] t/perm=0.006s
+  selex ALX3_TGCAAG20NGA_AE k=3: 100/1000 perms, 1s
+  selex ALX3_TGCAAG20NGA_AE k=3: 200/1000 perms, 3s
+  selex ALX3_TGCAAG20NGA_AE k=3: 300/1000 perms, 4s
+  selex ALX3_TGCAAG20NGA_AE k=3: 400/1000 perms, 6s
+  selex ALX3_TGCAAG20NGA_AE k=3: 500/1000 perms, 7s
+  selex ALX3_TGCAAG20NGA_AE k=3: 600/1000 perms, 8s
+  selex ALX3_TGCAAG20NGA_AE k=3: 700/1000 perms, 10s
+  selex ALX3_TGCAAG20NGA_AE k=3: 800/1000 perms, 11s
+  selex ALX3_TGCAAG20NGA_AE k=3: 900/1000 perms, 12s
+  selex ALX3_TGCAAG20NGA_AE k=3: 1000/1000 perms, 14s
+selex ALX3_TGCAAG20NGA_AE k=3: n_eval=72,960 n_testable=72,960 fold(asym)=1.05 [0.68,1.29] fold(exact)=1.42 [0.94,1.81] t/perm=0.013s
+  selex ATF7_TGGGCG30NCGT_AI k=2: 100/1000 perms, 3s
+  selex ATF7_TGGGCG30NCGT_AI k=2: 200/1000 perms, 6s
+  selex ATF7_TGGGCG30NCGT_AI k=2: 300/1000 perms, 9s
+  selex ATF7_TGGGCG30NCGT_AI k=2: 400/1000 perms, 13s
+  selex ATF7_TGGGCG30NCGT_AI k=2: 500/1000 perms, 16s
+  selex ATF7_TGGGCG30NCGT_AI k=2: 600/1000 perms, 19s
+  selex ATF7_TGGGCG30NCGT_AI k=2: 700/1000 perms, 23s
+  selex ATF7_TGGGCG30NCGT_AI k=2: 800/1000 perms, 26s
+  selex ATF7_TGGGCG30NCGT_AI k=2: 900/1000 perms, 30s
+  selex ATF7_TGGGCG30NCGT_AI k=2: 1000/1000 perms, 33s
+selex ATF7_TGGGCG30NCGT_AI k=2: n_eval=6,960 n_testable=6,960 fold(asym)=0.97 [0.68,1.29] fold(exact)=1.05 [0.73,1.34] t/perm=0.030s
+  selex ATF7_TGGGCG30NCGT_AI k=3: 100/1000 perms, 7s
+  selex ATF7_TGGGCG30NCGT_AI k=3: 200/1000 perms, 15s
+  selex ATF7_TGGGCG30NCGT_AI k=3: 300/1000 perms, 22s
+  selex ATF7_TGGGCG30NCGT_AI k=3: 400/1000 perms, 29s
+  selex ATF7_TGGGCG30NCGT_AI k=3: 500/1000 perms, 36s
+  selex ATF7_TGGGCG30NCGT_AI k=3: 600/1000 perms, 44s
+  selex ATF7_TGGGCG30NCGT_AI k=3: 700/1000 perms, 52s
+  selex ATF7_TGGGCG30NCGT_AI k=3: 800/1000 perms, 59s
+  selex ATF7_TGGGCG30NCGT_AI k=3: 900/1000 perms, 67s
+  selex ATF7_TGGGCG30NCGT_AI k=3: 1000/1000 perms, 75s
+selex ATF7_TGGGCG30NCGT_AI k=3: n_eval=259,840 n_testable=259,840 fold(asym)=1.12 [0.71,1.47] fold(exact)=1.31 [0.83,1.74] t/perm=0.073s
+  selex BARHL2_TCCAGT40NGAC_AI k=2: 100/1000 perms, 3s
+  selex BARHL2_TCCAGT40NGAC_AI k=2: 200/1000 perms, 5s
+  selex BARHL2_TCCAGT40NGAC_AI k=2: 300/1000 perms, 8s
+  selex BARHL2_TCCAGT40NGAC_AI k=2: 400/1000 perms, 11s
+  selex BARHL2_TCCAGT40NGAC_AI k=2: 500/1000 perms, 13s
+  selex BARHL2_TCCAGT40NGAC_AI k=2: 600/1000 perms, 16s
+  selex BARHL2_TCCAGT40NGAC_AI k=2: 700/1000 perms, 18s
+  selex BARHL2_TCCAGT40NGAC_AI k=2: 800/1000 perms, 21s
+  selex BARHL2_TCCAGT40NGAC_AI k=2: 900/1000 perms, 23s
+  selex BARHL2_TCCAGT40NGAC_AI k=2: 1000/1000 perms, 26s
+selex BARHL2_TCCAGT40NGAC_AI k=2: n_eval=12,480 n_testable=12,480 fold(asym)=1.01 [0.69,1.41] fold(exact)=1.07 [0.70,1.47] t/perm=0.024s
+  selex BARHL2_TCCAGT40NGAC_AI k=3: 100/1000 perms, 11s
+  selex BARHL2_TCCAGT40NGAC_AI k=3: 200/1000 perms, 23s
+  selex BARHL2_TCCAGT40NGAC_AI k=3: 300/1000 perms, 35s
+  selex BARHL2_TCCAGT40NGAC_AI k=3: 400/1000 perms, 46s
+  selex BARHL2_TCCAGT40NGAC_AI k=3: 500/1000 perms, 58s
+  selex BARHL2_TCCAGT40NGAC_AI k=3: 600/1000 perms, 70s
+  selex BARHL2_TCCAGT40NGAC_AI k=3: 700/1000 perms, 82s
+  selex BARHL2_TCCAGT40NGAC_AI k=3: 800/1000 perms, 94s
+  selex BARHL2_TCCAGT40NGAC_AI k=3: 900/1000 perms, 105s
+  selex BARHL2_TCCAGT40NGAC_AI k=3: 1000/1000 perms, 117s
+selex BARHL2_TCCAGT40NGAC_AI k=3: n_eval=632,320 n_testable=632,320 fold(asym)=1.16 [0.94,1.49] fold(exact)=1.38 [1.04,1.73] t/perm=0.115s

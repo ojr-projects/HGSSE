@@ -1,0 +1,242 @@
+[
+ {
+  "case": "yeast k=2 markers=5000",
+  "device": "cpu",
+  "mode": "prototype",
+  "reps": 5,
+  "wall_median": 0.435050667001633,
+  "engine_median": 0.4309025,
+  "n_bound_skipped_median": 12058843.0,
+  "n_evaluated": 12497500
+ },
+ {
+  "case": "yeast k=2 markers=5000",
+  "device": "cpu",
+  "mode": "top1",
+  "reps": 5,
+  "wall_median": 0.41218205299810506,
+  "engine_median": 0.410806012,
+  "n_bound_skipped_median": 12087540.0,
+  "n_evaluated": 12497500
+ },
+ {
+  "case": "yeast k=2 markers=5000",
+  "device": "cuda",
+  "mode": "prototype",
+  "reps": 5,
+  "wall_median": 0.015585685992846265,
+  "engine_median": 0.010773204,
+  "n_bound_skipped_median": -1.0,
+  "n_evaluated": 12497500
+ },
+ {
+  "case": "yeast k=2 markers=5000",
+  "device": "cuda",
+  "mode": "top1",
+  "reps": 5,
+  "wall_median": 0.012009569996735081,
+  "engine_median": 0.009429348,
+  "n_bound_skipped_median": -1.0,
+  "n_evaluated": 12497500
+ },
+ {
+  "case": "yeast k=2 markers=28220",
+  "device": "cpu",
+  "mode": "prototype",
+  "reps": 5,
+  "wall_median": 13.24842941298266,
+  "engine_median": 13.237945759,
+  "n_bound_skipped_median": 385258939.0,
+  "n_evaluated": 398170090
+ },
+ {
+  "case": "yeast k=2 markers=28220",
+  "device": "cpu",
+  "mode": "top1",
+  "reps": 5,
+  "wall_median": 12.838889634003863,
+  "engine_median": 12.832031074,
+  "n_bound_skipped_median": 385470441.0,
+  "n_evaluated": 398170090
+ },
+ {
+  "case": "yeast k=2 markers=28220",
+  "device": "cuda",
+  "mode": "prototype",
+  "reps": 5,
+  "wall_median": 0.13670320899109356,
+  "engine_median": 0.127287595,
+  "n_bound_skipped_median": -1.0,
+  "n_evaluated": 398170090
+ },
+ {
+  "case": "yeast k=2 markers=28220",
+  "device": "cuda",
+  "mode": "top1",
+  "reps": 5,
+  "wall_median": 0.13217210699804127,
+  "engine_median": 0.123968442,
+  "n_bound_skipped_median": -1.0,
+  "n_evaluated": 398170090
+ },
+ {
+  "case": "yeast k=3 markers=300",
+  "device": "cpu",
+  "mode": "prototype",
+  "reps": 5,
+  "wall_median": 0.1124702770030126,
+  "engine_median": 0.109639002,
+  "n_bound_skipped_median": 4449959.0,
+  "n_evaluated": 4455100
+ },
+ {
+  "case": "yeast k=3 markers=300",
+  "device": "cpu",
+  "mode": "top1",
+  "reps": 5,
+  "wall_median": 0.11359946598531678,
+  "engine_median": 0.11306765,
+  "n_bound_skipped_median": 4454619.0,
+  "n_evaluated": 4455100
+ },
+ {
+  "case": "yeast k=3 markers=300",
+  "device": "cuda",
+  "mode": "prototype",
+  "reps": 5,
+  "wall_median": 0.011691625986713916,
+  "engine_median": 0.008523083,
+  "n_bound_skipped_median": -1.0,
+  "n_evaluated": 4455100
+ },
+ {
+  "case": "yeast k=3 markers=300",
+  "device": "cuda",
+  "mode": "top1",
+  "reps": 5,
+  "wall_median": 0.009220825973898172,
+  "engine_median": 0.007754561,
+  "n_bound_skipped_median": -1.0,
+  "n_evaluated": 4455100
+ },
+ {
+  "case": "yeast k=3 markers=1000",
+  "device": "cpu",
+  "mode": "prototype",
+  "reps": 5,
+  "wall_median": 4.2015868370071985,
+  "engine_median": 4.198970796,
+  "n_bound_skipped_median": 166147434.0,
+  "n_evaluated": 166167000
+ },
+ {
+  "case": "yeast k=3 markers=1000",
+  "device": "cpu",
+  "mode": "top1",
+  "reps": 5,
+  "wall_median": 4.034364360006293,
+  "engine_median": 4.033690325,
+  "n_bound_skipped_median": 166154980.0,
+  "n_evaluated": 166167000
+ },
+ {
+  "case": "yeast k=3 markers=1000",
+  "device": "cuda",
+  "mode": "prototype",
+  "reps": 5,
+  "wall_median": 0.09626295301131904,
+  "engine_median": 0.091366393,
+  "n_bound_skipped_median": -1.0,
+  "n_evaluated": 166167000
+ },
+ {
+  "case": "yeast k=3 markers=1000",
+  "device": "cuda",
+  "mode": "top1",
+  "reps": 5,
+  "wall_median": 0.09277004201430827,
+  "engine_median": 0.089081918,
+  "n_bound_skipped_median": -1.0,
+  "n_evaluated": 166167000
+ },
+ {
+  "case": "selex ELK1 k=2",
+  "device": "cpu",
+  "mode": "prototype",
+  "reps": 5,
+  "wall_median": 0.03317915598745458,
+  "engine_median": 0.001170681,
+  "n_bound_skipped_median": 702.0,
+  "n_evaluated": 3040
+ },
+ {
+  "case": "selex ELK1 k=2",
+  "device": "cpu",
+  "mode": "top1",
+  "reps": 5,
+  "wall_median": 0.00603527098428458,
+  "engine_median": 0.000854571,
+  "n_bound_skipped_median": 1533.0,
+  "n_evaluated": 3040
+ },
+ {
+  "case": "selex ELK1 k=2",
+  "device": "cuda",
+  "mode": "prototype",
+  "reps": 5,
+  "wall_median": 0.03552435201709159,
+  "engine_median": 0.005286223,
+  "n_bound_skipped_median": -1.0,
+  "n_evaluated": 3040
+ },
+ {
+  "case": "selex ELK1 k=2",
+  "device": "cuda",
+  "mode": "top1",
+  "reps": 5,
+  "wall_median": 0.010848324978724122,
+  "engine_median": 0.005241227,
+  "n_bound_skipped_median": -1.0,
+  "n_evaluated": 3040
+ },
+ {
+  "case": "selex ELK1 k=3",
+  "device": "cpu",
+  "mode": "prototype",
+  "reps": 5,
+  "wall_median": 0.03302960001747124,
+  "engine_median": 0.017576738,
+  "n_bound_skipped_median": 61348.0,
+  "n_evaluated": 72960
+ },
+ {
+  "case": "selex ELK1 k=3",
+  "device": "cpu",
+  "mode": "top1",
+  "reps": 5,
+  "wall_median": 0.020693350990768522,
+  "engine_median": 0.016028616,
+  "n_bound_skipped_median": 67140.0,
+  "n_evaluated": 72960
+ },
+ {
+  "case": "selex ELK1 k=3",
+  "device": "cuda",
+  "mode": "prototype",
+  "reps": 5,
+  "wall_median": 0.0409710000094492,
+  "engine_median": 0.023702778,
+  "n_bound_skipped_median": -1.0,
+  "n_evaluated": 72960
+ },
+ {
+  "case": "selex ELK1 k=3",
+  "device": "cuda",
+  "mode": "top1",
+  "reps": 5,
+  "wall_median": 0.029199562006397173,
+  "engine_median": 0.024068912,
+  "n_bound_skipped_median": -1.0,
+  "n_evaluated": 72960
+ }
+]

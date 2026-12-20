@@ -1,0 +1,26 @@
+=== Sun Dec 20 05:41:33 2026 {'what': 'human', 'perms': 1000, 'seed': 20261220, 'top_k': 30, 'device': 'cpu', 'tag': '', 'traits': 'CopperSulfate,Lactate', 'yeast_k2_markers': 5000, 'yeast_k3_markers': 300, 'selex_libs': 'ELK1_TCGGAA20NAGT_AG,GBX2_TCCCGA20NGCC_Y,HNF4A_TGACAG20NGA_AF', 'selex_max_bg': 0, 'human_snps': 1000}
+human: EUR haplotypes M=842, L=1000
+  human k=2 site_perm: 200/1000 5s
+  human k=2 site_perm: 400/1000 10s
+  human k=2 site_perm: 600/1000 15s
+  human k=2 site_perm: 800/1000 21s
+  human k=2 site_perm: 1000/1000 26s
+human k=2 site_perm: fold vs bonf (exact) 1.37 [0.99,1.90], vs tarone 1.37; asym 1.01; Meff/n_testable=0.729
+  human k=2 markov_boot: 200/1000 5s
+  human k=2 markov_boot: 400/1000 9s
+  human k=2 markov_boot: 600/1000 13s
+  human k=2 markov_boot: 800/1000 17s
+  human k=2 markov_boot: 1000/1000 21s
+human k=2 markov_boot: fold vs bonf (exact) 0.00 [0.00,0.00], vs tarone 0.00; asym 0.00; Meff/n_testable=nan
+  human k=3 site_perm: 200/1000 8s
+  human k=3 site_perm: 400/1000 16s
+  human k=3 site_perm: 600/1000 24s
+  human k=3 site_perm: 800/1000 31s
+  human k=3 site_perm: 1000/1000 38s
+human k=3 site_perm: fold vs bonf (exact) 0.81 [0.55,0.98], vs tarone 0.24; asym 0.91; Meff/n_testable=1.235
+  human k=3 markov_boot: 200/1000 6s
+  human k=3 markov_boot: 400/1000 13s
+  human k=3 markov_boot: 600/1000 20s
+  human k=3 markov_boot: 800/1000 26s
+  human k=3 markov_boot: 1000/1000 32s
+human k=3 markov_boot: fold vs bonf (exact) 4.91 [3.81,6.74], vs tarone 1.44; asym 5.51; Meff/n_testable=0.204

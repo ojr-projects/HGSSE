@@ -1,0 +1,67 @@
+=== Sun Dec 20 05:05:56 2026 {'what': 'yeast', 'perms': 1000, 'seed': 20261220, 'top_k': 30, 'device': 'cpu', 'tag': '', 'traits': 'CopperSulfate,Lactate,Diamide', 'yeast_k2_markers': 5000, 'yeast_k3_markers': 300, 'selex_libs': 'ELK1_TCGGAA20NAGT_AG,GBX2_TCCCGA20NGCC_Y,HNF4A_TGACAG20NGA_AF', 'selex_max_bg': 0, 'human_snps': 1000}
+  yeast CopperSulfate k=2 markers=5000: 100/1000 perms, 39s
+  yeast CopperSulfate k=2 markers=5000: 200/1000 perms, 78s
+  yeast CopperSulfate k=2 markers=5000: 300/1000 perms, 118s
+  yeast CopperSulfate k=2 markers=5000: 400/1000 perms, 156s
+  yeast CopperSulfate k=2 markers=5000: 500/1000 perms, 194s
+  yeast CopperSulfate k=2 markers=5000: 600/1000 perms, 235s
+  yeast CopperSulfate k=2 markers=5000: 700/1000 perms, 278s
+  yeast CopperSulfate k=2 markers=5000: 800/1000 perms, 317s
+  yeast CopperSulfate k=2 markers=5000: 900/1000 perms, 354s
+  yeast CopperSulfate k=2 markers=5000: 1000/1000 perms, 392s
+yeast CopperSulfate k=2 markers=5000: n_eval=12,497,500 n_testable=12,497,500 fold(asym)=12.09 [10.27,18.69] fold(exact)=17.62 [16.49,27.77] t/perm=0.391s
+  yeast CopperSulfate k=3 markers=300: 100/1000 perms, 10s
+  yeast CopperSulfate k=3 markers=300: 200/1000 perms, 20s
+  yeast CopperSulfate k=3 markers=300: 300/1000 perms, 30s
+  yeast CopperSulfate k=3 markers=300: 400/1000 perms, 41s
+  yeast CopperSulfate k=3 markers=300: 500/1000 perms, 51s
+  yeast CopperSulfate k=3 markers=300: 600/1000 perms, 61s
+  yeast CopperSulfate k=3 markers=300: 700/1000 perms, 71s
+  yeast CopperSulfate k=3 markers=300: 800/1000 perms, 81s
+  yeast CopperSulfate k=3 markers=300: 900/1000 perms, 92s
+  yeast CopperSulfate k=3 markers=300: 1000/1000 perms, 102s
+yeast CopperSulfate k=3 markers=300: n_eval=4,455,100 n_testable=4,455,091 fold(asym)=1.19 [0.95,1.71] fold(exact)=2.06 [1.47,3.33] t/perm=0.101s
+  yeast Lactate k=2 markers=5000: 100/1000 perms, 37s
+  yeast Lactate k=2 markers=5000: 200/1000 perms, 73s
+  yeast Lactate k=2 markers=5000: 300/1000 perms, 110s
+  yeast Lactate k=2 markers=5000: 400/1000 perms, 147s
+  yeast Lactate k=2 markers=5000: 500/1000 perms, 187s
+  yeast Lactate k=2 markers=5000: 600/1000 perms, 227s
+  yeast Lactate k=2 markers=5000: 700/1000 perms, 265s
+  yeast Lactate k=2 markers=5000: 800/1000 perms, 303s
+  yeast Lactate k=2 markers=5000: 900/1000 perms, 341s
+  yeast Lactate k=2 markers=5000: 1000/1000 perms, 381s
+yeast Lactate k=2 markers=5000: n_eval=12,497,500 n_testable=12,497,500 fold(asym)=15.69 [11.08,22.30] fold(exact)=21.11 [19.42,33.78] t/perm=0.376s
+  yeast Lactate k=3 markers=300: 100/1000 perms, 12s
+  yeast Lactate k=3 markers=300: 200/1000 perms, 23s
+  yeast Lactate k=3 markers=300: 300/1000 perms, 35s
+  yeast Lactate k=3 markers=300: 400/1000 perms, 47s
+  yeast Lactate k=3 markers=300: 500/1000 perms, 59s
+  yeast Lactate k=3 markers=300: 600/1000 perms, 70s
+  yeast Lactate k=3 markers=300: 700/1000 perms, 81s
+  yeast Lactate k=3 markers=300: 800/1000 perms, 93s
+  yeast Lactate k=3 markers=300: 900/1000 perms, 104s
+  yeast Lactate k=3 markers=300: 1000/1000 perms, 115s
+yeast Lactate k=3 markers=300: n_eval=4,455,100 n_testable=4,455,086 fold(asym)=1.10 [0.73,1.50] fold(exact)=1.77 [1.37,3.50] t/perm=0.115s
+  yeast Diamide k=2 markers=5000: 100/1000 perms, 40s
+  yeast Diamide k=2 markers=5000: 200/1000 perms, 83s
+  yeast Diamide k=2 markers=5000: 300/1000 perms, 125s
+  yeast Diamide k=2 markers=5000: 400/1000 perms, 167s
+  yeast Diamide k=2 markers=5000: 500/1000 perms, 209s
+  yeast Diamide k=2 markers=5000: 600/1000 perms, 250s
+  yeast Diamide k=2 markers=5000: 700/1000 perms, 291s
+  yeast Diamide k=2 markers=5000: 800/1000 perms, 332s
+  yeast Diamide k=2 markers=5000: 900/1000 perms, 371s
+  yeast Diamide k=2 markers=5000: 1000/1000 perms, 411s
+yeast Diamide k=2 markers=5000: n_eval=12,497,500 n_testable=12,497,500 fold(asym)=14.25 [10.16,18.72] fold(exact)=19.98 [12.74,31.42] t/perm=0.409s
+  yeast Diamide k=3 markers=300: 100/1000 perms, 11s
+  yeast Diamide k=3 markers=300: 200/1000 perms, 22s
+  yeast Diamide k=3 markers=300: 300/1000 perms, 33s
+  yeast Diamide k=3 markers=300: 400/1000 perms, 44s
+  yeast Diamide k=3 markers=300: 500/1000 perms, 54s
+  yeast Diamide k=3 markers=300: 600/1000 perms, 65s
+  yeast Diamide k=3 markers=300: 700/1000 perms, 76s
+  yeast Diamide k=3 markers=300: 800/1000 perms, 86s
+  yeast Diamide k=3 markers=300: 900/1000 perms, 96s
+  yeast Diamide k=3 markers=300: 1000/1000 perms, 107s
+yeast Diamide k=3 markers=300: n_eval=4,455,100 n_testable=4,455,091 fold(asym)=1.43 [1.15,1.78] fold(exact)=2.07 [1.72,3.72] t/perm=0.106s
