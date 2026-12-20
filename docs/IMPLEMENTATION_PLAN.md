@@ -429,6 +429,16 @@ by the data (§21.8).
   yet re-read against the artefact: `msa_phylo`, twins contact triples, `hgdp_batch` k = 3,
   GAMETES k >= 3 head-to-head, GB1/HIVdb arms; (e) `simulate.py` and `real_checks.py` under
   the investigation read the old `omni_*` columns and reproduce only at c645c6b.
+- *Permutation threshold for contrast scans (M19): built, gates pass.* Opt-in
+  `fwer="permutation"`, Python driver, `validation/wy_contrast.py` (not in `run_all.py`).
+  Still open: (a) contrast within strata assumes the k-way term is equal across a group's
+  strata; with linked sites whose pairwise term differs between strata and labels
+  confounded 75:25 with them, exact-Bonferroni FWER at k = 2 was 0.41 (permutation
+  threshold 0.051). Existing contrast-with-strata Bonferroni results on data whose strata
+  differ in LD need re-reading; (b) yeast label exchangeability across tetrads/batches not
+  checked; (c) hits ranked beyond `wy_depth` get no adjusted p; (d) in-kernel permutations
+  and a contrast minimum-attainable-p bound not built; (e) M14 yeast head-to-head and SELEX
+  contrast results not re-run with the permutation threshold.
 - *Yeast exhaustive three-way pilot (M16): clean null.* Three traits, all 28,220 markers
   (3.75·10¹² triples per scan, about 16 min on the GPU). No triple passes exact Bonferroni in
   real or permuted scans, and 0 of 15 pre-specified candidates replicate in the 2,280
