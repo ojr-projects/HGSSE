@@ -1,0 +1,12 @@
+100/1000 65s
+200/1000 123s
+300/1000 182s
+400/1000 238s
+500/1000 291s
+600/1000 351s
+700/1000 410s
+800/1000 468s
+900/1000 524s
+1000/1000 580s
+C-strata-k2 {'n': 500, 'J': 400, 'rej_wy_a': 0.066, 'rej_wy_e': 0.062, 'rej_bonf_a': 0.068, 'rej_bonf_e': 0.046, 'median_fold_wy_vs_bonf_a': 0.9131, 'median_fold_wy_vs_bonf_e': 1.4748, 'n_eval': 780, 'n_testable': 780, 'max_rank_exact_obs': 2}
+C-strataX-k2 {'n': 500, 'J': 400, 'rej_wy_a': 0.068, 'rej_wy_e': 0.07, 'rej_bonf_a': 0.068, 'rej_bonf_e': 0.046, 'median_fold_wy_vs_bonf_a': 0.923, 'median_fold_wy_vs_bonf_e': 1.4706, 'n_eval': 780, 'n_testable': 780, 'max_rank_exact_obs': 2}
