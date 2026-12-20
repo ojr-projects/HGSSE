@@ -1,0 +1,662 @@
+{
+ "seed": 20261220,
+ "summary": {
+  "n": 40,
+  "full_rej_0p05": 0.0,
+  "other_rej_0p05": 1.0,
+  "other_rej_0p001": 1.0,
+  "median_other_noncentrality": 1082.269629479807
+ },
+ "rows": [
+  {
+   "rep": 0,
+   "full_g2": 6147.819526993448,
+   "full_df": 6859,
+   "full_p": 0.9999999998411057,
+   "other_shape": [
+    7,
+    6,
+    7
+   ],
+   "other_g2": 1021.5569132564394,
+   "other_df": 180,
+   "other_p": 1.174012146074328e-117,
+   "other_ncp_per_sample": 0.010449798832557151,
+   "other_noncentrality_at_M": 1044.979883255715,
+   "other_boot_p": 0.009900990099009901
+  },
+  {
+   "rep": 1,
+   "full_g2": 4885.399395400544,
+   "full_df": 6859,
+   "full_p": 1.0,
+   "other_shape": [
+    8,
+    2,
+    7
+   ],
+   "other_g2": 407.6589400294041,
+   "other_df": 42,
+   "other_p": 2.0979674129410865e-61,
+   "other_ncp_per_sample": 0.0037248766249043767,
+   "other_noncentrality_at_M": 372.4876624904377,
+   "other_boot_p": 0.009900990099009901
+  },
+  {
+   "rep": 2,
+   "full_g2": 5958.120597658577,
+   "full_df": 6859,
+   "full_p": 0.9999999999999996,
+   "other_shape": [
+    8,
+    10,
+    10
+   ],
+   "other_g2": 2820.896345301542,
+   "other_df": 567,
+   "other_p": 7.784925311857564e-295,
+   "other_ncp_per_sample": 0.021535620938417585,
+   "other_noncentrality_at_M": 2153.5620938417587,
+   "other_boot_p": 0.009900990099009901
+  },
+  {
+   "rep": 3,
+   "full_g2": 5057.90072926858,
+   "full_df": 6859,
+   "full_p": 1.0,
+   "other_shape": [
+    6,
+    4,
+    7
+   ],
+   "other_g2": 1249.2362098002613,
+   "other_df": 90,
+   "other_p": 2.2177517378096157e-203,
+   "other_ncp_per_sample": 0.014607086088993408,
+   "other_noncentrality_at_M": 1460.7086088993408,
+   "other_boot_p": 0.009900990099009901
+  },
+  {
+   "rep": 4,
+   "full_g2": 6082.360544268244,
+   "full_df": 6859,
+   "full_p": 0.9999999999972763,
+   "other_shape": [
+    9,
+    6,
+    5
+   ],
+   "other_g2": 927.2521793328792,
+   "other_df": 160,
+   "other_p": 2.5484144776310484e-108,
+   "other_ncp_per_sample": 0.008447468843762181,
+   "other_noncentrality_at_M": 844.7468843762181,
+   "other_boot_p": 0.009900990099009901
+  },
+  {
+   "rep": 5,
+   "full_g2": 5101.643981056395,
+   "full_df": 6859,
+   "full_p": 1.0,
+   "other_shape": [
+    7,
+    6,
+    5
+   ],
+   "other_g2": 908.2232762486897,
+   "other_df": 120,
+   "other_p": 2.9694276894945097e-121,
+   "other_ncp_per_sample": 0.006165037699701454,
+   "other_noncentrality_at_M": 616.5037699701454,
+   "other_boot_p": 0.009900990099009901
+  },
+  {
+   "rep": 6,
+   "full_g2": 5462.0988978012965,
+   "full_df": 6859,
+   "full_p": 1.0,
+   "other_shape": [
+    8,
+    8,
+    8
+   ],
+   "other_g2": 1635.1983006070636,
+   "other_df": 343,
+   "other_p": 4.303037009788681e-167,
+   "other_ncp_per_sample": 0.011901198129203967,
+   "other_noncentrality_at_M": 1190.1198129203967,
+   "other_boot_p": 0.009900990099009901
+  },
+  {
+   "rep": 7,
+   "full_g2": 5183.972007492122,
+   "full_df": 6859,
+   "full_p": 1.0,
+   "other_shape": [
+    9,
+    8,
+    8
+   ],
+   "other_g2": 1656.4058153119931,
+   "other_df": 392,
+   "other_p": 1.1362638789347987e-154,
+   "other_ncp_per_sample": 0.009523407518391324,
+   "other_noncentrality_at_M": 952.3407518391324,
+   "other_boot_p": 0.009900990099009901
+  },
+  {
+   "rep": 8,
+   "full_g2": 5181.808448999629,
+   "full_df": 6859,
+   "full_p": 1.0,
+   "other_shape": [
+    8,
+    8,
+    8
+   ],
+   "other_g2": 1319.9759894644822,
+   "other_df": 343,
+   "other_p": 1.795866356040351e-114,
+   "other_ncp_per_sample": 0.009939745568482861,
+   "other_noncentrality_at_M": 993.9745568482862,
+   "other_boot_p": 0.009900990099009901
+  },
+  {
+   "rep": 9,
+   "full_g2": 5395.7337541949155,
+   "full_df": 6859,
+   "full_p": 1.0,
+   "other_shape": [
+    10,
+    7,
+    7
+   ],
+   "other_g2": 1817.2370945193209,
+   "other_df": 324,
+   "other_p": 7.865217366563391e-206,
+   "other_ncp_per_sample": 0.011952299804737977,
+   "other_noncentrality_at_M": 1195.2299804737977,
+   "other_boot_p": 0.009900990099009901
+  },
+  {
+   "rep": 10,
+   "full_g2": 5762.429065087556,
+   "full_df": 6859,
+   "full_p": 1.0,
+   "other_shape": [
+    9,
+    8,
+    9
+   ],
+   "other_g2": 1954.736764079576,
+   "other_df": 448,
+   "other_p": 1.076187969060264e-186,
+   "other_ncp_per_sample": 0.014122343685930915,
+   "other_noncentrality_at_M": 1412.2343685930916
+  },
+  {
+   "rep": 11,
+   "full_g2": 5868.370676687147,
+   "full_df": 6859,
+   "full_p": 1.0,
+   "other_shape": [
+    8,
+    6,
+    9
+   ],
+   "other_g2": 1424.2626105854022,
+   "other_df": 280,
+   "other_p": 2.1993562316767704e-152,
+   "other_ncp_per_sample": 0.011016487824744282,
+   "other_noncentrality_at_M": 1101.6487824744281
+  },
+  {
+   "rep": 12,
+   "full_g2": 5654.202758308655,
+   "full_df": 6859,
+   "full_p": 1.0,
+   "other_shape": [
+    6,
+    4,
+    8
+   ],
+   "other_g2": 1367.887952192194,
+   "other_df": 105,
+   "other_p": 9.053207400446936e-219,
+   "other_ncp_per_sample": 0.013955839019153937,
+   "other_noncentrality_at_M": 1395.5839019153937
+  },
+  {
+   "rep": 13,
+   "full_g2": 5819.376080007817,
+   "full_df": 6859,
+   "full_p": 1.0,
+   "other_shape": [
+    6,
+    7,
+    6
+   ],
+   "other_g2": 1022.1565707919256,
+   "other_df": 150,
+   "other_p": 1.0418399850893457e-129,
+   "other_ncp_per_sample": 0.009674618721538922,
+   "other_noncentrality_at_M": 967.4618721538922
+  },
+  {
+   "rep": 14,
+   "full_g2": 5883.605985073582,
+   "full_df": 6859,
+   "full_p": 1.0,
+   "other_shape": [
+    8,
+    7,
+    5
+   ],
+   "other_g2": 546.2028937882561,
+   "other_df": 168,
+   "other_p": 1.4746635047764612e-41,
+   "other_ncp_per_sample": 0.0036380414030677687,
+   "other_noncentrality_at_M": 363.80414030677684
+  },
+  {
+   "rep": 15,
+   "full_g2": 5305.748530759,
+   "full_df": 6859,
+   "full_p": 1.0,
+   "other_shape": [
+    10,
+    6,
+    6
+   ],
+   "other_g2": 1284.228117378917,
+   "other_df": 225,
+   "other_p": 9.873310427806387e-148,
+   "other_ncp_per_sample": 0.010217734147810164,
+   "other_noncentrality_at_M": 1021.7734147810164
+  },
+  {
+   "rep": 16,
+   "full_g2": 4736.297313448594,
+   "full_df": 6859,
+   "full_p": 1.0,
+   "other_shape": [
+    4,
+    5,
+    5
+   ],
+   "other_g2": 685.0979988993087,
+   "other_df": 48,
+   "other_p": 1.409534094067247e-113,
+   "other_ncp_per_sample": 0.006436584889809208,
+   "other_noncentrality_at_M": 643.6584889809208
+  },
+  {
+   "rep": 17,
+   "full_g2": 4858.331145934518,
+   "full_df": 6859,
+   "full_p": 1.0,
+   "other_shape": [
+    6,
+    7,
+    7
+   ],
+   "other_g2": 1285.458565845409,
+   "other_df": 180,
+   "other_p": 4.242585509389787e-166,
+   "other_ncp_per_sample": 0.011644711229543846,
+   "other_noncentrality_at_M": 1164.4711229543846
+  },
+  {
+   "rep": 18,
+   "full_g2": 6089.337017961945,
+   "full_df": 6859,
+   "full_p": 0.9999999999957206,
+   "other_shape": [
+    7,
+    8,
+    9
+   ],
+   "other_g2": 1534.2215119641887,
+   "other_df": 336,
+   "other_p": 3.536867662865722e-152,
+   "other_ncp_per_sample": 0.013536067788468449,
+   "other_noncentrality_at_M": 1353.606778846845
+  },
+  {
+   "rep": 19,
+   "full_g2": 4528.991146540688,
+   "full_df": 6859,
+   "full_p": 1.0,
+   "other_shape": [
+    6,
+    7,
+    5
+   ],
+   "other_g2": 1113.6044049427414,
+   "other_df": 120,
+   "other_p": 1.2210945269776683e-160,
+   "other_ncp_per_sample": 0.010749999232473766,
+   "other_noncentrality_at_M": 1074.9999232473765
+  },
+  {
+   "rep": 20,
+   "full_g2": 5678.604205188343,
+   "full_df": 6859,
+   "full_p": 1.0,
+   "other_shape": [
+    7,
+    8,
+    6
+   ],
+   "other_g2": 1051.2855426738302,
+   "other_df": 210,
+   "other_p": 5.633459225159586e-112,
+   "other_ncp_per_sample": 0.008713680379353066,
+   "other_noncentrality_at_M": 871.3680379353066
+  },
+  {
+   "rep": 21,
+   "full_g2": 5644.098272315184,
+   "full_df": 6859,
+   "full_p": 1.0,
+   "other_shape": [
+    7,
+    8,
+    5
+   ],
+   "other_g2": 875.5143338212614,
+   "other_df": 168,
+   "other_p": 3.9971646742414845e-96,
+   "other_ncp_per_sample": 0.007145246024612936,
+   "other_noncentrality_at_M": 714.5246024612936
+  },
+  {
+   "rep": 22,
+   "full_g2": 5418.347278361761,
+   "full_df": 6859,
+   "full_p": 1.0,
+   "other_shape": [
+    8,
+    7,
+    9
+   ],
+   "other_g2": 1711.2507779816049,
+   "other_df": 336,
+   "other_p": 1.0351370857250573e-182,
+   "other_ncp_per_sample": 0.013229981509262825,
+   "other_noncentrality_at_M": 1322.9981509262825
+  },
+  {
+   "rep": 23,
+   "full_g2": 6245.480514678149,
+   "full_df": 6859,
+   "full_p": 0.999999966183706,
+   "other_shape": [
+    8,
+    9,
+    7
+   ],
+   "other_g2": 1416.0115314997302,
+   "other_df": 336,
+   "other_p": 2.5858225986640673e-132,
+   "other_ncp_per_sample": 0.010895393357122373,
+   "other_noncentrality_at_M": 1089.5393357122373
+  },
+  {
+   "rep": 24,
+   "full_g2": 5936.377220466531,
+   "full_df": 6859,
+   "full_p": 0.9999999999999999,
+   "other_shape": [
+    7,
+    6,
+    7
+   ],
+   "other_g2": 1005.9380681108316,
+   "other_df": 180,
+   "other_p": 7.364630185829515e-115,
+   "other_ncp_per_sample": 0.007834359779695828,
+   "other_noncentrality_at_M": 783.4359779695828
+  },
+  {
+   "rep": 25,
+   "full_g2": 5771.43309140142,
+   "full_df": 6859,
+   "full_p": 1.0,
+   "other_shape": [
+    8,
+    9,
+    7
+   ],
+   "other_g2": 2033.2610352498434,
+   "other_df": 336,
+   "other_p": 3.8011640594081586e-240,
+   "other_ncp_per_sample": 0.017514208125672066,
+   "other_noncentrality_at_M": 1751.4208125672067
+  },
+  {
+   "rep": 26,
+   "full_g2": 5233.993652444949,
+   "full_df": 6859,
+   "full_p": 1.0,
+   "other_shape": [
+    6,
+    10,
+    8
+   ],
+   "other_g2": 1681.4100611276845,
+   "other_df": 315,
+   "other_p": 5.1463726612905965e-185,
+   "other_ncp_per_sample": 0.01388574816588306,
+   "other_noncentrality_at_M": 1388.574816588306
+  },
+  {
+   "rep": 27,
+   "full_g2": 5293.892076724152,
+   "full_df": 6859,
+   "full_p": 1.0,
+   "other_shape": [
+    7,
+    5,
+    6
+   ],
+   "other_g2": 865.0908703716109,
+   "other_df": 120,
+   "other_p": 3.9378467720126487e-113,
+   "other_ncp_per_sample": 0.006579174353589874,
+   "other_noncentrality_at_M": 657.9174353589874
+  },
+  {
+   "rep": 28,
+   "full_g2": 6073.37429361772,
+   "full_df": 6859,
+   "full_p": 0.999999999998488,
+   "other_shape": [
+    6,
+    9,
+    9
+   ],
+   "other_g2": 1466.9112140830139,
+   "other_df": 320,
+   "other_p": 4.957804610944746e-146,
+   "other_ncp_per_sample": 0.011492468457608127,
+   "other_noncentrality_at_M": 1149.2468457608127
+  },
+  {
+   "rep": 29,
+   "full_g2": 5430.889982793066,
+   "full_df": 6859,
+   "full_p": 1.0,
+   "other_shape": [
+    9,
+    7,
+    6
+   ],
+   "other_g2": 1536.0800749592827,
+   "other_df": 240,
+   "other_p": 1.3548984538432255e-187,
+   "other_ncp_per_sample": 0.010566200836968832,
+   "other_noncentrality_at_M": 1056.6200836968833
+  },
+  {
+   "rep": 30,
+   "full_g2": 5135.903648896859,
+   "full_df": 6859,
+   "full_p": 1.0,
+   "other_shape": [
+    7,
+    5,
+    5
+   ],
+   "other_g2": 686.5882370854624,
+   "other_df": 96,
+   "other_p": 5.45284104884069e-90,
+   "other_ncp_per_sample": 0.006790013798101846,
+   "other_noncentrality_at_M": 679.0013798101846
+  },
+  {
+   "rep": 31,
+   "full_g2": 5609.843196880751,
+   "full_df": 6859,
+   "full_p": 1.0,
+   "other_shape": [
+    9,
+    7,
+    8
+   ],
+   "other_g2": 1687.6462819913506,
+   "other_df": 336,
+   "other_p": 1.3637558225102947e-178,
+   "other_ncp_per_sample": 0.014461213743740868,
+   "other_noncentrality_at_M": 1446.1213743740868
+  },
+  {
+   "rep": 32,
+   "full_g2": 5896.774805707048,
+   "full_df": 6859,
+   "full_p": 1.0,
+   "other_shape": [
+    8,
+    9,
+    8
+   ],
+   "other_g2": 1962.4461486224525,
+   "other_df": 392,
+   "other_p": 8.657896305954378e-207,
+   "other_ncp_per_sample": 0.016086090315126457,
+   "other_noncentrality_at_M": 1608.6090315126457
+  },
+  {
+   "rep": 33,
+   "full_g2": 5658.350945940358,
+   "full_df": 6859,
+   "full_p": 1.0,
+   "other_shape": [
+    7,
+    7,
+    9
+   ],
+   "other_g2": 1794.9635276558197,
+   "other_df": 288,
+   "other_p": 1.0013882912399192e-215,
+   "other_ncp_per_sample": 0.015440841295966802,
+   "other_noncentrality_at_M": 1544.0841295966802
+  },
+  {
+   "rep": 34,
+   "full_g2": 5570.558618415351,
+   "full_df": 6859,
+   "full_p": 1.0,
+   "other_shape": [
+    6,
+    7,
+    7
+   ],
+   "other_g2": 826.6785552423648,
+   "other_df": 180,
+   "other_p": 1.6887920403770825e-83,
+   "other_ncp_per_sample": 0.006294387538295672,
+   "other_noncentrality_at_M": 629.4387538295672
+  },
+  {
+   "rep": 35,
+   "full_g2": 5643.130252094989,
+   "full_df": 6859,
+   "full_p": 1.0,
+   "other_shape": [
+    10,
+    9,
+    7
+   ],
+   "other_g2": 2370.197389215191,
+   "other_df": 432,
+   "other_p": 3.9428026540407606e-264,
+   "other_ncp_per_sample": 0.017204628894819614,
+   "other_noncentrality_at_M": 1720.4628894819614
+  },
+  {
+   "rep": 36,
+   "full_g2": 4944.743271707188,
+   "full_df": 6859,
+   "full_p": 1.0,
+   "other_shape": [
+    6,
+    5,
+    4
+   ],
+   "other_g2": 515.0928766382035,
+   "other_df": 60,
+   "other_p": 1.4754260975459805e-73,
+   "other_ncp_per_sample": 0.004243352069518504,
+   "other_noncentrality_at_M": 424.33520695185047
+  },
+  {
+   "rep": 37,
+   "full_g2": 5108.580712743183,
+   "full_df": 6859,
+   "full_p": 1.0,
+   "other_shape": [
+    8,
+    8,
+    5
+   ],
+   "other_g2": 1447.5523121266363,
+   "other_df": 196,
+   "other_p": 1.3454458892871103e-189,
+   "other_ncp_per_sample": 0.011660557955292906,
+   "other_noncentrality_at_M": 1166.0557955292907
+  },
+  {
+   "rep": 38,
+   "full_g2": 5891.480630397799,
+   "full_df": 6859,
+   "full_p": 1.0,
+   "other_shape": [
+    7,
+    10,
+    7
+   ],
+   "other_g2": 1625.5553943549362,
+   "other_df": 324,
+   "other_p": 5.445196817081588e-172,
+   "other_ncp_per_sample": 0.013831395257074433,
+   "other_noncentrality_at_M": 1383.1395257074432
+  },
+  {
+   "rep": 39,
+   "full_g2": 5492.2920530586025,
+   "full_df": 6859,
+   "full_p": 1.0,
+   "other_shape": [
+    9,
+    6,
+    9
+   ],
+   "other_g2": 1333.5710761488538,
+   "other_df": 320,
+   "other_p": 1.2056597357918801e-123,
+   "other_ncp_per_sample": 0.009398628173091408,
+   "other_noncentrality_at_M": 939.8628173091408
+  }
+ ]
+}

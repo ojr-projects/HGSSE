@@ -96,6 +96,8 @@ Preserves 100% of the original sequence information while still leveraging pure 
 
    * Each site $i$ with alphabet $\vert{}\Sigma\vert{}$ is expanded into $\vert{}\Sigma\vert{} - 1$ (or $\vert{}\Sigma\vert{}$) binary indicator bit-vectors (e.g., `site_i_is_A`, `site_i_is_C`, `site_i_is_G`).
 
+   * *Note (December 2026):* the encoding is lossless as a whole, but each indicator tested on its own is "letter a versus the rest", a merge at any site with three or more letters; k >= 3 tests on one-hot channels inherit the merge artefact (docs/investigations/onehot_collapse.md, docs/STATISTICS.md "One-hot channels are merges too").
+
    * **Biological Use Case:** Multi-allelic loci or motif discovery where a *specific* nucleotide combination (e.g., `A` at pos 1 + `G` at pos 5 + `T` at pos 12) drives the interaction, without needing to populate all $4^k$ cells simultaneously.
 
    * **Engine Constraint:** The Topology Compiler must tag each binary channel with its `parent_site_id` and **forbid** evaluating tuples that contain two channels from the same `parent_site_id` (which are trivially mutually exclusive).

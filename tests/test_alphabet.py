@@ -147,7 +147,7 @@ def test_verify_flags_mixture_artefact():
     v = h.verify(seq, ds, n_boot=200, seed=3)
     assert v["dp_symbols"][0].tolist() == ["A|C", "A|G", "C|T"]
     assert v["dp_log10_p_exact"][0] > -1.3 and not v["dp_confirmed"][0]     # null sub-table
-    assert v["omni_log10_p_boot"][0] > -1.3                                  # null omnibus
+    assert v["omnibus_log10_p_boot"][0] > -1.3                                  # null omnibus
     assert "dp_g2" in h.data and h.meta["verify"]["n_hits"] == len(h)
 
 
@@ -158,7 +158,7 @@ def test_verify_confirms_allele_specific_interaction(tmp_path):
     v = h.verify(seq, ds, n_boot=200, seed=3)
     assert v["dp_confirmed"][0] and v["dp_log10_p_exact"][0] < -20
     assert v["dp_g2"][0] > h.g2[0]                       # stronger without the diluting G
-    assert v["omni_log10_p_boot"][0] == pytest.approx(math.log10(1 / 201))   # bootstrap floor
+    assert v["omnibus_log10_p_boot"][0] == pytest.approx(math.log10(1 / 201))   # bootstrap floor
     # the columns export (list columns) and the summary goes to the metadata
     h.to_parquet(tmp_path / "v.parquet")
     tbl, meta = hgsse.hits.read_parquet(tmp_path / "v.parquet")
@@ -185,7 +185,7 @@ def test_verify_rejects_wrong_seq_and_handles_missing():
         if missing != "symbol":    # samples missing at any of the k sites are excluded
             obs = np.array([np.all(s2[:, d2.orig_pos[lc]] >= 0, axis=1).sum()
                             for lc in r2.hits.loci])
-            np.testing.assert_array_equal(v["omni_m"], obs)
+            np.testing.assert_array_equal(v["omnibus_m"] + v["omnibus_dropped"], obs)
             assert np.all(v["dp_m"] <= obs)
 
 

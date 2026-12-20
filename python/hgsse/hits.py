@@ -184,7 +184,7 @@ _LIST_COLS = ("loci", "columns", "orig_pos", "channel", "label", "table",
               "theta_group", "g2_group", "log10_p_group", "n_informative_cells_group",
               "group_table", "cell_table",
               # M7.4 verify()
-              "dp_table", "dp_symbols", "verify_table")
+              "dp_table", "dp_symbols", "verify_table", "omnibus_symbols")
 
 
 @dataclass
@@ -977,15 +977,44 @@ def clump(loci, distance: int, *, score=None, rank=None) -> Clumps:
 # ---------------------------------------------------------------------------
 # verify (M7.4): dominant-pair sub-table and omnibus check on the original symbols
 # ---------------------------------------------------------------------------
-def _ipf_no_kway(obs: np.ndarray, k: int, tol: float = 1e-10, max_iter: int = 500):
+#: IPF iteration cap and tolerance of the no-k-way fit (verify's omnibus and
+#: :func:`loglinear_no_kway_g2`); convergence is max |fit change| <= tol x the table total.
+IPF_MAX_ITER = 500
+IPF_TOL = 1e-10
+#: verify omnibus: the χ² reference is flagged doubtful (``omnibus_chi2_doubtful``) when
+#: the smallest fitted cell is below OMNIBUS_MIN_EXPECTED, more than OMNIBUS_FRAC_LT5 of
+#: the fitted cells are below 5 (Cochran's rule), some fitted cells are zero, or the fit
+#: did not converge.
+OMNIBUS_MIN_EXPECTED = 1.0
+OMNIBUS_FRAC_LT5 = 0.2
+#: verify omnibus: default ``omnibus_min_mean``, the expected mean cell count (under
+#: independence) the kept-letter table must reach; rarer letters are dropped until it does.
+OMNIBUS_MIN_MEAN = 10.0
+#: Fitted cells below this count as structural zeros of the fit (degrees of freedom).
+OMNIBUS_ZERO_FIT = 1e-6
+#: Largest design (support cells x margin cells) for which zero-adjusted df are computed
+#: for the observed table, and for each bootstrap replicate with zero fitted cells (above
+#: the second bound the bootstrap p is not computed: NaN).
+OMNIBUS_MAX_RANK_ENTRIES = 20_000_000
+OMNIBUS_MAX_BOOT_RANK_ENTRIES = 1_000_000
+
+
+def _ipf_no_kway(obs: np.ndarray, k: int, tol: float = IPF_TOL, max_iter: int = IPF_MAX_ITER,
+                 return_info: bool = False):
     """Fitted counts of the no-k-way-interaction log-linear model (every (k-1)-way margin
-    fixed) by iterative proportional fitting; ``obs`` has shape (B, d_1, ..., d_k)."""
+    fixed) by iterative proportional fitting; ``obs`` has shape (B, d_1, ..., d_k).
+
+    Only elementwise operations and numpy axis sums (no BLAS), so the fit does not depend
+    on the thread count. ``return_info``: also return ``(n_iter, converged)``, converged
+    meaning that the last sweep changed no fitted cell by more than ``tol`` x the largest
+    table total before ``max_iter`` sweeps."""
     obs = np.asarray(obs, dtype=np.float64)
     fit = np.ones_like(obs) * (obs.sum(axis=tuple(range(1, k + 1)), keepdims=True)
                                / max(int(np.prod(obs.shape[1:])), 1))
     margins = [obs.sum(axis=j + 1, keepdims=True) for j in range(k)]
     scale = max(float(obs.sum(axis=tuple(range(1, k + 1))).max()), 1.0)
-    for _ in range(max_iter):
+    converged, it = False, 0
+    for it in range(1, max_iter + 1):
         prev = fit
         for j in range(k):
             fm = fit.sum(axis=j + 1, keepdims=True)
@@ -993,8 +1022,56 @@ def _ipf_no_kway(obs: np.ndarray, k: int, tol: float = 1e-10, max_iter: int = 50
                 ratio = np.where(fm > 0, margins[j] / np.where(fm > 0, fm, 1.0), 0.0)
             fit = fit * ratio
         if np.max(np.abs(fit - prev)) <= tol * scale:
+            converged = True
             break
+    if return_info:
+        return fit, it, converged
     return fit
+
+
+def _rank01(D: np.ndarray) -> int:
+    """Rank of a 0/1 incidence matrix by column-pivoted QR (LAPACK geqp3). The nonzero
+    pivots of such a matrix are far from the round-off level, so the integer rank does not
+    depend on the BLAS thread count."""
+    from scipy.linalg import qr
+    if D.size == 0:
+        return 0
+    A = D if D.shape[0] >= D.shape[1] else D.T
+    r = np.abs(np.diag(qr(A, mode="r", pivoting=True)[0]))
+    if r.size == 0 or r[0] == 0:
+        return 0
+    return int(np.sum(r > r[0] * max(A.shape) * np.finfo(float).eps * 16))
+
+
+def _no_kway_df(fit: np.ndarray, k: int, max_entries: int = OMNIBUS_MAX_RANK_ENTRIES
+                ) -> tuple[float, int]:
+    """Degrees of freedom of the no-k-way G² on a d_1 x ... x d_k table, adjusted for
+    zero fitted cells: (cells with a positive fit) - (rank of the (k-1)-margin design on
+    those cells). Equals prod(d_j - 1) when no fitted cell is zero. Returns (df, n_zero);
+    df is NaN when the design is too large to rank (OMNIBUS_MAX_RANK_ENTRIES)."""
+    shape = fit.shape
+    pos = fit > OMNIBUS_ZERO_FIT
+    n_zero = int(pos.size - np.count_nonzero(pos))
+    if n_zero == 0:
+        return float(np.prod([d - 1 for d in shape])), 0
+    idx = np.flatnonzero(pos.reshape(-1))
+    if idx.size == 0:
+        return 0.0, n_zero
+    coords = np.unravel_index(idx, shape)
+    blocks, off = [], 0
+    for j in range(k):   # column of each support cell in the margin with axis j removed
+        sub = tuple(coords[a] for a in range(k) if a != j)
+        sub_shape = tuple(shape[a] for a in range(k) if a != j)
+        blocks.append(off + np.ravel_multi_index(sub, sub_shape))
+        off += int(np.prod(sub_shape))
+    ucols = np.unique(np.concatenate(blocks))
+    if idx.size * ucols.size > max_entries:
+        return float("nan"), n_zero
+    D = np.zeros((idx.size, ucols.size))
+    rows = np.arange(idx.size)
+    for b in blocks:
+        D[rows, np.searchsorted(ucols, b)] = 1.0
+    return float(idx.size - _rank01(D)), n_zero
 
 
 def _g2_dev(obs: np.ndarray, fit: np.ndarray, k: int) -> np.ndarray:
@@ -1009,8 +1086,10 @@ def loglinear_no_kway_g2(table, *, n_boot: int = 200, seed=0) -> tuple[float, fl
     shape: G² of the log-linear model with every (k−1)-way margin fixed (IPF fit), and a
     **parametric-bootstrap** p-value ``(1 + #{G²_b >= G²}) / (n_boot + 1)`` from
     multinomial tables drawn from the fitted model (each refitted). No χ² p-value with
-    nominal df is given: sparse multi-symbol tables make it unreliable. Returns (G², p);
-    p is NaN when ``n_boot == 0``."""
+    nominal df is given here (:func:`verify` reports one with a sparsity flag). Returns
+    (G², p); p is NaN when ``n_boot == 0``. Pass the table of the letters themselves: summing
+    letters into one class before calling this reintroduces the merge artefact
+    (docs/investigations/onehot_collapse.md)."""
     obs = np.asarray(table, dtype=np.float64)
     k = obs.ndim
     fit = _ipf_no_kway(obs[None], k)
@@ -1038,10 +1117,122 @@ def _raw_codes(seq, ds) -> np.ndarray:
     return codes
 
 
+def _trim_sparse_letters(Xo, active, dom, S_all: int, min_mean: float):
+    """Drop rare letters until the kept table's mean cell is expected to hold ``min_mean``
+    samples under independence: ``m · prod_j (F_j / d_j)``, with F_j the share of the ``m``
+    complete samples carrying a kept letter at site j and d_j the number of kept letters
+    there (the mean kept-letter frequency). Each step drops the rarest letter of the site
+    where that raises site j's mean frequency most. The dominant pair is never dropped (the
+    table may stay sparse; the χ² flag then reports it). The rule reads one-site margins
+    only, which the no-k-way model leaves free, so choosing the letters this way does not
+    bias the test (see verify)."""
+    m = Xo.shape[0]
+    if m == 0:
+        return active
+    k = len(active)
+    freq = [np.bincount(Xo[:, j], minlength=S_all)[:S_all] / m for j in range(k)]
+    kept = [list(a) for a in active]
+    protect = [{int(d) for d in dom[j] if d >= 0} for j in range(k)]
+    while True:
+        tot = [float(sum(freq[j][a] for a in kept[j])) for j in range(k)]
+        mean = [tot[j] / len(kept[j]) for j in range(k)]
+        if m * float(np.prod(mean)) >= min_mean:
+            break
+        best = None
+        for j in range(k):
+            cand = [a for a in kept[j] if a not in protect[j]]
+            if len(kept[j]) <= 2 or not cand:
+                continue
+            a = min(cand, key=lambda x: (freq[j][x], x))
+            gain = (tot[j] - freq[j][a]) / (len(kept[j]) - 1) / mean[j]
+            if best is None or (-gain, j, a) < best:
+                best = (-gain, j, a)
+        if best is None:
+            break
+        kept[best[1]].remove(best[2])
+    return [sorted(a) for a in kept]
+
+
+def _omnibus_one(out: dict, i: int, tab: np.ndarray, k: int, n_boot: int, seed: int) -> None:
+    """verify's omnibus on one kept-letter table (fills row i of the ``omnibus_*`` columns)."""
+    from scipy import stats
+    obs = np.asarray(tab, dtype=np.float64)
+    fit, _, conv = _ipf_no_kway(obs[None], k, return_info=True)
+    g2 = float(_g2_dev(obs[None], fit, k)[0])
+    fit = fit[0]
+    df, n_zero = _no_kway_df(fit, k)
+    pos = fit[fit > OMNIBUS_ZERO_FIT]
+    min_exp = float(pos.min()) if pos.size else 0.0
+    frac_lt5 = float(np.mean(pos < 5.0)) if pos.size else 1.0
+    if df == df and df > 0:
+        lp = float(stats.chi2.logsf(g2, df)) / math.log(10.0)
+    elif df == 0:
+        lp = 0.0
+    else:
+        lp = float("nan")
+    out["omnibus_g2"][i] = g2
+    out["omnibus_df"][i] = df
+    out["omnibus_log10_p"][i] = lp
+    out["omnibus_min_expected"][i] = min_exp
+    out["omnibus_converged"][i] = bool(conv)
+    out["omnibus_chi2_doubtful"][i] = bool(
+        min_exp < OMNIBUS_MIN_EXPECTED or frac_lt5 > OMNIBUS_FRAC_LT5 or n_zero > 0
+        or not conv or not (df == df and df > 0))
+    if n_boot > 0:
+        out["omnibus_log10_p_boot"][i] = _omnibus_boot_log10_p(obs, fit, g2, df, n_zero, k,
+                                                               n_boot, seed)
+
+
+def _omnibus_boot_log10_p(obs, fit, g2, df, n_zero, k, n_boot, seed) -> float:
+    """Parametric-bootstrap log10 p of verify's omnibus: ``n_boot`` multinomial tables from
+    the fitted no-k-way model, each refitted (same draws as :func:`loglinear_no_kway_g2`).
+
+    When neither the observed fit nor any replicate has zero fitted cells, every table has
+    the same df and replicates are compared by G² (exactly the M7.4 rule, so dense tables
+    give the M7.4 value). Otherwise replicates differ in their zero pattern and hence df: a
+    sparse replicate loses more cells than the observed table did, its G² is
+    stochastically smaller, and comparing G² directly is anti-conservative (pilot: 18
+    of 20 untrimmed 20-letter, k = 4 pairwise-only tables rejected at the 5 % level).
+    Replicates are then compared by their χ² tail probability at their own zero-adjusted
+    df (a bootstrap of the χ² p-value). NaN when some df cannot be computed (a replicate's
+    design above OMNIBUS_MAX_BOOT_RANK_ENTRIES: the χ² p, flagged, is then the only one)."""
+    from scipy import stats
+    n = int(round(obs.sum()))
+    if n == 0:
+        return 0.0
+    rng = np.random.default_rng(seed)
+    p = (fit / fit.sum()).reshape(-1)
+    p = p / p.sum()
+    sims = rng.multinomial(n, p, size=int(n_boot)).reshape((int(n_boot),) + obs.shape)
+    fb = _ipf_no_kway(sims, k)
+    gb = _g2_dev(sims, fb, k)
+    zero_b = (fb <= OMNIBUS_ZERO_FIT).reshape(int(n_boot), -1).any(axis=1)
+    if n_zero == 0 and not zero_b.any():
+        cnt = float(np.sum(gb >= g2 * (1.0 - 1e-9) - 1e-9))
+    else:
+        if not (df == df):
+            return float("nan")
+        dfb = np.full(int(n_boot), float(np.prod([d - 1 for d in obs.shape])))
+        for b in np.flatnonzero(zero_b):
+            dfb[b] = _no_kway_df(fb[b], k, OMNIBUS_MAX_BOOT_RANK_ENTRIES)[0]
+            if dfb[b] != dfb[b]:
+                return float("nan")
+        if np.isnan(dfb).any():
+            return float("nan")
+
+        def lsf(g, d):
+            return float(stats.chi2.logsf(g, d)) if d > 0 else 0.0
+        ref = lsf(g2, df)
+        cnt = float(sum(lsf(float(gb[b]), float(dfb[b])) <= ref + 1e-9 * max(1.0, abs(ref))
+                        for b in range(int(n_boot))))
+    return math.log10((1.0 + cnt) / (n_boot + 1.0))
+
+
 def verify(hits, seq, ds, *, n_boot: int = 200, seed=0, min_freq: float | None = None,
            alpha: float = 0.05, max_omnibus_cells: int = 50_000,
            n_omnibus: int | None = None, add_columns: bool = True,
-           n_threads: int | None = None) -> dict:
+           n_threads: int | None = None,
+           omnibus_min_mean: float = OMNIBUS_MIN_MEAN) -> dict:
     """Check hits against the original symbols (spec §16.6).
 
     ``seq`` is the array the dataset ``ds`` was built from (no codes are stored). For each
@@ -1062,13 +1253,35 @@ def verify(hits, seq, ds, *, n_boot: int = 200, seed=0, min_freq: float | None =
     samples with the hit's table, so this is a specificity check, not an independent
     replication.
 
-    **Secondary output — omnibus.** The table of each site's active symbols (frequency
-    >= ``min_freq``, default the dataset's ``min_maf``; the dominant pair always) plus an
-    "other" class: G² of the no-k-way-interaction log-linear model (``omni_g2``) with a
-    parametric-bootstrap p-value from ``n_boot`` tables (``omni_log10_p_boot``; NaN when the
-    table has more than ``max_omnibus_cells`` cells). No χ² p-value with nominal df is
-    reported (the multi-symbol tables are sparse). ``n_omnibus``: compute it for the first
-    ``n_omnibus`` hits only (the strongest; NaN for the rest), to bound the bootstrap cost.
+    **Omnibus — the k-way term on the letters themselves (M17).** Each site keeps its
+    letters with frequency >= ``min_freq`` (default the dataset's ``min_maf``; the dominant
+    pair always), then rarer letters are dropped, rarest first, until the kept table's mean
+    cell is expected to hold ``omnibus_min_mean`` samples (default 10) under independence
+    (``omnibus_symbols``; ``omnibus_min_mean=0`` turns this off). Samples
+    carrying any other letter at any of the k sites are **dropped, never merged**
+    (``omnibus_dropped``; ``omnibus_m`` kept), and the
+    d_1 x ... x d_k table of the kept letters is tested for the absence of a k-way term:
+    G² of the no-k-way log-linear model (every (k−1)-margin fixed, IPF fit) against the
+    saturated table (``omnibus_g2``), with ``omnibus_df`` = prod(d_j − 1) less the
+    parameters lost to zero fitted cells, the χ² p-value ``omnibus_log10_p`` and a
+    parametric-bootstrap p-value from ``n_boot`` tables (``omnibus_log10_p_boot``).
+    ``omnibus_chi2_doubtful`` flags tables where the χ² reference is unreliable (smallest
+    fitted cell < 1, more than 20 % of fitted cells < 5, zero fitted cells, or no IPF
+    convergence; ``omnibus_min_expected``, ``omnibus_converged``): read the bootstrap p
+    there. ``omnibus_status``: ``"ok"``, ``"skipped"`` (beyond ``n_omnibus``),
+    ``"too_large"`` (more than ``max_omnibus_cells`` cells) or ``"unavailable"`` (fewer
+    than two kept letters with samples at some site: no test without merging). Under
+    pairwise-only data the omnibus is null whatever the alphabet; the M7.4 version merged
+    the rare letters into one "other" class, which reintroduces the one-hot merge artefact
+    (docs/investigations/onehot_collapse.md, "Fix"). Like the dominant-pair test, the
+    omnibus reuses the samples that selected the hit: for a hit picked as the strongest of
+    many channel tuples by chance, the selected noise is part of the table, and both tests
+    reject more often than nominal (measured in the "Fix" section).
+
+    **verify is the standard follow-up for k >= 3 hits on multi-letter data** (any channel
+    reduction, one-hot included, of a site with three or more letters): such hits arise
+    from pairwise structure alone (docs/STATISTICS.md "One-hot channels are merges too").
+    ``scan()`` does not call it.
 
     Missing entries are excluded from both tables (except under ``missing="symbol"``, where
     missing is a symbol). Sample strata are ignored (pooled tables). Adds the columns to
@@ -1121,11 +1334,16 @@ def verify(hits, seq, ds, *, n_boot: int = 200, seed=0, min_freq: float | None =
 
     rng = np.random.default_rng(seed)
     out = {key: np.full(n, np.nan) for key in (
-        "dp_g2", "dp_z", "dp_log10_p", "dp_log10_p_exact", "dp_frac_kept", "omni_g2",
-        "omni_log10_p_boot")}
+        "dp_g2", "dp_z", "dp_log10_p", "dp_log10_p_exact", "dp_frac_kept", "omnibus_g2",
+        "omnibus_df", "omnibus_log10_p", "omnibus_log10_p_boot", "omnibus_min_expected")}
     out["dp_m"] = np.zeros(n, np.int64)
-    out["omni_m"] = np.zeros(n, np.int64)
-    out["omni_cells"] = np.zeros(n, np.int64)
+    out["omnibus_m"] = np.zeros(n, np.int64)
+    out["omnibus_dropped"] = np.zeros(n, np.int64)
+    out["omnibus_cells"] = np.zeros(n, np.int64)
+    out["omnibus_chi2_doubtful"] = np.zeros(n, bool)
+    out["omnibus_converged"] = np.zeros(n, bool)
+    out["omnibus_status"] = np.full(n, "skipped", dtype=object)
+    out["omnibus_symbols"] = np.empty((n, k), dtype=object)
     out["dp_table"] = np.zeros((n, 1 << k), np.int64)
     out["verify_table"] = np.zeros((n, 1 << k), np.int64)
     out["dp_symbols"] = np.empty((n, k), dtype=object)
@@ -1174,27 +1392,49 @@ def verify(hits, seq, ds, *, n_boot: int = 200, seed=0, min_freq: float | None =
                 out["dp_z"][i] = float(a["z"][0])
                 out["dp_log10_p"][i] = float(a["log10_p"][0])
                 out["dp_log10_p_exact"][i] = float(a["log10_p_exact"][0])
-        # omnibus: active symbols + "other"
+        # omnibus: the table of the kept letters; samples carrying any other letter are
+        # DROPPED, never merged into an "other" class (M17). Why dropping is valid: under a
+        # model without a k-way term, p(x) ∝ exp(sum of terms on fewer than k sites).
+        # Restricting to x_j in A_j at every site multiplies p by the indicator of a
+        # product set, so the sub-table's distribution has the same form (still no k-way
+        # term) and its cells are multinomial given their total. A_j is chosen from the
+        # one-site margins only, which that model leaves free. Summing letters into one
+        # class instead mixes letters with different pairwise couplings, and a mixture has
+        # a k-way term (docs/investigations/onehot_collapse.md).
         Xo = X[okrow]
-        shape, idx = [], np.zeros(Xo.shape[0], np.int64)
+        if omnibus_min_mean > 0:
+            active = _trim_sparse_letters(Xo, active, dom, S_all, float(omnibus_min_mean))
+        keep = np.ones(Xo.shape[0], bool)
+        luts = []
         for j in range(k):
-            act = active[j]
-            lut = np.full(S_all, len(act), np.int64)
-            lut[act] = np.arange(len(act))
-            v = lut[Xo[:, j]]
-            d = len(act) + (1 if np.any(v == len(act)) else 0)
-            v = np.minimum(v, d - 1)
-            idx = idx * d + v
-            shape.append(d)
+            lut = np.full(S_all, -1, np.int64)
+            lut[active[j]] = np.arange(len(active[j]))
+            luts.append(lut)
+            keep &= lut[Xo[:, j]] >= 0
+        Xk = Xo[keep]
+        shape, idx = [], np.zeros(Xk.shape[0], np.int64)
+        for j in range(k):
+            v = luts[j][Xk[:, j]]
+            present = np.bincount(v, minlength=len(active[j])) > 0   # letters left after
+            v = (np.cumsum(present) - 1)[v]                          # dropping rows
+            kept_j = [a for a, pr in zip(active[j], present) if pr]
+            out["omnibus_symbols"][i, j] = ",".join(syms[a] for a in kept_j)
+            idx = idx * len(kept_j) + v
+            shape.append(len(kept_j))
         ncell = int(np.prod(shape))
-        out["omni_m"][i] = int(Xo.shape[0])
-        out["omni_cells"][i] = ncell
-        do_omni = n_omnibus is None or i < int(n_omnibus)
-        if do_omni and ncell <= max_omnibus_cells and Xo.shape[0] > 0 and min(shape) >= 2:
-            tab = np.bincount(idx, minlength=ncell).reshape(shape)
-            g2, p = loglinear_no_kway_g2(tab, n_boot=n_boot, seed=int(seeds[i]))
-            out["omni_g2"][i] = g2
-            out["omni_log10_p_boot"][i] = math.log10(p) if p == p else float("nan")
+        out["omnibus_m"][i] = int(Xk.shape[0])
+        out["omnibus_dropped"][i] = int(Xo.shape[0] - Xk.shape[0])
+        out["omnibus_cells"][i] = ncell
+        if not (n_omnibus is None or i < int(n_omnibus)):
+            out["omnibus_status"][i] = "skipped"
+        elif ncell > max_omnibus_cells:
+            out["omnibus_status"][i] = "too_large"
+        elif Xk.shape[0] == 0 or min(shape) < 2:
+            out["omnibus_status"][i] = "unavailable"
+        else:
+            out["omnibus_status"][i] = "ok"
+            _omnibus_one(out, i, np.bincount(idx, minlength=ncell).reshape(shape), k,
+                         n_boot, int(seeds[i]))
     thr = math.log10(alpha / max(n, 1))
     out["dp_confirmed"] = np.nan_to_num(out["dp_log10_p_exact"], nan=0.0) <= thr
     out["verify_bits_ok"] = np.ones(n, bool)
@@ -1203,9 +1443,14 @@ def verify(hits, seq, ds, *, n_boot: int = 200, seed=0, min_freq: float | None =
         n_dp_confirmed=int(out["dp_confirmed"].sum()),
         dp_confirmation_rate=float(out["dp_confirmed"].mean()) if n else None,
         median_dp_frac_kept=float(np.nanmedian(out["dp_frac_kept"])) if n else None,
+        omnibus_status=_counts(out["omnibus_status"]),
+        n_omnibus_chi2_doubtful=int(out["omnibus_chi2_doubtful"].sum()),
         rule="dominant pair: commonest symbol of each channel class per site, other samples "
              "dropped, 1-df g2 + exact conditional p; confirmed iff exact p <= alpha / n_hits."
-             " omnibus: active symbols + other, no-k-way log-linear G2, parametric bootstrap")
+             " omnibus (M17): letters with frequency >= min_freq (and the dominant pair) per "
+             "site, samples with any other letter dropped (no merging), no-k-way log-linear "
+             "G2 with zero-adjusted df, chi2 p (flagged when doubtful) and parametric "
+             "bootstrap p")
     if add_columns and hasattr(hits, "data"):
         for key, v in out.items():
             hits.data[key] = v

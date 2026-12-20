@@ -299,10 +299,15 @@ two classes. When most loci carry three or more symbols, `Dataset.from_numpy` wa
 a binary hit can then be a mixture of minor symbols rather than an interaction.
 `hgsse.hits.verify(hits, seq, ds)` (or `hits.verify(seq, ds)`) rechecks hits from the
 original symbols: the k-way test of the dominant-pair sub-table (the commonest symbol of each
-class per site; `dp_*` columns) and an omnibus test over all active symbols with a
-parametric-bootstrap p-value (`omni_*`). With `reduction="onehot"`, channels that are exact
-complements of another channel of their locus (both symbols of a biallelic site) are
-dropped at ingestion, so each test and each hit appears once.
+class per site; `dp_*` columns) and an omnibus test of the k-way term on the table of the
+active symbols (samples with rarer symbols dropped, not merged; χ² and parametric-bootstrap
+p-values, `omnibus_*`). `onehot` is not a way around this: a one-hot channel ("this symbol
+versus the rest") is itself a merge at a site with three or more symbols, so pairwise
+structure alone produces k ≥ 3 one-hot hits on such data, and `verify` is the standard
+follow-up for them (docs/STATISTICS.md, "One-hot channels are merges too"). With
+`reduction="onehot"`, channels that are exact complements of another channel of their locus
+(both symbols of a biallelic site) are dropped at ingestion, so each test and each hit
+appears once.
 
 ## Performance
 

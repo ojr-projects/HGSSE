@@ -1799,12 +1799,40 @@ Binary reductions (`major_minor`, `R/Y`, `physicochemical`, ...) merge symbols, 
 amounts to summing cells of a larger table. Log-linear interactions are **not collapsible**.
 A k-way interaction among specific alleles can shrink or vanish after merging. Conversely,
 merging alleles with different associations is a mixture over the merged categories, and
-it can create a k-way term that the full table does not have. `onehot` avoids merging but
-tests each channel combination separately: it has more candidates, sparser tables, and,
-for biallelic sites, complementary channels that duplicate tests. Imputing missing data to
+it can create a k-way term that the full table does not have. `onehot` tests each channel
+combination separately: it has more candidates, sparser tables, and, for biallelic sites,
+complementary channels that duplicate tests. Imputing missing data to
 the major symbol (`missing="major"`) also biases tables, so use it only when missingness is
 rare (or use `missing="complete_case"`). `reduction="auto"` chooses `major_minor` for strictly biallelic data, where it is
 lossless.
+
+**One-hot channels are merges too.** A one-hot channel is "letter a versus the other
+letters", so at a site with three or more letters present its class 0 sums several
+letters. Every binary channel of a multi-letter site is therefore a merge, under
+`onehot` as under `major_minor`, `R/Y` or `physicochemical`. Data with only single-site and
+pairwise terms among the letters then show a non-zero k-way term (k ≥ 3) in the binary
+tables (docs/investigations/onehot_collapse.md):
+
+- *When the induced term is exactly zero.* (1) The tuple's coupling graph is disconnected
+  (one site independent of the rest; every independent-site null). (2) Every merged class
+  holds letters with identical couplings to the tuple's other sites; binary sites are
+  trivially so, hence native binary data are never affected. (3) Pairwise models on a tree,
+  when every non-lumpable merged site is a leaf.
+- *Size otherwise.* The induced term θ grows like J² and the per-sample signal like J⁴ in
+  the pairwise coupling J (|log OR|), so halving J needs about 16 times more samples for
+  the same false-call rate. In the closed-form three-letter chain, J = 0.5 gives θ = −0.058
+  and needs M ≈ 8 × 10⁵ for 50 % power at p < 5e-8; J = 1 gives θ = −0.19 and M ≈ 9 × 10⁴.
+  Simulated four-letter data with moderate couplings on all pairs (|log OR| ≈ 0.3, the
+  median pair of a cleaned protein alignment) reject at α = 0.001 in 0.9 % of channel tuples
+  at M = 10⁴, 15 % at 10⁵ and 57 % at 10⁶ (k = 3); k = 4 needs about ten times more data.
+- *Not exposed.* Native binary data (haploid or haplotype 0/1, yeast segregants), nulls
+  with independent sites, and weakly coupled libraries such as SELEX background reads
+  (|log OR| ≲ 0.1: no measurable excess up to M = 10⁵).
+- *Consequence.* A k ≥ 3 hit on multi-letter data with moderate or strong pairwise
+  structure (protein or DNA alignments, mutational scans) is not by itself evidence of a
+  k-way term among the letters, and λ > 1 on such data is not a calibration failure of the
+  test. Follow such hits up on the full table with `hits.verify` (below); it is the
+  standard follow-up, and `scan()` does not run it.
 
 **Complementary channels.** At a strictly biallelic locus the two one-hot channels are bit
 complements over the valid samples, and every table containing one is a relabelling of the
@@ -1826,21 +1854,60 @@ binary-reduction artefact can be told from an interaction among specific alleles
   samples is tested with the scan's g2 (asymptotic and exact-conditional p). A hit is
   *confirmed* when its exact p passes Bonferroni over the verified hits at level `alpha`. It
   is a single 1-df test per hit, comparable to the scan's.
-- **Omnibus (secondary).** The full r₁ × … × r_k table of observed symbols is tested for
-  the absence of the k-way term: the no-k-way log-linear model (all (k−1)-margins) is
-  fitted by iterative proportional fitting, and G² is taken against the saturated table.
-  The χ² reference with ∏(r_i − 1) df is unusable for sparse multi-symbol tables, so no
-  nominal p-value is reported; the p-value is a parametric bootstrap (`n_boot`, default
-  200: multinomial tables drawn from the fitted model and refitted; p = (1 + #{G²* ≥
-  G²})/(n_boot + 1)). Tables beyond `max_omnibus_cells` are skipped.
+- **Omnibus (M17).** The table of the letters themselves is tested for the absence of
+  the k-way term. Each site keeps its letters with frequency ≥ `min_freq` (and the
+  dominant pair), less letters too rare for the table: rarest first, letters outside the
+  dominant pair are dropped until the kept table's mean cell is expected to hold
+  `omnibus_min_mean` = 10 samples under independence. Samples carrying any other letter are **dropped**, never
+  merged into an "other" class. The no-k-way log-linear model (all (k−1)-margins) is fitted to the kept
+  d₁ × … × d_k table by iterative proportional fitting (elementwise, no BLAS, at most 500
+  sweeps, with a convergence flag), and G² is taken against the saturated table.
+  - *Why dropping is valid and merging is not.* Under a model without a k-way term,
+    p(x) ∝ exp(Σ terms on fewer than k sites). Restricting every site to a letter subset
+    A_j multiplies p by the indicator of the product set A₁ × … × A_k, so the sub-table
+    still has no k-way term and its cells are multinomial given their total. The A_j are
+    chosen from one-site margins only, which that model leaves free. Summing letters into one
+    class instead mixes letters with different couplings, which creates a k-way term (the
+    merge artefact above). The M7.4 omnibus did that with its "other" class and rejected
+    40 of 40 pairwise-only 20-letter models.
+  - *Reference distributions.* df = ∏(d_j − 1), less the parameters lost to zero fitted
+    cells (cells with a positive fit minus the rank of the margin design on them). The χ²
+    p is reported with a flag (`omnibus_chi2_doubtful`: smallest fitted cell < 1, more
+    than 20 % of fitted cells < 5, zero fitted cells, or no convergence). The parametric
+    bootstrap (`n_boot`, default 200: multinomial tables drawn from the fitted model and
+    refitted) compares replicates by G² when no table has zero fitted cells. With zero
+    fitted cells a replicate's own sparsity removes further cells and lowers its G², so
+    replicates are compared by their χ² tail at their own zero-adjusted df (not computed,
+    NaN, when a replicate's design exceeds about 10⁶ entries). Comparing
+    raw G² there rejected 18 of 20 untrimmed 20-letter, k = 4 pairwise-only tables at 5 %
+    (pilot).
+  - *Why trim.* Without it, 20-letter tables at M = 10⁴ have most fitted cells below 1;
+    the χ² at zero-adjusted df then rejected 20 % (k = 3) and 86 % (k = 4) of pairwise-only
+    tables at 5 %, and the bootstrap about half at k = 4 (20-replicate pilot). With trimming
+    the χ² rejects 1–12 % on tuples not selected by their statistic. Trimming harder buys
+    calibration with power: the default is a compromise, measured in the "Fix" section.
+  - *Selection.* The table reuses the samples that selected the hit. A hit picked as the
+    strongest of many channel tuples by chance carries that noise into its table, and the
+    omnibus (like the dominant-pair test) then rejects more often than nominal; this is
+    largest for weak, sparse signals.
+  - Tables beyond `max_omnibus_cells` cells are skipped; a site left with fewer than two
+    letters makes the test unavailable (no test is possible without merging).
+
+The omnibus fix is measured in docs/investigations/onehot_collapse.md ("Fix").
+
+**verify is the standard follow-up for k ≥ 3 hits on multi-letter data**, one-hot
+included; `scan()` does not run it.
 
 On the four fold-switch alignments (`validation/results/msa.md`, section I; strongest 500
 Bonferroni hits of each `major_minor` scan) the dominant-pair test confirms 0.78–0.97 of the
 complete-case hits at k = 2, 0.39–0.69 at k = 3 and 0.02–0.10 at k = 4 (cleaned alignments:
-0.53–0.92, 0.22–0.64, 0.01–0.09); the omnibus bootstrap rejects for nearly all of them. A
-binary k-way term at k ≥ 3 is therefore mostly not a term among the two dominant residues.
-An unconfirmed hit is not necessarily false: the interaction may involve a third residue,
-which the omnibus test sees, or the dominant-pair subset may be too small.
+0.53–0.92, 0.22–0.64, 0.01–0.09). The M7.4 omnibus bootstrap rejected for nearly all of
+them, but that omnibus merged rare residues into an "other" class and so rejects
+merge artefacts too; it has not been re-run with the M17 omnibus. A binary k-way term at
+k ≥ 3 is therefore mostly not a term among the two dominant residues, and part of it can
+be the merge artefact of pairwise structure. An unconfirmed hit is not necessarily false:
+the interaction may involve a third residue, which the omnibus test sees, or the
+dominant-pair subset may be too small.
 
 ### Validation on real data
 

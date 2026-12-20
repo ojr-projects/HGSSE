@@ -65,6 +65,11 @@ class 0 / class 1 of each channel held by its commonest symbol, `multi_allelic` 
 `binary_reduction`, `warn`, `message`, `to_dict()`, `summary()`. `auto_tune` puts
 `to_dict()` in its dataset summary. Check binary hits with
 [`hgsse.hits.verify`](#verifying-hits-against-the-original-symbols-hgssehitsverify).
+`onehot` issues no warning, but it does not avoid the problem: each one-hot channel is
+"letter a versus the rest", itself a merge at any site with three or more letters, so k ≥ 3
+one-hot hits on multi-letter data with pairwise structure need the same check
+(docs/STATISTICS.md, "One-hot channels are merges too";
+docs/investigations/onehot_collapse.md).
 
 **Pre-flight duplicate-row line.** `ds.duplicate_report() -> DuplicateReport` (a sibling
 of `alphabet_report`: that one reads symbol counts, this one the packed rows) gives the
@@ -508,7 +513,8 @@ from the topology in `meta` and the scan's sample strata inherited.
 
 ```python
 hgsse.hits.verify(hits, seq, ds, *, n_boot=200, seed=0, min_freq=None, alpha=0.05,
-                  max_omnibus_cells=50000, n_omnibus=None, add_columns=True) -> dict
+                  max_omnibus_cells=50000, n_omnibus=None, add_columns=True,
+                  omnibus_min_mean=10.0) -> dict
 ```
 
 `seq` is the array `ds` was built from (no symbol codes are stored). Each hit's columns are
@@ -524,13 +530,45 @@ compared with the packed bits (`ValueError` on a mismatch, i.e. a wrong `seq`).
   A collapse artefact (a mixture of minor symbols) has a null sub-table; an allele-specific
   interaction of the dominant symbols keeps it. The sub-table shares samples with the hit's
   table, so this is a specificity check, not an independent replication.
-- **Secondary — omnibus.** The table of each site's active symbols (frequency ≥ `min_freq`,
-  default `ds.min_maf`; the dominant pair always) plus an "other" class: G² of the
-  no-k-way-interaction log-linear model (every (k−1)-way margin fixed, IPF fit; `omni_g2`)
-  with a **parametric-bootstrap** p-value from `n_boot` tables drawn from the fitted model
-  (`omni_log10_p_boot`, floor `log10(1/(n_boot+1))`), `omni_cells`, `omni_m`. No χ² p-value
-  with nominal df is reported. NaN above `max_omnibus_cells` cells or beyond the first
-  `n_omnibus` hits.
+- **Omnibus — the k-way term on the letters (M17).** Each site keeps its letters with
+  frequency ≥ `min_freq` (default `ds.min_maf`; the dominant pair always). Rarer letters are
+  then dropped, rarest first (the dominant pair never), until the kept table's mean cell is
+  expected to hold `omnibus_min_mean` samples (default 10) under independence
+  (m · ∏_j F_j / d_j, F_j the kept share and d_j the kept letters at site j;
+  `omnibus_min_mean=0` turns it off). Kept letters: `omnibus_symbols` (n, k), comma-separated. Samples carrying any other
+  letter at any of the k sites are **dropped, not merged** (`omnibus_dropped`; `omnibus_m`
+  samples kept), and the
+  d₁ × … × d_k table of the kept letters is tested for "no k-way term": G² of the
+  no-k-way log-linear model (every (k−1)-way margin fixed, IPF fit, at most 500 sweeps;
+  `omnibus_g2`, `omnibus_converged`) against the saturated table.
+  - `omnibus_df`: ∏(d_j − 1) less the parameters lost to zero fitted cells (cells with a
+    positive fit minus the rank of the margin design on them); NaN when that design is too
+    large to rank.
+  - `omnibus_log10_p`: χ² p at `omnibus_df`. `omnibus_chi2_doubtful` (bool): smallest
+    fitted cell (`omnibus_min_expected`) < 1, more than 20 % of fitted cells < 5, zero
+    fitted cells, or no IPF convergence. Read the bootstrap p for flagged rows.
+  - `omnibus_log10_p_boot`: parametric bootstrap from `n_boot` tables drawn from the fitted
+    model (floor `log10(1/(n_boot+1))`; NaN with `n_boot=0`). Replicates are compared by
+    G² when no table has zero fitted cells, otherwise by their χ² tail at their own
+    zero-adjusted df; NaN when a replicate's design is too large to rank (about 10⁶
+    entries; large sparse k = 4 tables), and then the flagged χ² p is the only one.
+  - `omnibus_cells` (cells of the kept table), `omnibus_status`: `"ok"`, `"skipped"`
+    (beyond the first `n_omnibus` hits), `"too_large"` (more than `max_omnibus_cells`
+    cells) or `"unavailable"` (a site left with fewer than two letters: no test without
+    merging). The numeric columns are NaN unless `"ok"`.
+
+  **Renamed in M17.** The M7.4 omnibus summed the rare letters into one "other" class; that
+  merge recreates the one-hot artefact (docs/investigations/onehot_collapse.md), and the
+  M7.4 omnibus rejected 40 of 40 pairwise-only 20-letter models. Because the table changed,
+  the columns were renamed: `omni_g2` → `omnibus_g2`, `omni_log10_p_boot` →
+  `omnibus_log10_p_boot`, `omni_m` → `omnibus_m` (now the samples kept, no longer all
+  samples without missing entries), `omni_cells` → `omnibus_cells`. On binary sites nothing
+  is merged or dropped and the values are identical to M7.4.
+
+  Both verify tests reuse the samples that selected the hit. A hit chosen as the strongest
+  of many channel tuples by chance carries that selected noise into its tables, so on such
+  hits both tests reject more often than nominal (docs/investigations/onehot_collapse.md,
+  "Fix"); only a held-out sample removes this.
 - `verify_table`: the binary table recomputed from `seq` (complete-case data: over the
   complete samples); equals `hits.table` for unstratified hits.
 
@@ -539,7 +577,15 @@ symbol). Sample strata are ignored (pooled tables). With `add_columns` the colum
 added to `hits` (exported to Arrow / Parquet) and a summary to `meta["verify"]`; the
 columns are also returned as a dict (with `"summary"`).
 `hgsse.hits.loglinear_no_kway_g2(table, *, n_boot=200, seed=0) -> (G², p_boot)` is the
-omnibus test on any k-dimensional table.
+no-k-way G² with a parametric-bootstrap p on any k-dimensional table (G² comparison, no df
+adjustment). Pass it a table of letters: summing letters into a class first reintroduces
+the merge artefact.
+
+**`verify` is the standard follow-up for k ≥ 3 hits on multi-letter data.** Every binary
+channel of a site with three or more letters is a merge, one-hot included, so such hits
+arise from pairwise structure alone (docs/STATISTICS.md, "One-hot channels are merges
+too"). The dominant-pair test and the M17 omnibus are both null on pairwise-only data.
+`scan()` does not run `verify`; call it on the hit list.
 
 ### Clumping LD echoes (`Hits.clump`, `hgsse.hits.clump`)
 
