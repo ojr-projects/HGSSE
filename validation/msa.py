@@ -754,7 +754,7 @@ def verify_hits(hits, seq, ds, seed=0):
                 n_omnibus=VERIFY_OMNIBUS_HITS, add_columns=False)
     dp = np.asarray(v["dp_log10_p_exact"])
     fin = np.isfinite(dp)
-    om = np.asarray(v["omni_log10_p_boot"])
+    om = np.asarray(v["omnibus_log10_p_boot"])
     omf = np.isfinite(om)
     g2 = np.asarray(sub.data["g2"])
     ratio = np.asarray(v["dp_g2"]) / np.where(g2 > 0, g2, np.nan)

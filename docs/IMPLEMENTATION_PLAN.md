@@ -416,6 +416,19 @@ by the data (§21.8).
   binary tests. GAMETES does not separate the tools (every planted set ranked 1st or 2nd by
   all). On yeast, published pairs in each trait's top 10: BitEpi 23, PLINK 19, HGSSE 17,
   BOOST 16; one published pair is Bonferroni-significant, the same one for every tool.
+- *One-hot channels are merges; verify omnibus rebuilt (M17).* Pairwise-only data on
+  multi-letter alphabets give non-zero k >= 3 terms in every binary channel table, `onehot`
+  included (`docs/investigations/onehot_collapse.md`). `hits.verify` is the follow-up for
+  k >= 3 hits on multi-letter data; its omnibus now drops samples with untabulated letters
+  instead of merging them (old version rejected 100% of 20-letter pairwise-only tables).
+  Still open: (a) the new omnibus is above nominal at 5% in two 20-letter k = 3 cells
+  (chi-square 0.12, bootstrap 0.06-0.08) and at 0.14-0.28 for hits selected as the top of
+  many channel tuples with rare letters (needs a held-out sample); (b) bootstrap p can be
+  NaN on large sparse 20-letter k = 4 tables; (c) `validation/msa.py` section I results in
+  `msa.md` predate the fix and need a re-run; (d) k >= 3 results on multi-letter data not
+  yet re-read against the artefact: `msa_phylo`, twins contact triples, `hgdp_batch` k = 3,
+  GAMETES k >= 3 head-to-head, GB1/HIVdb arms; (e) `simulate.py` and `real_checks.py` under
+  the investigation read the old `omni_*` columns and reproduce only at c645c6b.
 - *Yeast exhaustive three-way pilot (M16): clean null.* Three traits, all 28,220 markers
   (3.75·10¹² triples per scan, about 16 min on the GPU). No triple passes exact Bonferroni in
   real or permuted scans, and 0 of 15 pre-specified candidates replicate in the 2,280
