@@ -6140,3 +6140,64 @@ once in a full run at load 10–14 and passed when rerun alone.
 validation/allocator_cost.py, validation/allocator_plan_time.py, the head_to_head speed tables
 and validation/tarone.py. Existing validation result files and validation/run_all.py were
 not edited.
+
+## M22 progress log (k ≥ 3 alignment results re-read against the merge artefact; 2026-12-20)
+
+New script `validation/onehot_reread.py` (results `validation/results/onehot_reread.{json,md}`,
+`.quick.*`); `validation/msa.py` re-run in full and quick on the current engine (M17 verify,
+M18 pruning). No engine, `hits.py` or `run_all.py` change; the only edit to an existing script
+is the section I description text in `msa.py` (it still described the merged "other" class).
+
+**What it does.** Reproduces the k ≥ 3 hit lists of `msa.py` (raw alignments, complete-case,
+`major_minor` and `onehot`, k = 3 and 4), `msa_phylo.py` (cleaned alignments, `plain`,
+`clade_strata_S32`, `filter0.8+clade_strata_S32`, and the first C20 AliSim replicate, k = 3
+W = 30 and k = 4 W = 12) and `twins.py` Q4d (contact triples and their 8 twins) with the
+scripts' own loaders and scan helpers, and runs `hits.verify` (n_boot 200) on the Bonferroni
+hits, at most 200 per list sampled across rank bins (28 of 48 lists sampled). Calibration arm:
+each verified hit's full-alphabet table is projected by IPF onto the model with the data's own
+(k−1)-margins and no k-way term among letters; from it, P_art (exact probability that the
+channel test reaches the Bonferroni level from merging alone), and verify on one draw (fixed)
+and on the first of 20 draws that passes the Bonferroni level (selected). All 48 hit lists
+reproduce the stored Bonferroni counts; twins Q4d z_rank reproduces in 3 of 4 families (1miq
+3.47 against 3.52 in `twins.json`, written at M7.10 before later twin-search changes).
+Quick mode at OMP_NUM_THREADS = 3 and 6: identical outputs apart from timings.
+
+**Measured** (full run, 53 min on 6 threads):
+- *verify is calibrated on these tables.* Matched tables without a k-way term: dominant-pair p ≤ 0.05
+  in 3 % (fixed and selected), omnibus bootstrap 4 % / 6 %, against 57 % and 90 % on the real
+  hits' tables. No NaN bootstrap p among real hits; omnibus `unavailable` on 12 of 6,661
+  verified real hits; χ² flagged doubtful on most hits (bootstrap read there).
+- *Raw alignments, complete-case (msa).* k = 3: 66,325 `major_minor` and 63,947 `onehot`
+  calls; omnibus bootstrap rejects for 88–98 % per list, dp confirmed 30 % / 39 % pooled;
+  no letter-level support ("artefact-plausible") for 9 % / 5 % (selected null: 89–92 %). Merging alone would
+  produce 16 % / 10 % of the calls (mean P_art). k = 4: 9,508 / 1,779 calls, omnibus 28–88 %,
+  artefact-plausible 35 % / 25 %, merge-alone share 40 % / 32 %; 4cmq k = 4 is mostly
+  artefact-plausible (72 %).
+- *Cleaned alignments (msa_phylo plain).* k = 3: omnibus 73–95 %, artefact-plausible 5–26 %,
+  merge-alone share 4–28 % per family; k = 4: omnibus 31–76 %, artefact-plausible 23–70 %.
+  The AliSim phylogeny null (no co-evolution) is verified at least as often as the real data
+  (k = 3 omnibus 96 % pooled, dp confirmed 39 %; real 91 %, 32 %): verify separates the merge
+  artefact from letter-level k-way terms, not co-evolution from phylogeny. Real-over-null
+  Bonferroni ratios at k = 3 (1.5 / 3.4 / 2.9 / 2.2) become 1.3 / 4.5 / 2.7 / 1.5 on
+  dp-confirmed calls. The k = 3 contact rates of the top 50 far triples stay at 0–7 % clique and
+  0–33 % chain among dp-confirmed triples (0–37 triples per cell, against 0–4 % / 0–8 % for
+  all 50): no contact signal appears or disappears.
+- *msa.py section I.* Bonferroni counts and dominant-pair rates unchanged; omnibus rejection
+  (bootstrap) 0.98–1.00 → 0.71–0.99 at k = 3 and 0.22–0.89 at k = 4; "both null" 0–0.02 →
+  0.01–0.28 (k = 3) and 0.10–0.78 (k = 4). Other non-timing changes in `msa.json`: top-hit
+  `log10_p_exact` differs by ≤ 1e-12 in 70 entries (floating point).
+- *Twins Q4d contact triples.* z_rank on binary g2 / dominant-pair g2 / omnibus p: 3uyi 1.78 /
+  1.92 / 3.90, 4aal 1.40 / 1.50 / 0.97, 1miq 3.47 / 0.78 / 3.80, 4cmq −1.47 / −0.73 / −0.31.
+  The contact-triple excess is not the merge artefact (it survives the merge-free omnibus
+  statistic in 3uyi and 1miq), but like every alignment k ≥ 3 result it is not separated from
+  phylogeny.
+
+**Limits.** The selected null only requires a draw to pass the Bonferroni threshold; real hits
+are the extreme tail of many correlated tests, so verify's real rates are compared with null
+rates, not 5 %. Stratified and AliSim lists have no null arm and are verified on pooled tables.
+The AliSim null uses one replicate (msa_phylo.md averages three). The k = 4 projection keeps the
+data's 3-way terms (null for a 4-way term only).
+
+**Open.** Doc sentences that predate this re-read are listed in the M22 report (STATISTICS.md
+"verify" paragraph on the fold-switch alignments; investigation §4–5 exposure rows for `msa`,
+`msa_phylo`, twins Q4d; §14 M17 open items (c) and (d)); not edited here.
