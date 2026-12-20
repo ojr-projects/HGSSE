@@ -433,6 +433,24 @@ by the data (§21.8).
   re-run); (d) still not re-read against the artefact: `hgdp_batch` k = 3,
   GAMETES k >= 3 head-to-head, GB1/HIVdb arms; (e) `simulate.py` and `real_checks.py` under
   the investigation read the old `omni_*` columns and reproduce only at c645c6b.
+- *Binding-site k = 3/4 run (script by the other model class): no clean finding; three
+  of four pass/fail gates fail; the report's "Bottom line" overstates.*
+  `validation/binding_k34.py`, 11 libraries anchored on the core motif. The headline
+  "1642 beyond-lower-order hits pass verify and replicate" must be read with section 8 of
+  `validation/results/binding_k34.md`: a pure-additive motif-plus-background mixture
+  simulated per library produces 395-1,663 k = 3 calls per scan on six of them, the same
+  size as the real call counts, because best-match anchoring leaves unbound reads in the
+  bound group. Only 32 replicated verified hits exceed that null's 99th-percentile z and
+  77 verify within motif-bearing reads; the overlap of the two sets is not recorded (at
+  most 7: ERG 2, ELK1 1, PRRX1 4), and PRRX1's own lower-order null is inflated (2.55
+  calls per simulated scan). Gates: G1 null calibration fails narrowly (2 calls per order
+  across 22 scans against a limit of 1; 5% rates 4.5-5.9%); G2 planted recovery fails
+  narrowly at 1x (62.5% at k = 3 against 70%; 100% at 2x); G3 lower-order null fails
+  (PRRX1, GBX2); G6 determinism passes. Also: bound reads were capped at 20,000 per
+  HT-SELEX library; all scans ran on CPU; Exd-Hox skipped (data are affinity tables, not
+  reads); RBFOX2 library is far below binding concentration and gives no calls; Slim ran
+  on 1,000 + 1,000 reads only. Open: record per-hit overlap of the two controls; scan
+  motif-bearing reads only or model the mixture; lift the read cap. Not in `run_all.py`.
 - *Arabidopsis and rice stratified scan (M20; script by the other model class): no
   finding; two of five gates fail.* `validation/plants_k3.py`, 199 and 413 lines.
   G1 null calibration, G3 pruning identity and G5 determinism pass; G2 planted recovery
