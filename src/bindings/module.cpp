@@ -443,8 +443,9 @@ void bind_scan(nb::module_& m) {
            int strat_n_maf_bins, std::vector<std::int64_t> strat_span_edges,
            const hgsse::StratifiedBits* sample_strata, const std::string& strata_score,
            const BitMatrix* presence, std::int64_t min_complete, bool tarone_full,
-           double tarone_alpha) {
+           double tarone_alpha, bool prune) {
           hgsse::ScanSpec spec;
+          spec.prune = prune;                // M18 (never changes results)
           spec.tarone_full = tarone_full;    // M12 (no-op when false)
           spec.tarone_alpha = tarone_alpha;
           spec.presence = presence;          // M7.3 complete-case (no-op when None)
@@ -475,6 +476,8 @@ void bind_scan(nb::module_& m) {
           d["n_skipped_invalid"] = res.n_skipped_invalid;
           d["n_bound_skipped"] = res.n_bound_skipped;
           d["n_unidentifiable"] = res.n_unidentifiable;  // g2: every scan (M7.1)
+          d["n_pruned"] = res.n_pruned;                  // M18
+          d["prune_pair_rule"] = res.pair_rule;
           if (histogram) {
             auto* h = new std::int64_t[hgsse::kHistBins];
             std::copy(res.histogram.begin(), res.histogram.end(), h);
@@ -504,8 +507,9 @@ void bind_scan(nb::module_& m) {
         "strat_span_edges"_a = std::vector<std::int64_t>{},
         "sample_strata"_a.none() = nb::none(), "strata_score"_a = "common",
         "presence"_a.none() = nb::none(), "min_complete"_a = hgsse::kDefaultMinComplete,
-        "tarone_full"_a = false, "tarone_alpha"_a = 0.05,
+        "tarone_full"_a = false, "tarone_alpha"_a = 0.05, "prune"_a = true,
         "Exhaustive CPU scan (spec 6). Returns a dict of hit arrays and counters.\n"
+        "prune: M18 enumeration pruning (fast path, g2; never changes results; 'n_pruned').\n"
         "tarone_full: also return the M12 full-Tarone p_min histogram ('tarone_hist').\n"
         "presence: a BitMatrix with one column per locus (M7.3 complete-case counting;\n"
         "with sample_strata the stratum-sorted presence); min_complete: the unstratified\n"

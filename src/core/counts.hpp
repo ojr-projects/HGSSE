@@ -162,6 +162,58 @@ class PrefixKernel {
     for (int T = from; T < H; ++T) n_prefix_[T] = static_cast<std::int64_t>(acc[T]);
   }
 
+  // M18 pruning variant of set_prefix (never mixed with set_prefix on one kernel). Returns
+  // the first dead depth d -- every extension of the columns of sites 0..d is
+  // unidentifiable, because the (d+1)-site table of sites 0..d has an empty cell or (d >= 1)
+  // pair_dead(d) holds (a pair (i, d), i < d, with an empty 2x2 cell) -- or -1 (the whole
+  // prefix is built, with the same values as set_prefix). After a return d the buffer is valid
+  // for sites < d only; a later call whose sites 0..d are unchanged returns d at once.
+  // The sites from the first changed one are built in one pass with set_prefix's code (the
+  // pair rule is only lookups, so it is evaluated first and limits the build); the tables
+  // are then checked from the prefix counts.
+  // M18: forget which prefix is built (set_prefix and set_prefix_checked keep different
+  // memo states; a scanner that switches between them calls this at each switch).
+  void invalidate() noexcept {
+    for (int j = 0; j < K - 1; ++j) cur_[j] = -1;
+    dead_ = -1;
+  }
+
+  template <class PairDead>
+  int set_prefix_checked(const std::int64_t* col_ids, const std::uint64_t* const* col_ptrs,
+                         PairDead&& pair_dead) {
+    int j0 = 0;
+    while (j0 < K - 1 && cur_[j0] == col_ids[j0]) ++j0;
+    if (dead_ >= 0) {
+      if (j0 > dead_) return dead_;
+      dead_ = -1;
+    }
+    if (j0 == K - 1) return -1;
+    int jend = K - 1, pair_at = -1;
+    for (int j = j0 > 0 ? j0 : 1; j < K - 1; ++j)
+      if (pair_dead(j)) {
+        pair_at = j;
+        jend = j;
+        break;
+      }
+    for (int j = j0; j < K - 1; ++j) cur_[j] = col_ids[j];
+    if (jend > j0) build(j0, jend, col_ptrs);
+    for (int j = j0; j < jend; ++j) {
+      // table of sites 0..j: superset Moebius of n_prefix_[0 .. 2^(j+1))
+      std::int64_t t[H < 2 ? 2 : H];
+      const int S = 2 << j;
+      for (int T = 0; T < S; ++T) t[T] = n_prefix_[T];
+      for (int b = 0; b <= j; ++b) {
+        const int bit = 1 << b;
+        for (int T = 0; T < S; ++T)
+          if (!(T & bit)) t[T] -= t[T | bit];
+      }
+      bool empty = false;
+      for (int T = 0; T < S; ++T) empty = empty || t[T] == 0;
+      if (empty) return mark_dead(j);
+    }
+    return pair_at >= 0 ? mark_dead(pair_at) : -1;
+  }
+
   // acc[T] = popcount(AND_{j in T} prefix_j & v) for T < H.
   void last_counts(const std::uint64_t* __restrict v, std::uint64_t* acc) const {
     const std::uint64_t* __restrict buf = buf_.data();
@@ -227,11 +279,39 @@ class PrefixKernel {
   }
 
  private:
+  // Rebuild sites [j0, j1) of the AND buffer and the prefix counts n_prefix_[2^j0, 2^j1)
+  // (set_prefix's code for a site range; used by set_prefix_checked).
+  void build(int j0, int j1, const std::uint64_t* const* col_ptrs) {
+    std::uint64_t* __restrict buf = buf_.data();
+    for (std::size_t w = 0; w < nw_; ++w) {
+      std::uint64_t* row = buf + w * H;
+      for (int j = j0; j < j1; ++j) {
+        const std::uint64_t vw = col_ptrs[j][w];
+        const int lo = 1 << j;
+        for (int T = 0; T < lo; ++T) row[T | lo] = row[T] & vw;
+      }
+    }
+    const int from = 1 << j0, to = 1 << j1;
+    std::uint64_t acc[H] = {};
+    for (std::size_t w = 0; w < nw_; ++w) {
+      const std::uint64_t* row = buf + w * H;
+      for (int T = 0; T < H; ++T) acc[T] += static_cast<std::uint64_t>(std::popcount(row[T]));
+    }
+    for (int T = from; T < to; ++T) n_prefix_[T] = static_cast<std::int64_t>(acc[T]);
+  }
+
+  int mark_dead(int j) {
+    dead_ = j;
+    for (int i = j + 1; i < K - 1; ++i) cur_[i] = -1;
+    return j;
+  }
+
   std::size_t nw_;
   std::int64_t M_;
   std::vector<std::uint64_t> buf_;
   std::int64_t n_prefix_[H];
   std::int64_t cur_[K > 1 ? K - 1 : 1];
+  int dead_ = -1;
 };
 
 // XOR prefix (parity metric): row j = XOR of prefix columns 0..j.

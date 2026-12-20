@@ -400,6 +400,29 @@ trait, B = 1000, GPU): k = 2 at 5,000 markers 17.5× / 21.5× / 19.6× Bonferron
 0.011–0.13 s per permutation on the GPU, 0.38 s on 6 CPU threads at 5,000 markers (shared,
 loaded machine). Identical results at 3 and 6 threads and on CPU and GPU; every existing
 column bit-identical to the pre-M19 build without `fwer=`.
+### Enumeration pruning (M18)
+
+The CPU scan (`prune=True`, the default) does not count the tables of candidates it can
+prove untestable. Write y for a cell of the table of a candidate's first j sites (j < k).
+The two k-site cells above y that differ only in the next site differ in one bit, so they
+have opposite signs s_x; if y is empty, every cell above it is empty, among them a +1 and a
+−1 cell, so every extension of those j sites is unidentifiable (the exact p is 1). The same
+holds for any lower-order margin, and the engine also uses the 2×2 margin of any column
+pair (k ≥ 3; at k = 2 the pair is the whole table). With `strata=` a candidate is untestable
+when no counted stratum is informative, so it is skipped only when every counted stratum
+has such an empty margin cell; with `contrast=` when fewer than two groups have an
+informative cell; with complete-case data the complete set of an extension is a subset of
+its prefix's (or pair's), so empty cells and a total below `min_complete` /
+`min_stratum_size` persist. The rule only ever skips candidates that the unpruned scan
+already counted in `n_unidentifiable` with score 0 and z = 0: they are recorded the same way
+(counts, the z = 0 histogram bin and its local-null strata, the top-K with score 0 when a
+zero score can still be retained), so `n_evaluated`, `n_testable`, the Tarone histogram,
+the histograms and the hits are bit-identical with `prune=False`. It is not a selection
+step and it never uses the minimal attainable p of a testable candidate (LAMP-style
+p-bound pruning would remove candidates from the Tarone histogram). Which candidates are
+actually skipped (`extra["n_pruned"]`) depends on a per-thread cost rule (dense data has
+few such candidates and the checks would cost more than they save) and so varies between
+runs; nothing else does. The GPU scan does not prune.
 
 ### Ranking by G² and the top-K buffer
 

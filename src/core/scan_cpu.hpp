@@ -83,6 +83,18 @@ struct ScanSpec {
   // skipping.
   bool tarone_full = false;
   double tarone_alpha = 0.05;
+
+  // M18 enumeration pruning (CPU fast path, metric g2; never changes any output). When a
+  // partial tuple's table (its first j sites; with strata: in every counted stratum, with a
+  // contrast: in all but at most one group) has an empty cell, or a pair of a candidate's
+  // columns has an empty 2x2 cell (k >= 3), every candidate below it is provably
+  // untestable: such candidates are counted (n_evaluated, n_unidentifiable, histograms,
+  // n_skipped_invalid) and offered to the top-K with score 0 exactly as an unpruned scan
+  // would, without counting their tables. Off for path simple, other metrics and sample
+  // strata layouts with more than 64 counted strata. ScanResult::n_pruned counts them.
+  // Where the checks cost more than they save (dense data) a per-thread cost gate runs the
+  // unpruned code instead (testing switch: environment HGSSE_PRUNE_GATE=0 prunes always).
+  bool prune = true;
 };
 
 struct Hit {
@@ -126,6 +138,12 @@ struct ScanResult {
   // (shortcut "certainly testable", exact p_min, proven lower bound).
   std::vector<std::int64_t> tarone_hist;
   std::uint64_t tarone_n_certain = 0, tarone_n_exact = 0, tarone_n_bound = 0;
+  // M18 diagnostics: evaluated candidates whose table was not counted because pruning
+  // proved them untestable (all are in n_unidentifiable; 0 with spec.prune off). Not
+  // deterministic: a per-thread cost gate decides where checking pays (scan_cpu.cpp,
+  // PruneGate); no other output depends on it.
+  std::uint64_t n_pruned = 0;
+  bool pair_rule = false;  // the pair table was built and used
 };
 
 // Bounded top-K accumulator (a heap whose top is the current worst kept hit).
@@ -145,6 +163,13 @@ class TopK {
     if (heap_.size() < k_) return true;
     const Hit& w = heap_.front();
     return hit_better(score, rank, w.score, w.rank);
+  }
+  // True if a hit with this score would be rejected right now whatever its rank (M18: then
+  // pruned zero-score candidates need not be offered one by one).
+  bool rejects_all(double score) const noexcept {
+    if (k_ == 0) return true;
+    if (has_min_ && !(score >= min_)) return true;
+    return heap_.size() >= k_ && score < heap_.front().score;
   }
   void push(const Hit& h) {
     if (!accepts(h.score, h.rank)) return;

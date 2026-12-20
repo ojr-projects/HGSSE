@@ -223,7 +223,7 @@ hgsse.scan(ds, topology=None, *, metric=None, top_k=100, min_score=None, histogr
            min_stratum_size=None, strata_score="common", strata_tables=False,
            max_log10_p_bonf=None, min_complete=None, contrast=None, min_group_size=None,
            reference=None, tarone="minimal", tarone_alpha=0.05, fwer=None, n_perm=None,
-           perm_seed=None, wy_depth=None) -> ScanResult
+           perm_seed=None, wy_depth=None, prune=True) -> ScanResult
 ```
 
 Exhaustively scores every candidate of `topology` on dataset `ds`.
@@ -256,6 +256,7 @@ Exhaustively scores every candidate of `topology` on dataset `ds`.
 | `n_perm` | `fwer="permutation"`: number of permutations (default 1000). Costs about one scan (plus the exact p of `wy_depth` hits) per permutation |
 | `perm_seed` | `fwer="permutation"`: non-negative integer seed (default 0); permutation b uses its own stream `SeedSequence(perm_seed).spawn(n_perm)[b]`, so results do not depend on threads or device |
 | `wy_depth` | `fwer="permutation"`: candidates per permutation (best `g2_contrast` first) whose statistic enters the family minimum (default 50); the observed scan uses the same screen, so hits ranked at or beyond it get `log10_p_wy` = NaN |
+| `prune` | enumeration pruning (M18; default `True`; CPU fast path, metric g2). A candidate whose partial tuple (its first j sites, at any depth) has a table with an empty cell, or (k ≥ 3) one of whose column pairs has an empty 2×2 cell, is provably untestable (with `strata`: in every counted stratum; with `contrast`: in all groups but at most one; with complete-case data: over the complete set, or below the complete minimum), so its table is not counted. Such candidates are still counted in `n_evaluated` and `n_unidentifiable`, binned at z = 0 in the histograms (also the `local_null` strata) and offered to the top-K with score 0 exactly as before: **every output is bit-identical to `prune=False`**; only the time and `extra["n_pruned"]` change. Where the checks would cost more than they save (dense data) the engine skips them for a while (a per-thread cost rule), so dense scans are not slower. Not applied with `path="simple"`, metrics other than g2, or more than 64 counted sample strata. Accepted and ignored on the GPU (no pruning there; `n_pruned` 0). See [STATISTICS.md](STATISTICS.md#enumeration-pruning-m18) |
 
 **Errors:**
 
@@ -394,6 +395,12 @@ Results under `"auto"` are those of the device it reports.
   groups).
 - `n_bound_skipped`: CPU only; candidates whose full g2 solve was skipped because a bound
   proved they could not enter the top-K. This never changes results.
+- `n_pruned` (M18): candidates whose table was not counted because enumeration pruning
+  proved them untestable (`prune=True`, the default; all of them are in
+  `n_unidentifiable`). 0 with `prune=False`, `path="simple"`, metrics other than g2, more
+  than 64 counted strata and on the GPU. Not deterministic: per thread, a cost rule
+  chooses for each run of placement groups whether checking pays (on dense data it
+  usually does not), so it varies between runs and thread counts; no other output does.
 - `strat_histogram` and `strat_unidentifiable`: with `local_null`.
 - `tarone` (`tarone="full"` only): `alpha`, `n_testable_tarone` (j), `n_tarone_family`
   (candidates counted at α/j, ≤ j), `histogram` (`int64 (5001,)`: bin 0 = certainly
@@ -425,7 +432,8 @@ stratified statistic (`strata=False` for unstratified twins). `rescore(fn, *, ds
 
 `scan_bits(bits, c, col_valid, topology, *, metric="g2", top_k=100, min_score=None,
 histogram=False, device="auto", n_threads=None, path="fast", g2_bound_skip=True, strata=None,
-sample_strata=None, strata_score="common", presence=None, min_complete=None)`
+sample_strata=None, strata_score="common", presence=None, min_complete=None,
+tarone="minimal", tarone_alpha=0.05, prune=True)`
 scans a packed `BitMatrix` directly and returns raw `HitArrays`. `strata` is the dict
 returned by `StrataSpec.resolve(ds)` (site-side local null); `sample_strata` is a built
 `hgsse.strata.SampleStrata` (sample-side strata; its stratum-sorted copy of the bits is
@@ -1041,7 +1049,10 @@ the scan's rule. `TestableEstimate` fields: `k`, `topology`, `n_candidates`, `n_
 (Woolf variance of the k-way log contrast), `confidence`, `seconds` (cost), `strata`,
 `complete_case`, `sparse_strata_fraction` (M11: with `strata`, the share of the sampled
 testable candidates that would carry `sparse_strata` — k ≥ 3 and `mfc` < 3 — i.e. whose
-asymptotic p is not to be trusted; 0 at k = 2, NaN without strata); `to_dict()`. The
+asymptotic p is not to be trusted; 0 at k = 2, NaN without strata), `prune_fraction` (M18:
+share of the sampled valid candidates the CPU engine's pruning applies to — the margin of
+the first k − 1 sites or, k ≥ 3, of a site pair of the pooled table has an empty cell; a
+planning statistic, used by the allocator's CPU cost model); `to_dict()`. The
 allocator's power sample (`n_power_samples`) is the same computation.
 
 Since M12, with `tarone_alpha` (default 0.05; `None` skips it, and `auto_tune` / the
@@ -1257,6 +1268,18 @@ repeats that bought nothing:
   the default is unchanged);
 - window and dilated configurations of the grid are counted in closed form and their
   topologies built on first use; the benchmark reuses the ladder's own topologies.
+
+*Pruning in the CPU cost (M18).* The CPU engine prunes untestable candidates
+(`scan(prune=True)`), so its cost per candidate depends on the data. The allocator's CPU
+cost model is benchmarked on the dataset itself with the pruning engine, so the pruned share
+is already part of the measured cost. Every CPU cost entry records `prune_share` (the
+pruned share of its largest benchmark scan), and the planner can rescale a configuration's
+per-candidate cost by `(1 − f_cfg) / (1 − prune_share)` (`f_cfg` = the `prune_fraction` of its
+power sample), but this is **off** (`_Planner.prune_costs = False`): on 1000 Genomes rare
+variants at k = 3 it moved actual / estimate from 1.03–1.11 to 0.63–0.79, and elsewhere it
+was ≈ 1 (validation/investigations/distinct_and_pruning/results/allocator_prune.md).
+`scan(device="auto")` uses the sampled pruned share for its CPU-versus-GPU rule (its CPU
+throughput is a fixed model, not a benchmark on the data).
 
 *Reusing the cost model (M8d).* `plan.costs` (and `marginal_return(...).costs`) is a
 `hgsse.allocator.CostModel`: the measured entry per (device, k, family, shape), the

@@ -4,8 +4,10 @@
 
 #include <array>
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <limits>
 #include <stdexcept>
 
@@ -33,6 +35,7 @@ struct ThreadState {
   std::vector<std::int64_t> thist;
   std::uint64_t t_certain = 0, t_exact = 0, t_bound = 0;
   TaroneEval tev{nullptr, 0.0};
+  std::uint64_t n_pruned = 0;  // M18
   ThreadState(const ScanSpec& spec)
       : top(spec.top_k, spec.has_min_score, spec.min_score),
         hist(spec.histogram ? kHistBins : 0, 0) {
@@ -44,6 +47,8 @@ struct ThreadState {
     }
   }
 };
+
+struct PairTable;
 
 struct ScanContext {
   const BitMatrix& bits;
@@ -66,6 +71,59 @@ struct ScanContext {
   // lists its single range when it is active.
   const BitMatrix* pres = nullptr;
   SampleStrata cc_layout;
+  // M18 pruning (prune = false: nothing below is read). Slots are the counted strata
+  // (ss_active order; one slot without sample strata); a live mask has bit s set while slot
+  // s can still be informative. dead(): no live slot, or (contrast) fewer than two groups
+  // with a live slot.
+  bool prune = false;
+  std::vector<std::int32_t> nvalid;      // valid channels per locus
+  std::size_t bin0 = 0;                  // hist_bin(0.0)
+  std::uint64_t all_slots = 1;
+  bool contrast = false;
+  std::vector<std::int32_t> slot_group;  // compact group index per slot (contrast)
+  const PairTable* pairs = nullptr;      // pair rule (nullptr: off)
+  bool prune_gate = true;                // cost gate on (HGSSE_PRUNE_GATE=0: always prune)
+  std::vector<std::int32_t> vch;         // valid channels of locus l: vch[vch_off[l] ..
+  std::vector<std::int32_t> vch_off;     //   vch_off[l + 1]), ascending
+
+  bool dead(std::uint64_t live) const noexcept {
+    if (!contrast) return live == 0;
+    std::uint64_t gm = 0;
+    while (live) {
+      const int s = std::countr_zero(live);
+      live &= live - 1;
+      gm |= std::uint64_t{1} << slot_group[static_cast<std::size_t>(s)];
+      if (gm & (gm - 1)) return false;
+    }
+    return true;
+  }
+};
+
+// M18 pair rule: for column pairs (a, b) at a locus distance d covered by the topology's
+// within-block offsets, the mask of slots in which their 2x2 table (complete-case: over the
+// samples present at both loci) has an empty cell or a total below the slot's minimum. Every
+// table of k >= 3 sites containing such a pair has, in that slot, an empty +1 and an empty
+// -1 cell (the empty pair cell splits into 2^(k-2) >= 2 cells of both signs) or too small a
+// total, so the slot is not informative. Pairs not covered return 0 (no claim).
+struct PairTable {
+  std::int64_t c = 1, Dmax = -1, n_off = 0;
+  std::vector<std::int32_t> off_idx;  // [0, Dmax] -> offset index or -1
+  bool wide = false;                  // 64-bit masks (more than 8 slots)
+  std::vector<std::uint8_t> m8;
+  std::vector<std::uint64_t> m64;
+  std::size_t entry(std::int64_t a, std::int32_t oi, std::int64_t b, std::int64_t lb) const noexcept {
+    return (static_cast<std::size_t>(a) * static_cast<std::size_t>(n_off) +
+            static_cast<std::size_t>(oi)) * static_cast<std::size_t>(c) +
+           static_cast<std::size_t>(b - lb * c);
+  }
+  std::uint64_t get(std::int64_t a, std::int64_t la, std::int64_t b, std::int64_t lb) const noexcept {
+    const std::int64_t d = lb - la;
+    if (d > Dmax) return 0;
+    const std::int32_t oi = off_idx[static_cast<std::size_t>(d)];
+    if (oi < 0) return 0;
+    const std::size_t e = entry(a, oi, b, lb);
+    return wide ? m64[e] : m8[e];
+  }
 };
 
 // Stratum (maf_bin, span_bin) offset into ThreadState::shist.
@@ -156,6 +214,214 @@ inline void record(ThreadState& st, const ScanContext& cx, double score, double 
   }
 }
 
+// M18: one pruned candidate, recorded exactly as record() / record_strat() record an
+// untestable candidate (score 0, histogram value 0, unidentifiable).
+inline void record_unid(ThreadState& st, const ScanContext& cx, std::uint64_t rank,
+                        const std::int64_t* loci, const std::int64_t* cols) {
+  ++st.n_eval;
+  ++st.n_unident;
+  ++st.n_pruned;
+  if (cx.spec.histogram) ++st.hist[cx.bin0];
+  if (cx.spec.stratified_histogram) {
+    const std::size_t off = strat_offset(cx, loci, cols);
+    ++st.shist[off + cx.bin0];
+    ++st.sunid[off / static_cast<std::size_t>(kHistBins)];
+    st.shist_dirty = true;
+  }
+  if (st.top.accepts(0.0, rank)) {
+    Hit h;
+    h.rank = rank;
+    h.score = 0.0;
+    for (int j = 0; j < cx.k; ++j) {
+      h.loci[j] = loci[j];
+      h.cols[j] = cols[j];
+    }
+    st.top.push(h);
+  }
+}
+
+// M18: the valid prefix channel combos of one placement group (first K-1 loci fixed; items
+// = last loci) are walked as an odometer over each prefix site's valid channels (site 0
+// most significant, so in ascending prefix combo qp as the unpruned loop; no divisions).
+// Combos with an invalid prefix column are counted in n_skip in bulk, as the unpruned loop
+// counts them (all c last channels of every item). visit(qp) handles the combo whose
+// columns are in pcols[0..K-2] (changed sites from j0 on) and returns -1, or the first dead
+// depth d: then the rest of the combos sharing digits 0..d -- the current one and those
+// after it -- are untestable; prune_block records them and the walk continues after them.
+// M18: per-scanner (per-thread) choice between the pruned and the unpruned flush of a
+// placement group, by measured cost (both record identically, so only n_pruned -- and with
+// several threads its dependence on the scheduling -- is affected). Phases, sized in
+// enumerated candidates (valid or not): the pruned flush runs until kSample candidates;
+// if it skipped >= 1/5 of them it is kept for the next kRun candidates; otherwise the
+// unpruned flush runs until kSample candidates and the one with the lower time per
+// candidate is used for the next kRun. Then it samples again. (On dense data the checks
+// save little and the pruned loop's speed relative to the unpruned one varied from -15 %
+// to +8 % between datasets, so no fixed rule fits; groups can be ~1 us of work, too short
+// to time one by one.)
+class PruneGate {
+ public:
+  static constexpr std::uint64_t kSample = 1u << 15, kRun = 16 * kSample;
+  bool pruned() const noexcept { return phase_ == 0 || (phase_ == 2 && run_pruned_); }
+  bool sampling() const noexcept { return phase_ != 2; }
+  void done(std::uint64_t n_enum, std::uint64_t n_pruned, std::int64_t ticks) noexcept {
+    n_ += n_enum;
+    if (phase_ == 0) {
+      pa_ += n_pruned;
+      ta_ += ticks;
+      if (n_ < kSample) return;
+      na_ = n_;
+      n_ = 0;
+      if (pa_ * 5 >= na_) start_run(true);
+      else phase_ = 1;
+    } else if (phase_ == 1) {
+      tb_ += ticks;
+      if (n_ < kSample) return;
+      // time per candidate: ta / na versus tb / nb (cross-multiplied in doubles)
+      start_run(static_cast<double>(ta_) * static_cast<double>(n_) <=
+                static_cast<double>(tb_) * static_cast<double>(na_));
+      n_ = 0;
+    } else if (n_ >= kRun) {
+      phase_ = 0;
+      n_ = pa_ = 0;
+      ta_ = tb_ = 0;
+    }
+  }
+  static std::int64_t clock() noexcept {
+    return std::chrono::steady_clock::now().time_since_epoch().count();
+  }
+
+ private:
+  void start_run(bool p) noexcept {
+    run_pruned_ = p;
+    phase_ = 2;
+  }
+  int phase_ = 0;  // 0: sample pruned, 1: sample unpruned, 2: run
+  bool run_pruned_ = true;
+  std::uint64_t n_ = 0, na_ = 0, pa_ = 0;
+  std::int64_t ta_ = 0, tb_ = 0;
+};
+
+struct PrefixDigits {
+  const std::int32_t* lst[kMaxK];  // valid channels of prefix site j
+  int nv[kMaxK];                   // their number
+  int idx[kMaxK];                  // current position in lst[j]
+  std::uint64_t qd[kMaxK];         // channel_j * c^(K-2-j): digit j's part of qp
+};
+
+// Candidates of the rest of the d-block from the current digits on (see walk_prefixes):
+// recorded as the unpruned loop would record untestable candidates; in bulk when nothing
+// about them is per-candidate (no stratified histogram and a top-K that rejects score 0
+// whatever the rank), else one by one in rank order.
+template <int K, class Items>
+void prune_block(const ScanContext& cx, ThreadState& st, const Items& group,
+                 const std::int64_t* prefix, std::int64_t* pcols, PrefixDigits dg, int d,
+                 std::uint64_t vlast, const std::uint64_t* powc) {
+  constexpr int P = K - 1;
+  const std::int64_t c = cx.c;
+  const std::uint64_t uc = static_cast<std::uint64_t>(c);
+  std::uint64_t tot = 1, pos = 0;
+  for (int j = d + 1; j < P; ++j) {
+    pos = pos * static_cast<std::uint64_t>(dg.nv[j]) + static_cast<std::uint64_t>(dg.idx[j]);
+    tot *= static_cast<std::uint64_t>(dg.nv[j]);
+  }
+  const std::uint64_t n = tot - pos;  // combos left in the block
+  const std::uint64_t gc = static_cast<std::uint64_t>(group.size()) * uc;
+  if (!cx.spec.stratified_histogram && st.top.rejects_all(0.0)) {
+    st.n_eval += n * vlast;
+    st.n_unident += n * vlast;
+    st.n_pruned += n * vlast;
+    st.n_skip += n * (gc - vlast);
+    if (cx.spec.histogram) st.hist[cx.bin0] += static_cast<std::int64_t>(n * vlast);
+    return;
+  }
+  const std::uint64_t nq = cx.lay.nq;
+  std::int64_t loci[K];
+  for (int j = 0; j < P; ++j) loci[j] = prefix[j];
+  for (;;) {
+    std::uint64_t qp = 0;
+    for (int j = 0; j < P; ++j) qp += dg.qd[j];
+    const std::uint64_t rank_q0 = qp * uc;
+    for (const auto& it : group) {
+      loci[K - 1] = it.last;
+      const std::uint64_t rank_base = it.base * nq + rank_q0;
+      for (std::int64_t ch = 0; ch < c; ++ch) {
+        const std::int64_t col = it.last * c + ch;
+        if (!cx.valid[col]) {
+          ++st.n_skip;
+          continue;
+        }
+        pcols[K - 1] = col;
+        record_unid(st, cx, rank_base + static_cast<std::uint64_t>(ch), loci, pcols);
+      }
+    }
+    int j = P - 1;
+    while (j > d && ++dg.idx[j] == dg.nv[j]) {
+      dg.idx[j] = 0;
+      --j;
+    }
+    if (j <= d) return;
+    for (int i = j; i < P; ++i) {
+      const std::int64_t ch = dg.lst[i][dg.idx[i]];
+      pcols[i] = prefix[i] * c + ch;
+      dg.qd[i] = static_cast<std::uint64_t>(ch) * powc[P - 1 - i];
+    }
+  }
+}
+
+template <int K, class Items, class Visit>
+inline void walk_prefixes(const ScanContext& cx, ThreadState& st, const Items& group,
+                          const std::int64_t* prefix, std::uint64_t nqp,
+                          const std::uint64_t* powc, std::int64_t* pcols, Visit&& visit) {
+  constexpr int P = K - 1;
+  const std::int64_t c = cx.c;
+  const std::uint64_t gc = static_cast<std::uint64_t>(group.size()) * static_cast<std::uint64_t>(c);
+  PrefixDigits dg;
+  std::uint64_t prod = 1;
+  for (int j = 0; j < P; ++j) {
+    const std::size_t l = static_cast<std::size_t>(prefix[j]);
+    dg.lst[j] = cx.vch.data() + cx.vch_off[l];
+    dg.nv[j] = cx.vch_off[l + 1] - cx.vch_off[l];
+    dg.idx[j] = 0;
+    prod *= static_cast<std::uint64_t>(dg.nv[j]);
+  }
+  st.n_skip += (nqp - prod) * gc;
+  if (prod == 0) return;
+  std::uint64_t vlast = 0;
+  for (const auto& it : group) vlast += static_cast<std::uint64_t>(cx.nvalid[it.last]);
+  int j0 = 0;
+  for (;;) {
+    for (int j = j0; j < P; ++j) {
+      const std::int64_t ch = dg.lst[j][dg.idx[j]];
+      pcols[j] = prefix[j] * c + ch;
+      dg.qd[j] = static_cast<std::uint64_t>(ch) * powc[P - 1 - j];
+    }
+    std::uint64_t qp = 0;
+    for (int j = 0; j < P; ++j) qp += dg.qd[j];
+    const int d = visit(qp);
+    int j = P - 1;
+    if (d >= 0) {
+      prune_block<K>(cx, st, group, prefix, pcols, dg, d, vlast, powc);
+      for (int i = d + 1; i < P; ++i) dg.idx[i] = 0;
+      j = d;
+    }
+    while (j >= 0 && ++dg.idx[j] == dg.nv[j]) {
+      dg.idx[j] = 0;
+      --j;
+    }
+    if (j < 0) return;
+    j0 = j;
+  }
+}
+
+// Slot mask of pairs (pcols[i], col at locus lb) for i < n that the pair rule marks.
+inline std::uint64_t pair_mask(const PairTable& pt, const std::int64_t* pcols,
+                               const std::int64_t* loci, int n, std::int64_t col,
+                               std::int64_t lb) noexcept {
+  std::uint64_t m = 0;
+  for (int i = 0; i < n; ++i) m |= pt.get(pcols[i], loci[i], col, lb);
+  return m;
+}
+
 // ---------------------------------------------------------------------------
 // Simple path: walk the rank space of anchor a1, decode every placement by division,
 // count every candidate with the generic AND-monomial code.
@@ -205,6 +471,9 @@ class FastScanner {
     tarone_ = cx.spec.tarone_full;
     // Absolute rounding of the computed g2 is ~ M * eps; keep a generous margin.
     margin_ = 1e-11 * static_cast<double>(cx.M);
+    prune_ = cx.prune && cx.spec.metric == Metric::g2;
+    powc_[0] = 1;
+    for (int j = 1; j < K; ++j) powc_[j] = powc_[j - 1] * static_cast<std::uint64_t>(cx.c);
   }
 
   void anchor(std::int64_t a1) {
@@ -231,7 +500,118 @@ class FastScanner {
     std::int64_t last;
   };
 
+  // M18: flush with pruning (g2 only). Same candidates, same order, same records as flush()
+  // except that candidates proven untestable are recorded by record_unid / prune_block
+  // without counting their tables.
+  void flush_pruned() {
+    const PairTable* pt = cx_.pairs;
+    std::int64_t pcols[K], loci[K];
+    const std::uint64_t* ptrs[K];
+    for (int j = 0; j < K - 1; ++j) loci[j] = prefix_[j];
+    // The visitor is kept out of line: inlined into the walker, the item loop ran 10-15 %
+    // slower than the unpruned loop on dense data (code generation; measured with cycle
+    // counters, M18), out of line it runs as fast or faster.
+    walk_prefixes<K>(cx_, st_, group_, prefix_, nqp_, powc_, pcols,
+                     [&](std::uint64_t qp) __attribute__((noinline)) {
+      for (int j = 0; j < K - 1; ++j) ptrs[j] = cx_.bits.col(static_cast<std::size_t>(pcols[j]));
+      const int d = kern_.set_prefix_checked(pcols, ptrs, [&](int j) {
+        return pt != nullptr && pair_mask(*pt, pcols, loci, j, pcols[j], loci[j]) != 0;
+      });
+      if (d >= 0) return d;
+      if (pt != nullptr) items_g2<true>(pcols, loci, qp, pt);
+      else items_g2<false>(pcols, loci, qp, nullptr);
+      return -1;
+    });
+  }
+
+  // The g2 inner loop over the group's items x last channels for prefix combo qp (prefix
+  // columns already in pcols[0..K-2] and in kern_). Shared by flush() and flush_pruned() so
+  // that both compile to the same loop; kPair adds the M18 per-candidate pair check.
+  template <bool kPair>
+  [[gnu::always_inline]] inline void items_g2(std::int64_t* pcols, std::int64_t* loci,
+                                              std::uint64_t qp, const PairTable* pt) {
+    const std::int64_t c = cx_.c;
+    const std::uint64_t nq = cx_.lay.nq;
+    std::int64_t cells[1 << K];
+    const std::uint64_t rank_q0 = qp * static_cast<std::uint64_t>(c);
+    for (const Item& it : group_) {
+      loci[K - 1] = it.last;
+      const std::uint64_t rank_base = it.base * nq + rank_q0;
+      for (std::int64_t ch = 0; ch < c; ++ch) {
+        const std::int64_t col = it.last * c + ch;
+        if (!cx_.valid[col]) {
+          ++st_.n_skip;
+          continue;
+        }
+        pcols[K - 1] = col;
+        const std::uint64_t rank = rank_base + static_cast<std::uint64_t>(ch);
+        if constexpr (kPair) {
+          if (pair_mask(*pt, pcols, loci, K - 1, col, it.last) != 0) {
+            record_unid(st_, cx_, rank, loci, pcols);
+            continue;
+          }
+        }
+        kern_.cells(cx_.bits.col(static_cast<std::size_t>(col)), cx_.colpop[col], cells);
+        if (tarone_ && !unidentifiable_table(cells, K)) tarone_plain(st_, cells, K);  // M12
+        if (bound_ && unidentifiable_table(cells, K)) {
+          // g2 = z = 0 by convention (exactly what metric_score returns): record it before
+          // any bound so that n_unidentifiable is exact under bound skipping.
+          record(st_, cx_, 0.0, 0.0, rank, loci, pcols, cells);
+          continue;
+        }
+        if (bound_) {
+          const bool full = st_.top.full();
+          const double thr = full ? st_.top.worst_score() : -1.0;
+          const bool use_min = cx_.spec.has_min_score;
+          if (full || use_min) {
+            // Skip only if a bound is strictly below every acceptance threshold.
+            const double cut = full ? (use_min ? std::max(thr, cx_.spec.min_score) : thr)
+                                    : cx_.spec.min_score;
+            double U = g2_upper_bound(cells, K) * (1.0 + 1e-6) + 1e-9 + margin_;
+            if (!(U < cut)) U = g2_upper_bound_refined(cells, K) * (1.0 + 1e-6) + 1e-9 + margin_;
+            if (U < cut) {
+              ++st_.n_eval;
+              ++st_.n_bound;
+              continue;
+            }
+          }
+        }
+        const Score s = metric_score(Metric::g2, cells, K);
+        record(st_, cx_, s.score, s.hist_value, rank, loci, pcols, cells);
+      }
+    }
+  }
+
   void flush() {
+    if (prune_) {
+      flush_gated();
+      return;
+    }
+    flush_plain();
+  }
+
+  // M18: the pruned or the unpruned flush, as gate_ chooses.
+  [[gnu::noinline]] void flush_gated() {
+    const bool use = !cx_.prune_gate || gate_.pruned();
+    if (use != last_pruned_) {
+      kern_.invalidate();
+      last_pruned_ = use;
+    }
+    const std::uint64_t n0 = st_.n_eval + st_.n_skip, p0 = st_.n_pruned;
+    if (!gate_.sampling()) {  // run phase: no clock reads
+      if (use) flush_pruned();
+      else flush_plain();
+      gate_.done(st_.n_eval + st_.n_skip - n0, 0, 0);
+      return;
+    }
+    const std::int64_t t0 = PruneGate::clock();
+    if (use) flush_pruned();
+    else flush_plain();
+    gate_.done(st_.n_eval + st_.n_skip - n0, st_.n_pruned - p0, PruneGate::clock() - t0);
+  }
+
+  // The unpruned flush (the pre-M18 flush body, unchanged).
+  [[gnu::always_inline]] inline void flush_plain() {
     const std::int64_t c = cx_.c;
     const std::uint64_t nq = cx_.lay.nq;
     const Metric metric = cx_.spec.metric;
@@ -311,7 +691,11 @@ class FastScanner {
   std::uint64_t nqp_ = 1;
   bool bound_ = false;
   bool tarone_ = false;
+  bool prune_ = false;
+  PruneGate gate_;
+  bool last_pruned_ = true;
   double margin_ = 0.0;
+  std::uint64_t powc_[K] = {};
   std::int64_t prefix_[K] = {};
   std::vector<Item> group_;
 };
@@ -483,6 +867,67 @@ class StratPrefixKernel {
     }
   }
 
+  // M18 pruning variant of set_prefix (PrefixKernel::set_prefix_checked per stratum). Slot s
+  // is active_[s]; live_[j] = slots whose tables of sites 0..j have no empty cell and that
+  // no pair among sites 0..j marks. Every active stratum is always built (the scoring reads
+  // all of them). Returns the first depth d with cx.dead(live) or -1.
+  template <class PairMaskFn>
+  int set_prefix_checked(const std::int64_t* col_ids, const std::uint64_t* const* col_ptrs,
+                         const ScanContext& cx, PairMaskFn&& pair_mask_fn) {
+    int j0 = 0;
+    while (j0 < K - 1 && cur_[j0] == col_ids[j0]) ++j0;
+    if (dead_ >= 0) {
+      if (j0 > dead_) return dead_;
+      dead_ = -1;
+    }
+    std::uint64_t* __restrict buf = buf_.data();
+    for (int j = j0; j < K - 1; ++j) {
+      cur_[j] = col_ids[j];
+      std::uint64_t live = j == 0 ? cx.all_slots : live_[j - 1];
+      if (j > 0) {
+        live &= ~pair_mask_fn(j);
+        if (cx.dead(live)) return mark_dead(j);
+      }
+      const int lo = 1 << j;
+      const int S = lo << 1;
+      for (std::size_t s = 0; s < active_.size(); ++s) {
+        const int h = active_[s];
+        const std::size_t w0 = static_cast<std::size_t>(st_.word_off[h]);
+        const std::size_t w1 = w0 + static_cast<std::size_t>(st_.n_words[h]);
+        const std::uint64_t* __restrict v = col_ptrs[j];
+        std::uint64_t acc[H] = {};
+        for (std::size_t w = w0; w < w1; ++w) {
+          std::uint64_t* row = buf + w * H;
+          const std::uint64_t vw = v[w];
+          for (int T = 0; T < lo; ++T) {
+            const std::uint64_t r = row[T] & vw;
+            row[T | lo] = r;
+            acc[T] += static_cast<std::uint64_t>(std::popcount(r));
+          }
+        }
+        std::int64_t* np = &np_[static_cast<std::size_t>(h) * H];
+        for (int T = 0; T < lo; ++T) np[T | lo] = static_cast<std::int64_t>(acc[T]);
+        const std::uint64_t bit = std::uint64_t{1} << s;
+        if (!(live & bit)) continue;
+        std::int64_t t[H < 2 ? 2 : H];
+        for (int T = 0; T < S; ++T) t[T] = np[T];
+        for (int b = 0; b <= j; ++b) {
+          const int bb = 1 << b;
+          for (int T = 0; T < S; ++T)
+            if (!(T & bb)) t[T] -= t[T | bb];
+        }
+        bool empty = false;
+        for (int T = 0; T < S; ++T) empty = empty || t[T] == 0;
+        if (empty) live &= ~bit;
+      }
+      live_[j] = live;
+      if (cx.dead(live)) return mark_dead(j);
+    }
+    return -1;
+  }
+  // Live slots of the whole prefix (valid after set_prefix_checked returned -1).
+  std::uint64_t live() const noexcept { return live_[K - 2]; }
+
   // acc[T] = popcount(AND_{j in T} prefix_j & v) over words [w0, w1), T < H.
   void range_counts(const std::uint64_t* __restrict v, std::size_t w0, std::size_t w1,
                     std::uint64_t* acc) const {
@@ -549,12 +994,27 @@ class StratPrefixKernel {
     }
   }
 
+ public:
+  // M18: see PrefixKernel::invalidate.
+  void invalidate() noexcept {
+    for (int j = 0; j < K - 1; ++j) cur_[j] = -1;
+    dead_ = -1;
+  }
+
  private:
+  int mark_dead(int j) {
+    dead_ = j;
+    for (int i = j + 1; i < K - 1; ++i) cur_[i] = -1;
+    return j;
+  }
+
   const SampleStrata& st_;
   const std::vector<int>& active_;
   std::vector<std::uint64_t> buf_;
   std::vector<std::int64_t> np_;
   std::int64_t cur_[K > 1 ? K - 1 : 1];
+  int dead_ = -1;
+  std::uint64_t live_[K > 1 ? K - 1 : 1] = {};
 };
 
 template <int K>
@@ -568,6 +1028,9 @@ class StratFastScanner {
     bound_ = cx.spec.g2_bound_skip && !cx.spec.histogram && !cx.spec.stratified_histogram;
     tarone_ = cx.spec.tarone_full;
     margin_ = 1e-11 * static_cast<double>(cx.M);
+    prune_ = cx.prune;
+    powc_[0] = 1;
+    for (int j = 1; j < K; ++j) powc_[j] = powc_[j - 1] * static_cast<std::uint64_t>(cx.c);
   }
 
   void anchor(std::int64_t a1) {
@@ -606,7 +1069,136 @@ class StratFastScanner {
     return (lp < 0.0 ? -lp : 0.0) * (1.0 + 1e-9) + 1e-9;
   }
 
+  // Score one candidate whose per-stratum tables are in cells_ (the inner loop of flush()).
+  void score_cells(std::uint64_t rank, const std::int64_t* loci, const std::int64_t* pcols) {
+    const SampleStrata& ss = *cx_.ss;
+    const int S = ss.n_strata();
+    if (cx_.spec.strata_score == StrataScore::contrast) {  // M9
+      contrast_candidate(cx_, st_, cells_.data(), K, csolver_, bound_, margin_, rank, loci,
+                         pcols);
+      return;
+    }
+    const int n_inf = StratSolver::n_informative(cells_.data(), S, K, ss.min_stratum_size);
+    if (n_inf == 0) {
+      record_strat(st_, cx_, 0.0, 0.0, true, rank, loci, pcols);
+      return;
+    }
+    if (tarone_) tarone_strata(st_, cells_.data(), S, K, ss.min_stratum_size);  // M12
+    if (bound_) {
+      // No histogram: only the score matters. Stage 1: cheap bounds on g2_sum; stage 2
+      // (after the per-stratum null fits): common -> concavity bound on g2_common;
+      // sum -> the score itself (it needs only g2_sum and n_informative).
+      const bool full = st_.top.full();
+      const bool use_min = cx_.spec.has_min_score;
+      const double cut = !(full || use_min) ? -std::numeric_limits<double>::infinity()
+                         : full ? (use_min ? std::max(st_.top.worst_score(), cx_.spec.min_score)
+                                           : st_.top.worst_score())
+                                : cx_.spec.min_score;
+      if (full || use_min) {
+        double U = score_bound(false, n_inf);
+        if (!(U < cut)) U = score_bound(true, n_inf);
+        if (U < cut) {
+          ++st_.n_eval;
+          ++st_.n_bound;
+          return;
+        }
+      }
+      solver_.prepare(cells_.data(), S, K, ss.min_stratum_size);
+      if (cx_.spec.strata_score == StrataScore::sum_p) {
+        StratG2Result r;
+        r.g2_sum = solver_.g2_sum();
+        r.n_informative = n_inf;
+        const StratScore s = strata_score(r, StrataScore::sum_p);
+        record_strat(st_, cx_, s.score, 0.0, false, rank, loci, pcols);
+        return;
+      }
+      if ((full || use_min) &&
+          solver_.common_bound() * (1.0 + 1e-6) + 1e-9 + margin_ < cut) {
+        ++st_.n_eval;
+        ++st_.n_bound;
+        return;
+      }
+      const StratScore s = strata_score(solver_.finish(), StrataScore::common);
+      record_strat(st_, cx_, s.score, s.hist_value, false, rank, loci, pcols);
+      return;
+    }
+    const StratScore s = strata_score(
+        solver_.solve(cells_.data(), S, K, ss.min_stratum_size), cx_.spec.strata_score);
+    record_strat(st_, cx_, s.score, s.hist_value, false, rank, loci, pcols);
+  }
+
+  // M18: flush with pruning (see FastScanner::flush_pruned); a candidate is skipped when
+  // cx_.dead() holds for the prefix's live strata minus the strata its pairs mark.
+  void flush_pruned() {
+    const std::int64_t c = cx_.c;
+    const std::uint64_t nq = cx_.lay.nq;
+    const PairTable* pt = cx_.pairs;
+    std::int64_t pcols[K], loci[K];
+    const std::uint64_t* ptrs[K];
+    for (int j = 0; j < K - 1; ++j) loci[j] = prefix_[j];
+    walk_prefixes<K>(cx_, st_, group_, prefix_, nqp_, powc_, pcols,
+                     [&](std::uint64_t qp) __attribute__((noinline)) {
+      for (int j = 0; j < K - 1; ++j) ptrs[j] = cx_.bits.col(static_cast<std::size_t>(pcols[j]));
+      const int d = kern_.set_prefix_checked(pcols, ptrs, cx_, [&](int j) -> std::uint64_t {
+        return pt != nullptr ? pair_mask(*pt, pcols, loci, j, pcols[j], loci[j]) : 0;
+      });
+      if (d >= 0) return d;
+      const std::uint64_t live = kern_.live();
+      const std::uint64_t rank_q0 = qp * static_cast<std::uint64_t>(c);
+      for (const Item& it : group_) {
+        loci[K - 1] = it.last;
+        const std::uint64_t rank_base = it.base * nq + rank_q0;
+        for (std::int64_t ch = 0; ch < c; ++ch) {
+          const std::int64_t col = it.last * c + ch;
+          if (!cx_.valid[col]) {
+            ++st_.n_skip;
+            continue;
+          }
+          pcols[K - 1] = col;
+          const std::uint64_t rank = rank_base + static_cast<std::uint64_t>(ch);
+          if (pt != nullptr &&
+              cx_.dead(live & ~pair_mask(*pt, pcols, loci, K - 1, col, it.last))) {
+            record_unid(st_, cx_, rank, loci, pcols);
+            continue;
+          }
+          kern_.cells(cx_.bits.col(static_cast<std::size_t>(col)), cells_.data());
+          score_cells(rank, loci, pcols);
+        }
+      }
+      return -1;
+    });
+  }
+
   void flush() {
+    if (prune_) {
+      flush_gated();
+      return;
+    }
+    flush_plain();
+  }
+
+  // M18: the pruned or the unpruned flush, as gate_ chooses.
+  [[gnu::noinline]] void flush_gated() {
+    const bool use = !cx_.prune_gate || gate_.pruned();
+    if (use != last_pruned_) {
+      kern_.invalidate();
+      last_pruned_ = use;
+    }
+    const std::uint64_t n0 = st_.n_eval + st_.n_skip, p0 = st_.n_pruned;
+    if (!gate_.sampling()) {  // run phase: no clock reads
+      if (use) flush_pruned();
+      else flush_plain();
+      gate_.done(st_.n_eval + st_.n_skip - n0, 0, 0);
+      return;
+    }
+    const std::int64_t t0 = PruneGate::clock();
+    if (use) flush_pruned();
+    else flush_plain();
+    gate_.done(st_.n_eval + st_.n_skip - n0, st_.n_pruned - p0, PruneGate::clock() - t0);
+  }
+
+  // The unpruned flush (the pre-M18 flush body, unchanged).
+  [[gnu::always_inline]] inline void flush_plain() {
     const std::int64_t c = cx_.c;
     const std::uint64_t nq = cx_.lay.nq;
     const SampleStrata& ss = *cx_.ss;
@@ -708,7 +1300,11 @@ class StratFastScanner {
   std::uint64_t nqp_ = 1;
   bool bound_ = false;
   bool tarone_ = false;
+  bool prune_ = false;
+  PruneGate gate_;
+  bool last_pruned_ = true;
   double margin_ = 0.0;
+  std::uint64_t powc_[K] = {};
   std::int64_t prefix_[K] = {};
   std::vector<Item> group_;
 };
@@ -879,6 +1475,89 @@ class CCPrefixKernel {
     }
   }
 
+  // M18 pruning variant of set_prefix. The buffer cannot be rebuilt incrementally (each site
+  // also masks the lower half with its presence), so a changed prefix is rebuilt from site
+  // 0, one site at a time: before site j >= 1, pair_mask_fn(j) removes slots; after it, if
+  // check_tables, popcount(row[T]) for T < 2^(j+1) are the AND-monomials of sites 0..j over
+  // their complete set, and a slot whose table has an empty cell or a total below the
+  // minimum is removed (every extension's complete set is a subset, so its cells and total
+  // can only be smaller). Returns the first depth d with cx.dead(live) or -1 (built, as
+  // set_prefix would). A later call whose sites 0..d are unchanged returns d at once.
+  template <class PairMaskFn>
+  int set_prefix_checked(const std::int64_t* col_ids, const std::uint64_t* const* vptr,
+                         const std::uint64_t* const* pptr, const ScanContext& cx,
+                         bool check_tables, PairMaskFn&& pair_mask_fn, bool* table_dead) {
+    *table_dead = false;
+    int j0 = 0;
+    while (j0 < K - 1 && cur_[j0] == col_ids[j0]) ++j0;
+    if (dead_ >= 0) {
+      if (j0 > dead_) return dead_;
+      dead_ = -1;
+    }
+    if (j0 == K - 1) return -1;
+    std::uint64_t* __restrict buf = buf_.data();
+    std::uint64_t live = cx.all_slots;
+    for (int j = 0; j < K - 1; ++j) {
+      cur_[j] = col_ids[j];
+      if (j > 0) {
+        live &= ~pair_mask_fn(j);
+        if (cx.dead(live)) return mark_dead(j);
+      }
+      const int lo = 1 << j;
+      const int S = lo << 1;
+      for (std::size_t s = 0; s < active_.size(); ++s) {
+        const int h = active_[s];
+        const std::size_t w0 = static_cast<std::size_t>(lay_.word_off[h]);
+        const std::size_t w1 = w0 + static_cast<std::size_t>(lay_.n_words[h]);
+        const std::uint64_t* __restrict v = vptr[j];
+        const std::uint64_t* __restrict p = pptr[j];
+        const std::uint64_t bit = std::uint64_t{1} << s;
+        if (check_tables && (live & bit)) {
+          std::uint64_t acc[H] = {};
+          for (std::size_t w = w0; w < w1; ++w) {
+            std::uint64_t* row = buf + w * H;
+            if (j == 0) row[0] = ~std::uint64_t{0};
+            const std::uint64_t vw = v[w], pw = p[w];
+            for (int T = 0; T < lo; ++T) {
+              row[T | lo] = row[T] & vw;
+              row[T] &= pw;
+              acc[T] += static_cast<std::uint64_t>(std::popcount(row[T]));
+              acc[T | lo] += static_cast<std::uint64_t>(std::popcount(row[T | lo]));
+            }
+          }
+          std::int64_t t[H] = {};
+          for (int T = 0; T < S; ++T) t[T] = static_cast<std::int64_t>(acc[T]);
+          const std::int64_t n = t[0];
+          for (int b = 0; b <= j; ++b) {
+            const int bb = 1 << b;
+            for (int T = 0; T < S; ++T)
+              if (!(T & bb)) t[T] -= t[T | bb];
+          }
+          bool empty = n <= 0 || n < lay_.min_stratum_size;
+          for (int T = 0; T < S; ++T) empty = empty || t[T] == 0;
+          if (empty) {
+            live &= ~bit;
+            *table_dead = true;
+          }
+        } else {
+          for (std::size_t w = w0; w < w1; ++w) {
+            std::uint64_t* row = buf + w * H;
+            if (j == 0) row[0] = ~std::uint64_t{0};
+            const std::uint64_t vw = v[w], pw = p[w];
+            for (int T = 0; T < lo; ++T) {
+              row[T | lo] = row[T] & vw;
+              row[T] &= pw;
+            }
+          }
+        }
+      }
+      if (cx.dead(live)) return mark_dead(j);
+    }
+    live_ = live;
+    return -1;
+  }
+  std::uint64_t live() const noexcept { return live_; }
+
   // Presence half for a last locus: np[h * H + T] = N(T) for the active strata.
   void pres_counts(const std::uint64_t* p, std::int64_t* np) const {
     alignas(64) std::uint64_t acc[H < 8 ? 8 : H];
@@ -907,11 +1586,26 @@ class CCPrefixKernel {
     }
   }
 
+ public:
+  // M18: see PrefixKernel::invalidate.
+  void invalidate() noexcept {
+    for (int j = 0; j < K - 1; ++j) cur_[j] = -1;
+    dead_ = -1;
+  }
+
  private:
+  int mark_dead(int j) {
+    dead_ = j;
+    for (int i = j + 1; i < K - 1; ++i) cur_[i] = -1;
+    return j;
+  }
+
   const SampleStrata& lay_;
   const std::vector<int>& active_;
   std::vector<std::uint64_t> buf_;
   std::int64_t cur_[K > 1 ? K - 1 : 1];
+  int dead_ = -1;
+  std::uint64_t live_ = 0;
 };
 
 template <int K>
@@ -929,6 +1623,9 @@ class CCFastScanner {
     // Bounds are functions of the integer table only (valid for any table total); the
     // rounding margin uses the full M >= every complete count, so it stays conservative.
     margin_ = 1e-11 * static_cast<double>(cx.M);
+    prune_ = cx.prune;
+    powc_[0] = 1;
+    for (int j = 1; j < K; ++j) powc_[j] = powc_[j - 1] * static_cast<std::uint64_t>(cx.c);
   }
 
   void anchor(std::int64_t a1) {
@@ -1046,7 +1743,112 @@ class CCFastScanner {
     record_strat(st_, cx_, s.score, s.hist_value, false, rank, loci, pcols);
   }
 
+  // M18: the prefix table checks cost extra popcounts here (the unpruned kernel computes
+  // none); they are switched off for 4096 prefixes whenever fewer than 1 % of the last 256
+  // checked prefixes died by a table check. Never changes results, only the work.
+  bool gate_on() {
+    if (gate_off_ > 0) {
+      --gate_off_;
+      return false;
+    }
+    return true;
+  }
+  void gate_result(bool hit) {
+    ++gate_n_;
+    gate_hit_ += hit ? 1u : 0u;
+    if (gate_n_ == 256) {
+      if (gate_hit_ * 100 < gate_n_) gate_off_ = 4096;
+      gate_n_ = gate_hit_ = 0;
+    }
+  }
+
+  void flush_pruned() {
+    const std::int64_t c = cx_.c;
+    const std::uint64_t nq = cx_.lay.nq;
+    const BitMatrix& pres = *cx_.pres;
+    const PairTable* pt = cx_.pairs;
+    std::int64_t pcols[K], loci[K];
+    const std::uint64_t* vptr[K];
+    const std::uint64_t* pptr[K];
+    for (int j = 0; j < K - 1; ++j) {
+      loci[j] = prefix_[j];
+      pptr[j] = pres.col(static_cast<std::size_t>(prefix_[j]));
+    }
+    walk_prefixes<K>(cx_, st_, group_, prefix_, nqp_, powc_, pcols,
+                     [&](std::uint64_t qp) __attribute__((noinline)) {
+      for (int j = 0; j < K - 1; ++j) vptr[j] = cx_.bits.col(static_cast<std::size_t>(pcols[j]));
+      const bool check = gate_on();
+      bool table_dead = false;
+      const int d = kern_.set_prefix_checked(
+          pcols, vptr, pptr, cx_, check,
+          [&](int j) -> std::uint64_t {
+            return pt != nullptr ? pair_mask(*pt, pcols, loci, j, pcols[j], loci[j]) : 0;
+          },
+          &table_dead);
+      if (check) gate_result(table_dead);
+      if (d >= 0) return d;
+      const std::uint64_t live = kern_.live();
+      const std::uint64_t rank_q0 = qp * static_cast<std::uint64_t>(c);
+      for (const Item& it : group_) {
+        loci[K - 1] = it.last;
+        const std::uint64_t rank_base = it.base * nq + rank_q0;
+        bool have_pres = false;
+        for (std::int64_t ch = 0; ch < c; ++ch) {
+          const std::int64_t col = it.last * c + ch;
+          if (!cx_.valid[col]) {
+            ++st_.n_skip;
+            continue;
+          }
+          pcols[K - 1] = col;
+          const std::uint64_t rank = rank_base + static_cast<std::uint64_t>(ch);
+          if (pt != nullptr &&
+              cx_.dead(live & ~pair_mask(*pt, pcols, loci, K - 1, col, it.last))) {
+            record_unid(st_, cx_, rank, loci, pcols);
+            continue;
+          }
+          if (!have_pres) {
+            kern_.pres_counts(pres.col(static_cast<std::size_t>(it.last)), np_.data());
+            have_pres = true;
+          }
+          kern_.cells(cx_.bits.col(static_cast<std::size_t>(col)), np_.data(), cells_.data());
+          if (strat_) score_strata(rank, loci, pcols);
+          else score_plain(rank, loci, pcols);
+        }
+      }
+      return -1;
+    });
+  }
+
   void flush() {
+    if (prune_) {
+      flush_gated();
+      return;
+    }
+    flush_plain();
+  }
+
+  // M18: the pruned or the unpruned flush, as gate_ chooses.
+  [[gnu::noinline]] void flush_gated() {
+    const bool use = !cx_.prune_gate || gate_.pruned();
+    if (use != last_pruned_) {
+      kern_.invalidate();
+      last_pruned_ = use;
+    }
+    const std::uint64_t n0 = st_.n_eval + st_.n_skip, p0 = st_.n_pruned;
+    if (!gate_.sampling()) {  // run phase: no clock reads
+      if (use) flush_pruned();
+      else flush_plain();
+      gate_.done(st_.n_eval + st_.n_skip - n0, 0, 0);
+      return;
+    }
+    const std::int64_t t0 = PruneGate::clock();
+    if (use) flush_pruned();
+    else flush_plain();
+    gate_.done(st_.n_eval + st_.n_skip - n0, st_.n_pruned - p0, PruneGate::clock() - t0);
+  }
+
+  // The unpruned flush (the pre-M18 flush body, unchanged).
+  [[gnu::always_inline]] inline void flush_plain() {
     const std::int64_t c = cx_.c;
     const std::uint64_t nq = cx_.lay.nq;
     const BitMatrix& pres = *cx_.pres;
@@ -1109,7 +1911,12 @@ class CCFastScanner {
   std::uint64_t nqp_ = 1;
   bool bound_ = false;
   bool tarone_ = false;
+  bool prune_ = false;
+  PruneGate gate_;
+  bool last_pruned_ = true;
   double margin_ = 0.0;
+  std::uint64_t powc_[K] = {};
+  std::uint32_t gate_n_ = 0, gate_hit_ = 0, gate_off_ = 0;
   std::int64_t prefix_[K] = {};
   std::vector<Item> group_;
 };
@@ -1192,6 +1999,153 @@ void run_simple_cc(const ScanContext& cx, std::vector<ThreadState>& states, int 
   }
 }
 
+// ===========================================================================
+// M18 pair table (see PairTable). Built only for k >= 3 and only when a sample of its
+// entries shows that pairs with an empty cell are not rare; never changes results.
+// ===========================================================================
+inline constexpr double kPairMinShare = 0.002;     // sampled share of killing pairs
+inline constexpr std::size_t kPairSample = 4096;    // sampled entries
+inline constexpr std::size_t kPairMaxBytes = std::size_t{1} << 28;
+
+// Slot-dead mask of the pair (column a at locus la, column b at locus lb).
+std::uint64_t pair_dead_mask(const ScanContext& cx, const SampleStrata* lay, std::int64_t a,
+                             std::int64_t la, std::int64_t b, std::int64_t lb) {
+  const std::uint64_t* va = cx.bits.col(static_cast<std::size_t>(a));
+  const std::uint64_t* vb = cx.bits.col(static_cast<std::size_t>(b));
+  const std::uint64_t* pa = cx.pres ? cx.pres->col(static_cast<std::size_t>(la)) : nullptr;
+  const std::uint64_t* pb = cx.pres ? cx.pres->col(static_cast<std::size_t>(lb)) : nullptr;
+  const std::size_t ns = lay ? cx.ss_active.size() : 1;
+  std::uint64_t mask = 0;
+  for (std::size_t s = 0; s < ns; ++s) {
+    std::size_t w0 = 0, w1 = cx.nw;
+    std::int64_t n = cx.M, min_size = 0;
+    if (lay) {
+      const int h = cx.ss_active[s];
+      w0 = static_cast<std::size_t>(lay->word_off[h]);
+      w1 = w0 + static_cast<std::size_t>(lay->n_words[h]);
+      n = lay->size[h];
+      min_size = lay->min_stratum_size;
+    }
+    std::uint64_t n11 = 0, na = 0, nb = 0, nn = 0;
+    if (pa) {
+      for (std::size_t w = w0; w < w1; ++w) {
+        n11 += static_cast<std::uint64_t>(std::popcount(va[w] & vb[w]));
+        na += static_cast<std::uint64_t>(std::popcount(va[w] & pb[w]));
+        nb += static_cast<std::uint64_t>(std::popcount(vb[w] & pa[w]));
+        nn += static_cast<std::uint64_t>(std::popcount(pa[w] & pb[w]));
+      }
+      n = static_cast<std::int64_t>(nn);
+    } else {
+      for (std::size_t w = w0; w < w1; ++w) {
+        n11 += static_cast<std::uint64_t>(std::popcount(va[w] & vb[w]));
+        na += static_cast<std::uint64_t>(std::popcount(va[w]));
+        nb += static_cast<std::uint64_t>(std::popcount(vb[w]));
+      }
+    }
+    const std::int64_t c11 = static_cast<std::int64_t>(n11);
+    const std::int64_t c10 = static_cast<std::int64_t>(na) - c11;
+    const std::int64_t c01 = static_cast<std::int64_t>(nb) - c11;
+    const std::int64_t c00 = n - static_cast<std::int64_t>(na) - static_cast<std::int64_t>(nb) + c11;
+    if (n <= 0 || n < min_size || c11 == 0 || c10 == 0 || c01 == 0 || c00 == 0)
+      mask |= std::uint64_t{1} << s;
+  }
+  return mask;
+}
+
+// Builds *out and returns true if the pair rule is worth using (see kPairMinShare).
+bool build_pairs(const ScanContext& cx, int nt, PairTable& out) {
+  if (cx.k < 3) return false;
+  const Topology& topo = cx.topo;
+  const std::int64_t L = cx.lay.L, c = cx.c;
+  // Within-block locus offsets of the topology.
+  std::vector<char> seen;
+  for (int b = 0; b < topo.n_blocks(); ++b) {
+    const PatternTable& P = topo.patterns(b);
+    const int w = P.width();
+    if (w == 0) continue;
+    for (std::int64_t p = 0; p < P.rows(); ++p) {
+      const std::int64_t* row = P.row(p);
+      for (int j = 0; j < w; ++j) {
+        const std::int64_t hi = row[j];
+        if (hi >= L) continue;
+        if (static_cast<std::int64_t>(seen.size()) <= hi) seen.resize(static_cast<std::size_t>(hi) + 1, 0);
+        seen[static_cast<std::size_t>(hi)] = 1;  // pair (anchor, site j)
+        for (int i = 0; i < j; ++i) seen[static_cast<std::size_t>(hi - row[i])] = 1;
+      }
+    }
+  }
+  std::vector<std::int64_t> offs;
+  for (std::size_t d = 1; d < seen.size(); ++d)
+    if (seen[d]) offs.push_back(static_cast<std::int64_t>(d));
+  if (offs.empty()) return false;
+  const std::size_t ns = cx.ss ? cx.ss_active.size() : (cx.pres ? cx.ss_active.size() : 1);
+  const bool wide = ns > 8;
+  const std::size_t bytes = wide ? 8 : 1;
+  const std::size_t n_cols = cx.bits.n_cols();
+  // Keep the smallest offsets within the memory cap.
+  std::size_t n_off = offs.size();
+  while (n_off > 0 && n_cols * n_off * static_cast<std::size_t>(c) * bytes > kPairMaxBytes) --n_off;
+  if (n_off == 0) return false;
+  offs.resize(n_off);
+  const SampleStrata* lay = cx.ss ? cx.ss : (cx.pres ? &cx.cc_layout : nullptr);
+
+  // Sample: share of entries whose pair alone makes a candidate untestable.
+  std::vector<std::int64_t> vcols;
+  for (std::size_t a = 0; a < n_cols; ++a)
+    if (cx.valid[a]) vcols.push_back(static_cast<std::int64_t>(a));
+  if (vcols.empty()) return false;
+  std::uint64_t rng = 0x9E3779B97F4A7C15ull;
+  auto next = [&rng]() {
+    rng += 0x9E3779B97F4A7C15ull;
+    std::uint64_t z = rng;
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+    return z ^ (z >> 31);
+  };
+  std::size_t n_s = 0, n_kill = 0;
+  for (std::size_t t = 0; t < 4 * kPairSample && n_s < kPairSample; ++t) {
+    const std::int64_t a = vcols[next() % vcols.size()];
+    const std::int64_t la = a / c;
+    const std::int64_t lb = la + offs[next() % n_off];
+    if (lb >= L) continue;
+    const std::int64_t b = lb * c + static_cast<std::int64_t>(next() % static_cast<std::uint64_t>(c));
+    if (!cx.valid[b]) continue;
+    ++n_s;
+    if (cx.dead(cx.all_slots & ~pair_dead_mask(cx, lay, a, la, b, lb))) ++n_kill;
+  }
+  if (n_s == 0 || static_cast<double>(n_kill) < kPairMinShare * static_cast<double>(n_s))
+    return false;
+
+  out.c = c;
+  out.Dmax = offs.back();
+  out.n_off = static_cast<std::int64_t>(n_off);
+  out.off_idx.assign(static_cast<std::size_t>(out.Dmax) + 1, -1);
+  for (std::size_t i = 0; i < n_off; ++i) out.off_idx[static_cast<std::size_t>(offs[i])] = static_cast<std::int32_t>(i);
+  out.wide = wide;
+  const std::size_t n_entries = n_cols * n_off * static_cast<std::size_t>(c);
+  if (wide) out.m64.assign(n_entries, 0);
+  else out.m8.assign(n_entries, 0);
+  const std::int64_t na = static_cast<std::int64_t>(vcols.size());
+#pragma omp parallel for num_threads(nt) schedule(dynamic, 64)
+  for (std::int64_t i = 0; i < na; ++i) {
+    const std::int64_t a = vcols[static_cast<std::size_t>(i)];
+    const std::int64_t la = a / c;
+    for (std::size_t oi = 0; oi < n_off; ++oi) {
+      const std::int64_t lb = la + offs[oi];
+      if (lb >= L) break;
+      for (std::int64_t ch = 0; ch < c; ++ch) {
+        const std::int64_t b = lb * c + ch;
+        if (!cx.valid[b]) continue;
+        const std::uint64_t m = pair_dead_mask(cx, lay, a, la, b, lb);
+        const std::size_t e = out.entry(a, static_cast<std::int32_t>(oi), b, lb);
+        if (wide) out.m64[e] = m;
+        else out.m8[e] = static_cast<std::uint8_t>(m);
+      }
+    }
+  }
+  return true;
+}
+
 }  // namespace
 
 Score score_columns(const BitMatrix& bits, const std::int64_t* cols, int k, Metric metric,
@@ -1246,7 +2200,8 @@ ScanResult scan_cpu(const BitMatrix& bits, std::int64_t c, const std::uint8_t* c
 
   ScanContext cx{bits, topo, spec, topo.layout(L, c), c, k, bits.used_words(),
                  static_cast<std::int64_t>(bits.M()), valid, colpop.data(), nullptr,
-                 nullptr, 0, nullptr, {}, nullptr, {}};
+                 nullptr, 0, nullptr, {}, nullptr, {},
+                 false, {}, 0, 1, false, {}, nullptr, true, {}, {}};
   if (spec.sample_strata) {
     if (spec.metric != Metric::g2)
       throw std::invalid_argument("sample strata need metric g2");
@@ -1329,6 +2284,42 @@ ScanResult scan_cpu(const BitMatrix& bits, std::int64_t c, const std::uint8_t* c
     }
   }
 
+  // M18 pruning setup (fast path, metric g2, at most 64 counted strata).
+  PairTable pairs;
+  {
+    const std::size_t n_slots = (cx.ss || cx.pres) ? cx.ss_active.size() : 1;
+    cx.prune = spec.prune && spec.path == ScanPath::fast && spec.metric == Metric::g2 &&
+               n_slots <= 64 && cx.lay.total > 0;
+    if (cx.prune) {
+      cx.all_slots = n_slots >= 64 ? ~std::uint64_t{0} : (std::uint64_t{1} << n_slots) - 1;
+      cx.bin0 = static_cast<std::size_t>(hist_bin(0.0));
+      cx.nvalid.assign(static_cast<std::size_t>(L), 0);
+      cx.vch_off.assign(static_cast<std::size_t>(L) + 1, 0);
+      for (std::int64_t l = 0; l < L; ++l) {
+        for (std::int64_t ch = 0; ch < c; ++ch)
+          if (valid[l * c + ch]) {
+            cx.nvalid[static_cast<std::size_t>(l)] += 1;
+            cx.vch.push_back(static_cast<std::int32_t>(ch));
+          }
+        cx.vch_off[static_cast<std::size_t>(l) + 1] = static_cast<std::int32_t>(cx.vch.size());
+      }
+      if (cx.ss && cx.ss->has_groups()) {
+        cx.contrast = true;
+        std::vector<std::int32_t> compact(static_cast<std::size_t>(cx.ss->n_groups), -1);
+        std::int32_t ng = 0;
+        for (int h : cx.ss_active) {
+          std::int32_t& g = compact[static_cast<std::size_t>(cx.ss->group[static_cast<std::size_t>(h)])];
+          if (g < 0) g = ng++;
+          cx.slot_group.push_back(g);
+        }
+      }
+      if (build_pairs(cx, nt, pairs)) cx.pairs = &pairs;
+      // testing switch: HGSSE_PRUNE_GATE=0 prunes every placement group (no cost gate)
+      const char* g = std::getenv("HGSSE_PRUNE_GATE");
+      cx.prune_gate = !(g != nullptr && g[0] == '0' && g[1] == '\0');
+    }
+  }
+
   if (cx.lay.total > 0 && cx.pres) {
     if (spec.path == ScanPath::simple) {
       run_simple_cc(cx, states, nt);
@@ -1383,6 +2374,7 @@ ScanResult scan_cpu(const BitMatrix& bits, std::int64_t c, const std::uint8_t* c
     res.n_skipped_invalid += st.n_skip;
     res.n_bound_skipped += st.n_bound;
     res.n_unidentifiable += st.n_unident;
+    res.n_pruned += st.n_pruned;
     if (spec.tarone_full) {  // M12
       if (res.tarone_hist.empty()) res.tarone_hist.assign(static_cast<std::size_t>(kTaroneBins), 0);
       for (int i = 0; i < kTaroneBins; ++i)
@@ -1395,6 +2387,7 @@ ScanResult scan_cpu(const BitMatrix& bits, std::int64_t c, const std::uint8_t* c
       for (int i = 0; i < kHistBins; ++i) res.histogram[static_cast<std::size_t>(i)] += st.hist[static_cast<std::size_t>(i)];
   }
   res.hits = merged.sorted();
+  res.pair_rule = cx.pairs != nullptr;
   if (spec.stratified_histogram) {
     res.strat_histogram = std::move(strat);
     res.strat_unidentifiable = std::move(strat_unid);
