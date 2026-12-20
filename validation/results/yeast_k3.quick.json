@@ -11,11 +11,11 @@
   "hgsse_cuda": true,
   "gpu": {
    "name": "NVIDIA GeForce RTX 4070",
-   "util_pct": 1.0,
-   "mem_used_mib": 1881.0,
+   "util_pct": 0.0,
+   "mem_used_mib": 1592.0,
    "mem_total_mib": 12282.0
   },
-  "git_commit": "082110c"
+  "git_commit": "419c0d4"
  },
  "settings": {
   "traits": [
@@ -25,7 +25,7 @@
   "secondary": "median",
   "min_maf": 0.05,
   "alpha": 0.05,
-  "top_k": 200000,
+  "top_k": 100000,
   "clump_bp": 50000,
   "match_bp": 50000,
   "threads": 6,
@@ -474,53 +474,55 @@
        "device": "cuda",
        "device_requested": "auto",
        "device_reason": "large scan (1.33e+09 candidates >= 1.5e+06): GPU expected faster",
-       "engine_seconds": 1.800714864,
-       "wall_seconds": 1.8410147560061887,
-       "annotate_seconds": 1.7249140449857805,
-       "rate_per_s": 723152270.0492275,
-       "n_hits": 200000,
+       "engine_seconds": 0.969008727,
+       "wall_seconds": 0.9730862969881855,
+       "annotate_seconds": 0.8783237299940083,
+       "rate_per_s": 1368156148.2477274,
+       "n_hits": 100000,
        "n_sig": 0,
        "last_hit_significant": false,
        "n_exact_nan": 0,
        "cuda_stats": {
-        "n_survivors": 2476334,
+        "n_survivors": 1689475,
         "n_overflow_rescored": 0,
-        "n_launches": 20,
+        "n_launches": 14,
         "n_overflows": 0,
         "n_splits": 0,
         "n_verified": 0,
-        "n_rescore_skipped": 1030958,
-        "kernel_seconds": 0.46082830100000005,
-        "rescore_seconds": 1.180279056,
-        "setup_seconds": 0.105227075,
+        "n_rescore_skipped": 1021315,
+        "kernel_seconds": 0.422686279,
+        "rescore_seconds": 0.524971913,
+        "setup_seconds": 0.001310744,
         "histogram_exact": false,
         "histogram_fraction": 1.0,
         "device_name": "NVIDIA GeForce RTX 4070"
        },
        "load_before": {
-        "load1": 2.67,
-        "load5": 1.22,
+        "load1": 1.42,
+        "load5": 0.81,
         "gpu": {
          "name": "NVIDIA GeForce RTX 4070",
-         "util_pct": 0.0,
-         "mem_used_mib": 2160.0,
+         "util_pct": 97.0,
+         "mem_used_mib": 1869.0,
          "mem_total_mib": 12282.0
         }
        },
        "load_after": {
-        "load1": 2.94,
-        "load5": 1.3,
+        "load1": 1.42,
+        "load5": 0.81,
         "gpu": {
          "name": "NVIDIA GeForce RTX 4070",
          "util_pct": 0.0,
-         "mem_used_mib": 2160.0,
+         "mem_used_mib": 1868.0,
          "mem_total_mib": 12282.0
         }
        },
        "n_group": [
         682,
         682
-       ]
+       ],
+       "topology": "split(blocks=(1, 2), inner_w=L-1, gap unbounded)",
+       "max_rss_gb_process": 0.668844
       },
       "n_sig_hits": 0,
       "n_sig_clumps": 0,
@@ -1658,7 +1660,42 @@
        }
       ],
       "n_index_in_clumped": 1088,
-      "n_clumped": 20000
+      "n_clumped": 20000,
+      "thinned_tail": {
+       "n_markers": 2000,
+       "n_testable": 1330359023,
+       "truncated": false,
+       "1e-6": {
+        "observed": 1376,
+        "expected": 1330.1703688881776,
+        "ratio": 1.0344539558117876,
+        "observed_3chr": 1187,
+        "expected_3chr": 1051.9199619411022,
+        "ratio_3chr": 1.1284128478840114,
+        "observed_1chr": 6,
+        "observed_2chr": 183
+       },
+       "1e-7": {
+        "observed": 118,
+        "expected": 133.03503379926735,
+        "ratio": 0.8869844027554932,
+        "observed_3chr": 116,
+        "expected_3chr": 105.20622843818812,
+        "ratio_3chr": 1.1025963169866273,
+        "observed_1chr": 0,
+        "observed_2chr": 2
+       },
+       "1e-8": {
+        "observed": 10,
+        "expected": 13.303271059081004,
+        "ratio": 0.7516948241969299,
+        "observed_3chr": 10,
+        "expected_3chr": 10.520439120785344,
+        "ratio_3chr": 0.9505306656109908,
+        "observed_1chr": 0,
+        "observed_2chr": 0
+       }
+      }
      },
      "permutations": [
       {
@@ -1676,53 +1713,55 @@
         "device": "cuda",
         "device_requested": "auto",
         "device_reason": "large scan (1.33e+09 candidates >= 1.5e+06): GPU expected faster",
-        "engine_seconds": 1.985590541,
-        "wall_seconds": 2.088153800024884,
-        "annotate_seconds": 1.8277226529899053,
-        "rate_per_s": 637565106.5472931,
-        "n_hits": 200000,
+        "engine_seconds": 1.102059179,
+        "wall_seconds": 1.1594495319877751,
+        "annotate_seconds": 0.9289837930118665,
+        "rate_per_s": 1148246614.6823518,
+        "n_hits": 100000,
         "n_sig": 0,
         "last_hit_significant": false,
         "n_exact_nan": 0,
         "cuda_stats": {
-         "n_survivors": 2445140,
+         "n_survivors": 1666994,
          "n_overflow_rescored": 0,
-         "n_launches": 20,
+         "n_launches": 14,
          "n_overflows": 0,
          "n_splits": 0,
          "n_verified": 0,
-         "n_rescore_skipped": 1005396,
-         "kernel_seconds": 0.491140113,
-         "rescore_seconds": 1.1954438509999998,
-         "setup_seconds": 0.239183534,
+         "n_rescore_skipped": 1008050,
+         "kernel_seconds": 0.46919619399999996,
+         "rescore_seconds": 0.49878401200000005,
+         "setup_seconds": 0.110975057,
          "histogram_exact": false,
          "histogram_fraction": 1.0,
          "device_name": "NVIDIA GeForce RTX 4070"
         },
         "load_before": {
-         "load1": 2.38,
-         "load5": 1.14,
+         "load1": 1.02,
+         "load5": 0.72,
          "gpu": {
           "name": "NVIDIA GeForce RTX 4070",
           "util_pct": 1.0,
-          "mem_used_mib": 1881.0,
+          "mem_used_mib": 1601.0,
           "mem_total_mib": 12282.0
          }
         },
         "load_after": {
-         "load1": 2.67,
-         "load5": 1.22,
+         "load1": 1.42,
+         "load5": 0.81,
          "gpu": {
           "name": "NVIDIA GeForce RTX 4070",
-          "util_pct": 0.0,
-          "mem_used_mib": 2160.0,
+          "util_pct": 1.0,
+          "mem_used_mib": 1870.0,
           "mem_total_mib": 12282.0
          }
         },
         "n_group": [
          682,
          682
-        ]
+        ],
+        "topology": "split(blocks=(1, 2), inner_w=L-1, gap unbounded)",
+        "max_rss_gb_process": 0.651832
        },
        "n_sig_hits": 0,
        "n_sig_clumps": 0,
@@ -1956,7 +1995,42 @@
         }
        ],
        "n_index_in_clumped": 987,
-       "n_clumped": 20000
+       "n_clumped": 20000,
+       "thinned_tail": {
+        "n_markers": 2000,
+        "n_testable": 1330360847,
+        "truncated": false,
+        "1e-6": {
+         "observed": 1884,
+         "expected": 1330.1721926295218,
+         "ratio": 1.4163579801466575,
+         "observed_3chr": 1568,
+         "expected_3chr": 1051.9214041848704,
+         "ratio_3chr": 1.4906056609952116,
+         "observed_1chr": 23,
+         "observed_2chr": 293
+        },
+        "1e-7": {
+         "observed": 152,
+         "expected": 133.0352161980766,
+         "ratio": 1.1425546133114608,
+         "observed_3chr": 119,
+         "expected_3chr": 105.20637268207818,
+         "ratio_3chr": 1.1311101881594625,
+         "observed_1chr": 0,
+         "observed_2chr": 33
+        },
+        "1e-8": {
+         "observed": 20,
+         "expected": 13.303289298643403,
+         "ratio": 1.503387587161582,
+         "observed_3chr": 5,
+         "expected_3chr": 10.520453544922455,
+         "ratio_3chr": 0.4752646811898312,
+         "observed_1chr": 0,
+         "observed_2chr": 15
+        }
+       }
       }
      ],
      "inflation": {
@@ -2012,10 +2086,10 @@
        "device": "cuda",
        "device_requested": "auto",
        "device_reason": "large scan (2e+06 candidates >= 1.5e+06): GPU expected faster",
-       "engine_seconds": 0.115789672,
-       "wall_seconds": 0.11806122100097127,
-       "annotate_seconds": 0.5056130080192816,
-       "rate_per_s": 16931893.326628856,
+       "engine_seconds": 0.104094236,
+       "wall_seconds": 0.106403981015319,
+       "annotate_seconds": 0.5402245100121945,
+       "rate_per_s": 18786891.062959418,
        "n_hits": 50000,
        "n_sig": 11,
        "last_hit_significant": false,
@@ -2028,37 +2102,39 @@
         "n_splits": 0,
         "n_verified": 0,
         "n_rescore_skipped": 520484,
-        "kernel_seconds": 0.010759629,
-        "rescore_seconds": 0.096781443,
-        "setup_seconds": 0.002050579,
+        "kernel_seconds": 0.001957417,
+        "rescore_seconds": 0.096002885,
+        "setup_seconds": 0.000966149,
         "histogram_exact": false,
         "histogram_fraction": 1.0,
         "device_name": "NVIDIA GeForce RTX 4070"
        },
        "load_before": {
-        "load1": 2.94,
-        "load5": 1.3,
+        "load1": 1.42,
+        "load5": 0.81,
         "gpu": {
          "name": "NVIDIA GeForce RTX 4070",
-         "util_pct": 1.0,
-         "mem_used_mib": 2160.0,
+         "util_pct": 92.0,
+         "mem_used_mib": 1855.0,
          "mem_total_mib": 12282.0
         }
        },
        "load_after": {
-        "load1": 2.94,
-        "load5": 1.3,
+        "load1": 1.39,
+        "load5": 0.81,
         "gpu": {
          "name": "NVIDIA GeForce RTX 4070",
-         "util_pct": 1.0,
-         "mem_used_mib": 2160.0,
+         "util_pct": 0.0,
+         "mem_used_mib": 1857.0,
          "mem_total_mib": 12282.0
         }
        },
        "n_group": [
         682,
         682
-       ]
+       ],
+       "topology": "window(2, L-1)",
+       "max_rss_gb_process": 0.698148
       },
       "n_sig_pairs": 11,
       "n_sig_clumps": 1,
@@ -2112,53 +2188,55 @@
        "device": "cuda",
        "device_requested": "auto",
        "device_reason": "large scan (1.33e+09 candidates >= 1.5e+06): GPU expected faster",
-       "engine_seconds": 2.68242022,
-       "wall_seconds": 2.723173370992299,
-       "annotate_seconds": 2.5323569450119976,
-       "rate_per_s": 488890650.21771795,
-       "n_hits": 200000,
+       "engine_seconds": 1.034023765,
+       "wall_seconds": 1.0384639270196203,
+       "annotate_seconds": 1.2576631889969576,
+       "rate_per_s": 1282022384.5626621,
+       "n_hits": 100000,
        "n_sig": 0,
        "last_hit_significant": false,
        "n_exact_nan": 0,
        "cuda_stats": {
-        "n_survivors": 2380947,
+        "n_survivors": 1687213,
         "n_overflow_rescored": 0,
-        "n_launches": 25,
+        "n_launches": 15,
         "n_overflows": 0,
         "n_splits": 0,
         "n_verified": 0,
-        "n_rescore_skipped": 872385,
-        "kernel_seconds": 1.213175943,
-        "rescore_seconds": 1.2583328550000001,
-        "setup_seconds": 0.153721817,
+        "n_rescore_skipped": 1015400,
+        "kernel_seconds": 0.48743032700000005,
+        "rescore_seconds": 0.525711077,
+        "setup_seconds": 0.001305607,
         "histogram_exact": false,
         "histogram_fraction": 1.0,
         "device_name": "NVIDIA GeForce RTX 4070"
        },
        "load_before": {
-        "load1": 3.01,
-        "load5": 1.38,
+        "load1": 1.36,
+        "load5": 0.82,
         "gpu": {
          "name": "NVIDIA GeForce RTX 4070",
-         "util_pct": 1.0,
-         "mem_used_mib": 2160.0,
+         "util_pct": 95.0,
+         "mem_used_mib": 1859.0,
          "mem_total_mib": 12282.0
         }
        },
        "load_after": {
-        "load1": 3.25,
-        "load5": 1.45,
+        "load1": 1.36,
+        "load5": 0.82,
         "gpu": {
          "name": "NVIDIA GeForce RTX 4070",
          "util_pct": 0.0,
-         "mem_used_mib": 2160.0,
+         "mem_used_mib": 1856.0,
          "mem_total_mib": 12282.0
         }
        },
        "n_group": [
         1023,
         1022
-       ]
+       ],
+       "topology": "split(blocks=(1, 2), inner_w=L-1, gap unbounded)",
+       "max_rss_gb_process": 0.731332
       },
       "n_sig_hits": 0,
       "n_sig_clumps": 0,
@@ -3292,7 +3370,42 @@
        }
       ],
       "n_index_in_clumped": 877,
-      "n_clumped": 20000
+      "n_clumped": 20000,
+      "thinned_tail": {
+       "n_markers": 2000,
+       "n_testable": 1330946437,
+       "truncated": false,
+       "1e-6": {
+        "observed": 2037,
+        "expected": 1330.7576995888091,
+        "ratio": 1.5307069052686395,
+        "observed_3chr": 1914,
+        "expected_3chr": 1052.384432435037,
+        "ratio_3chr": 1.8187270174372803,
+        "observed_1chr": 0,
+        "observed_2chr": 123
+       },
+       "1e-7": {
+        "observed": 341,
+        "expected": 133.0937748157848,
+        "ratio": 2.5621033025171793,
+        "observed_3chr": 340,
+        "expected_3chr": 105.2526817717645,
+        "ratio_3chr": 3.2303214918292915,
+        "observed_1chr": 0,
+        "observed_2chr": 1
+       },
+       "1e-8": {
+        "observed": 63,
+        "expected": 13.30914505815253,
+        "ratio": 4.733587298412476,
+        "observed_3chr": 63,
+        "expected_3chr": 10.52508437302091,
+        "ratio_3chr": 5.985700234526266,
+        "observed_1chr": 0,
+        "observed_2chr": 0
+       }
+      }
      },
      "permutations": [
       {
@@ -3310,53 +3423,55 @@
         "device": "cuda",
         "device_requested": "auto",
         "device_reason": "large scan (1.33e+09 candidates >= 1.5e+06): GPU expected faster",
-        "engine_seconds": 2.955395599,
-        "wall_seconds": 2.9958920599892735,
-        "annotate_seconds": 2.5359721259737853,
-        "rate_per_s": 444386504.36717224,
-        "n_hits": 200000,
+        "engine_seconds": 1.307067935,
+        "wall_seconds": 1.3114235390094109,
+        "annotate_seconds": 1.2693232299934607,
+        "rate_per_s": 1015182326.989211,
+        "n_hits": 100000,
         "n_sig": 0,
         "last_hit_significant": false,
         "n_exact_nan": 0,
         "cuda_stats": {
-         "n_survivors": 2361774,
+         "n_survivors": 1684418,
          "n_overflow_rescored": 0,
-         "n_launches": 27,
+         "n_launches": 16,
          "n_overflows": 0,
          "n_splits": 0,
          "n_verified": 0,
-         "n_rescore_skipped": 840200,
-         "kernel_seconds": 1.490923832,
-         "rescore_seconds": 1.2419834680000001,
-         "setup_seconds": 0.155398821,
+         "n_rescore_skipped": 976322,
+         "kernel_seconds": 0.738251432,
+         "rescore_seconds": 0.545669078,
+         "setup_seconds": 0.001439058,
          "histogram_exact": false,
          "histogram_fraction": 1.0,
          "device_name": "NVIDIA GeForce RTX 4070"
         },
         "load_before": {
-         "load1": 2.94,
-         "load5": 1.3,
+         "load1": 1.39,
+         "load5": 0.81,
          "gpu": {
           "name": "NVIDIA GeForce RTX 4070",
-          "util_pct": 1.0,
-          "mem_used_mib": 2160.0,
+          "util_pct": 0.0,
+          "mem_used_mib": 1857.0,
           "mem_total_mib": 12282.0
          }
         },
         "load_after": {
-         "load1": 3.18,
-         "load5": 1.38,
+         "load1": 1.39,
+         "load5": 0.81,
          "gpu": {
           "name": "NVIDIA GeForce RTX 4070",
-          "util_pct": 1.0,
-          "mem_used_mib": 2160.0,
+          "util_pct": 2.0,
+          "mem_used_mib": 1860.0,
           "mem_total_mib": 12282.0
          }
         },
         "n_group": [
          1023,
          1022
-        ]
+        ],
+        "topology": "split(blocks=(1, 2), inner_w=L-1, gap unbounded)",
+        "max_rss_gb_process": 0.72984
        },
        "n_sig_hits": 0,
        "n_sig_clumps": 0,
@@ -3590,7 +3705,42 @@
         }
        ],
        "n_index_in_clumped": 1038,
-       "n_clumped": 20000
+       "n_clumped": 20000,
+       "thinned_tail": {
+        "n_markers": 2000,
+        "n_testable": 1330937144,
+        "truncated": false,
+        "1e-6": {
+         "observed": 1613,
+         "expected": 1330.7484079066207,
+         "ratio": 1.2120998908707206,
+         "observed_3chr": 1115,
+         "expected_3chr": 1052.3770844244345,
+         "ratio_3chr": 1.0595061565881732,
+         "observed_1chr": 31,
+         "observed_2chr": 467
+        },
+        "1e-7": {
+         "observed": 137,
+         "expected": 133.09284552185156,
+         "ratio": 1.0293566078839824,
+         "observed_3chr": 116,
+         "expected_3chr": 105.25194687128729,
+         "ratio_3chr": 1.1021173807060929,
+         "observed_1chr": 0,
+         "observed_2chr": 21
+        },
+        "1e-8": {
+         "observed": 2,
+         "expected": 13.309052130382046,
+         "ratio": 0.1502736618962051,
+         "observed_3chr": 2,
+         "expected_3chr": 10.525010884256554,
+         "ratio_3chr": 0.19002355645936914,
+         "observed_1chr": 0,
+         "observed_2chr": 0
+        }
+       }
       }
      ],
      "inflation": {
@@ -3646,10 +3796,10 @@
        "device": "cuda",
        "device_requested": "auto",
        "device_reason": "large scan (2e+06 candidates >= 1.5e+06): GPU expected faster",
-       "engine_seconds": 0.126087782,
-       "wall_seconds": 0.12967499598744325,
-       "annotate_seconds": 0.7351145750144497,
-       "rate_per_s": 15415462.208254613,
+       "engine_seconds": 0.107395339,
+       "wall_seconds": 0.10937610600376502,
+       "annotate_seconds": 0.7453689459944144,
+       "rate_per_s": 18276386.61712083,
        "n_hits": 50000,
        "n_sig": 7,
        "last_hit_significant": false,
@@ -3662,37 +3812,39 @@
         "n_splits": 0,
         "n_verified": 0,
         "n_rescore_skipped": 523459,
-        "kernel_seconds": 0.020883934,
-        "rescore_seconds": 0.095333645,
-        "setup_seconds": 0.002676925,
+        "kernel_seconds": 0.002044266,
+        "rescore_seconds": 0.09903094800000001,
+        "setup_seconds": 0.001241651,
         "histogram_exact": false,
         "histogram_fraction": 1.0,
         "device_name": "NVIDIA GeForce RTX 4070"
        },
        "load_before": {
-        "load1": 3.25,
-        "load5": 1.45,
+        "load1": 1.36,
+        "load5": 0.82,
         "gpu": {
          "name": "NVIDIA GeForce RTX 4070",
-         "util_pct": 1.0,
-         "mem_used_mib": 2160.0,
+         "util_pct": 89.0,
+         "mem_used_mib": 1855.0,
          "mem_total_mib": 12282.0
         }
        },
        "load_after": {
-        "load1": 3.25,
-        "load5": 1.45,
+        "load1": 1.73,
+        "load5": 0.9,
         "gpu": {
          "name": "NVIDIA GeForce RTX 4070",
-         "util_pct": 2.0,
-         "mem_used_mib": 2160.0,
+         "util_pct": 0.0,
+         "mem_used_mib": 1851.0,
          "mem_total_mib": 12282.0
         }
        },
        "n_group": [
         1023,
         1022
-       ]
+       ],
+       "topology": "window(2, L-1)",
+       "max_rss_gb_process": 0.731332
       },
       "n_sig_pairs": 7,
       "n_sig_clumps": 1,
@@ -3731,7 +3883,33 @@
   ],
   "pooled_observed_1e10": 0,
   "pooled_expected_1e10": 0.1330360847,
-  "pooled_tail_ratio_1e10": null
+  "pooled_tail_ratio_1e10": null,
+  "thinned_pooled": {
+   "1e-6": {
+    "observed": 1884,
+    "expected": 1330.1721926295218,
+    "ratio": 1.4163579801466575,
+    "observed_3chr": 1568,
+    "expected_3chr": 1051.9214041848704,
+    "ratio_3chr": 1.4906056609952116
+   },
+   "1e-7": {
+    "observed": 152,
+    "expected": 133.0352161980766,
+    "ratio": 1.1425546133114608,
+    "observed_3chr": 119,
+    "expected_3chr": 105.20637268207818,
+    "ratio_3chr": 1.1311101881594625
+   },
+   "1e-8": {
+    "observed": 20,
+    "expected": 13.303289298643403,
+    "ratio": 1.503387587161582,
+    "observed_3chr": 5,
+    "expected_3chr": 10.520453544922455,
+    "ratio_3chr": 0.4752646811898312
+   }
+  }
  },
  "timing": {
   "rows": [
@@ -3740,29 +3918,29 @@
     "M": 1364,
     "L_valid": 2000,
     "n_candidates": 1331334000,
-    "wall_seconds": 2.088153800024884,
-    "engine_seconds": 1.985590541,
-    "annotate_seconds": 1.8277226529899053,
-    "rate_per_s": 637565106.5472931,
+    "wall_seconds": 1.1594495319877751,
+    "engine_seconds": 1.102059179,
+    "annotate_seconds": 0.9289837930118665,
+    "rate_per_s": 1148246614.6823518,
     "device": "cuda",
     "device_reason": "large scan (1.33e+09 candidates >= 1.5e+06): GPU expected faster",
     "load_before": {
-     "load1": 2.38,
-     "load5": 1.14,
+     "load1": 1.02,
+     "load5": 0.72,
      "gpu": {
       "name": "NVIDIA GeForce RTX 4070",
       "util_pct": 1.0,
-      "mem_used_mib": 1881.0,
+      "mem_used_mib": 1601.0,
       "mem_total_mib": 12282.0
      }
     },
     "load_after": {
-     "load1": 2.67,
-     "load5": 1.22,
+     "load1": 1.42,
+     "load5": 0.81,
      "gpu": {
       "name": "NVIDIA GeForce RTX 4070",
-      "util_pct": 0.0,
-      "mem_used_mib": 2160.0,
+      "util_pct": 1.0,
+      "mem_used_mib": 1870.0,
       "mem_total_mib": 12282.0
      }
     },
@@ -3776,29 +3954,29 @@
     "M": 1364,
     "L_valid": 2000,
     "n_candidates": 1331334000,
-    "wall_seconds": 1.8410147560061887,
-    "engine_seconds": 1.800714864,
-    "annotate_seconds": 1.7249140449857805,
-    "rate_per_s": 723152270.0492275,
+    "wall_seconds": 0.9730862969881855,
+    "engine_seconds": 0.969008727,
+    "annotate_seconds": 0.8783237299940083,
+    "rate_per_s": 1368156148.2477274,
     "device": "cuda",
     "device_reason": "large scan (1.33e+09 candidates >= 1.5e+06): GPU expected faster",
     "load_before": {
-     "load1": 2.67,
-     "load5": 1.22,
+     "load1": 1.42,
+     "load5": 0.81,
      "gpu": {
       "name": "NVIDIA GeForce RTX 4070",
-      "util_pct": 0.0,
-      "mem_used_mib": 2160.0,
+      "util_pct": 97.0,
+      "mem_used_mib": 1869.0,
       "mem_total_mib": 12282.0
      }
     },
     "load_after": {
-     "load1": 2.94,
-     "load5": 1.3,
+     "load1": 1.42,
+     "load5": 0.81,
      "gpu": {
       "name": "NVIDIA GeForce RTX 4070",
       "util_pct": 0.0,
-      "mem_used_mib": 2160.0,
+      "mem_used_mib": 1868.0,
       "mem_total_mib": 12282.0
      }
     },
@@ -3812,29 +3990,29 @@
     "M": 2045,
     "L_valid": 2000,
     "n_candidates": 1331334000,
-    "wall_seconds": 2.9958920599892735,
-    "engine_seconds": 2.955395599,
-    "annotate_seconds": 2.5359721259737853,
-    "rate_per_s": 444386504.36717224,
+    "wall_seconds": 1.3114235390094109,
+    "engine_seconds": 1.307067935,
+    "annotate_seconds": 1.2693232299934607,
+    "rate_per_s": 1015182326.989211,
     "device": "cuda",
     "device_reason": "large scan (1.33e+09 candidates >= 1.5e+06): GPU expected faster",
     "load_before": {
-     "load1": 2.94,
-     "load5": 1.3,
+     "load1": 1.39,
+     "load5": 0.81,
      "gpu": {
       "name": "NVIDIA GeForce RTX 4070",
-      "util_pct": 1.0,
-      "mem_used_mib": 2160.0,
+      "util_pct": 0.0,
+      "mem_used_mib": 1857.0,
       "mem_total_mib": 12282.0
      }
     },
     "load_after": {
-     "load1": 3.18,
-     "load5": 1.38,
+     "load1": 1.39,
+     "load5": 0.81,
      "gpu": {
       "name": "NVIDIA GeForce RTX 4070",
-      "util_pct": 1.0,
-      "mem_used_mib": 2160.0,
+      "util_pct": 2.0,
+      "mem_used_mib": 1860.0,
       "mem_total_mib": 12282.0
      }
     },
@@ -3848,29 +4026,29 @@
     "M": 2045,
     "L_valid": 2000,
     "n_candidates": 1331334000,
-    "wall_seconds": 2.723173370992299,
-    "engine_seconds": 2.68242022,
-    "annotate_seconds": 2.5323569450119976,
-    "rate_per_s": 488890650.21771795,
+    "wall_seconds": 1.0384639270196203,
+    "engine_seconds": 1.034023765,
+    "annotate_seconds": 1.2576631889969576,
+    "rate_per_s": 1282022384.5626621,
     "device": "cuda",
     "device_reason": "large scan (1.33e+09 candidates >= 1.5e+06): GPU expected faster",
     "load_before": {
-     "load1": 3.01,
-     "load5": 1.38,
+     "load1": 1.36,
+     "load5": 0.82,
      "gpu": {
       "name": "NVIDIA GeForce RTX 4070",
-      "util_pct": 1.0,
-      "mem_used_mib": 2160.0,
+      "util_pct": 95.0,
+      "mem_used_mib": 1859.0,
       "mem_total_mib": 12282.0
      }
     },
     "load_after": {
-     "load1": 3.25,
-     "load5": 1.45,
+     "load1": 1.36,
+     "load5": 0.82,
      "gpu": {
       "name": "NVIDIA GeForce RTX 4070",
       "util_pct": 0.0,
-      "mem_used_mib": 2160.0,
+      "mem_used_mib": 1856.0,
       "mem_total_mib": 12282.0
      }
     },
@@ -3880,9 +4058,9 @@
     "n_exact_nan": 0
    }
   ],
-  "median_rate_k3": 563227878.3825055,
-  "median_wall_k3": 2.4056635855085915,
-  "max_wall_k3": 2.9958920599892735
+  "median_rate_k3": 1215134499.622507,
+  "median_wall_k3": 1.0989567295036977,
+  "max_wall_k3": 1.3114235390094109
  },
  "power": {
   "Ethanol": {
@@ -4020,7 +4198,7 @@
   "n_sig_clumps": 1,
   "other_sig_clumps": 0,
   "meta": {
-   "tag": "Ethanol_tertile_plant",
+   "tag": "Ethanol_tertile_plant_d0.18",
    "k": 3,
    "M": 1364,
    "L_input": 2000,
@@ -4033,53 +4211,55 @@
    "device": "cuda",
    "device_requested": "auto",
    "device_reason": "large scan (1.33e+09 candidates >= 1.5e+06): GPU expected faster",
-   "engine_seconds": 2.749394662,
-   "wall_seconds": 2.7899208360177,
-   "annotate_seconds": 1.7752446880040225,
-   "rate_per_s": 477194185.15843284,
-   "n_hits": 200000,
+   "engine_seconds": 1.379760999,
+   "wall_seconds": 1.3839002520253416,
+   "annotate_seconds": 0.9315310100209899,
+   "rate_per_s": 962015866.4264922,
+   "n_hits": 100000,
    "n_sig": 290,
    "last_hit_significant": false,
    "n_exact_nan": 0,
    "cuda_stats": {
-    "n_survivors": 2337263,
+    "n_survivors": 1627572,
     "n_overflow_rescored": 0,
-    "n_launches": 26,
+    "n_launches": 17,
     "n_overflows": 0,
     "n_splits": 0,
     "n_verified": 0,
-    "n_rescore_skipped": 847223,
-    "kernel_seconds": 1.3363731970000001,
-    "rescore_seconds": 1.205421048,
-    "setup_seconds": 0.147530611,
+    "n_rescore_skipped": 921678,
+    "kernel_seconds": 0.778322523,
+    "rescore_seconds": 0.5766018690000001,
+    "setup_seconds": 0.001695672,
     "histogram_exact": false,
     "histogram_fraction": 1.0,
     "device_name": "NVIDIA GeForce RTX 4070"
    },
    "load_before": {
-    "load1": 3.25,
-    "load5": 1.45,
+    "load1": 1.73,
+    "load5": 0.9,
     "gpu": {
      "name": "NVIDIA GeForce RTX 4070",
-     "util_pct": 1.0,
-     "mem_used_mib": 2160.0,
+     "util_pct": 10.0,
+     "mem_used_mib": 1858.0,
      "mem_total_mib": 12282.0
     }
    },
    "load_after": {
-    "load1": 3.07,
-    "load5": 1.45,
+    "load1": 1.73,
+    "load5": 0.9,
     "gpu": {
      "name": "NVIDIA GeForce RTX 4070",
      "util_pct": 0.0,
-     "mem_used_mib": 2160.0,
+     "mem_used_mib": 1881.0,
      "mem_total_mib": 12282.0
     }
    },
    "n_group": [
     682,
     682
-   ]
+   ],
+   "topology": "split(blocks=(1, 2), inner_w=L-1, gap unbounded)",
+   "max_rss_gb_process": 0.731332
   }
  },
  "replication": {
@@ -4088,6 +4268,7 @@
   "rows": [
    {
     "trait": "Ethanol",
+    "design": "tertile",
     "loci": [
      120,
      655,
@@ -4120,6 +4301,7 @@
    },
    {
     "trait": "Ethanol",
+    "design": "tertile",
     "loci": [
      78,
      759,
@@ -4152,6 +4334,7 @@
    },
    {
     "trait": "Ethanol",
+    "design": "tertile",
     "loci": [
      525,
      1270,
@@ -4184,6 +4367,7 @@
    },
    {
     "trait": "Ethanol",
+    "design": "tertile",
     "loci": [
      1202,
      1443,
@@ -4216,6 +4400,7 @@
    },
    {
     "trait": "Ethanol",
+    "design": "tertile",
     "loci": [
      1202,
      1443,
@@ -4250,6 +4435,326 @@
   "n_replicated": 0,
   "n_same_sign": 2,
   "n_rep_nominal": 0,
+  "secondary": {
+   "n_candidates": 5,
+   "rows": [
+    {
+     "trait": "Ethanol",
+     "design": "median",
+     "loci": [
+      686,
+      1311,
+      1990
+     ],
+     "chrom": [
+      7,
+      12,
+      16
+     ],
+     "pos": [
+      508787,
+      381256,
+      816544
+     ],
+     "discovery_rank": 1,
+     "discovery_significant": false,
+     "discovery_log10_p_exact": -9.315016827404818,
+     "discovery_theta_diff": -2.2579362991725036,
+     "rep_n": 2216,
+     "rep_g2": 0.47717317872661624,
+     "rep_log10_p_exact": -0.3018595448123458,
+     "rep_theta_diff": -0.23587351617300367,
+     "same_sign": true,
+     "rep_log10_p_bonf": 0.0,
+     "replicated": false,
+     "rep_continuous_log10_p": -0.6019034270233222,
+     "rep_continuous_coef": -0.024370999506444627,
+     "full_panel_log10_p_exact": -4.969805232310059
+    },
+    {
+     "trait": "Ethanol",
+     "design": "median",
+     "loci": [
+      1202,
+      1443,
+      1528
+     ],
+     "chrom": [
+      11,
+      12,
+      13
+     ],
+     "pos": [
+      486922,
+      1012807,
+      398377
+     ],
+     "discovery_rank": 2,
+     "discovery_significant": false,
+     "discovery_log10_p_exact": -8.40412830257872,
+     "discovery_theta_diff": -2.1564823640112243,
+     "rep_n": 2216,
+     "rep_g2": 0.4227977229024589,
+     "rep_log10_p_exact": -0.21592621270428788,
+     "rep_theta_diff": 0.2216220589568385,
+     "same_sign": false,
+     "rep_log10_p_bonf": 0.0,
+     "replicated": false,
+     "rep_continuous_log10_p": -0.3114318906706864,
+     "rep_continuous_coef": 0.014713888870809362,
+     "full_panel_log10_p_exact": -3.6170335862658045
+    },
+    {
+     "trait": "Ethanol",
+     "design": "median",
+     "loci": [
+      114,
+      1287,
+      1590
+     ],
+     "chrom": [
+      2,
+      12,
+      13
+     ],
+     "pos": [
+      372958,
+      252448,
+      849836
+     ],
+     "discovery_rank": 3,
+     "discovery_significant": false,
+     "discovery_log10_p_exact": -8.316850931175017,
+     "discovery_theta_diff": 2.117259416474802,
+     "rep_n": 2216,
+     "rep_g2": 0.2363947695550621,
+     "rep_log10_p_exact": -0.13535935688377695,
+     "rep_theta_diff": 0.1659056166898587,
+     "same_sign": true,
+     "rep_log10_p_bonf": 0.0,
+     "replicated": false,
+     "rep_continuous_log10_p": -0.022087175499484173,
+     "rep_continuous_coef": -0.0013198860378119339,
+     "full_panel_log10_p_exact": -4.316290156363264
+    },
+    {
+     "trait": "Ethanol",
+     "design": "median",
+     "loci": [
+      675,
+      1311,
+      1990
+     ],
+     "chrom": [
+      7,
+      12,
+      16
+     ],
+     "pos": [
+      451905,
+      381256,
+      816544
+     ],
+     "discovery_rank": 4,
+     "discovery_significant": false,
+     "discovery_log10_p_exact": -8.260906035196681,
+     "discovery_theta_diff": -2.1027880518136666,
+     "rep_n": 2216,
+     "rep_g2": 3.309291698663941,
+     "rep_log10_p_exact": -1.057349486375872,
+     "rep_theta_diff": -0.620645847104452,
+     "same_sign": true,
+     "rep_log10_p_bonf": -0.35837948203985304,
+     "replicated": false,
+     "rep_continuous_log10_p": -1.5560644215938444,
+     "rep_continuous_coef": -0.04666263276221803,
+     "full_panel_log10_p_exact": -6.325858914167033
+    },
+    {
+     "trait": "Ethanol",
+     "design": "median",
+     "loci": [
+      120,
+      655,
+      1687
+     ],
+     "chrom": [
+      2,
+      7,
+      14
+     ],
+     "pos": [
+      393708,
+      315309,
+      665036
+     ],
+     "discovery_rank": 5,
+     "discovery_significant": false,
+     "discovery_log10_p_exact": -7.940500663120936,
+     "discovery_theta_diff": 2.0845750974366766,
+     "rep_n": 2216,
+     "rep_g2": 0.4322369564548012,
+     "rep_log10_p_exact": -0.21661390321794977,
+     "rep_theta_diff": 0.2246477784568368,
+     "same_sign": true,
+     "rep_log10_p_bonf": 0.0,
+     "replicated": false,
+     "rep_continuous_log10_p": -0.19393928209598474,
+     "rep_continuous_coef": 0.009936980445639926,
+     "full_panel_log10_p_exact": -4.548050123169369
+    }
+   ],
+   "n_replicated": 0,
+   "n_same_sign": 4,
+   "n_rep_nominal": 0,
+   "note": "post hoc (not pre-specified): the top 10 clumps per trait of the secondary (median) design, tested in the held-out half with the median split formed inside that half"
+  },
+  "held_out_thinned_tails": {
+   "Ethanol_tertile": {
+    "real": {
+     "n_markers": 2000,
+     "n_testable": 1330517584,
+     "truncated": false,
+     "1e-6": {
+      "observed": 1569,
+      "expected": 1330.3289074031309,
+      "ratio": 1.1794075820413217,
+      "observed_3chr": 1239,
+      "expected_3chr": 1052.0453367295627,
+      "ratio_3chr": 1.177705899872731,
+      "observed_1chr": 0,
+      "observed_2chr": 330
+     },
+     "1e-7": {
+      "observed": 152,
+      "expected": 133.05088979575368,
+      "ratio": 1.1424200186359903,
+      "observed_3chr": 108,
+      "expected_3chr": 105.21876761332729,
+      "ratio_3chr": 1.0264328546110097,
+      "observed_1chr": 0,
+      "observed_2chr": 44
+     },
+     "1e-8": {
+      "observed": 23,
+      "expected": 13.3048566310401,
+      "ratio": 1.7286920586833854,
+      "observed_3chr": 18,
+      "expected_3chr": 10.521693016401933,
+      "ratio_3chr": 1.710751299428749,
+      "observed_1chr": 0,
+      "observed_2chr": 5
+     }
+    },
+    "perm": {
+     "n_markers": 2000,
+     "n_testable": 1330483040,
+     "truncated": false,
+     "1e-6": {
+      "observed": 1375,
+      "expected": 1330.294368301709,
+      "ratio": 1.0336058189552162,
+      "observed_3chr": 856,
+      "expected_3chr": 1052.018022656792,
+      "ratio_3chr": 0.8136742732203738,
+      "observed_1chr": 5,
+      "observed_2chr": 514
+     },
+     "1e-7": {
+      "observed": 74,
+      "expected": 133.0474354183051,
+      "ratio": 0.5561926073008607,
+      "observed_3chr": 50,
+      "expected_3chr": 105.21603583649686,
+      "ratio_3chr": 0.4752127335200005,
+      "observed_1chr": 2,
+      "observed_2chr": 22
+     },
+     "1e-8": {
+      "observed": 1,
+      "expected": 13.304511199327667,
+      "ratio": 0.07516247572105725,
+      "observed_3chr": 0,
+      "expected_3chr": 10.521419843489431,
+      "ratio_3chr": 0.0,
+      "observed_1chr": 0,
+      "observed_2chr": 1
+     }
+    }
+   },
+   "Ethanol_median": {
+    "real": {
+     "n_markers": 2000,
+     "n_testable": 1330990423,
+     "truncated": false,
+     "1e-6": {
+      "observed": 1981,
+      "expected": 1330.80167935129,
+      "ratio": 1.4885764203165528,
+      "observed_3chr": 1779,
+      "expected_3chr": 1052.4192123332796,
+      "ratio_3chr": 1.690391033489255,
+      "observed_1chr": 0,
+      "observed_2chr": 202
+     },
+     "1e-7": {
+      "observed": 120,
+      "expected": 133.09817338706932,
+      "ratio": 0.9015901341562526,
+      "observed_3chr": 96,
+      "expected_3chr": 105.25616023215306,
+      "ratio_3chr": 0.9120606317792929,
+      "observed_1chr": 0,
+      "observed_2chr": 24
+     },
+     "1e-8": {
+      "observed": 3,
+      "expected": 13.309584907599701,
+      "ratio": 0.22540146975485434,
+      "observed_3chr": 3,
+      "expected_3chr": 10.525432212985285,
+      "ratio_3chr": 0.28502392484166905,
+      "observed_1chr": 0,
+      "observed_2chr": 0
+     }
+    },
+    "perm": {
+     "n_markers": 2000,
+     "n_testable": 1331012318,
+     "truncated": false,
+     "1e-6": {
+      "observed": 1783,
+      "expected": 1330.8235712464275,
+      "ratio": 1.3397718815049777,
+      "observed_3chr": 1576,
+      "expected_3chr": 1052.4365247934263,
+      "ratio_3chr": 1.4974774847436423,
+      "observed_1chr": 1,
+      "observed_2chr": 206
+     },
+     "1e-7": {
+      "observed": 215,
+      "expected": 133.10036287277558,
+      "ratio": 1.615322418057631,
+      "observed_3chr": 195,
+      "expected_3chr": 105.25789171240152,
+      "ratio_3chr": 1.85259268286318,
+      "observed_1chr": 0,
+      "observed_2chr": 20
+     },
+     "1e-8": {
+      "observed": 17,
+      "expected": 13.309803852346798,
+      "ratio": 1.2772539842503046,
+      "observed_3chr": 17,
+      "expected_3chr": 10.525605357986423,
+      "ratio_3chr": 1.6151090053078092,
+      "observed_1chr": 0,
+      "observed_2chr": 0
+     }
+    }
+   }
+  },
   "positive_control_pair": {
    "q1": 19025,
    "q2": 23472,
@@ -4285,10 +4790,10 @@
   "n_candidates_established": 0
  },
  "projection": {
-  "per_trait_scan_s": 2.4056635855085915,
-  "all20_real_only_h": 0.013364797697269953,
-  "all20_with_3_perms_h": 0.05345919078907981,
+  "per_trait_scan_s": 1.0989567295036977,
+  "all20_real_only_h": 0.006105315163909432,
+  "all20_with_3_perms_h": 0.02442126065563773,
   "note": "median wall time of the k = 3 scans of this run (primary and secondary designs, real and permuted) on the shared RTX 4070; quick mode uses 2,000 markers"
  },
- "total_seconds": 32.7
+ "total_seconds": 24.3
 }

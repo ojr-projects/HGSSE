@@ -49,10 +49,17 @@ samples) with ``contrast=`` groups: per triple the LRT that the three-way log-li
 differs between high and low, with every lower-order term free per group (= the 4-way
 SNP x SNP x SNP x trait term = a logistic model of the group on the three markers with all
 main and pairwise terms, testing the three-way product). ``device="auto"`` (recorded; it
-must resolve to the GPU). top_k = 200,000 hits by g2_contrast, annotated with the exact
+must resolve to the GPU). top_k = 100,000 hits by g2_contrast, annotated with the exact
 conditional p. If a full scan of the 28,220 markers takes longer than 2 h per trait the
 search falls back to an LD-thinned marker set (not expected: a 5,000-marker probe ran at
 2.7-3.0e9 triples/s, i.e. ~21 min for 3.7e12 triples).
+Amendment (after the first full run was killed by the OOM killer during its first,
+PERMUTED scan; no real-trait scan had run): the triples are enumerated with the existing
+split topology, blocks (1, 2), unbounded gap (one anchor site, then any pair to its right),
+instead of window(3, L-1), whose pattern table is O(L^2) and does not fit in host memory at
+L = 28,220; both cover every triple exactly once with identical statistics (checked at
+2,000 markers). top_k was lowered from 200,000 to 100,000 to bound the host-side survivor
+buffer.
 
 Multiple testing (primary). Exact-Bonferroni over the engine's testable count:
 log10_p_exact_testable_bonf <= log10(0.05). (tarone="full" is CPU-only and unavailable with
@@ -71,6 +78,14 @@ per-hit refits below are for. Reported: significant hits / clumps per permutatio
 j-th largest statistic (j = 1, 10, 100, 1,000, 10,000, 100,000) of the real scan against the
 permutations, and the tail ratio observed / expected count of triples with asymptotic
 p <= 1e-9, 1e-10, 1e-11 (expected = n_testable x p).
+Post-hoc addition (after the first null scans): at full marker density neighbouring markers
+are nearly identical, so the count of triples beyond a deep threshold is extremely
+overdispersed (its mean is n_testable x p, its typical value far lower); the tail ratio of
+one scan is then not a calibration measure. A supplementary diagnostic scans, for every
+permuted (and the real) grouping, the 2,000 evenly spaced markers of quick mode completely
+down to G2 = 18 and reports observed / expected counts at chi2_1 p = 1e-6, 1e-7, 1e-8 overall
+and for three-chromosome triples (the GPU result equals the CPU result: checked at 700
+markers on a real trait, identical ranks and scores).
 
 Chromosome classes. Every hit is classed by the number of distinct chromosomes among its
 three markers (3, 2, 1). In a recombinant cross, markers on different chromosomes are
@@ -138,6 +153,7 @@ import hashlib
 import json
 import os
 import re
+import resource
 import shutil
 import subprocess
 import sys
@@ -175,7 +191,7 @@ PRIMARY, SECONDARY = "tertile", "median"
 MIN_MAF = 0.05
 ALPHA = 0.05
 LOG_ALPHA = float(np.log10(ALPHA))
-TOP_K = 200_000
+TOP_K = 100_000
 CLUMP_BP = 50_000
 MATCH_BP = 50_000
 N_CLUMP_LIST = 20_000          # strongest hits clumped (all significant hits are clumped)
@@ -485,6 +501,25 @@ def family_class_counts(valid_chrom):
     return {"3": three, "2": total - one - three, "1": one, "total": total}
 
 
+def topology(k, L):
+    """All k-subsets of L loci. k = 2: window(2, L-1) (L pattern rows). k = 3: split blocks
+    (1, 2) with unbounded gap: a single anchor site followed by any pair to its right
+    (pattern table of L-1 rows). The window(3, L-1) form covers the same triples but its
+    pattern table has C(L-1, 2) rows (3.98e8 x 2 int64 = 6.4 GB at L = 28,220) and the scan
+    ran out of host memory (15 GB) - see the M16 log. Same candidates, same statistics; only
+    the rank order of candidates differs."""
+    if k == 2:
+        t = h2h.topo_all(2, L)
+    elif k == 3:
+        t = hgsse.Topology.split(blocks=(1, 2), inner_w=L - 1, gap_min=1, gap_max=None,
+                                 max_rows=10**9)
+    else:
+        raise ValueError(k)
+    if t.count(L, 1) != comb(L, k):
+        raise RuntimeError("topology does not cover every k-subset exactly once")
+    return t
+
+
 def run_scan(tag, X, y, k, *, mode, top_k=TOP_K, force=False):
     """Scan (cached by tag). Returns a dict of arrays + metadata."""
     os.makedirs(os.path.join(RUNS, mode), exist_ok=True)
@@ -496,7 +531,7 @@ def run_scan(tag, X, y, k, *, mode, top_k=TOP_K, force=False):
         d["meta"] = json.load(open(meta_path))
         return d
     ds = dataset(X)
-    topo = h2h.topo_all(k, ds.L)
+    topo = topology(k, ds.L)
     state = h2h.load_state()
     t0 = time.perf_counter()
     with quiet():
@@ -535,7 +570,10 @@ def run_scan(tag, X, y, k, *, mode, top_k=TOP_K, force=False):
                 cuda_stats={kk: v for kk, v in (r.extra.get("cuda_stats") or {}).items()
                             if isinstance(v, (int, float, str))},
                 load_before=state, load_after=state_after,
-                n_group=[int((np.asarray(y) == 0).sum()), int((np.asarray(y) == 1).sum())])
+                n_group=[int((np.asarray(y) == 0).sum()), int((np.asarray(y) == 1).sum())],
+                topology=("split(blocks=(1, 2), inner_w=L-1, gap unbounded)" if k == 3
+                          else "window(2, L-1)"),
+                max_rss_gb_process=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1e6)
     d["valid"] = valid
     np.savez_compressed(path, **d)
     with open(meta_path, "w") as f:
@@ -806,6 +844,37 @@ def scan_summary(d, chrom, pos, pubs, fam_counts):
     return out
 
 
+THIN_MARKERS = 2000
+THIN_MIN_SCORE = 18.0
+THIN_G2 = {"1e-6": 23.9284, "1e-7": 28.3740, "1e-8": 32.8413}
+
+
+def thinned_tail(X, y, chrom):
+    """Complete tail (G2 >= 18) of the k = 3 contrast scan on 2,000 evenly spaced markers."""
+    sub = h2h.thin(X.shape[1], min(THIN_MARKERS, X.shape[1]))
+    ds = dataset(X[:, sub])
+    topo = topology(3, ds.L)
+    with quiet():
+        r = hgsse.scan(ds, topo, contrast=np.asarray(y), top_k=5_000_000,
+                       min_score=THIN_MIN_SCORE, device="auto", n_threads=THREADS,
+                       annotate=False)
+    sc = np.asarray(r.hits.score)
+    cls = chrom_classes(np.asarray(r.hits.loci), chrom[sub]) if len(sc) else np.zeros(0, int)
+    vm = valid_mask(X[:, sub])
+    fc = family_class_counts(chrom[sub][vm])
+    n = int(r.n_testable)
+    out = dict(n_markers=int(len(sub)), n_testable=n, truncated=bool(r.truncated))
+    for name, g in THIN_G2.items():
+        p = float(stats.chi2.sf(g, 1))
+        o, o3 = int(np.sum(sc >= g)), int(np.sum((sc >= g) & (cls == 3)))
+        e, e3 = n * p, n * p * fc["3"] / fc["total"]
+        out[name] = dict(observed=o, expected=e, ratio=o / e, observed_3chr=o3, expected_3chr=e3,
+                         ratio_3chr=o3 / e3 if e3 else None,
+                         observed_1chr=int(np.sum((sc >= g) & (cls == 1))),
+                         observed_2chr=int(np.sum((sc >= g) & (cls == 2))))
+    return out
+
+
 def k2_summary(d, chrom, pos, pubs):
     lpb = d["lpb"]
     sig = lpb <= LOG_ALPHA
@@ -977,11 +1046,13 @@ def main():
                 if d["meta"]["wall_seconds"] > MAX_SCAN_SECONDS:
                     gate_fail_time = True
                 perms.append(scan_summary(d, chrom, pos, pubs, fam_counts))
+                perms[-1]["thinned_tail"] = thinned_tail(Xdev[sp], yp, chrom)
             tag = f"{tr}_{des}_real"
             log(f"scan {tag}")
             d = run_scan(tag, Xs, y, 3, mode=mode, force=args.rerun)
             timing_rows.append(d["meta"])
             real = scan_summary(d, chrom, pos, pubs, fam_counts)
+            real["thinned_tail"] = thinned_tail(Xs, y, chrom)
             # k = 2 comparison
             d2 = run_scan(f"{tr}_{des}_k2", Xs, y, 2, mode=mode, top_k=50_000, force=args.rerun)
             k2 = k2_summary(d2, chrom, pos, pubs)
@@ -1029,6 +1100,16 @@ def main():
                                tail_ratios_1e10=ratios, pooled_observed_1e10=pooled_obs,
                                pooled_expected_1e10=pooled_exp,
                                pooled_tail_ratio_1e10=pooled_ratio)
+    thin_pool = {}
+    for name in THIN_G2:
+        o = sum(p["thinned_tail"][name]["observed"] for p in prim_perms)
+        e = sum(p["thinned_tail"][name]["expected"] for p in prim_perms)
+        o3 = sum(p["thinned_tail"][name]["observed_3chr"] for p in prim_perms)
+        e3 = sum(p["thinned_tail"][name]["expected_3chr"] for p in prim_perms)
+        thin_pool[name] = dict(observed=o, expected=e, ratio=o / e if e else None,
+                               observed_3chr=o3, expected_3chr=e3,
+                               ratio_3chr=o3 / e3 if e3 else None)
+    out["null_summary"]["thinned_pooled"] = thin_pool
     # ------------------------------------------------------------------ timing / G1
     rates = [m["rate_per_s"] for m in timing_rows if m["k"] == 3]
     walls = [m["wall_seconds"] for m in timing_rows if m["k"] == 3]
@@ -1083,7 +1164,7 @@ def main():
     tn = tp + dl80 * np.prod(2 * Xdev[:, tri].astype(float) - 1, axis=1)
     sp, yp, _ = make_groups(tn, PRIMARY)
     log(f"scan plant check {tr0} delta {dl80}")
-    d = run_scan(f"{tr0}_{PRIMARY}_plant", Xdev[sp], yp, 3, mode=mode, force=args.rerun)
+    d = run_scan(f"{tr0}_{PRIMARY}_plant_d{dl80:.2f}", Xdev[sp], yp, 3, mode=mode, force=args.rerun)
     fam_counts = family_class_counts(chrom[valid_mask(Xdev[sp])])
     ps = scan_summary(d, chrom, pos, [], fam_counts)
     hit_rows = np.flatnonzero(np.all(np.sort(d["loci"], axis=1) == tri, axis=1))
@@ -1112,48 +1193,75 @@ def main():
     if full is not None:
         Gf = full["G"][:, idx]
         rr = full["rep_rows"]
-        cands = []
+        def candidates(des, with_sig):
+            cands = []
+            for tr in traits:
+                real = out["traits"][tr]["designs"][des]["real"]
+                sigc = [c for c in real["top_clumps"] if c["significant"]] if with_sig else []
+                top = sorted(real["top_clumps"], key=lambda c: c["rank"])[:N_REPL_TOP]
+                seen = set()
+                for c in sigc + top:
+                    key = tuple(c["loci"])
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    cands.append((tr, c))
+            return cands
+
+        def replicate(des, cands):
+            n_c = len(cands)
+            rows = []
+            for tr, c in cands:
+                tfull = full["traits"][tr]
+                trep = tfull[rr]
+                sel, y, _ = make_groups(trep, des)
+                Xr = Gf[rr][sel][:, c["loci"]]
+                e = triple_exact(Xr, y)
+                keepr = ~np.isnan(trep)
+                cont = refit_triple(Xr, y, trep[keepr], Gf[rr][keepr][:, c["loci"]])["continuous"]
+                selA, yA, _ = make_groups(tfull, des)
+                eA = triple_exact(Gf[selA][:, c["loci"]], yA)
+                same = bool(np.sign(e["theta_diff"]) == np.sign(c["theta_diff"])) \
+                    if e["testable"] else False
+                rows.append(dict(trait=tr, design=des, loci=c["loci"], chrom=c["chrom"],
+                                 pos=c["pos"], discovery_rank=c["rank"],
+                                 discovery_significant=c["significant"],
+                                 discovery_log10_p_exact=c["log10_p_exact"],
+                                 discovery_theta_diff=c["theta_diff"],
+                                 rep_n=int(sel.sum()), rep_g2=e["g2"],
+                                 rep_log10_p_exact=e["log10_p_exact"],
+                                 rep_theta_diff=e["theta_diff"], same_sign=same,
+                                 rep_log10_p_bonf=min(0.0, e["log10_p_exact"] + np.log10(n_c)),
+                                 replicated=bool(same and e["log10_p_exact"] + np.log10(n_c)
+                                                 <= LOG_ALPHA),
+                                 rep_continuous_log10_p=cont["log10_p"],
+                                 rep_continuous_coef=cont["coef_three_way_sd"],
+                                 full_panel_log10_p_exact=eA["log10_p_exact"]))
+            return dict(n_candidates=n_c, rows=rows,
+                        n_replicated=sum(r["replicated"] for r in rows),
+                        n_same_sign=sum(r["same_sign"] for r in rows),
+                        n_rep_nominal=sum(r["rep_log10_p_exact"] <= LOG_ALPHA for r in rows))
+
+        repl.update(replicate(PRIMARY, candidates(PRIMARY, True)))
+        sec = replicate(SECONDARY, candidates(SECONDARY, False))
+        sec["note"] = ("post hoc (not pre-specified): the top 10 clumps per trait of the "
+                       "secondary (median) design, tested in the held-out half with the median "
+                       "split formed inside that half")
+        repl["secondary"] = sec
+        # post hoc: does the genome-wide tail (2,000 evenly spaced markers) of the real
+        # grouping replicate in the held-out half? Real vs one within-tetrad permutation.
+        tails = {}
+        rng_t = np.random.default_rng(args.seed + 3)
         for tr in traits:
-            real = out["traits"][tr]["designs"][PRIMARY]["real"]
-            sigc = [c for c in real["top_clumps"] if c["significant"]]
-            top = real["top_clumps"][:N_REPL_TOP]
-            seen = set()
-            for c in sigc + top:
-                key = tuple(c["loci"])
-                if key in seen:
-                    continue
-                seen.add(key)
-                cands.append((tr, c))
-        n_c = len(cands)
-        rows = []
-        for tr, c in cands:
-            tfull = full["traits"][tr]
-            trep = tfull[rr]
-            sel, y, _ = make_groups(trep, PRIMARY)
-            Xr = Gf[rr][sel][:, c["loci"]]
-            e = triple_exact(Xr, y)
-            keepr = ~np.isnan(trep)
-            cont = refit_triple(Xr, y, trep[keepr], Gf[rr][keepr][:, c["loci"]])["continuous"]
-            selA, yA, _ = make_groups(tfull, PRIMARY)
-            eA = triple_exact(Gf[selA][:, c["loci"]], yA)
-            same = bool(np.sign(e["theta_diff"]) == np.sign(c["theta_diff"])) if e["testable"] else False
-            rows.append(dict(trait=tr, loci=c["loci"], chrom=c["chrom"], pos=c["pos"],
-                             discovery_rank=c["rank"],
-                             discovery_significant=c["significant"],
-                             discovery_log10_p_exact=c["log10_p_exact"],
-                             discovery_theta_diff=c["theta_diff"],
-                             rep_n=int(sel.sum()), rep_g2=e["g2"],
-                             rep_log10_p_exact=e["log10_p_exact"],
-                             rep_theta_diff=e["theta_diff"], same_sign=same,
-                             rep_log10_p_bonf=min(0.0, e["log10_p_exact"] + np.log10(n_c)),
-                             replicated=bool(same and e["log10_p_exact"] + np.log10(n_c)
-                                             <= LOG_ALPHA),
-                             rep_continuous_log10_p=cont["log10_p"],
-                             rep_continuous_coef=cont["coef_three_way_sd"],
-                             full_panel_log10_p_exact=eA["log10_p_exact"]))
-        repl.update(n_candidates=n_c, rows=rows, n_replicated=sum(r["replicated"] for r in rows),
-                    n_same_sign=sum(r["same_sign"] for r in rows),
-                    n_rep_nominal=sum(r["rep_log10_p_exact"] <= LOG_ALPHA for r in rows))
+            trep = full["traits"][tr][rr]
+            fam_r = full["tetrad"][rr]
+            for des in (PRIMARY, SECONDARY):
+                sel, y, _ = make_groups(trep, des)
+                tp = permute_within(trep, fam_r, rng_t)
+                sp, yp, _ = make_groups(tp, des)
+                tails[f"{tr}_{des}"] = dict(real=thinned_tail(Gf[rr][sel], y, chrom),
+                                            perm=thinned_tail(Gf[rr][sp], yp, chrom))
+        repl["held_out_thinned_tails"] = tails
         # positive control: published Ethanol pair at k = 2 (median and tertile) in the half
         pc = {}
         q = max(Y["published"]["Ethanol"], key=lambda q: q["lod"])
@@ -1296,6 +1404,13 @@ def render_md(o):
                   f"{S['top1000_by_chrom_class']['3']}/{S['top1000_by_chrom_class']['2']}/{S['top1000_by_chrom_class']['1']} | "
                   + " | ".join(f"{_f(tl[t]['observed'])}/{_f(tl[t]['expected'], 1)}" for t in ("-9.0", "-10.0", "-11.0")) + " |")
             w("")
+            w("Supplementary complete tail on 2,000 evenly spaced markers (obs/exp; "
+              "three-chromosome triples in brackets): " + "; ".join(
+                  f"{name}: " + ", ".join(
+                      f"{nm2} {S['thinned_tail'][name]['observed']}/{_f(S['thinned_tail'][name]['expected'], 1)} "
+                      f"[{S['thinned_tail'][name]['observed_3chr']}/{_f(S['thinned_tail'][name]['expected_3chr'], 1)}]"
+                      for nm2, S in [("real", R)] + [(f"perm{i}", p) for i, p in enumerate(d["permutations"])])
+                  for name in THIN_G2) + "\n")
             w("Top statistic (g2_contrast) at rank j, real vs permutations: " + "; ".join(
                 f"j={j}: {_f(v['real'], 1)} vs {_f(v['null_mean'], 1)} (max {_f(v['null_max'], 1)})"
                 for j, v in d["inflation"].items()) + "\n")
@@ -1339,6 +1454,11 @@ def render_md(o):
       f"scan: {', '.join(_f(r) for r in N['tail_ratios_1e10'])} (pooled "
       f"{N['pooled_observed_1e10']:,} / {_f(N['pooled_expected_1e10'], 1)} = "
       f"{_f(N['pooled_tail_ratio_1e10'])}).\n")
+    w("Supplementary (post hoc) complete tail on 2,000 evenly spaced markers, pooled over the "
+      "permutation scans: " + "; ".join(
+          f"p ≤ {name}: {v['observed']:,} / {_f(v['expected'], 1)} = {_f(v['ratio'])} "
+          f"(three chromosomes {v['observed_3chr']:,} / {_f(v['expected_3chr'], 1)} = "
+          f"{_f(v['ratio_3chr'])})" for name, v in N["thinned_pooled"].items()) + ".\n")
     # power
     w("## Planted pure three-way effect: power\n")
     w("t' = t_perm + δ·s, s = product of the three ±1 markers (three chromosomes), trait "
@@ -1382,6 +1502,32 @@ def render_md(o):
             w(f"| {r['trait']} | {_tri(r)} | {r['discovery_rank']} | {_f(r['discovery_significant'])} | "
               f"{_f(r['discovery_log10_p_exact'])} | {r['rep_n']:,} | {_f(r['rep_log10_p_exact'])} | "
               f"{_f(r['same_sign'])} | {_f(r['rep_continuous_log10_p'])} | {_f(r['full_panel_log10_p_exact'])} |")
+        S2 = R.get("secondary")
+        if S2:
+            w(f"\n**Secondary design, post hoc** ({S2['note']}): {S2['n_candidates']} candidates; "
+              f"replicated (same sign, p × {S2['n_candidates']} ≤ 0.05): **{S2['n_replicated']}**; "
+              f"same sign {S2['n_same_sign']}; nominal p ≤ 0.05: {S2['n_rep_nominal']}.\n")
+            w("| trait | triple | disc. rank | disc. log10 p | rep n | rep log10 p | same sign | rep cont. log10 p |")
+            w("|---|---|---|---|---|---|---|---|")
+            for r in S2["rows"]:
+                w(f"| {r['trait']} | {_tri(r)} | {r['discovery_rank']} | {_f(r['discovery_log10_p_exact'])} | "
+                  f"{r['rep_n']:,} | {_f(r['rep_log10_p_exact'])} | {_f(r['same_sign'])} | "
+                  f"{_f(r['rep_continuous_log10_p'])} |")
+        HT = R.get("held_out_thinned_tails")
+        if HT:
+            w("\n**Genome-wide tail in the held-out half (post hoc)**: complete k = 3 contrast tail "
+              "on the 2,000 evenly spaced markers, real grouping vs one within-tetrad permutation "
+              "(observed / expected; three-chromosome triples in brackets):\n")
+            w("| trait, design | real p≤1e-6 | real p≤1e-7 | real p≤1e-8 | perm p≤1e-6 | perm p≤1e-7 | perm p≤1e-8 |")
+            w("|---|---|---|---|---|---|---|")
+            for key, v in HT.items():
+                cells = []
+                for part in ("real", "perm"):
+                    for name in THIN_G2:
+                        x = v[part][name]
+                        cells.append(f"{x['observed']}/{_f(x['expected'], 0)} "
+                                     f"[{x['observed_3chr']}/{_f(x['expected_3chr'], 0)}]")
+                w(f"| {key} | " + " | ".join(cells) + " |")
         pc = R["positive_control_pair"]
         w(f"\nPositive control, published Ethanol pair (LOD {pc['lod']:.1f}) at k = 2 in the "
           f"held-out half: " + "; ".join(f"{des}: n {v['n']:,}, G² {_f(v['g2'], 1)}, log10 p "
