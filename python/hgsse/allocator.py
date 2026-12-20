@@ -129,6 +129,9 @@ _STRATA_SLOWDOWN = {
     ("cuda", "hist"): {1: 1.0, 2: 3.7, 4: 9.0, 8: 31.0, 32: 400.0},
 }
 _SEED_OVERHEAD = {"cpu": 0.005, "cuda": 0.015}
+#: M18: floor on the alive (unpruned) share in the CPU cost model's pruning factor.
+_PRUNE_ALIVE_FLOOR = 0.03
+
 #: GPU warm-up before the first GPU scan of a run (seconds; priced in the plan).
 GPU_WARMUP_SECONDS = 0.3
 #: M8c budget guard: a plan whose planning time (benchmark included) exceeds this fraction
@@ -1166,6 +1169,12 @@ class _Planner:
         self.n_threads = n_threads
         self.seed = seed
         self.n_power = int(n_power_samples)
+        # M18: rescale CPU costs by the estimated pruned share. Off: the cost model is
+        # measured on this dataset with the pruning engine, so the pruned share is already
+        # in it; the extra factor made estimates worse (1000 Genomes rare k = 3: actual /
+        # estimate 1.03-1.11 without, 0.63-0.79 with; validation/investigations/
+        # distinct_and_pruning/results/allocator_prune.md). Kept for experiments.
+        self.prune_costs = False
         self.benchmark = bool(benchmark)
         self.retain_factor = float(retain_factor)
         self.bench_seconds = float(bench_seconds)
@@ -1312,6 +1321,7 @@ class _Planner:
         self._gpu_k: dict = {}
         #: M8c: (topology, engine s, annotation s, hits) of each benchmark scan _time ran
         self._time_parts: dict = {}
+        self._prune_obs = None   # M18: (n_evaluated, pruned share) of the largest CPU bench
         self._scan_parts = None
         self._last_res = None
         self._topos: dict = {}
@@ -1437,6 +1447,10 @@ class _Planner:
             from . import tuner as _tuner
             _tuner._GPU_WARM = time.monotonic()
         te = time.perf_counter() - t0
+        if device == "cpu" and res.n_evaluated > 0:  # M18: the benchmark's pruned share
+            n_e = int(res.n_evaluated)
+            if self._prune_obs is None or n_e >= self._prune_obs[0]:
+                self._prune_obs = (n_e, float(res.extra.get("n_pruned", 0)) / n_e)
         ta = 0.0
         if annotate:
             ta = self._time_annotation(res)
@@ -1532,13 +1546,19 @@ class _Planner:
                   None if self.ss is None else hash(self.ss.codes.tobytes()))
             if ck in _BENCH_CACHE and self._covers(_BENCH_CACHE[ck]):
                 out = _BENCH_CACHE[ck]
-            elif key[1] == "window":
-                out = self._measure_window(device, k)
-                if device == "cpu" and self.long_windows:
-                    out = self._measure_long_windows(device, k, out)
-                _BENCH_CACHE[ck] = out
             else:
-                out = self._measure_key(device, bkey)
+                self._prune_obs = None
+                if key[1] == "window":
+                    out = self._measure_window(device, k)
+                    if device == "cpu" and self.long_windows:
+                        out = self._measure_long_windows(device, k, out)
+                else:
+                    out = self._measure_key(device, bkey)
+                if device == "cpu" and self._prune_obs is not None:
+                    # M18: share of the largest benchmark scan's candidates the engine
+                    # pruned; _seconds rescales the per-candidate cost of a configuration
+                    # by its own estimated alive share (power sample) over this one
+                    out = dict(out, prune_share=float(self._prune_obs[1]))
                 _BENCH_CACHE[ck] = out
         return out
 
@@ -1955,14 +1975,15 @@ class _Planner:
         (CPU) ``h · H + C · m(x)``: m (engine seconds per candidate) interpolated on the
         long-window curve, H the retained hits (the ladder's hits scaled by the candidates,
         at most top_k) and h the annotation seconds per hit."""
-        t = cm["overhead"] + cfg.candidates / cm["rate"]
+        f = self._prune_factor(cm, cfg)
+        t = cm["overhead"] + f * cfg.candidates / cm["rate"]
         sc = cm.get("size_curve")
         if sc and cfg.candidates > sc[0]["C"]:
             lc = np.log([d["C"] for d in sc])
             lm = np.log([max(d["m"], 1e-15) for d in sc])
             m = float(np.exp(np.interp(math.log(cfg.candidates), lc, lm)))
             H = min(float(DEFAULT_TOP_K), cm["size_hits"] * cfg.candidates / sc[0]["C"])
-            return float(cm["size_h"] * H + cfg.candidates * m)
+            return float(cm["size_h"] * H + f * cfg.candidates * m)
         curve = cm.get("curve")
         if not curve or cfg.family != "window" or len(curve) < 2 \
                 or cfg.params["W"] <= cm.get("W_ladder", 0):
@@ -1983,7 +2004,23 @@ class _Planner:
                 return float(np.exp(np.interp(lx, xs, np.log(np.maximum(v, 1e-15)))))
             return float(np.interp(lx, xs, v))
 
-        return float(at("h", False) * at("hits", False) + cfg.candidates * at("m"))
+        return float(at("h", False) * at("hits", False) + f * cfg.candidates * at("m"))
+
+    def _prune_factor(self, cm: dict, cfg) -> float:
+        """M18: CPU cost-per-candidate factor of ``cfg`` relative to the benchmark the cost
+        model ``cm`` was measured on: (1 - f_cfg) / (1 - f_bench), each alive share floored
+        at :data:`_PRUNE_ALIVE_FLOOR` (pruned candidates are not free: enumeration and bulk
+        counting). f_bench is the pruned share of the largest benchmark scan
+        (``cm["prune_share"]``, CPU only), f_cfg the configuration's estimated prunable share
+        from its power sample. 1 when either is unknown (GPU, reused older cost models)."""
+        fb = cm.get("prune_share")
+        if fb is None or not self.prune_costs:
+            return 1.0
+        try:
+            fc = float(self.power_sample(cfg).get("prune_fraction", fb))
+        except Exception:          # no sample (e.g. no candidates): no correction
+            return 1.0
+        return (max(_PRUNE_ALIVE_FLOOR, 1.0 - fc) / max(_PRUNE_ALIVE_FLOOR, 1.0 - float(fb)))
 
     def _measure_key(self, device: str, bkey: tuple) -> dict:
         """The affine fit of :meth:`_measure_key_affine`, and on the CPU (M8b) the per-

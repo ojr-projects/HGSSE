@@ -141,7 +141,8 @@ def scan_bits_cuda(bits, c: int, col_valid, topology, *, metric: str = "g2", top
     st = dict(d["cuda_stats"])
     extra = {"cuda_stats": st, "histogram_exact": bool(st["histogram_exact"]),
              "histogram_fraction": float(st["histogram_fraction"]),
-             "n_unidentifiable": int(d["n_unidentifiable"])}
+             "n_unidentifiable": int(d["n_unidentifiable"]),
+             "n_pruned": 0}  # M18: no pruning on the GPU path
     if "strat_histogram" in d:
         extra["strat_histogram"] = d["strat_histogram"]
         extra["strat_unidentifiable"] = d["strat_unidentifiable"]

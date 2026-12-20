@@ -186,6 +186,7 @@ def _score_tables(ds, cols, ss, n_threads, *, tables: bool = True, pmin=None) ->
         out["mfc"] = np.asarray(sa["mfc"], dtype=np.float64)  # M11 sparse strata
     if tables:
         out["min_cell"] = np.asarray(pooled["table"]).min(axis=1).astype(np.float64)
+        out["prunable"] = prunable_tables(pooled["table"])  # M18
     if pmin is not None:  # M12: lower bound on log10 p_min, -inf below 10^pmin (planning)
         from ._native import core
         if ss is None:
@@ -197,6 +198,29 @@ def _score_tables(ds, cols, ss, n_threads, *, tables: bool = True, pmin=None) ->
                                                                float(pmin)))
                           if t.shape[0] else np.zeros(0))
     return out
+
+
+def prunable_tables(tables) -> np.ndarray:
+    """M18: per (pooled) 2^k table, whether the CPU engine's pruning rules apply to it: the
+    margin of its first k - 1 sites has an empty cell, or (k >= 3) the margin of a pair of
+    its sites has one (cell index bit j = site j). Exact for the plain scan with the pair rule
+    on; with strata / a contrast a pooled empty cell is empty in every stratum, so it is a
+    lower bound there; with complete-case data an approximation. A planning statistic for
+    the CPU cost model only."""
+    t = np.asarray(tables, dtype=np.int64)
+    if t.ndim != 2 or t.shape[0] == 0:
+        return np.zeros(t.shape[0] if t.ndim == 2 else 0, dtype=bool)
+    k = int(round(math.log2(t.shape[1])))
+    a = t.reshape((t.shape[0],) + (2,) * k)   # axis 1 + (k - 1 - j) is site j
+    def ax(j):
+        return 1 + (k - 1 - j)
+    dead = (a.sum(axis=ax(k - 1)) == 0).reshape(t.shape[0], -1).any(axis=1)
+    if k >= 3:
+        for i in range(k):
+            for j in range(i + 1, k):
+                other = tuple(ax(m) for m in range(k) if m not in (i, j))
+                dead |= (a.sum(axis=other) == 0).reshape(t.shape[0], -1).any(axis=1)
+    return dead
 
 
 def wilson_interval(x: int, n: int, confidence: float = 0.95) -> tuple[float, float]:
@@ -227,7 +251,10 @@ def _sample_testable(ds, topo, ss, n: int, rng, candidates: int, rank_space: int
     ``n_evaluated``), ``exact`` (enumerated: the numbers are exact), ``V_med`` / ``V_p90``
     (Woolf variance of θ̂ of the testable tables), ``min_cell_median`` / ``min_cell_p10``
     (smallest pooled cell of the testable tables), ``lambda_q95``, ``n`` (valid drawn),
-    ``n_in``, ``n_testable_drawn``, ``draw_seconds_per_candidate``, ``seconds``.
+    ``n_in``, ``n_testable_drawn``, ``draw_seconds_per_candidate``, ``seconds``,
+    ``prune_fraction`` (M18: share of the valid drawn candidates whose table has an empty
+    prefix margin, or for k >= 3 an empty pair margin: the candidates the CPU scan skips
+    when the pair rule is on; see :func:`prunable_tables`).
     """
     t0 = time.perf_counter()
     L, c = int(ds.L), int(ds.c)
@@ -240,13 +267,14 @@ def _sample_testable(ds, topo, ss, n: int, rng, candidates: int, rank_space: int
     if cols.shape[0] == 0:
         out = dict(valid_fraction=f_valid, testable_fraction=0.0, N=0.0, N_eval=0.0,
                    V_med=np.inf, V_p90=np.inf, min_cell_median=0.0, min_cell_p10=0.0,
-                   lambda_q95=float("nan"), n=0)
+                   lambda_q95=float("nan"), n=0, prune_fraction=0.0)
     else:
         sc = _score_tables(ds, cols, ss, n_threads,
                            pmin=(None if tarone_alpha is None else
                                  math.log10(float(tarone_alpha) / max(candidates, 1))))
         ok = ~sc["unid"] & np.isfinite(sc["V"])
         n_test = int(ok.sum())
+        f_prune = float(np.mean(sc["prunable"]))  # M18: CPU cost model
         if tarone_alpha is not None:
             out_pmin = sc["l10pmin"][ok]
         f_test = float(ok.mean())
@@ -272,7 +300,7 @@ def _sample_testable(ds, topo, ss, n: int, rng, candidates: int, rank_space: int
             N = float(n_test)
         N_eval = float(cols.shape[0]) if exact else candidates * f_valid
         out.update(valid_fraction=f_valid, testable_fraction=f_test, N=float(N),
-                   N_eval=N_eval, n=int(cols.shape[0]))
+                   N_eval=N_eval, n=int(cols.shape[0]), prune_fraction=f_prune)
     if exact:
         lo = hi = out["testable_fraction"]
         out.update(N_lo=out["N"], N_hi=out["N"])
@@ -367,6 +395,10 @@ class TestableEstimate:
     #: M11: estimated share of the testable candidates with sparse strata (k >= 3 and
     #: mfc < 3; see hgsse.strata.sparse_strata_columns); NaN without strata.
     sparse_strata_fraction: float = float("nan")
+    #: M18: estimated share of the valid candidates the CPU engine prunes (a prefix or,
+    #: k >= 3, a pair margin of the pooled table has an empty cell; see
+    #: :func:`prunable_tables`); the CPU cost of a scan scales with 1 - prune_fraction.
+    prune_fraction: float = 0.0
 
     def to_dict(self) -> dict:
         return _finite(asdict(self))
@@ -390,7 +422,8 @@ class TestableEstimate:
                        "n_testable_tarone": ps["tarone_j"],
                        "tarone_fraction": ps["tarone_fraction"],
                        "tarone_shift": ps["tarone_shift"]} if "tarone_j" in ps else {}),
-                   sparse_strata_fraction=float(ps.get("sparse_strata_fraction", float("nan"))))
+                   sparse_strata_fraction=float(ps.get("sparse_strata_fraction", float("nan"))),
+                   prune_fraction=float(ps.get("prune_fraction", 0.0)))
 
 
 def testable_fraction(ds, topology, *, strata=None, min_stratum_size: int | None = None,
