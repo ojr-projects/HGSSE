@@ -1,0 +1,38 @@
+[
+ {
+  "dataset": "1kG_common_ALL1500_5strata",
+  "k": 3,
+  "W": 30,
+  "M": 2744,
+  "n_evaluated": 643510,
+  "n_untestable_strata": 236692,
+  "frac_untestable_strata": 0.3678140199841494,
+  "frac_prefix_empty_all_strata": 0.161613650137527,
+  "frac_unidentifiable_pooled": 0.2925937436869668,
+  "frac_prefix_empty_pooled": 0.1490124473590154
+ },
+ {
+  "dataset": "1kG_common_ALL1500_5strata",
+  "k": 4,
+  "W": 12,
+  "M": 2744,
+  "n_evaluated": 327855,
+  "n_untestable_strata": 317653,
+  "frac_untestable_strata": 0.9688825852892284,
+  "frac_prefix_empty_all_strata": 0.8757896021106891,
+  "frac_unidentifiable_pooled": 0.9374449070473228,
+  "frac_prefix_empty_pooled": 0.8086776166293026
+ },
+ {
+  "dataset": "1kG_common_ALL1500_5strata",
+  "k": 5,
+  "W": 8,
+  "M": 2744,
+  "n_evaluated": 104496,
+  "n_untestable_strata": 104394,
+  "frac_untestable_strata": 0.9990238860817638,
+  "frac_prefix_empty_all_strata": 0.992430332261522,
+  "frac_unidentifiable_pooled": 0.9979329352319706,
+  "frac_prefix_empty_pooled": 0.985061629153269
+ }
+]
