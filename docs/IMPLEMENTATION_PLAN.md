@@ -429,6 +429,21 @@ by the data (§21.8).
   yet re-read against the artefact: `msa_phylo`, twins contact triples, `hgdp_batch` k = 3,
   GAMETES k >= 3 head-to-head, GB1/HIVdb arms; (e) `simulate.py` and `real_checks.py` under
   the investigation read the old `omni_*` columns and reproduce only at c645c6b.
+- *CPU enumeration pruning (M18): built, outputs bit-identical, on by default.* Still
+  open: (a) a per-thread cost gate keeps dense data within about 2-3% but a few small dense
+  scans measured up to 7% slower (SELEX one-hot k = 4 histogram 0.93x); the gate also gives
+  up gain on medium-density data (MSA one-hot k = 5 1.97x to 1.57x); (b) the allocator
+  prune factor is off because the planner already benchmarks the pruning engine, so it
+  double-counted (actual/estimate 0.63-0.79 on 1000 Genomes rare k = 3 with it on);
+  (c) `n_pruned` is not reproducible between runs (gate timing and scheduling), every
+  other output is; (d) not pruned: `path="simple"`, coinfo and parity metrics, more than
+  64 counted strata, and the GPU; GPU pre-pass designed and sized
+  (`validation/investigations/distinct_and_pruning/results/gpu_prepass.md`: 41-89% of work
+  at k = 3 and 96-100% at k >= 4 on sparse data) but not built; (e) not verified: that the
+  complete-case test hits a dead prefix found mid-block; dense timings for strata,
+  contrast and complete-case; (f) speed tables predating M18 need re-running: bench
+  RESULTS, `allocator_cost.py`, `allocator_plan_time.py`, head-to-head speed, `tarone.py`.
+  Distinct-test counting (investigation item 3): not built, by decision.
 - *Permutation threshold for contrast scans (M19): built, gates pass.* Opt-in
   `fwer="permutation"`, Python driver, `validation/wy_contrast.py` (not in `run_all.py`).
   Still open: (a) contrast within strata assumes the k-way term is equal across a group's
