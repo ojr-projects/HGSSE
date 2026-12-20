@@ -433,6 +433,27 @@ by the data (§21.8).
   re-run); (d) still not re-read against the artefact: `hgdp_batch` k = 3,
   GAMETES k >= 3 head-to-head, GB1/HIVdb arms; (e) `simulate.py` and `real_checks.py` under
   the investigation read the old `omni_*` columns and reproduce only at c645c6b.
+- *Binding-site follow-up with the mixture removed (script by the other model class):
+  four candidates at one threshold, none at the stricter one; not a finding.*
+  `validation/binding_k34_followup.py`, report `validation/results/binding_k34_followup.md`.
+  Reads were kept only when the best-match score is at least 0.5 x the maximum, with the
+  same rule on bound and unbound reads. (a) Cross-tabulation of the original run: 5 of the
+  1,549 replicated verified hits pass both original controls (ERG 1, PRRX1 4). (b) Primary
+  scan: 61 k = 3 calls in total against 14,292 before, no k = 4 calls; 4 position groups
+  (13 channel hits) meet the pre-set candidate rule: BARHL2 [1,3,4] and [1,4,6], PRRX1
+  [-2,-1,0], GBX2 [-2,-1,0], all at permutation p = 0.001. (c) Sensitivity at 0.7 x: 0
+  candidates; BARHL2 goes from z = 14.9 to no call although 11,887 bound and 2,651 unbound
+  reads remain, so the signal sits in reads scoring between 0.5 and 0.7 of the maximum
+  and is not robust. The PRRX1 and GBX2 groups lie on the two flank positions plus the
+  first motif position and replicate weakly (GBX2 z = 2.8). (d) Gates: G2 PASS (70.8%
+  and 77.3% at the predicted effect), G6 PASS, G1 FAIL (5% rate up to 0.18 in libraries
+  with 211 to 568 unbound reads after the restriction; the three candidate libraries
+  pass), G3 FAIL (ERG k = 4 too few valid simulations, CTCF excluded), G7 FAIL (ERG k = 3,
+  1.8 calls per simulated scan). (e) The 20,000 bound-read limit is in the files in
+  `/home/oliver/data/selex`, not the script; every scan is below the GPU size threshold
+  and ran on the CPU. Open: no control models register shift or a second binding mode,
+  which is the likeliest source of the BARHL2 groups (reviewer's reading, not tested);
+  deeper bound-read sets would be needed to test the 0.7 x threshold with power.
 - *Binding-site k = 3/4 run (script by the other model class): no clean finding; three
   of four pass/fail gates fail; the report's "Bottom line" overstates.*
   `validation/binding_k34.py`, 11 libraries anchored on the core motif. The headline
