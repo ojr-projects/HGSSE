@@ -433,6 +433,20 @@ by the data (§21.8).
   re-run); (d) still not re-read against the artefact: `hgdp_batch` k = 3,
   GAMETES k >= 3 head-to-head, GB1/HIVdb arms; (e) `simulate.py` and `real_checks.py` under
   the investigation read the old `omni_*` columns and reproduce only at c645c6b.
+- *Yeast all-marker pairs with the permutation threshold (M21).* 19 traits, 28,220
+  markers, 1,000 permutations: 5 of 266 published pairs found (0 at exact Bonferroni);
+  thresholds 219-385x looser; no extra call at the LD-cluster level; all 6 called clumps
+  replicate in the held-out segregants (5 match published pairs, which came from the full
+  panel, so not independent). Still open: (a) contrast with `strata=` of 50 plates is
+  about 33 us per pair on CPU and 55 us on GPU (about 4 h per full scan), so the
+  permutation threshold with plate strata is out of reach at this size: a performance
+  limit to investigate; plate-adjusted traits were used instead; (b) the default
+  `wy_depth` of 50 is too small for dense linked data (one locus pair fills hundreds of
+  ranks); the run used 5,000; reconsider the default; (c) CobaltChloride borderline in the
+  within-tetrad null (9 of 100 against 5 expected; trait differs by plate); (d) one
+  Formamide found pair is 66 kb apart on one chromosome, where group-specific LD between
+  linked additive QTL could give the contrast; (e) `yeast_wy.py` and `yeast_k3.py` are not
+  in `run_all.py`; cache `validation/cache/yeast_wy` allows `--assemble-only`.
 - *CPU enumeration pruning (M18): built, outputs bit-identical, on by default.* Still
   open: (a) a per-thread cost gate keeps dense data within about 2-3% but a few small dense
   scans measured up to 7% slower (SELEX one-hot k = 4 histogram 0.93x); the gate also gives
@@ -6205,3 +6219,51 @@ data's 3-way terms (null for a 4-way term only).
 **Open.** Doc sentences that predate this re-read are listed in the M22 report (STATISTICS.md
 "verify" paragraph on the fold-switch alignments; investigation §4–5 exposure rows for `msa`,
 `msa_phylo`, twins Q4d; §14 M17 open items (c) and (d)); not edited here.
+## M21 progress log (yeast BY×RM all-pairs k = 2 scans with the WY permutation threshold; 2026-12-20)
+
+Script `validation/yeast_wy.py` (protocol and gates in its docstring, committed with the
+`--quick` results before the full run, commit 362ab73); results
+`validation/results/yeast_wy.{json,md}` and `.quick.{json,md}`. No engine change.
+
+**Setup.** 19 traits with a published QTL–QTL list (Bloom 2015, 266 pairs); 2,110-segregant
+development split; all 28,220 markers (398,170,090 pairs per trait); M14 median split;
+`contrast=`, exact p, `fwer="permutation"`, n_perm = 1000, perm_seed = 2026, wy_depth =
+top_k = 5,000 (the shipped rule only calls hits ranked below wy_depth; at full density one
+locus pair fills hundreds of ranks, so the default 50 would cap calls; measured cost 0.20 s
+per permutation vs 0.12 s at depth 50). GPU, ~3.4 min per trait. Matching as M14 (both ends
+within ±50 kb, either orientation).
+
+**Result.** Published pairs found: **WY 5 / 266, exact Bonferroni 0 / 266** (Ethanol 1,
+Formamide 2, Raffinose 1, Xylose 1). WY calls 2,768 pairs in 6 called 50-kb clumps (5 LD
+clusters at |r| ≥ 0.5); Bonferroni calls none (its z threshold 6.43 vs WY 5.46–5.56; folds
+219–385×). Extra calls (near no published pair of the trait): 42 pairs, all in one Ethanol
+50-kb clump (chrXII:688772 × chrXIV:414981) that is the LD echo of the published Ethanol pair
+(same LD cluster; 0 extra LD clusters). No call at all for 15 of 19 traits. One found pair
+(Formamide chrXIV 392 kb × 459 kb) is a same-chromosome pair 66 kb apart, where a contrast
+can also come from group-specific LD of linked additive QTL.
+
+**Gates.** G1 (380 within-tetrad permuted null traits vs each trait's WY minima): 18
+rejections, 0.047 [0.028, 0.074] ≤ limit 0.068, PASS. G1b (plate-flagged traits, 100 each):
+20/300 = 0.067 ≤ 0.070, PASS, but CobaltChloride alone 9/100 (borderline; its binarised trait
+differs by plate, chi-square p = 1e-6). G2 CopperSulfate 219.4× [204.2, 339.7], identical to
+M19 (same seed; minimiser ranks < 50), PASS. G3 replication in the held-out 2,280
+segregants: 6/6 lead pairs of called clumps replicate (same sign, p ≤ 0.05/6; null
+expectation 0.004 each); 5 of them match published pairs (the list came from the full
+panel, so not independent), the 6th is the Ethanol LD echo; baseline of the 10 best
+non-called clumps per trait: 6/150. Positive control (published Ethanol pair) log10 p −4.4.
+G4 OMP 3 vs 6 identical with and without strata=plate, PASS. G5 max minimiser rank 31–130
+of 5,000, none flagged, PASS.
+
+**Exchangeability.** Plate (segregant-ID prefix, 50 plates; tetrads nested in plates) flags
+CobaltChloride, YNB, YPD (plate ANOVA or binarised chi-square p < 0.05/19). Tetrad ICCs are
+all negative (−0.22 to −0.002), as 2:2 segregation predicts for a genetic trait: no sign of
+tetrad batch effects. `strata=plate` was not feasible: the stratified contrast with 50 plates
+costs ~33 µs per pair on the CPU and ~55 µs on the GPU (vs ~0.0003 µs unstratified per
+pair on the GPU), ~4 h per full scan. Replacement: plate-adjusted trait (minus plate mean),
+unstratified WY: no calls either way for the three flagged traits; folds 396 / 242 / 260×
+vs 385 / 279 / 277×.
+
+**Shortfalls / not checked.** strata=plate at full size (performance, not a bug); null
+traits of one trait share its threshold (correlated, per-trait counts reported); no
+continuous-trait or LD-aware follow-up of the found pairs; Bonferroni count uses
+n_testable (= n_evaluated here).
