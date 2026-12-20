@@ -1,0 +1,31 @@
+| dataset | density | k | W | candidates | prefixes / candidates | dead prefixes | dead work (compacted) | dead work (whole warps only) |
+|---|---|---|---|---|---|---|---|---|
+| yeast_pruned435 | dense | 3 | 30 | 180,235 | 0.067 | 0.000 | 0.000 | 0.000 |
+| yeast_pruned435 | dense | 4 | 12 | 93,555 | 0.250 | 0.001 | 0.003 | 0.000 |
+| yeast_pruned435 | dense | 5 | 8 | 29,946 | 0.500 | 0.215 | 0.320 | 0.005 |
+| yeast_pruned435 | dense | 6 | 8 | 23,940 | 0.625 | 0.958 | 0.969 | 0.508 |
+| SELEX_ALX3_onehot | dense | 3 | 19 | 72,960 | 0.037 | 0.000 | 0.000 | 0.000 |
+| SELEX_ALX3_onehot | dense | 4 | 19 | 1,240,320 | 0.050 | 0.000 | 0.000 | 0.000 |
+| SELEX_ALX3_onehot | dense | 5 | 6 | 221,184 | 0.168 | 0.001 | 0.001 | 0.000 |
+| SELEX_ALX3_onehot | dense | 6 | 7 | 1,146,880 | 0.179 | 0.103 | 0.102 | 0.000 |
+| MSA_3uyi_onehot | dense | 3 | 8 | 418,505 | 0.068 | 0.000 | 0.000 | 0.000 |
+| MSA_3uyi_onehot | dense | 4 | 6 | 1,113,656 | 0.135 | 0.008 | 0.008 | 0.006 |
+| MSA_3uyi_onehot | dense | 5 | 5 | 1,046,266 | 0.212 | 0.178 | 0.178 | 0.161 |
+| 1kG_common_EUR1500 | sparse | 3 | 30 | 643,510 | 0.067 | 0.316 | 0.413 | 0.000 |
+| 1kG_common_EUR1500 | sparse | 4 | 12 | 327,855 | 0.250 | 0.953 | 0.958 | 0.540 |
+| 1kG_common_EUR1500 | sparse | 5 | 8 | 104,496 | 0.500 | 0.999 | 0.999 | 0.976 |
+| 1kG_common_EUR1500 | sparse | 6 | 8 | 83,580 | 0.625 | 1.000 | 1.000 | 1.000 |
+| 1kG_rare_EUR_maf0.002 | sparse | 3 | 30 | 1,296,010 | 0.067 | 0.873 | 0.893 | 0.142 |
+| 1kG_rare_EUR_maf0.002 | sparse | 4 | 12 | 657,855 | 0.250 | 0.999 | 0.999 | 0.963 |
+| 1kG_rare_EUR_maf0.002 | sparse | 5 | 8 | 209,496 | 0.500 | 1.000 | 1.000 | 1.000 |
+| 1kG_rare_EUR_maf0.002 | sparse | 6 | 8 | 167,580 | 0.625 | 1.000 | 1.000 | 1.000 |
+| 1kG_rare_EUR_maf0.01 | sparse | 3 | 30 | 765,745 | 0.067 | 0.673 | 0.736 | 0.034 |
+| 1kG_rare_EUR_maf0.01 | sparse | 4 | 12 | 389,675 | 0.250 | 0.992 | 0.992 | 0.839 |
+| 1kG_rare_EUR_maf0.01 | sparse | 5 | 8 | 124,166 | 0.500 | 1.000 | 1.000 | 0.999 |
+| MSA_3uyi_onehot_maf0.01 | sparse | 3 | 4 | 1,725,416 | 0.050 | 0.005 | 0.005 | 0.000 |
+| MSA_3uyi_onehot_maf0.01 | sparse | 4 | 3 | 3,119,288 | 0.093 | 0.346 | 0.351 | 0.045 |
+| MSA_3uyi_onehot_maf0.01 | sparse | 5 | 4 | 34,660,781 | 0.090 | 0.886 | 0.893 | 0.608 |
+| synth_rare | sparse | 3 | 30 | 122,380 | 0.068 | 0.742 | 0.733 | 0.000 |
+| synth_rare | sparse | 4 | 12 | 64,295 | 0.251 | 0.998 | 0.998 | 0.939 |
+| synth_rare | sparse | 5 | 8 | 20,636 | 0.500 | 1.000 | 1.000 | 1.000 |
+| synth_rare | sparse | 6 | 8 | 16,492 | 0.625 | 1.000 | 1.000 | 1.000 |
