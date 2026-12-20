@@ -5841,3 +5841,128 @@ half then; ~16–19 min per scan, PVE floor ~1.7 %); a thinned or two-stage desi
 the 3.7·10¹² family for power; replication of median-split candidates was not pre-specified
 (reported as post hoc). G3 had no significant clump to test. No engine change; the
 window-topology memory limit above is the only engine issue found.
+
+## M18 progress log (enumeration pruning on the CPU path, bit-identical outputs; 2026-12-20)
+
+**Shortfalls first.**
+- *Dense data.* Measured slowdowns, worst first: SELEX one-hot k = 4 histogram is 4–7 % slower (0.93x / 0.96x
+  in two runs; a 0.09 s scan). SELEX k = 5 top-K is 0.96x in one run and 1.03x in the other.
+  Every other dense scan at or above 0.1 s is within ±2 % or faster (table below). Before the cost gate (below),
+  the pruned path was 5–15 % slower on dense data. The cause was code generation: identical
+  item-loop source ran 10–15 % slower when everything was inlined into the pruned flush
+  (cycle counters; an identical out-of-line copy was also slower in one context, so it is
+  microarchitectural; the exact cause is not pinned down).
+- *Allocator.* The pruned-share factor in the CPU cost model is implemented but **off**. The cost
+  model is benchmarked on the dataset itself with the pruning engine, so the share is already
+  in it. The factor double-counted: on 1000 Genomes rare k = 3, actual / estimate went from
+  1.03–1.11 to 0.63–0.79; elsewhere it was ≈ 1 (`results/allocator_prune.md`).
+- *n_pruned* is not deterministic. It depends on the per-thread cost gate and the scheduling. Every
+  other output is bit-identical.
+- *Not pruned:* `path="simple"`, metrics other than g2 (coinfo, parity), more than 64 counted
+  sample strata, and the GPU (`prune` accepted and ignored, `n_pruned` 0; the GPU's CPU
+  fallbacks set `prune=False`).
+- *Pair rule.* Only for k ≥ 3, and only for locus distances that occur inside a pattern block. The table
+  is built only when a sample of 4,096 pairs shows a share of ≥ 0.2 % that kills a candidate
+  (memory cap 256 MB). Not used between blocks of gapped topologies.
+- *Not verified:* whether the complete-case test with alternating dense / sparse regions
+  actually hits the "dead prefix found mid-block" case. That case arises when the CC table-check gate
+  switches on partway through a block. The code handles it (prune_block skips only the rest of
+  the block), and the test and fuzz pass. CC and strata dense overhead was not timed
+  separately (their per-candidate cost is 5–50x the plain one).
+
+**Rules (sound for every topology).** The scanners group placements by their first K − 1
+loci and walk the prefix channel combos. A partial tuple whose table has an empty cell, at any
+depth j < k, makes every extension unidentifiable (exact p 1, score 0, z 0), because the two cells above an empty cell differ in one bit and have opposite signs.
+So does (k ≥ 3) a column pair with an empty 2×2 cell. The pair is a margin of every table
+containing both sites, so this holds whatever the topology. With `strata=` a candidate is skipped
+when every counted stratum is dead (per-slot live masks); with `contrast=`, when fewer than two
+groups have a live slot; with complete-case data, when the complete set is empty, below
+`min_complete` / `min_stratum_size`, or has an empty cell. These persist to extensions because
+the complete set only shrinks. The CC table checks have their own gate (off for 4,096 prefixes
+after 256 checks with < 1 % dead). Tarone `"full"` is pruned (pruned candidates are untestable,
+so they are not in its histogram). The Tarone p_min bound is **not** used.
+
+**Recording.** Skipped candidates are recorded exactly as the unpruned loop records an
+untestable candidate: n_evaluated, n_unidentifiable, n_skipped_invalid, the z = 0 bin of the
+histogram, the local-null strata histograms, and the top-K with score 0 and its rank.
+- In bulk when no stratified histogram is kept and the top-K would reject score 0 whatever the rank (`TopK::rejects_all`);
+- otherwise one by one in rank order.
+
+Because the top-K uses the exact (score, rank) order, the result does not depend on order.
+
+**Engine structure.** The prefix combos are walked as an odometer over each prefix site's valid channels
+(no divisions; invalid combos are counted in bulk). The pruned flush's per-prefix visitor is
+`noinline` (see shortfalls). The `prune=False` path is the pre-M18 code unchanged; the only
+change in old code is the ScanContext initialiser. The per-thread **cost gate** (`PruneGate`):
+1. Prune 32,768 enumerated candidates. If ≥ 1/5 of them were skipped, keep pruning.
+2. Otherwise run 32,768 unpruned and keep the mode with the lower time per candidate.
+3. Use the chosen mode for 16 × 32,768 candidates, then sample again.
+
+The kernels' prefix memo is invalidated at every mode switch. The testing switch
+`HGSSE_PRUNE_GATE=0` prunes every group.
+
+**Bit-identity evidence.**
+- `tests/test_prune.py`: 41 tests × 2 gate settings = 82 tests, all passing. Coverage:
+  - k = 2–6, window / split / dilated / from_patterns topologies, dense / sparse / mixed binary and DNA codes;
+  - plain top-K (small, large, zero-score fill, min_score), histogram, local_null, tarone="full";
+  - strata common / sum, more than 8 and more than 64 strata, contrast with and without strata;
+  - complete_case alone, with strata and with contrast, min_complete 150, plus a gate-switching case;
+  - 1 and 6 threads; the reference brute force as the oracle on sparse cases; all-empty prefixes; not-pruned modes.
+- A random fuzz (scratch script, not committed) passed 4,000+ configurations across all modes and
+  topologies, with the gate forced and with the default, about 2/3 of them with pruning active.
+- Every off/on pair in the benchmark (39 configurations, plus histogram mode on the dense ones) is identical.
+
+**Speed** (6 threads, engine seconds, best of 3 alternating off/on runs; load average 6–10 on a
+24-thread machine; `results/engine_prune.md`, dense repeat with 5 runs in
+`results/engine_prune_dense_rep5.md`):
+
+| data | k=3 | k=4 | k=5 | k=6 |
+|---|---|---|---|---|
+| yeast pruned (dense) | 1.01x (pruned 0 %) | 1.10x / 0.98x (0 %) | 0.96x / 0.98x (0.3 %) | 1.55x / 1.48x (63 %) |
+| SELEX ALX3 one-hot (dense) | – | 0.95x / 1.01x (0 %) | 1.03x / 0.96x (0.1 %) | 1.05x / 1.04x (8 %) |
+| MSA 3uyi one-hot MAF 0.05 (dense) | 1.05x (0 %) | 1.09x / 1.08x (0.3 %) | 1.57x / 1.56x (11 %) | – |
+| 1kG common EUR (sparse) | 1.07x (8 %) | 3.72x (90 %) | 6.94x (99.9 %) | 7.70x (100 %) |
+| 1kG rare MAF 0.002 | 2.73x (89 %) | 10.5x (99.9 %) | 7.54x | 9.38x |
+| 1kG rare MAF 0.01 | 1.38x (57 %) | 8.32x (98.6 %) | 7.20x | 9.25x |
+| MSA one-hot MAF 0.01 (sparse) | 1.02x (0.7 %) | 1.23x (24 %) | 2.26x (65 %) | – |
+| synthetic rare | 2.80x (96 %) | 4.98x | 8.28x | 9.93x |
+
+(Second number: the 5-run dense repeat.) The gate costs some of the gain on mid-density data. MSA
+k = 5 ran at 1.97x and 1kG common k = 3 at 1.03x with an earlier share-only gate; ungated, MSA k = 5 pruned
+17 % instead of 11 %. Histogram mode has the same pattern.
+
+**GPU (no kernel change).** Pre-pass design for the owner:
+1. A kernel over the main kernel's work items (segment, prefix pattern chunk gci, channel combo qp, anchor) computes each prefix's (k−1)-site table.
+2. It writes an alive flag, and bulk-adds the dead items' candidates to n_evaluated / n_unidentifiable / hist bin 0 (and local-null strata).
+3. CUB compaction builds the list of live items, and the main kernel indexes that list instead of the dense grid.
+4. Disable it when the top-K can still accept score 0 (zero-fill), or record dead candidates per item in that case.
+
+Measured dead work (`results/gpu_prepass.md`; the prefix rule only, without the pair rule; each prefix weighted by its valid last options):
+
+| case | dead work (compacted) | dead work (whole warps of 32 anchors only) |
+|---|---|---|
+| yeast k = 3 / 4 / 5 / 6 | 0 / 0.3 / 32 / 97 % | 0 / 0 / 0.5 / 51 % |
+| SELEX k = 3–6 | 0, 0, 0.1, 10 % | 0 |
+| MSA MAF 0.05 k = 3 / 4 / 5 | 0 / 0.8 / 18 % | 0 / 0.6 / 16 % |
+| 1kG common k = 3 / 4 / 5 / 6 | 41 / 96 / 99.9 / 100 % | 0 / 54 / 98 / 100 % |
+| 1kG rare 0.002 k = 3 / 4 | 89 / 99.9 % | 14 / 96 % |
+| MSA MAF 0.01 k = 3 / 4 / 5 | 0.5 / 35 / 89 % | 0 / 4.5 / 61 % |
+| synthetic rare k = 3 / 4 | 73 / 99.8 % | 0 / 94 % |
+
+The pre-pass costs about prefixes / candidates ≈ 0.04–0.6 of a main-kernel pass at half the
+table size. Without compaction, skipping only whole dead warps recovers much less at k = 3.
+
+**Allocator / tuner.** `tuner._sample_testable` and `TestableEstimate` record
+`prune_fraction` (the share of sampled tables with an empty prefix or pair margin;
+`tuner.prunable_tables`). CPU cost entries record `prune_share`. The rescaling is off (see
+shortfalls). `scan(device="auto")` uses the sampled share for its CPU-versus-GPU rule (only
+when the static rule picked the GPU for g2 at k ≥ 3).
+
+**Tests.** Full suite (`OMP_NUM_THREADS=6 python -m pytest -q`, GPU included): 1,621 passed,
+1 skipped (295 s). Two slow allocator timing tests (`test_time_estimates_*_two_sizes[topk-…]`) failed
+once in a full run at load 10–14 and passed when rerun alone.
+
+**Re-runs for the owner** (CPU timings change with pruning on by default): bench/RESULTS,
+validation/allocator_cost.py, validation/allocator_plan_time.py, the head_to_head speed tables
+and validation/tarone.py. Existing validation result files and validation/run_all.py were
+not edited.
