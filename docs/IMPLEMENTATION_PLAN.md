@@ -433,6 +433,18 @@ by the data (§21.8).
   re-run); (d) still not re-read against the artefact: `hgdp_batch` k = 3,
   GAMETES k >= 3 head-to-head, GB1/HIVdb arms; (e) `simulate.py` and `real_checks.py` under
   the investigation read the old `omni_*` columns and reproduce only at c645c6b.
+- *Arabidopsis and rice stratified scan (M20; script by the other model class): no
+  finding; two of five gates fail.* `validation/plants_k3.py`, 199 and 413 lines.
+  G1 null calibration, G3 pruning identity and G5 determinism pass; G2 planted recovery
+  fails (80% power reached only for rice flowering time, at a log-odds effect of about
+  15; never for the other two designs); G4 robustness fails (18 of 39 called hits pass
+  leave-one-stratum-out plus verify). Trait arm: no call in Arabidopsis; rice calls are
+  16 of 18 from one trait that uses 2 of 6 strata, and none passes robustness cleanly.
+  No-phenotype arm: 80 Tarone-significant rice clumps, mostly within-chromosome or
+  recurring through a few loci, with pairwise inflation still 2.79 after stratification:
+  read as residual structure, not interaction. Pruned share 8-94%, speed-up 0.97-5.1x.
+  Not in `run_all.py`. Open: rice strata do not absorb the structure (published
+  subpopulation labels); G1 used 20 null traits per cell.
 - *Yeast all-marker pairs with the permutation threshold (M21).* 19 traits, 28,220
   markers, 1,000 permutations: 5 of 266 published pairs found (0 at exact Bonferroni);
   thresholds 219-385x looser; no extra call at the LD-cluster level; all 6 called clumps

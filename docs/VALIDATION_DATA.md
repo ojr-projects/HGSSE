@@ -421,3 +421,63 @@ the published QTL–QTL list; genotypes and traits are read from §2.1 / §2.2, 
   the public substitute); pneumococcal Maela alignment (manual Dryad download needed);
   MaxEntScan MEMset training sets; universal PBM data; PSICOV 150-protein benchmark;
   Thornton steroid-receptor tables; GPU3SNP; original BOOST / GBOOST; BEEML; InMoDe 1.1 jars.
+
+## 10. Plant diversity panels (M20 — `validation/plants_k3.py`)
+
+Two open-access inbred plant diversity panels under `/home/oliver/data/hgsse_pub_data/`
+(read-only, no reformatting in place), used for the stratified three-way interaction scan
+in [`validation/plants_k3.py`](../validation/plants_k3.py) with results in
+[`validation/results/plants_k3.json`](../validation/results/plants_k3.json) and
+[`validation/results/plants_k3.md`](../validation/results/plants_k3.md).
+
+### 10.1 `arabidopsis_atwell2010`
+
+- **Path (read-only):** `/home/oliver/data/hgsse_pub_data/arabidopsis_atwell2010/`
+  (`call_method_75_TAIR9.csv`, `phenotype_published_raw.tsv`).
+- **Dimensions & QC:** `M = 199` phenotyped accessions (all 199 match the genotype table),
+  `L_raw = 214,051` SNPs across chromosomes 1–5; **0%** missing, **0%** heterozygotes,
+  **0** multiallelic (>2-allele) sites on the 199 accessions. `MAF ≥ 0.05` leaves
+  `L_qc = 204,599` SNPs; deterministic within-strata size-weighted LD pruning
+  (`r² ≤ 0.2`, window 200 SNPs per chromosome) leaves `L_pruned = 37,680` SNPs
+  (`chr1–5`: 9,663 / 4,660 / 8,313 / 6,906 / 8,138; thinned evenly for scanning to
+  `L = 1,500` in Arm A / Arm B k=2 and `L = 1,000` in Arm B k=3).
+- **Encoding quirks:** `phenotype_published_raw.tsv` is `latin-1` encoded.
+- **Missing / heterozygote policy:** `missing="error"` (no missing or heterozygous calls).
+- **Strata:** `hgsse.strata.strata_from_pcs(n_pcs=2, method='bins', n_bins=2, min_size=15, seed=0)`
+  on 10,000 evenly spaced `MAF ≥ 0.05` SNPs → 4 balanced strata:
+  `0|0` (`n=54`), `0|1` (`n=45`), `1|0` (`n=45`), `1|1` (`n=55`).
+  Pairwise `k = 2` inflation on 1,000 pruned SNPs: `λ_q95 = 1.53 → 1.39` (unstratified → stratified).
+- **Traits tested (all 4 binary):** `168_Chlorosis 16` (`n=176`, 92/84, `min_stratum=10`),
+  `176_Leaf roll 10` (`n=177`, 78/99, `min_stratum=10`), `32_<i>avrPphB</i>` (`n=90`, 44/46,
+  `min_stratum=5`), `35_<i>avrB</i>` (`n=87`, 32/55, 3/4 strata / 69 used, `min_stratum=5`).
+
+### 10.2 `rice_44k_zhao2011`
+
+- **Path (read-only):** `/home/oliver/data/hgsse_pub_data/rice_44k_zhao2011/`
+  (`RiceDiversity.44K.germplasm.csv`, phenotype table, `Genotypes.csv.gz`, and PLINK
+  `sativas413.{fam,map}` cross-check).
+- **Dimensions & QC:** `M = 413` lines (`NSFTV.ID` matches 413/413 across germplasm,
+  phenotypes, `Genotypes.csv.gz`, and PLINK `.fam`/`.map`), `L_raw = 36,901` SNPs across
+  chromosomes 1–12; **0** multiallelic (>2-allele) sites, **4.34%** missing cells
+  (`660,751`), **0.039%** heterozygotes (`6,009`). Requiring missing ≤ 0.05, het ≤ 0.05,
+  and `MAF ≥ 0.05` leaves `L_qc = 25,060` SNPs; deterministic within-strata size-weighted
+  LD pruning (`r² ≤ 0.2`, window 200 SNPs per chromosome, stratum-mean imputed for `r²`
+  only) leaves `L_pruned = 1,321` SNPs (all 1,321 used in Arm A / Arm B k=2; thinned to
+  `L = 1,000` in Arm B k=3).
+- **Encoding quirks:** `RiceDiversity.44K.germplasm.csv` is `latin-1` encoded with a title
+  row on line 0 (header on line 1). The PLINK zip archive contains `__MACOSX/` AppleDouble
+  entries (ignored).
+- **Missing / heterozygote policy:** heterozygotes coded as missing (`-1`). Arm A (CPU)
+  uses `missing="complete_case"`; Arm B (GPU) uses `missing="major"` with a CPU
+  `complete_case` re-score in G4.
+- **Strata:** published `Sub-population` labels from `RiceDiversity.44K.germplasm.csv`:
+  `ADMIX` (`n=62`), `AROMATIC` (`n=14`), `AUS` (`n=57`), `IND` (`n=87`), `TEJ` (`n=96`),
+  `TRJ` (`n=97`). Pairwise `k = 2` inflation on all 1,321 pruned SNPs:
+  `λ_q95 = 25.7 → 2.79` (unstratified → stratified).
+- **Traits tested:** `Awn presence` (binary, `n=369`, 287/82, 4/6 strata / 286 used,
+  `min_stratum=10`), `Leaf pubescence` (binary, `n=288`, 43/245, 2/6 strata / 109 used,
+  `min_stratum=8`), `Blast resistance` (ordinal median split at 5.0, `n=385`, 197/188,
+  5/6 strata / 372 used, `min_stratum=10`), `Flowering time at Arkansas` (continuous median
+  split at 87.71, `n=374`, 187/187, 5/6 strata / 362 used, `min_stratum=10`).
+- **Excluded binary traits (too sparse across strata):** `Seed color` (`0: 369, 1: 8`) and
+  `Pericarp color` (`0: 343, 1: 34`).
