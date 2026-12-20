@@ -5841,3 +5841,75 @@ half then; ~16–19 min per scan, PVE floor ~1.7 %); a thinned or two-stage desi
 the 3.7·10¹² family for power; replication of median-split candidates was not pre-specified
 (reported as post hoc). G3 had no significant clump to test. No engine change; the
 window-topology memory limit above is the only engine issue found.
+
+## M17 progress log (one-hot merge: docs correction and verify omnibus fix)
+
+**Why.** The one-hot collapse investigation (docs/investigations/onehot_collapse.md) showed
+two things. A one-hot channel ("letter a versus the rest") is a merge at any site with three
+or more letters, so pairwise-only data give k ≥ 3 binary hits. And the `hits.verify` omnibus
+summed rare letters into an "other" class, which reintroduces the same artefact: it
+rejected 40 of 40 pairwise-only 20-letter models. Python and docs only; no engine change.
+
+**Docs.**
+- STATISTICS.md "Alphabet reduction": the wrong "`onehot` avoids merging" is gone. A new
+  paragraph, "One-hot channels are merges too", gives the exact-zero conditions, the J² / J⁴
+  size rule with numbers, the data that are not exposed, and verify as the follow-up.
+- The verify section describes the new omnibus, why dropping samples is valid and merging is
+  not, the reference distributions, trimming and selection. The fold-switch paragraph now
+  notes that its omnibus rates came from the merged omnibus.
+- API.md: alphabet-report note, verify signature and columns, and the renames.
+- README, `dataset.py` (AlphabetReport docstring and warning message: no more "or use
+  onehot") and a note in the hard-gap architecture plan.
+
+**Code (`python/hgsse/hits.py`).**
+- The omnibus keeps each site's letters with frequency ≥ `min_freq` plus the dominant pair,
+  less letters too rare for the table (`omnibus_min_mean` = 10: rarest first, until the
+  mean cell is expected to hold 10 samples under independence).
+- Samples with any other letter are dropped, not merged.
+- The test is the no-k-way G² (IPF, no BLAS, cap of 500 sweeps, convergence flag), with
+  df adjusted for zero fitted cells (support minus the rank of the margin design;
+  pivoted-QR rank) and a χ² p.
+- `omnibus_chi2_doubtful` is set when the smallest fitted cell is < 1, more than 20 % of
+  fitted cells are < 5, there are zero fitted cells, or the fit did not converge.
+- The parametric bootstrap compares replicates by G² when no table has zero fitted cells,
+  which is the M7.4 rule, and otherwise by the χ² tail at each replicate's own df. It is
+  NaN when a replicate's design is too large to rank.
+- `omnibus_status` is ok / skipped / too_large / unavailable.
+- Renamed columns: `omni_g2`, `omni_log10_p_boot`, `omni_m` (now the samples kept),
+  `omni_cells` → `omnibus_*`. New columns: `omnibus_df`, `omnibus_log10_p`,
+  `omnibus_dropped`, `omnibus_min_expected`, `omnibus_chi2_doubtful`,
+  `omnibus_converged`, `omnibus_status`, `omnibus_symbols`.
+- Binary data give values identical to M7.4.
+
+**Tests.** `tests/test_verify_omnibus.py` (8 tests, about 8 s):
+- pairwise-only Potts data, 4 letters (two rare) and 20 letters, M = 10⁵: at nominal
+  within binomial tolerance, while the merged table rejects ≥ 60 %;
+- a planted k-way cell is detected;
+- binary data match pre-fix golden values to 1e-12;
+- sparse 20-letter fields (kept letters, dropped rows, df, flag, statuses);
+- df adjustment on a hand-made table;
+- identical output at 1 and 4 BLAS threads.
+
+`tests/test_alphabet.py` was updated for the renamed columns.
+
+**Measured** (`validation/investigations/onehot_collapse/omnibus_fix.py`; tables F1–F4 in
+the investigation):
+- *Pairwise-only artefact data, strong couplings, M = 10⁵, at 5 %.*
+  - 20 letters: the old omnibus rejected 1.00 at both k = 3 and k = 4; the new one rejects
+    0.12 / 0.05 (χ²) and 0.08 / 0.09 (bootstrap).
+  - 4 letters with two rare: old 0.73 / 0.16, new 0.03 / 0.05.
+  - 4 letters with every letter common: unchanged (0.05–0.10).
+- *Sparse 20-letter nulls* (moderate couplings, M = 2·10³ and 10⁴): untrimmed χ² 0.20–0.86;
+  trimmed 0.01–0.12 on fixed tuples. The top hit rises to 0.14–0.28 when its rare letters
+  are kept (selection; documented).
+- *Power.* Four-letter planted terms are unchanged. At M = 10⁵ the trimmed χ² keeps most
+  of the untrimmed power at k = 4 (0.56–0.84 against 0.60–0.90).
+
+**Not done.**
+- No validation was re-run or edited.
+- `validation/msa.py` section I reads `omni_log10_p_boot` and will raise KeyError until
+  updated; its omnibus column in `validation/results/msa.md` is a merged-omnibus number.
+- The investigation scripts `simulate.py` and `real_checks.py` also read the old name;
+  their stored numbers are M7.4 numbers (reproduce them at c645c6b).
+- The verify cost rises for k = 4, 20-letter tables with zero fitted cells, because of a
+  rank per bootstrap replicate (bounded by the 10⁶-entry cap; seconds per hit).

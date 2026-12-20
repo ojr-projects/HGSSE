@@ -106,7 +106,10 @@ class AlphabetReport:
     ``median_class1_share`` (channel 0's class 1), ``binary_reduction`` (a one-channel
     collapse of an alphabet with more than two symbols) and ``warn`` (binary reduction and
     ``frac_multi_allelic > 0.5``: most loci are multi-allelic, so binary hits can be
-    collapse artefacts; check them with :func:`hgsse.hits.verify` or use ``onehot``).
+    collapse artefacts; check them with :func:`hgsse.hits.verify`). ``onehot`` does not
+    avoid this: a one-hot channel is "letter a versus the rest", itself a merge at a site
+    with three or more letters, so k >= 3 one-hot hits on such data need the same check
+    (docs/STATISTICS.md "One-hot channels are merges too").
     """
 
     n_symbols: np.ndarray
@@ -130,8 +133,8 @@ class AlphabetReport:
                 f"{self.reduction!r} collapses each locus to two classes (median third-symbol "
                 f"frequency {self.median_third_freq:.3f}, commonest symbol holds a median "
                 f"{100 * self.median_class1_share:.0f} % of class 1): binary hits may be "
-                "collapse artefacts; check them with hgsse.hits.verify(hits, seq, ds) or "
-                "use reduction='onehot'")
+                "collapse artefacts; check them with hgsse.hits.verify(hits, seq, ds) "
+                "(one-hot channels are merges too at multi-letter sites)")
 
     def to_dict(self) -> dict:
         def fl(x):

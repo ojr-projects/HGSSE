@@ -244,6 +244,7 @@ Measured on the same simulated rows:
     omnibus rejects 40/40, with exact population non-centrality 364–2,154 (median 1,082) and the
     bootstrap p at its floor in 10/10. The no-merge full table has no excess.
   - The omnibus therefore cannot be used to clear or condemn a protein hit as it stands.
+  - *Fixed in M17* (section "Fix" below): the omnibus now drops those samples instead.
 
 ## 4. Real data: how large is the artefact implied by the measured pairwise structure?
 
@@ -402,6 +403,147 @@ Recommendations in order:
 - The `verify` sub-study used hits at p < 1e-4, not Bonferroni hits.
 - The exact-p engine path was used up to M = 1e4; above that, χ²₁ (cells are large there).
 
+## Fix (M17): the `hits.verify` omnibus no longer merges letters
+
+Script: `omnibus_fix.py` (results `results/omnibus_fix.json`, sensitivity runs
+`results/omnibus_fix_minmean_{5,20}.json`). Docs: STATISTICS.md "Alphabet reduction" and
+"hits.verify"; API.md `hgsse.hits.verify`.
+
+**What changed.**
+- *Old (M7.4–M16).* Each site kept its letters with frequency ≥ `min_freq` and summed all
+  other letters into one "other" class. That class is a merge, so the omnibus inherited the
+  artefact (section 3).
+- *New.* The same letters are kept, less letters too rare for the table (rarest first, never
+  the dominant pair, until the mean cell is expected to hold `omnibus_min_mean` = 10 samples
+  under independence). Samples carrying any other letter are **dropped**. Restricting
+  every site to a fixed letter subset keeps a no-k-way model no-k-way, so the test stays
+  null on pairwise-only data.
+- The G² comes with zero-adjusted df and a χ² p (`omnibus_log10_p`), a flag for doubtful χ²
+  (`omnibus_chi2_doubtful`), and a parametric bootstrap that compares replicates at their own
+  df when tables have zero fitted cells.
+- Columns were renamed `omni_*` → `omnibus_*`, because the table changed. On binary sites
+  the values are identical to M7.4 (tested to 1e-12).
+
+**Design.** One k-site Potts model per replicate, M rows drawn exactly (the `common.py`
+samplers), one-hot scan of that tuple (`min_maf` = 0.05), then `verify` with n_boot = 200.
+Two units per replicate:
+- *top*: the scan's strongest channel tuple, as in practice;
+- *fixed*: the channel tuple of each site's commonest letter, not chosen by its own
+  statistic.
+
+The two units give the same table unless the hit's dominant letters are rare (they are
+always kept). Rates are at the 5 % level unless stated. Binomial SE is about 0.015 at
+n = 200 and 0.022 at n = 100.
+
+Table F1. Pairwise-only models (no k-way term among the letters), strong couplings on all
+pairs, M = 10⁵, top hit. n = 190–200 (4 letters) or 100 (20 letters).
+
+| configuration | old omnibus (boot) | old (χ², nominal df) | new χ² | new bootstrap | χ² at 0.1 %: new (old) | samples dropped | χ² flagged |
+|---|---|---|---|---|---|---|---|
+| 4 letters, k=3 | 0.07 | 0.07 | 0.06 | 0.05 | 0.00 (0.01) | 0 % | 0 % |
+| 4 letters, k=4 | 0.08 | 0.11 | 0.10 | 0.07 | 0.00 (0.00) | 0 % | 95 % |
+| 4 letters, 2 rare, k=3 | 0.73 | 0.74 | 0.03 | 0.03 | 0.00 (0.66) | 9 % | 6 % |
+| 4 letters, 2 rare, k=4 | 0.16 | 0.13 | 0.05 | 0.05 | 0.00 (0.01) | 10 % | 58 % |
+| 20 letters, k=3 | 1.00 | 1.00 | 0.12 | 0.08 | 0.00 (1.00) | 60 % | 97 % |
+| 20 letters, k=4 | 1.00 | 0.26 | 0.05 | 0.09 (58 of 100 available) | 0.00 (0.14) | 69 % | 100 % |
+
+How to read F1:
+- "4 letters" uses the report's fields: every letter is active, there was no "other" class,
+  and old and new agree.
+- "2 rare" lowers two letters per site to about 3 %, so the old "other" class merged them.
+- With 20 letters, the old omnibus rejected every artefact hit. The new one is at 0.05–0.12.
+  The 0.12 (20 letters, k = 3) does not move with trimming (table F4). These strongly
+  coupled tables have very uneven cells (97 % flagged); the bootstrap gives 0.08 there.
+
+Table F2. Sparse tables: 20 letters, pairwise-only, moderate couplings (|log OR| ≈ 0.3),
+n = 100 per row. "Untrimmed" is the new omnibus with `omnibus_min_mean=0`.
+
+| k, M | unit | old (boot / χ²) | untrimmed χ² | new χ² | new bootstrap | df (median) | χ² flagged |
+|---|---|---|---|---|---|---|---|
+| 3, 2,000 | fixed | 0.12 / 0.32 | 0.27 | 0.06 | 0.04 | 1 | 85 % |
+| 3, 2,000 | top | 0.12 / 0.32 | 0.27 | 0.28 | 0.26 | 1 | 98 % |
+| 3, 10,000 | fixed | 0.05 / 0.16 | 0.20 | 0.12 | 0.06 | 142 | 90 % |
+| 3, 10,000 | top | 0.05 / 0.16 | 0.20 | 0.14 | 0.07 | 142 | 91 % |
+| 4, 2,000 | fixed | 1.00 / 0.00 | 0.36 | 0.01 | 0.04 | 0 | 100 % |
+| 4, 2,000 | top | 1.00 / 0.00 | 0.36 | 0.01 | 0.01 | – | 99 % |
+| 4, 10,000 | fixed | 0.93 / 0.08 | 0.86 | 0.06 | 0.07 | 1 | 98 % |
+| 4, 10,000 | top | 0.93 / 0.08 | 0.86 | 0.18 | 0.18 | 1 | 100 % |
+
+What F2 shows:
+- **Sparse tables are why the letters are trimmed.** Without trimming, the χ² at
+  zero-adjusted df rejects 20–86 %. At k = 4, M = 10⁴ the old bootstrap rejects 93 %.
+- **With trimming, fixed tuples sit at 0.01–0.12 (χ²) and 0.04–0.07 (bootstrap).** At small
+  M the table often shrinks to the dominant pairs (df 0–1).
+- **Selection.** The top hit's letters are always kept. When they are rare, they keep the
+  table sparse and carry the noise that made them the top hit. The rate then rises to
+  0.14–0.28, which is the selection effect STATISTICS.md describes. The dominant-pair test
+  shares it; a held-out sample is the only remedy.
+
+Table F3. Power: the moderate pairwise model plus a genuine k-way term among the letters,
+fixed unit. The term is either one cell (+w at the commonest letter of every site) or
+spread (a zero-sum random k-way tensor, SD τ). n = 100 (4 letters) or 50 (20 letters).
+
+| configuration | old (boot / χ²) | untrimmed χ² | new χ² | new bootstrap | new χ² at 0.1 % | dropped |
+|---|---|---|---|---|---|---|
+| 4 letters, k=3, cell w=0.15, M=1e4 | 0.15 / 0.14 | 0.14 | 0.14 | 0.15 | 0.01 | 0 % |
+| 4 letters, k=3, cell w=0.15, M=1e5 | 0.86 / 0.86 | 0.86 | 0.86 | 0.85 | 0.40 | 0 % |
+| 4 letters, k=3, spread τ=0.05, M=1e4 | 0.23 / 0.25 | 0.25 | 0.25 | 0.23 | 0.06 | 0 % |
+| 4 letters, k=3, spread τ=0.05, M=1e5 | 1.00 / 1.00 | 1.00 | 1.00 | 1.00 | 0.99 | 0 % |
+| 4 letters, k=4, cell w=0.2, M=1e4 | 0.02 / 0.10 | 0.09 | 0.09 | 0.02 | 0.01 | 0 % |
+| 4 letters, k=4, cell w=0.2, M=1e5 | 0.18 / 0.19 | 0.19 | 0.19 | 0.18 | 0.01 | 0 % |
+| 4 letters, k=4, spread τ=0.05, M=1e4 | 0.12 / 0.21 | 0.21 | 0.21 | 0.12 | 0.00 | 0 % |
+| 4 letters, k=4, spread τ=0.05, M=1e5 | 0.91 / 0.90 | 0.90 | 0.90 | 0.91 | 0.60 | 0 % |
+| 20 letters, k=3, cell w=0.15, M=1e5 | 0.34 / 0.34 | 0.12 | 0.12 | 0.12 | 0.00 | 66 % |
+| 20 letters, k=3, cell w=0.5, M=1e5 | 0.84 / 0.90 | 0.78 | 0.78 | 0.78 | 0.56 | 66 % |
+| 20 letters, k=3, spread τ=0.08, M=1e4 | 0.20 / 0.36 | 0.36 | 0.30 | 0.12 | 0.00 | 68 % |
+| 20 letters, k=3, spread τ=0.08, M=1e5 | 1.00 / 1.00 | 1.00 | 1.00 | 1.00 | 0.92 | 68 % |
+| 20 letters, k=4, cell w=0.2, M=1e5 | 0.12 / 0.62 | 0.64 | 0.56 | (9 of 50 available) | 0.12 | 76 % |
+| 20 letters, k=4, cell w=0.5, M=1e5 | 0.16 / 0.62 | 0.60 | 0.58 | (14 of 50) | 0.14 | 76 % |
+| 20 letters, k=4, spread τ=0.08, M=1e4 | 0.98 / 0.08 | 0.84 | 0.10 | 0.10 | 0.00 | 99 % |
+| 20 letters, k=4, spread τ=0.08, M=1e5 | 0.40 / 0.96 | 0.90 | 0.84 | (9 of 50) | 0.36 | 77 % |
+
+What F3 shows:
+- **Power is kept where the comparison is clean.** With four letters, nothing is dropped and
+  the new omnibus matches the old one.
+- **The 20-letter "old" rates are not power.** The old omnibus also rejects pairwise-only
+  data through its merged class (F1, F2). The same goes for the untrimmed χ² at M = 10⁴.
+- **At M = 10⁵ the new χ² keeps most of the untrimmed power** (k = 4: 0.56–0.84 against
+  0.60–0.90).
+- **A single-cell term is a weak target for an omnibus with many df.** The cell term at
+  w = 0.15 is detected in 12 % of 20-letter replicates at k = 3; w = 0.5 gives 78 %. The
+  dominant-pair test is the sharp test for such terms.
+- **The bootstrap is often not available for large sparse k = 4 tables.** A replicate's
+  design is then too large to rank; such rows show the available count.
+- Two 20-letter cell rows at M = 10⁴ are left out of the table (new χ² 0.20 at k = 3, 0.02
+  at k = 4); every row is in the JSON.
+
+Table F4. Trimming threshold `omnibus_min_mean` (fixed unit, new χ² at 5 %; n = 100 for
+null rows, 50 for power rows; same data in every column).
+
+| configuration | 0 (untrimmed) | 5 | 10 (default) | 20 |
+|---|---|---|---|---|
+| null, k=3, strong, M=1e5 | 0.12 | 0.12 | 0.12 | 0.12 |
+| null, k=4, strong, M=1e5 | 0.04 | 0.04 | 0.05 | 0.07 |
+| null, k=3, moderate, M=2e3 | 0.27 | 0.12 | 0.06 | 0.09 |
+| null, k=3, moderate, M=1e4 | 0.20 | 0.20 | 0.12 | 0.08 |
+| null, k=4, moderate, M=2e3 | 0.36 | 0.01 | 0.01 | 0.01 |
+| null, k=4, moderate, M=1e4 | 0.86 | 0.21 | 0.06 | 0.06 |
+| power, k=4, cell w=0.2, M=1e5 | 0.64 | 0.64 | 0.56 | 0.20 |
+| power, k=4, spread τ=0.08, M=1e5 | 0.90 | 0.90 | 0.84 | 0.52 |
+| power, k=4, cell w=0.5, M=1e5 | 0.60 | 0.60 | 0.58 | 0.24 |
+
+**Reading F4.** A larger threshold buys calibration on small samples and costs power on
+large ones. The default of 10 is the compromise. A rule based on the smallest cell
+instead of the mean (tried during development) was better calibrated at k = 3 but cut
+k = 4 power at M = 10⁵ to 0.08–0.20.
+
+**Limits.**
+- The new χ² is still above nominal in two places: 0.12 on strongly coupled 20-letter k = 3
+  tables, and 0.12 on moderate k = 3 tables at M = 10⁴. Read the bootstrap p, 0.06–0.08
+  there, when `omnibus_chi2_doubtful` is set.
+- Selected hits with rare letters reject 0.14–0.28 at 5 % on pairwise-only data.
+- The verify columns of existing validations were not recomputed.
+
 ## Reproduce
 
 From the repository root, with the extension built in this checkout, CPU only, at most 6 threads,
@@ -416,6 +558,11 @@ $PY real_pairwise.py selex; $PY real_pairwise.py msa; $PY real_pairwise.py msa4;
 $PY real_checks.py                             # table 4, SELEX hit re-tests
 $PY omnibus_other.py                           # verify omnibus "other" check
 $PY make_tables.py                             # results/tables.md
+$PY omnibus_fix.py --workers 5                 # "Fix" section (results/omnibus_fix.json)
 ```
+
+`simulate.py` and `real_checks.py` read the M7.4 column `omni_log10_p_boot`, which M17
+renamed (see "Fix"); their stored `verify` numbers are M7.4-omnibus numbers. To reproduce
+them, run those two scripts at commit c645c6b (before the fix).
 
 All scripts use fixed seeds (20261220, plus per-block SHA-256 seeds in `simulate.py`).
