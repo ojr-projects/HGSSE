@@ -2043,9 +2043,14 @@ Bonferroni hits of each `major_minor` scan) the dominant-pair test confirms 0.78
 complete-case hits at k = 2, 0.39–0.69 at k = 3 and 0.02–0.10 at k = 4 (cleaned alignments:
 0.53–0.92, 0.22–0.64, 0.01–0.09). The M7.4 omnibus bootstrap rejected for nearly all of
 them, but that omnibus merged rare residues into an "other" class and so rejects
-merge artefacts too; it has not been re-run with the M17 omnibus. A binary k-way term at
-k ≥ 3 is therefore mostly not a term among the two dominant residues, and part of it can
-be the merge artefact of pairwise structure. An unconfirmed hit is not necessarily false:
+merge artefacts too. Re-run with the M17 omnibus (M22, `validation/results/onehot_reread.md`)
+it rejects for 0.71–0.99 of the k = 3 hits and 0.22–0.89 of the k = 4 hits, against 4–6 %
+on matched tables with no k-way term. A binary k-way term at k ≥ 3 is therefore mostly not
+a term among the two dominant residues; at k = 3 it is mostly a term among other residues
+(5–9 % of calls show no residue-level evidence; merging alone would give about 10–16 % of
+the calls), and at k = 4 a quarter to a third of calls show none. The same verified terms
+appear on phylogeny-null alignments, so verify separates the merge artefact from
+residue-level terms but not co-evolution from phylogeny. An unconfirmed hit is not necessarily false:
 the interaction may involve a third residue, which the omnibus test sees, or the
 dominant-pair subset may be too small.
 

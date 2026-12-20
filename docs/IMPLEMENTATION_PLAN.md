@@ -424,9 +424,13 @@ by the data (§21.8).
   Still open: (a) the new omnibus is above nominal at 5% in two 20-letter k = 3 cells
   (chi-square 0.12, bootstrap 0.06-0.08) and at 0.14-0.28 for hits selected as the top of
   many channel tuples with rare letters (needs a held-out sample); (b) bootstrap p can be
-  NaN on large sparse 20-letter k = 4 tables; (c) `validation/msa.py` section I results in
-  `msa.md` predate the fix and need a re-run; (d) k >= 3 results on multi-letter data not
-  yet re-read against the artefact: `msa_phylo`, twins contact triples, `hgdp_batch` k = 3,
+  NaN on large sparse 20-letter k = 4 tables; (c) done in M22: `msa`, `msa_phylo` and twins Q4d contact
+  triples re-read (`validation/results/onehot_reread.md`): at k = 3, 5-9% of calls lack
+  residue-level evidence and merging alone gives about 10-16% of calls; at k = 4, 25-35%;
+  verified terms also appear on phylogeny-null alignments, so "k >= 3 co-evolution not
+  confirmed" stands. `onehot_reread.py` is not in `run_all.py`; `twins.md` 1miq
+  contact-triple z_rank 3.52 is stale (3.47 on the current twin search; twins.py not
+  re-run); (d) still not re-read against the artefact: `hgdp_batch` k = 3,
   GAMETES k >= 3 head-to-head, GB1/HIVdb arms; (e) `simulate.py` and `real_checks.py` under
   the investigation read the old `omni_*` columns and reproduce only at c645c6b.
 - *CPU enumeration pruning (M18): built, outputs bit-identical, on by default.* Still
