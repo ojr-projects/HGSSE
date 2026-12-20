@@ -199,6 +199,12 @@ with every lower-order term free per group (and per stratum with `strata=`). Hit
 an exact conditional p for two groups without strata
 ([STATISTICS.md](docs/STATISTICS.md#group-contrast-contrast),
 [examples/contrast_groups.py](examples/contrast_groups.py)).
+Adding `fwer="permutation"` (with `n_perm`, `perm_seed`) also computes a Westfall–Young
+family-wise threshold by re-scanning with the labels permuted (within strata), giving a
+per-hit `log10_p_wy` and `result.wy_threshold(alpha)`. On densely linked data it is much
+looser than Bonferroni (about 20× on the yeast cross at 5,000 markers); it is offered for
+contrasts only
+([STATISTICS.md](docs/STATISTICS.md#permutation-threshold-fwerpermutation-contrast-only)).
 
 ### Top-K semantics
 
