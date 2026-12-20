@@ -1109,8 +1109,11 @@ ScanResult scan_cuda(const BitMatrix& bits, std::int64_t c, const std::uint8_t* 
   CudaScanStats& st = stats ? *stats : local_stats;
   st = CudaScanStats{};
   if (bits.M() == 0) {
-    // Degenerate (every table is all-zero); the CPU defines the semantics.
-    ScanResult r = scan_cpu(bits, c, col_valid, topo, spec);
+    // Degenerate (every table is all-zero); the CPU defines the semantics. M18: the GPU
+    // path ignores ScanSpec::prune, also in its CPU fallbacks (n_pruned stays 0).
+    ScanSpec cs = spec;
+    cs.prune = false;
+    ScanResult r = scan_cpu(bits, c, col_valid, topo, cs);
     r.device = "cuda";
     r.path = "cpu-fallback(M=0)";
     return r;
@@ -1134,7 +1137,9 @@ ScanResult scan_cuda(const BitMatrix& bits, std::int64_t c, const std::uint8_t* 
     else if (hist && n_active > cudak::kMaxHistStrata)
       why = "cpu-fallback(histogram with more than 64 counted strata)";
     if (why) {
-      ScanResult r = scan_cpu(bits, c, col_valid, topo, spec);
+      ScanSpec cs = spec;
+      cs.prune = false;  // M18: ignored on the GPU path
+      ScanResult r = scan_cpu(bits, c, col_valid, topo, cs);
       r.device = "cuda";
       r.path = why;
       return r;
